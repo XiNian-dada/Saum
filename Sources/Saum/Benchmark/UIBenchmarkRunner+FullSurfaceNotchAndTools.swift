@@ -339,11 +339,21 @@ extension UIBenchmarkRunner {
         captureHostedView(CleaningModeOverlayView(state: cleaning), size: NSSize(width: 640, height: 400),
                           appearance: NSAppearance(named: .darkAqua), background: .black,
                           filename: "fs_07_cleaning_overlay.png")
-        for (language, filename) in [(AppLanguage.en, "fs_07_screenshot_toolbar_en.png"),
-                                     (.zhHans, "fs_07_screenshot_toolbar_zh.png")] {
+        let toolbarCases: [(ScreenshotToolKind, CGFloat, String)] = [
+            (.select, 1100, ""), (.pen, 1100, "_pen"), (.pen, 820, "_compact"),
+            (.pen, 600, "_stacked"), (.text, 1100, "_text"), (.mosaic, 1100, "_mosaic"), (.step, 1100, "_step")
+        ]
+        for (language, code) in [(AppLanguage.en, "en"), (.zhHans, "zh")] {
             let toolbar = ScreenshotToolbarView(language: language, isStowEnabled: true)
-            toolbar.frame = NSRect(x: 0, y: 0, width: 1100, height: 60)
-            captureViewSnapshot(toolbar, filename: filename)
+            for (tool, width, suffix) in toolbarCases {
+                _ = toolbar.updateState(selectedTool: tool, selectedColor: .red, selectedWidth: .medium,
+                                        canUndo: false, canRedo: false, availableWidth: width)
+                toolbar.frame = NSRect(origin: .zero, size: toolbar.fittingSize)
+                if toolbar.frame.width > width {
+                    recordAssertionFailure("Screenshot toolbar overflow \(code) \(tool) at \(width) pt")
+                }
+                captureViewSnapshot(toolbar, filename: "fs_07_screenshot_toolbar_\(code)\(suffix).png")
+            }
         }
         let recHUD = ScreenRecordingHUDController()
         let recRect = CGRect(x: 320, y: 320, width: 420, height: 320)

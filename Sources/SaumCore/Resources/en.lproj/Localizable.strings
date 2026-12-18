@@ -1207,6 +1207,7 @@
 "screenshot.permission.continue" = "Continue";
 "screenshot.recording.save_failed" = "Unable to save recording";
 "screenshot.action.open_settings" = "Open System Settings…";
+"screenshot.color.title" = "Color";
 "screenshot.color.red" = "Red";
 "screenshot.color.orange" = "Orange";
 "screenshot.color.yellow" = "Yellow";
@@ -1215,6 +1216,8 @@
 "screenshot.color.white" = "White";
 "screenshot.color.black" = "Black";
 "screenshot.stroke.title" = "Line Width";
+"screenshot.text.size" = "Text Size";
+"screenshot.text.size_fmt" = "%d pt";
 "screenshot.stroke.thin" = "Thin";
 "screenshot.stroke.medium" = "Medium";
 "screenshot.stroke.thick" = "Thick";

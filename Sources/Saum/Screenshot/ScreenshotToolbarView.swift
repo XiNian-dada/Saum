@@ -3,12 +3,20 @@ import CoreGraphics
 import SaumCore
 import UniformTypeIdentifiers
 
-private extension ScreenshotStrokeWidth {
-    var localizationKey: String {
+extension ScreenshotStrokeWidth {
+    fileprivate var localizationKey: String {
         switch self {
         case .thin: "thin"
         case .medium: "medium"
         case .thick: "thick"
+        }
+    }
+
+    var textPointSize: CGFloat {
+        switch self {
+        case .thin: 14
+        case .medium: 18
+        case .thick: 24
         }
     }
 }
@@ -33,13 +41,36 @@ final class ScreenshotToolbarView: NSVisualEffectView {
 
     var toolButtons: [(ScreenshotToolKind, NSButton)] = []
     var colorButtons: [(ScreenshotColorPreset, ScreenshotSwatchButton)] = []
-    var widthButtons: [(ScreenshotStrokeWidth, ScreenshotStrokeButton)] = []
+    private let groups = NSStackView()
+    private let toolRow = NSStackView()
+    private let actionRow = NSStackView()
+    private let palette = NSStackView()
+    private let colorMenu = NSPopUpButton(frame: .zero, pullsDown: false)
+    private var colorDivider: NSView!
+    private var widthDivider: NSView!
+    private var actionDivider: NSView!
+    private let language: AppLanguage
+    private var layoutTool: ScreenshotToolKind?
+    private var layoutWidth: CGFloat = 0
+    private var wrapsActions = false
+    private var usesColorMenu = false
+    private var pendingWrapTransition = false
+    private var pendingColorTransition = false
+    private struct LayoutPresentation {
+        let position: CGPoint
+        let bounds: CGRect
+        let actionOpacity: Float
+        let paletteOpacity: Float
+        let colorMenuOpacity: Float
+    }
+    private var pendingLayoutPresentation: LayoutPresentation?
     var undoButton: NSButton!
     var redoButton: NSButton!
     var ocrButton: NSButton!
     private var widthMenu: NSPopUpButton!
 
     init(language: AppLanguage, isStowEnabled: Bool) {
+        self.language = language
         super.init(frame: .zero)
         let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
         let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
@@ -56,12 +87,16 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         layer?.borderWidth = 1
         layer?.borderColor = NSColor.white.withAlphaComponent(increaseContrast ? 0.36 : 0.14).cgColor
 
-        let stack = NSStackView()
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 4
-        stack.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
-        stack.translatesAutoresizingMaskIntoConstraints = false
+        for row in [groups, toolRow, palette, actionRow] {
+            row.orientation = .horizontal
+            row.alignment = .centerY
+            row.spacing = 4
+            row.translatesAutoresizingMaskIntoConstraints = false
+        }
+        groups.addArrangedSubview(toolRow)
+        actionDivider = makeSeparator()
+        groups.addArrangedSubview(actionDivider)
+        groups.addArrangedSubview(actionRow)
 
         let toolSpecs: [(ScreenshotToolKind, String, String)] = [
             (.select, "crop", L10n.string("screenshot.tool.select", language: language)),
@@ -70,7 +105,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
             (.rectangle, "rectangle", L10n.string("screenshot.tool.rectangle", language: language)),
             (.pen, "scribble.variable", L10n.string("screenshot.tool.pen", language: language)),
             (.mosaic, "checkerboard.rectangle", L10n.string("screenshot.tool.mosaic", language: language)),
-            (.text, "textformat", L10n.string("screenshot.tool.text", language: language)),
+            (.text, "text.rectangle", L10n.string("screenshot.tool.text", language: language)),
             (.step, "1.circle", L10n.string("screenshot.tool.step", language: language)),
             (.eyedropper, "eyedropper", L10n.string("screenshot.tool.eyedropper", language: language))
         ]
@@ -95,10 +130,20 @@ final class ScreenshotToolbarView: NSVisualEffectView {
             btn.action = #selector(handleToolTap(_:))
             btn.tag = toolButtons.count
             toolButtons.append((kind, btn))
-            stack.addArrangedSubview(btn)
+            toolRow.addArrangedSubview(btn)
         }
 
-        stack.addArrangedSubview(makeSeparator())
+        colorDivider = makeSeparator()
+        toolRow.addArrangedSubview(colorDivider)
+        toolRow.addArrangedSubview(palette)
+        colorMenu.controlSize = .small
+        colorMenu.imagePosition = .imageOnly
+        colorMenu.target = self
+        colorMenu.action = #selector(handleColorMenu(_:))
+        colorMenu.toolTip = L10n.string("screenshot.color.title", language: language)
+        colorMenu.setAccessibilityLabel(colorMenu.toolTip ?? "")
+        colorMenu.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        toolRow.addArrangedSubview(colorMenu)
 
         for preset in ScreenshotColorPreset.allCases {
             let swatch = ScreenshotSwatchButton(preset: preset, language: language)
@@ -106,23 +151,22 @@ final class ScreenshotToolbarView: NSVisualEffectView {
             swatch.action = #selector(handleColorTap(_:))
             swatch.tag = colorButtons.count
             colorButtons.append((preset, swatch))
-            stack.addArrangedSubview(swatch)
+            palette.addArrangedSubview(swatch)
+            colorMenu.addItem(withTitle: swatch.toolTip ?? "")
+            let rgba = preset.rgba
+            let color = NSColor(srgbRed: rgba.r, green: rgba.g, blue: rgba.b, alpha: rgba.a)
+            let symbol = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: swatch.toolTip)
+            colorMenu.lastItem?.image = symbol?.withSymbolConfiguration(.init(paletteColors: [color]))
         }
 
-        stack.addArrangedSubview(makeSeparator())
+        widthDivider = makeSeparator()
+        toolRow.addArrangedSubview(widthDivider)
 
         widthMenu = NSPopUpButton(frame: .zero, pullsDown: false)
         widthMenu.controlSize = .small
-        widthMenu.addItems(withTitles: ScreenshotStrokeWidth.allCases.map {
-            L10n.string("screenshot.stroke.\($0.localizationKey)", language: language)
-        })
-        widthMenu.toolTip = L10n.string("screenshot.stroke.title", language: language)
-        widthMenu.setAccessibilityLabel(widthMenu.toolTip ?? "")
         widthMenu.target = self
         widthMenu.action = #selector(handleWidthMenu(_:))
-        stack.addArrangedSubview(widthMenu)
-
-        stack.addArrangedSubview(makeSeparator())
+        toolRow.addArrangedSubview(widthMenu)
 
         undoButton = makeIconButton(
             symbolName: "arrow.uturn.backward",
@@ -130,7 +174,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         )
         undoButton.target = self
         undoButton.action = #selector(handleUndo)
-        stack.addArrangedSubview(undoButton)
+        actionRow.addArrangedSubview(undoButton)
 
         redoButton = makeIconButton(
             symbolName: "arrow.uturn.forward",
@@ -138,9 +182,9 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         )
         redoButton.target = self
         redoButton.action = #selector(handleRedo)
-        stack.addArrangedSubview(redoButton)
+        actionRow.addArrangedSubview(redoButton)
 
-        stack.addArrangedSubview(makeSeparator())
+        actionRow.addArrangedSubview(makeSeparator())
 
         let saveButton = makeIconButton(
             symbolName: "square.and.arrow.down",
@@ -148,7 +192,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         )
         saveButton.target = self
         saveButton.action = #selector(handleSave)
-        stack.addArrangedSubview(saveButton)
+        actionRow.addArrangedSubview(saveButton)
 
         if isStowEnabled {
             let stowButton = makeIconButton(
@@ -157,7 +201,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
             )
             stowButton.target = self
             stowButton.action = #selector(handleDone)
-            stack.addArrangedSubview(stowButton)
+            actionRow.addArrangedSubview(stowButton)
         }
 
         ocrButton = makeIconButton(
@@ -166,7 +210,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         )
         ocrButton.target = self
         ocrButton.action = #selector(handleOCR)
-        stack.addArrangedSubview(ocrButton)
+        actionRow.addArrangedSubview(ocrButton)
 
         let scrollCaptureButton = makeIconButton(
             symbolName: "scroll",
@@ -174,7 +218,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         )
         scrollCaptureButton.target = self
         scrollCaptureButton.action = #selector(handleScrollCapture)
-        stack.addArrangedSubview(scrollCaptureButton)
+        actionRow.addArrangedSubview(scrollCaptureButton)
 
         let recordButton = makeIconButton(
             symbolName: "record.circle",
@@ -183,9 +227,9 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         recordButton.contentTintColor = NSColor.systemRed.withAlphaComponent(0.92)
         recordButton.target = self
         recordButton.action = #selector(handleRecord)
-        stack.addArrangedSubview(recordButton)
+        actionRow.addArrangedSubview(recordButton)
 
-        stack.addArrangedSubview(makeSeparator())
+        actionRow.addArrangedSubview(makeSeparator())
 
         let cancelButton = makeIconButton(
             symbolName: "xmark",
@@ -193,24 +237,24 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         )
         cancelButton.target = self
         cancelButton.action = #selector(handleCancel)
-        stack.addArrangedSubview(cancelButton)
+        actionRow.addArrangedSubview(cancelButton)
 
         let pinButton = makeIconButton(symbolName: "pin", tooltip: L10n.string("screenshot.action.pin", language: language) + " (P)")
         pinButton.target = self
         pinButton.action = #selector(handlePin)
-        stack.addArrangedSubview(pinButton)
+        actionRow.addArrangedSubview(pinButton)
 
         let doneButton = makeDoneButton(title: L10n.string("screenshot.action.copy", language: language))
         doneButton.target = self
         doneButton.action = #selector(handleCopy)
-        stack.addArrangedSubview(doneButton)
+        actionRow.addArrangedSubview(doneButton)
 
-        addSubview(stack)
+        addSubview(groups)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: topAnchor),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor)
+            groups.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            groups.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            groups.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            groups.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8)
         ])
     }
 
@@ -224,8 +268,15 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         selectedColor: ScreenshotColorPreset,
         selectedWidth: ScreenshotStrokeWidth,
         canUndo: Bool,
-        canRedo: Bool
-    ) {
+        canRedo: Bool,
+        availableWidth: CGFloat
+    ) -> Bool {
+        let didChangeLayout = layoutTool != selectedTool || layoutWidth != availableWidth
+        if didChangeLayout {
+            layoutTool = selectedTool
+            layoutWidth = availableWidth
+            arrangeControls(for: selectedTool, availableWidth: availableWidth)
+        }
         for (kind, button) in toolButtons {
             let active = kind == selectedTool
             button.state = active ? .on : .off
@@ -236,12 +287,143 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         }
         for (preset, button) in colorButtons {
             button.isSelectedSwatch = (preset == selectedColor)
+            if button.isSelectedSwatch { colorMenu.selectItem(at: button.tag) }
         }
-        widthMenu.selectItem(at: ScreenshotStrokeWidth.allCases.firstIndex(of: selectedWidth) ?? 0)
+        if !widthMenu.isHidden {
+            widthMenu.selectItem(at: ScreenshotStrokeWidth.allCases.firstIndex(of: selectedWidth) ?? 0)
+        }
         undoButton.isEnabled = canUndo
         undoButton.alphaValue = canUndo ? 1.0 : 0.36
         redoButton.isEnabled = canRedo
         redoButton.alphaValue = canRedo ? 1.0 : 0.36
+        return didChangeLayout
+    }
+
+    private func arrangeControls(for tool: ScreenshotToolKind, availableWidth: CGFloat) {
+        let presentation = captureLayoutPresentation()
+        let previousWrapsActions = wrapsActions
+        let previousColorMenu = usesColorMenu
+        let draws = tool != .select && tool != .eyedropper
+        let showsColor = draws && tool != .mosaic
+        let showsWidth = draws && tool != .step
+        colorDivider.isHidden = !showsColor
+        palette.isHidden = !showsColor
+        colorMenu.isHidden = true
+        widthDivider.isHidden = !showsWidth
+        widthMenu.isHidden = !showsWidth
+        if showsWidth {
+            widthMenu.removeAllItems()
+            widthMenu.addItems(withTitles: ScreenshotStrokeWidth.allCases.map { width in
+                if tool == .text {
+                    return L10n.format("screenshot.text.size_fmt", language: language, Int(width.textPointSize))
+                }
+                return L10n.string("screenshot.stroke.\(width.localizationKey)", language: language)
+            })
+            widthMenu.toolTip = L10n.string(tool == .text ? "screenshot.text.size" : "screenshot.stroke.title", language: language)
+            widthMenu.setAccessibilityLabel(widthMenu.toolTip ?? "")
+        }
+        groups.orientation = .horizontal
+        groups.alignment = .centerY
+        actionDivider.isHidden = false
+        usesColorMenu = showsColor && fittingSize.width > availableWidth
+        if usesColorMenu {
+            palette.isHidden = true
+            colorMenu.isHidden = false
+        }
+        wrapsActions = fittingSize.width > availableWidth
+        if wrapsActions {
+            actionDivider.isHidden = true
+            groups.orientation = .vertical
+            groups.alignment = .leading
+        }
+        pendingWrapTransition = previousWrapsActions != wrapsActions
+        pendingColorTransition = previousColorMenu != usesColorMenu
+        pendingLayoutPresentation = presentation
+    }
+
+    /// Keep tools leading-aligned and briefly clear only the action row while it crosses rows.
+    func setLayoutFrame(_ targetFrame: CGRect, animated: Bool) {
+        let presentation = pendingLayoutPresentation
+        let wrapTransition = pendingWrapTransition
+        let colorTransition = pendingColorTransition
+        pendingLayoutPresentation = nil
+        pendingWrapTransition = false
+        pendingColorTransition = false
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        frame = targetFrame
+        layoutSubtreeIfNeeded()
+        for view in [self, toolRow, actionRow, palette, colorMenu] {
+            for key in ["position", "bounds", "opacity"] {
+                view.layer?.removeAnimation(forKey: "saum.toolbarLayout.\(key)")
+            }
+        }
+        CATransaction.commit()
+        guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              let presentation, let layer else { return }
+        let startTime = CACurrentMediaTime()
+        animateLayout(layer, keyPath: "position", from: presentation.position, to: layer.position, startTime: startTime)
+        animateLayout(layer, keyPath: "bounds", from: presentation.bounds, to: layer.bounds, startTime: startTime)
+        if wrapTransition {
+            animateRowAvoidance(actionRow, from: presentation.actionOpacity, startTime: startTime)
+        }
+        if colorTransition {
+            let incoming = usesColorMenu ? colorMenu : palette
+            let from = usesColorMenu ? presentation.colorMenuOpacity : presentation.paletteOpacity
+            if let incomingLayer = incoming.layer {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                incomingLayer.opacity = 1
+                CATransaction.commit()
+                animateLayout(incomingLayer, keyPath: "opacity", from: from, to: 1, startTime: startTime)
+            }
+        }
+    }
+
+    private func captureLayoutPresentation() -> LayoutPresentation? {
+        guard !isHiddenOrHasHiddenAncestor, window?.isVisible == true,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer else { return nil }
+        let visibleLayer = layer.presentation() ?? layer
+        return LayoutPresentation(
+            position: visibleLayer.position,
+            bounds: visibleLayer.bounds,
+            actionOpacity: presentationOpacity(of: actionRow),
+            paletteOpacity: presentationOpacity(of: palette),
+            colorMenuOpacity: presentationOpacity(of: colorMenu)
+        )
+    }
+
+    private func presentationOpacity(of view: NSView) -> Float {
+        guard !view.isHiddenOrHasHiddenAncestor else { return 0 }
+        return (view.layer?.presentation() ?? view.layer)?.opacity ?? 1
+    }
+
+    private func animateRowAvoidance(_ row: NSView, from opacity: Float, startTime: CFTimeInterval) {
+        guard let layer = row.layer else { return }
+        let animation = CAKeyframeAnimation(keyPath: "opacity")
+        animation.values = [opacity, 0, 0, 1]
+        animation.keyTimes = [0, 0.12, 0.62, 1]
+        animation.duration = 0.12
+        animation.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .easeOut), count: 3)
+        animation.beginTime = layer.convertTime(startTime, from: nil)
+        layer.add(animation, forKey: "saum.toolbarLayout.opacity")
+    }
+
+    private func animateLayout<Value: Equatable>(
+        _ layer: CALayer,
+        keyPath: String,
+        from: Value,
+        to: Value,
+        startTime: CFTimeInterval
+    ) {
+        guard from != to else { return }
+        let animation = CABasicAnimation(keyPath: keyPath)
+        animation.fromValue = from
+        animation.toValue = to
+        animation.duration = 0.15
+        animation.beginTime = layer.convertTime(startTime, from: nil)
+        animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(animation, forKey: "saum.toolbarLayout.\(keyPath)")
     }
 
     func setOCRBusy(_ busy: Bool) {
@@ -313,9 +495,9 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         onSelectColor?(colorButtons[sender.tag].0)
     }
 
-    @objc func handleWidthTap(_ sender: NSButton) {
-        guard widthButtons.indices.contains(sender.tag) else { return }
-        onSelectStrokeWidth?(widthButtons[sender.tag].0)
+    @objc private func handleColorMenu(_ sender: NSPopUpButton) {
+        guard colorButtons.indices.contains(sender.indexOfSelectedItem) else { return }
+        onSelectColor?(colorButtons[sender.indexOfSelectedItem].0)
     }
 
     @objc private func handleWidthMenu(_ sender: NSPopUpButton) {
@@ -497,58 +679,5 @@ final class ScreenshotSwatchButton: NSButton {
             ring.lineWidth = 1.75
             ring.stroke()
         }
-    }
-}
-
-@MainActor
-final class ScreenshotStrokeButton: NSButton {
-    let preset: ScreenshotStrokeWidth
-    var isSelectedWidth: Bool = false {
-        didSet {
-            if oldValue != isSelectedWidth {
-                layer?.backgroundColor = isSelectedWidth
-                    ? NSColor.white.withAlphaComponent(0.20).cgColor
-                    : NSColor.clear.cgColor
-                needsDisplay = true
-            }
-        }
-    }
-
-    init(preset: ScreenshotStrokeWidth) {
-        self.preset = preset
-        super.init(frame: .zero)
-        isBordered = false
-        title = ""
-        wantsLayer = true
-        layer?.cornerRadius = 6
-        layer?.cornerCurve = .continuous
-        translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: 22),
-            heightAnchor.constraint(equalToConstant: 24)
-        ])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let diameter: CGFloat
-        switch preset {
-        case .thin: diameter = 4.5
-        case .medium: diameter = 7.0
-        case .thick: diameter = 10.5
-        }
-        let dotRect = NSRect(
-            x: (bounds.width - diameter) * 0.5,
-            y: (bounds.height - diameter) * 0.5,
-            width: diameter,
-            height: diameter
-        )
-        let alpha: CGFloat = isSelectedWidth ? 0.96 : 0.68
-        NSColor.white.withAlphaComponent(alpha).setFill()
-        NSBezierPath(ovalIn: dotRect).fill()
     }
 }

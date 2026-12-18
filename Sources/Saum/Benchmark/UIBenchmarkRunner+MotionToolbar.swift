@@ -45,6 +45,22 @@ extension UIBenchmarkRunner {
             (420, "redo-rectangle", { fixture.toolbar.redoButton.performClick(nil) }),
             (420, "text-size-controls", { fixture.select(.text) }),
             (420, "text-size-thin", { fixture.selectWidth(.thin) }),
+            (420, "compact-layout", {
+                fixture.availableWidth = 620
+                fixture.refresh()
+            }),
+            (420, "wide-layout", {
+                fixture.availableWidth = 1120
+                fixture.refresh()
+            }),
+            (420, "compact-again", {
+                fixture.availableWidth = 620
+                fixture.refresh()
+            }),
+            (85, "reverse-wide", {
+                fixture.availableWidth = 1120
+                fixture.refresh()
+            }),
             (420, "ocr-busy", { fixture.toolbar.ocrButton.performClick(nil) }),
             (750, "ocr-result", { fixture.finishOCR() }),
             (550, "ocr-retry", { fixture.toolbar.ocrButton.performClick(nil) }),
@@ -63,6 +79,7 @@ private final class MotionToolbarFixture: NSView {
     let toolbar = ScreenshotToolbarView(language: .zhHans, isStowEnabled: true)
     private(set) var history = ScreenshotAnnotationHistory()
     var onFailure: ((String) -> Void)?
+    var availableWidth: CGFloat = 1120
     private var tool: ScreenshotToolKind = .select
     private var color: ScreenshotColorPreset = .red
     private var stroke: ScreenshotStrokeWidth = .medium
@@ -113,12 +130,12 @@ private final class MotionToolbarFixture: NSView {
     }
 
     func refresh() {
-        toolbar.updateState(
+        let layoutChanged = toolbar.updateState(
             selectedTool: tool, selectedColor: color, selectedWidth: stroke,
-            canUndo: history.canUndo, canRedo: history.canRedo
+            canUndo: history.canUndo, canRedo: history.canRedo, availableWidth: availableWidth
         )
         let size = toolbar.fittingSize
-        toolbar.frame = NSRect(x: (bounds.width - size.width) / 2, y: 330, width: size.width, height: size.height)
+        toolbar.setLayoutFrame(NSRect(x: (bounds.width - size.width) / 2, y: 330, width: size.width, height: size.height), animated: layoutChanged)
         toolbar.layoutSubtreeIfNeeded()
         needsDisplay = true
     }
@@ -132,7 +149,8 @@ private final class MotionToolbarFixture: NSView {
     }
 
     func selectWidth(_ width: ScreenshotStrokeWidth) {
-        let tooltip = L10n.string("screenshot.stroke.title", language: .zhHans)
+        let key = tool == .text ? "screenshot.text.size" : "screenshot.stroke.title"
+        let tooltip = L10n.string(key, language: .zhHans)
         func findMenu(in view: NSView) -> NSPopUpButton? {
             if let menu = view as? NSPopUpButton, menu.toolTip == tooltip { return menu }
             return view.subviews.lazy.compactMap { findMenu(in: $0) }.first

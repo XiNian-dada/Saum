@@ -1207,6 +1207,7 @@
 "screenshot.permission.continue" = "继续";
 "screenshot.recording.save_failed" = "无法保存录屏";
 "screenshot.action.open_settings" = "打开系统设置…";
+"screenshot.color.title" = "颜色";
 "screenshot.color.red" = "红色";
 "screenshot.color.orange" = "橙色";
 "screenshot.color.yellow" = "黄色";
@@ -1215,6 +1216,8 @@
 "screenshot.color.white" = "白色";
 "screenshot.color.black" = "黑色";
 "screenshot.stroke.title" = "线宽";
+"screenshot.text.size" = "字号";
+"screenshot.text.size_fmt" = "%d 磅";
 "screenshot.stroke.thin" = "细";
 "screenshot.stroke.medium" = "中";
 "screenshot.stroke.thick" = "粗";

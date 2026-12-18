@@ -210,7 +210,7 @@ extension ScreenshotCanvasView {
     func beginInlineText(atViewPoint point: CGPoint, selection: CGRect) {
         commitActiveTextField()
 
-        let fontSize = textFontSize(for: currentStrokeWidth)
+        let fontSize = currentStrokeWidth.textPointSize
         let maxX = max(selection.minX + 4, selection.maxX - 80)
         let maxY = max(selection.minY + 4, selection.maxY - fontSize - 10)
         let clampedX = min(max(selection.minX + 4, point.x), maxX)
@@ -246,7 +246,7 @@ extension ScreenshotCanvasView {
         guard let field = activeTextField else { return }
         let c = currentColor.rgba
         field.textColor = NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a)
-        field.font = NSFont.systemFont(ofSize: textFontSize(for: currentStrokeWidth), weight: .semibold)
+        field.font = NSFont.systemFont(ofSize: currentStrokeWidth.textPointSize, weight: .semibold)
     }
 
     func commitActiveTextField() {
@@ -265,7 +265,7 @@ extension ScreenshotCanvasView {
                 startPoint: activeTextSelectionPoint,
                 endPoint: activeTextSelectionPoint,
                 text: value,
-                fontSize: textFontSize(for: currentStrokeWidth)
+                fontSize: currentStrokeWidth.textPointSize
             )
             history.push(annotation)
             updateToolbarState()
@@ -312,13 +312,17 @@ extension ScreenshotCanvasView {
     }
 
     func updateToolbarState() {
-        toolbarView.updateState(
+        let didChangeLayout = toolbarView.updateState(
             selectedTool: currentTool,
             selectedColor: currentColor,
             selectedWidth: currentStrokeWidth,
             canUndo: history.canUndo,
-            canRedo: history.canRedo
+            canRedo: history.canRedo,
+            availableWidth: bounds.width - 24
         )
+        if didChangeLayout && !toolbarView.isHidden {
+            repositionToolbar(preservingOrigin: true)
+        }
     }
 
 }

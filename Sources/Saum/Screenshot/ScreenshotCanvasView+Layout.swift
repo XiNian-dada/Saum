@@ -3,7 +3,7 @@ import SaumCore
 
 @MainActor
 extension ScreenshotCanvasView {
-    func repositionToolbar() {
+    func repositionToolbar(preservingOrigin: Bool = false) {
         guard let selection = selectionRect else {
             toolbarView.isHidden = true
             return
@@ -11,7 +11,8 @@ extension ScreenshotCanvasView {
         toolbarView.layoutSubtreeIfNeeded()
         let size = toolbarView.fittingSize
         let margin: CGFloat = 12
-        let x = min(max(bounds.minX + margin, floor(selection.midX - size.width * 0.5)),
+        let preferredX = preservingOrigin ? toolbarView.frame.minX : floor(selection.midX - size.width * 0.5)
+        let x = min(max(bounds.minX + margin, preferredX),
                     max(bounds.minX + margin, bounds.maxX - size.width - margin))
         let below = selection.maxY + margin
         let above = selection.minY - size.height - margin
@@ -23,7 +24,10 @@ extension ScreenshotCanvasView {
         } else {
             y = min(bounds.maxY - size.height - 16, max(bounds.minY + margin, selection.maxY - size.height - 16))
         }
-        toolbarView.frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
+        toolbarView.setLayoutFrame(
+            CGRect(origin: CGPoint(x: x, y: y), size: size),
+            animated: preservingOrigin && !toolbarView.isHidden
+        )
         toolbarView.isHidden = false
     }
 
@@ -50,14 +54,6 @@ extension ScreenshotCanvasView {
     func clampedSelectionLocalPoint(fromViewPoint point: CGPoint, selection: CGRect) -> CGPoint {
         CGPoint(x: min(max(point.x, selection.minX), selection.maxX) - selection.minX,
                 y: min(max(point.y, selection.minY), selection.maxY) - selection.minY)
-    }
-
-    func textFontSize(for width: ScreenshotStrokeWidth) -> CGFloat {
-        switch width {
-        case .thin: return 14
-        case .medium: return 18
-        case .thick: return 24
-        }
     }
 
     func refreshCursor(at point: CGPoint? = nil) {
