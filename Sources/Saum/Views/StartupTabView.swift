@@ -87,6 +87,7 @@ struct StartupTabView: View {
                         }
                     }
                 }
+                .clipShape(RoundedRectangle(cornerRadius: SaumRadius.card, style: .continuous))
             }
         }
         .onAppear {

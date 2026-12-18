@@ -345,6 +345,7 @@ extension SettingsView {
                         .background(Color.primary.opacity(0.06), in: Capsule())
                 }
             }
+            .disclosureGroupStyle(SettingsNotchPreviewDisclosureStyle())
             .settingsAnchor("settings.notch.preview_menu")
         }
     }

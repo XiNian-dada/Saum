@@ -80,6 +80,7 @@ struct PopoverRootView: View {
                 }
             }
         }
+        .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.showQuitFanGuard)
     }
 }
 
@@ -439,7 +440,6 @@ struct PopoverBannersView: View {
             }
         }
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.actionFeedback)
-        .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.showQuitFanGuard)
     }
 
     func feedbackBanner(_ text: String, isError: Bool) -> some View {
