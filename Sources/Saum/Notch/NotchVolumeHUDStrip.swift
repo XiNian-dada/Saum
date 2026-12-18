@@ -14,6 +14,17 @@ enum NotchSystemEventPayload: Equatable {
     case keepAwakeReleased(KeepAwakeReleaseNotice)
     case listeningMode(AirPodsListeningModeNotice)
 
+    // Delivery IDs still distinguish pending dismissals. A fresh reading of the same
+    // device or sensor should update the visible card in place.
+    var presentationID: String {
+        switch self {
+        case .network: return "network"
+        case .privacy(let notice): return "privacy-\(notice.kind.rawValue)"
+        case .bluetooth(let notice): return "bt-\(notice.id)"
+        default: return stableID
+        }
+    }
+
     var stableID: String {
         switch self {
         case .battery(let n): return "battery-\(n.id.uuidString)"

@@ -3,6 +3,34 @@ import SwiftUI
 import SaumCore
 
 extension NotchIslandSurfaceView {
+    // A single artwork layer stays attached to the moving wall through interrupted transitions.
+    @ViewBuilder
+    var musicArtwork: some View {
+        let expanded = model.phase == .nowPlaying
+        let hovering = model.phase == .hoverPeek
+        let resting = model.isResting && model.showsNowPlayingArtworkOnLeftEar && !model.restingLayout(isHovering: hovering).hidesEarBadges
+        if let track = model.nowPlayingTrack, expanded || resting {
+            let band = model.hasCollapsedChinContent ? model.notchHeight : model.currentHeight
+            let wing = model.restingLayout(isHovering: false).wingWidth
+            let size: CGFloat = expanded ? 48 : min(20, max(16, floor(min(wing - 12, model.notchHeight - 12))))
+            let inset = max(5, (band - size) / 2)
+            let top = model.hasHardwareNotch ? max(model.notchHeight, 32) : 30
+            let stretch = reduceMotion ? 0 : model.rubberBandStretch * 0.35
+            let radius = expanded ? SaumRadius.tile : max(5, min(7.5, bottomRadius - inset))
+            NotchRestingArtworkBadge(
+                artwork: model.nowPlayingArtwork, accentColor: Color(nsColor: model.nowPlayingAccentColor),
+                sourceSymbol: track.source.symbolName, size: size, cornerRadius: radius
+            )
+            .scaleEffect(reduceMotion ? 1 : (track.isPlaying ? 1 : 0.94) * (hovering ? 1.018 : 1))
+            .opacity(track.isPlaying ? 1 : (expanded ? 0.80 : 0.64))
+            .animation(SaumMotion.Notch.adaptive(SaumMotion.Notch.emphasis, reduceMotion: reduceMotion), value: track.isPlaying)
+            .offset(x: earRadius + (expanded ? 12 : inset), y: expanded ? top + 7 + stretch : (band - size) / 2)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .transition(.opacity)
+        }
+    }
+
     // MARK: - Collapsed Schedule and System Badges
 
     @ViewBuilder
@@ -117,41 +145,37 @@ extension NotchIslandSurfaceView {
                             .padding(.leading, leftOuterInset)
                             .onTapGesture(perform: onOpenDownload)
                     } else if model.showsNowPlayingArtworkOnLeftEar, let track = model.nowPlayingTrack {
-                        let concentricRadius = max(5.0, min(7.5, bottomRadius - artConcentricInset))
-                        NotchRestingArtworkBadge(
-                            artwork: model.nowPlayingArtwork,
-                            accentColor: Color(nsColor: model.nowPlayingAccentColor),
-                            sourceSymbol: track.source.symbolName,
-                            size: artSize,
-                            cornerRadius: concentricRadius
-                        )
-                        .modifier(NotchOptionalMatchedGeometry(id: "notch.nowPlaying.artwork", namespace: reduceMotion ? nil : nowPlayingNamespace))
-                        .scaleEffect((track.isPlaying || reduceMotion ? 1.0 : 0.94) * badgeHoverScale)
-                        .opacity(track.isPlaying ? 1.0 : 0.64)
-                        .animation(SaumMotion.Notch.adaptive(SaumMotion.Notch.emphasis, reduceMotion: reduceMotion), value: track.isPlaying)
+                        Color.clear
+                            .frame(width: artSize, height: artSize)
                         .padding(.leading, leftOuterInset)
                         .help("\(track.title)\(track.subtitle.isEmpty ? "" : " · \(track.subtitle)")")
                         .accessibilityLabel("\(track.title) \(track.subtitle)")
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
                     }
                 }
                 .frame(width: layout.wingWidth)
 
                 Color.clear.frame(width: model.notchWidth)
 
+                let privacyDotCount = (model.privacySensorSnapshot.screenRecordingActive ? 1 : 0)
+                    + ((model.privacySensorSnapshot.cameraActive || model.privacySensorSnapshot.microphoneActive) ? 1 : 0)
+                let privacyDotDiameter: CGFloat = privacyDotCount > 1 ? 5.5 : 6.5
+                let privacyDotGroupWidth = CGFloat(privacyDotCount) * privacyDotDiameter + CGFloat(max(0, privacyDotCount - 1)) * 3
+                let privacyEarSafeInset = max(8.0, earRadius + 2.0)
+                let notchWidth = model.notchWidth
+                // Use the destination wing for layout, then follow its live rendered boundary below.
+                let renderedWingWidth = max(0, layout.wingWidth)
                 let rightOuterInset: CGFloat = {
-                    let maxSafeInset = max(6.0, layout.wingWidth - 20.0)
+                    let legacyMaxSafeInset = max(6.0, renderedWingWidth - 20.0)
                     let ideal: CGFloat
                     if model.showsNowPlayingSpectrumOnRightEar {
                         ideal = max(6.0, (earBandHeight - 16) * 0.5)
                     } else if model.showsPrivacyDotOnRightEar {
-                        let dotCount = (model.privacySensorSnapshot.screenRecordingActive ? 1 : 0)
-                            + ((model.privacySensorSnapshot.cameraActive || model.privacySensorSnapshot.microphoneActive) ? 1 : 0)
-                        ideal = dotCount > 1 ? max(6.0, (earBandHeight - 16) * 0.5) : max(8.0, (earBandHeight - 10) * 0.5)
+                        ideal = privacyDotCount > 1 ? max(privacyEarSafeInset, (earBandHeight - 16) * 0.5) : max(privacyEarSafeInset, (earBandHeight - 10) * 0.5)
+                        return ideal
                     } else {
                         ideal = max(7.0, (earBandHeight - 14) * 0.5)
                     }
-                    return min(ideal, maxSafeInset)
+                    return min(ideal, legacyMaxSafeInset)
                 }()
                 ZStack(alignment: .trailing) {
                     Color.clear
@@ -180,7 +204,7 @@ extension NotchIslandSurfaceView {
                             }
                             return result
                         }()
-                        let dotDiameter: CGFloat = dotColors.count > 1 ? 5.5 : 6.5
+                        let dotDiameter = privacyDotDiameter
                         HStack(spacing: 3) {
                             ForEach(dotColors.indices, id: \.self) { index in
                                 let color = dotColors[index]
@@ -195,7 +219,19 @@ extension NotchIslandSurfaceView {
                         .help(dotLabels.joined(separator: " · "))
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(Text(verbatim: dotLabels.joined(separator: " · ")))
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
+                        // Keep insertion centered on the final coordinate. A horizontal offset
+                        // toward the curved wall exposes a clipped first frame and then jumps back.
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
+                        .visualEffect { content, proxy in
+                            let surfaceWidth = proxy.bounds(of: .named("notch.surface"))?.width
+                                ?? (renderedWingWidth * 2 + notchWidth)
+                            let visibleWingWidth = max(0, (surfaceWidth - notchWidth) * 0.5)
+                            let inwardShift = min(0, visibleWingWidth - renderedWingWidth)
+                            let fadeDistance: CGFloat = 8
+                            let requiredWidth = privacyDotGroupWidth + privacyEarSafeInset
+                            let opacity = min(1, max(0, (visibleWingWidth - requiredWidth + fadeDistance) / fadeDistance))
+                            return content.offset(x: inwardShift).opacity(opacity)
+                        }
                     } else if model.showsCapsLockOnRightEar {
                         Image(systemName: "capslock.fill")
                             .symbolRenderingMode(.monochrome)
@@ -274,6 +310,7 @@ extension NotchIslandSurfaceView {
             } else if model.hasCollapsedLyricContent, let track = model.nowPlayingTrack {
                 let rec = MusicRecordingKey(track)
                 let lyrics = model.nowPlayingLyrics?.id == rec ? model.nowPlayingLyrics?.lyrics : nil
+                let restingHeight = model.notchHeight + 28
                 NotchCollapsedLyricStripView(
                     track: track,
                     lyrics: lyrics,
@@ -284,7 +321,11 @@ extension NotchIslandSurfaceView {
                 .offset(y: (isHovering && !reduceMotion) ? 2.0 : 0)
                 .padding(.horizontal, max(14, earRadius + 14))
                 .padding(.top, model.notchHeight)
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -4)))
+                .visualEffect { content, proxy in
+                    let height = proxy.bounds(of: .named("notch.surface"))?.height ?? restingHeight
+                    return content.opacity(max(0, min(1, (restingHeight + 30 - height) / 30)))
+                }
+                .transition(.opacity)
             }
             if isHovering && !model.hasCollapsedChinContent {
                 VStack(spacing: 0) {

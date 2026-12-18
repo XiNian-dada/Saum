@@ -250,6 +250,8 @@ extension NotchIslandSurfaceView {
         }
         .padding(.horizontal, earRadius + 12)
         .padding(.bottom, 12)
+        .frame(width: model.currentWidth, height: model.currentHeight, alignment: .topLeading)
+        .clipped()
     }
 
     var footerUtilityRail: some View {
@@ -384,7 +386,7 @@ extension NotchIslandSurfaceView {
                 .accessibilityLabel(appState.t(NotchRailTool.timer.titleKey))
                 .accessibilityValue(timer.formattedClock(at: model.clockTick))
             }
-            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
+            .transition(.identity)
         } else if model.showTimerPresetBar {
             let presets = UserPreferences.sanitizedFocusTimerPresets(appState.prefs.focusTimerPresetsMinutes)
             HStack(spacing: 4) {
@@ -420,7 +422,7 @@ extension NotchIslandSurfaceView {
                 }
                 .buttonStyle(NotchTactileButtonStyle())
             }
-            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
+            .transition(.identity)
         }
     }
 
@@ -459,7 +461,7 @@ extension NotchIslandSurfaceView {
                     .font(.system(size: 10, weight: .semibold))
                     .scaleEffect(0.84)
                     .foregroundStyle(NotchInk.secondary)
-                    .contentTransition(.symbolEffect(.replace))
+                    .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                     .frame(width: 24, height: 24)
                     .contentShape(Circle())
                     .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.14))
@@ -564,7 +566,7 @@ extension NotchIslandSurfaceView {
                 .contextMenu {
                     keepAwakeContextMenu(for: awake)
                 }
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
+                .transition(.identity)
             }
         } else if model.showKeepAwakePresetBar {
             HStack(spacing: 4) {
@@ -588,7 +590,7 @@ extension NotchIslandSurfaceView {
                 }
                 .buttonStyle(NotchTactileButtonStyle())
             }
-            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
+            .transition(.identity)
         }
     }
 

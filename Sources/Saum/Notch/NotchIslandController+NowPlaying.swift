@@ -32,14 +32,17 @@ extension NotchIslandController {
 
     func handleNowPlayingUpdate(track: NowPlayingTrack?, artwork: NSImage?, tint: NSColor?) {
         guard isSurfaceActive else { return }
+        guard let track else {
+            dismissNowPlayingAndClearTrack()
+            return
+        }
         let hadTrack = model.nowPlayingTrack != nil
-        let hasTrack = track != nil
         let wasPlaying = model.nowPlayingTrack?.isPlaying == true
-        let nextPlaying = track?.isPlaying == true
-        let changedTrack = model.nowPlayingTrack?.trackID != track?.trackID
-        let shouldAnimate = (hadTrack != hasTrack) || (wasPlaying != nextPlaying) || (model.phase == .nowPlaying && changedTrack)
+        let nextPlaying = track.isPlaying
+        let changedTrack = model.nowPlayingTrack?.trackID != track.trackID
+        let shouldAnimate = !hadTrack || (wasPlaying != nextPlaying) || (model.phase == .nowPlaying && changedTrack)
 
-        if (!hadTrack && hasTrack) || (!wasPlaying && nextPlaying) {
+        if !hadTrack || (!wasPlaying && nextPlaying) {
             refreshRestingSideClearance()
         }
 
@@ -50,16 +53,12 @@ extension NotchIslandController {
             if let tint {
                 self.model.nowPlayingAccentColor = tint
             }
-            if track == nil {
-                self.model.holdCollapsedLyricChin = false
-                self.model.nowPlayingLyrics = nil
-                self.model.nowPlayingLyricsFailed = false
-            } else if changedTrack {
+            if changedTrack {
                 // Keep the collapsed chin steadily open across track skips while the next song's lyrics load
                 // so the peninsula never retracts and re-expands on F9 / Next / Previous.
                 self.model.holdCollapsedLyricChin = wasHoldingChin
                 self.model.nowPlayingLyricsFailed = false
-                if let nextTrack = track, self.model.nowPlayingLyrics?.id != MusicRecordingKey(nextTrack) {
+                if self.model.nowPlayingLyrics?.id != MusicRecordingKey(track) {
                     self.model.nowPlayingLyrics = nil
                 }
             }
@@ -73,24 +72,24 @@ extension NotchIslandController {
             apply()
         }
 
-        if track == nil {
-            lyricsLoadTask?.cancel()
-            lyricsLoadTask = nil
-            lyricsLoadingKey = nil
+        if changedTrack, rawNowPlayingLyrics?.id != MusicRecordingKey(track) {
             rawNowPlayingLyrics = nil
-        } else if let track {
-            if changedTrack, rawNowPlayingLyrics?.id != MusicRecordingKey(track) {
-                rawNowPlayingLyrics = nil
-            }
-            observeQQMusicLyricScriptIfAvailable(for: track)
+        }
+        observeQQMusicLyricScriptIfAvailable(for: track)
+        syncNowPlayingLyricsIfNeeded()
+        syncNowPlayingTick()
+        syncPanelMousePassThrough()
+    }
+
+    func dismissNowPlayingAndClearTrack() {
+        let closingMusic = model.phase == .nowPlaying
+        withAnimation(notchAnimation(closingMusic ? SaumMotion.Notch.collapse : SaumMotion.Notch.morph)) {
+            model.holdCollapsedLyricChin = false
+            model.clearNowPlayingPresentation()
+            if closingMusic { collapse() }
         }
         syncNowPlayingLyricsIfNeeded()
-
-        if track == nil && model.phase == .nowPlaying {
-            collapse()
-        } else {
-            syncNowPlayingTick()
-        }
+        syncNowPlayingTick()
         syncPanelMousePassThrough()
     }
 

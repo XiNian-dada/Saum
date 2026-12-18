@@ -29,6 +29,7 @@ struct NotchMiniSpectrumView: View {
 
     var body: some View {
         let active = isPlaying && !reduceMotion
+        let foreground = NotchLyricHighlightColor.resolve(tint)
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !active)) { timeline in
             let time = timeline.date.timeIntervalSinceReferenceDate
             let vocalEnergy = active ? vocalEnergyBoost(at: timeline.date) : 0.0
@@ -44,11 +45,11 @@ struct NotchMiniSpectrumView: View {
                 return CGFloat(dynamicFloor + shaped * max(0.16, dynamicCeil - dynamicFloor))
             }
             NotchSpectrumCanvas(
-                tint: tint, fractions: fractions, restingFractions: Self.restingFractions,
+                tint: foreground, fractions: fractions, restingFractions: Self.restingFractions,
                 barWidth: barWidth, spacing: spacing, maxHeight: maxHeight, playback: isPlaying ? 1 : 0
             )
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: isPlaying)
-            .opacity(isPlaying ? 1 : 0.48)
+            .opacity(isPlaying ? 1 : 0.78)
             .animation(.easeOut(duration: 0.15), value: isPlaying)
         }
     }
@@ -144,10 +145,11 @@ struct NotchRestingArtworkBadge: View {
 struct NotchOptionalMatchedGeometry: ViewModifier {
     let id: String
     let namespace: Namespace.ID?
+    var properties: MatchedGeometryProperties = .frame
 
     func body(content: Content) -> some View {
         if let namespace {
-            content.matchedGeometryEffect(id: id, in: namespace)
+            content.matchedGeometryEffect(id: id, in: namespace, properties: properties)
         } else {
             content
         }
@@ -159,7 +161,6 @@ struct NotchOptionalMatchedGeometry: ViewModifier {
 /// and tactile transport controls.
 struct NotchNowPlayingCardView: View {
     let track: NowPlayingTrack
-    let artwork: NSImage?
     let accentNSColor: NSColor
     let clockTick: Date
     let language: AppLanguage
@@ -190,7 +191,7 @@ struct NotchNowPlayingCardView: View {
 
     @State private var dragScrubFraction: Double?
 
-    private var accentColor: Color { Color(nsColor: accentNSColor) }
+    private var accentColor: Color { Color(nsColor: NotchLyricHighlightColor.resolve(accentNSColor)) }
 
     static func preferredWidth(
         notchWidth: CGFloat,
@@ -252,7 +253,7 @@ struct NotchNowPlayingCardView: View {
                             .frame(width: 22, height: 22)
                             .background(
                                 ZStack {
-                                    Circle().fill(showLyrics ? accentColor.opacity(0.22) : NotchSurface.controlFill)
+                                    Circle().fill(showLyrics ? Color(nsColor: accentNSColor).opacity(0.18) : NotchSurface.controlFill)
                                     HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
                                 }
                             )
@@ -285,47 +286,12 @@ struct NotchNowPlayingCardView: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .frame(height: topBarHeight)
+            .animation(nil, value: track.trackID)
 
             // Hero Track Row: Cover with Apple pause-compression + Directional Track Metadata + Live GPU Spectrum
             HStack(alignment: .center, spacing: 13) {
                 Button(action: onOpenPlayer) {
-                    ZStack {
-                        if let artwork {
-                            Image(nsImage: artwork)
-                                .resizable()
-                                .interpolation(.high)
-                                .aspectRatio(contentMode: .fill)
-                                .id(ObjectIdentifier(artwork))
-                                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
-                        } else {
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.14), accentColor.opacity(0.22)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                            Image(systemName: track.source.symbolName)
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.62))
-                        }
-                    }
-                    .id(track.trackID)
-                    .transition(reduceMotion ? .opacity : .asymmetric(
-                        insertion: .opacity.combined(with: .offset(x: slideDir * 12)).combined(with: .scale(scale: 0.94)),
-                        removal: .opacity.combined(with: .offset(x: -slideDir * 10)).combined(with: .scale(scale: 0.94))
-                    ))
-                    .animation(reduceMotion ? nil : SaumMotion.Notch.content, value: track.trackID)
-                    .animation(reduceMotion ? nil : SaumMotion.Notch.content, value: artwork.map(ObjectIdentifier.init))
-                    .frame(width: 48, height: 48)
-                    .clipShape(RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5)
-                    )
-                    .modifier(NotchOptionalMatchedGeometry(id: "notch.nowPlaying.artwork", namespace: matchedNamespace))
-                    .scaleEffect(track.isPlaying || reduceMotion ? 1.0 : 0.94)
-                    .opacity(track.isPlaying ? 1.0 : 0.80)
-                    .animation(reduceMotion ? .easeOut(duration: 0.15) : SaumMotion.Notch.emphasis, value: track.isPlaying)
-                    .frame(width: 48, height: 48)
+                    Color.clear.frame(width: 48, height: 48).contentShape(Rectangle())
                 }
                 .buttonStyle(NotchTactileButtonStyle(pressScale: 0.95))
                 .overlay(HoverHighlightBackdrop(cornerRadius: 12, hoverColor: .white, hoverAlpha: 0.12).allowsHitTesting(false))
@@ -357,9 +323,9 @@ struct NotchNowPlayingCardView: View {
                         NSPasteboard.general.setString([track.title, track.artist].filter { !$0.isEmpty }.joined(separator: " — "), forType: .string)
                     }
                 }
-                .transition(reduceMotion ? .opacity : .asymmetric(
-                    insertion: .opacity.combined(with: .offset(x: slideDir * 12)).combined(with: .scale(scale: 0.97, anchor: .leading)),
-                    removal: .opacity.combined(with: .offset(x: -slideDir * 10))
+                .transition(.asymmetric(
+                    insertion: reduceMotion ? .opacity : .opacity.combined(with: .offset(x: slideDir * 8)),
+                    removal: .identity
                 ))
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -394,48 +360,56 @@ struct NotchNowPlayingCardView: View {
                     onSeek: onSeek
                 )
                 .id(MusicRecordingKey(track))
+                .transition(.identity)
             }
 
             // Apple Music Synchronized 3-Line Lyrics Stage
-            if showLyrics {
-                Group {
-                    let recording = MusicRecordingKey(track)
-                    let lyrics = sharedLyrics?.id == recording ? sharedLyrics?.lyrics : nil
-                    if lyrics != nil || track.liveLyric != nil {
-                        NotchAppleMusicLyricsStage(
-                            track: track, lyrics: lyrics,
-                            externalScrubElapsed: dragScrubFraction.map { $0 * track.duration },
-                            accentNSColor: accentNSColor, language: language, canSeek: canSeek, reduceMotion: reduceMotion,
-                            onSeekToTime: { seconds in
-                                guard track.duration > 1 else { return }
-                                onSeek(min(max(seconds / track.duration, 0), 1))
+            ZStack {
+                if showLyrics {
+                    Group {
+                        let recording = MusicRecordingKey(track)
+                        let lyrics = sharedLyrics?.id == recording ? sharedLyrics?.lyrics : nil
+                        if lyrics != nil || track.liveLyric != nil {
+                            NotchAppleMusicLyricsStage(
+                                track: track, lyrics: lyrics,
+                                externalScrubElapsed: dragScrubFraction.map { $0 * track.duration },
+                                accentNSColor: accentNSColor, language: language, canSeek: canSeek, reduceMotion: reduceMotion,
+                                onSeekToTime: { seconds in
+                                    guard track.duration > 1 else { return }
+                                    onSeek(min(max(seconds / track.duration, 0), 1))
+                                }
+                            )
+                        } else if sharedLyrics?.id == recording {
+                            Text(verbatim: L10n.string(sharedLyricsFailed ? "notch.lyrics.failed" : "notch.lyrics.empty", language: language))
+                                .font(NotchType.callout.weight(.medium))
+                                .foregroundStyle(.white.opacity(0.48))
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .frame(height: 76)
+                        } else {
+                            HStack(spacing: 8) {
+                                NotchLyricInterludeDots(
+                                    tint: accentNSColor,
+                                    isPlaying: track.isPlaying,
+                                    reduceMotion: reduceMotion
+                                )
+                                .frame(width: 34, height: 14)
+                                Text(verbatim: L10n.string("notch.lyrics.loading", language: language))
+                                    .font(NotchType.callout.weight(.medium))
+                                    .foregroundStyle(.white.opacity(0.50))
                             }
-                        )
-                    } else if sharedLyrics?.id == recording {
-                        Text(verbatim: L10n.string(sharedLyricsFailed ? "notch.lyrics.failed" : "notch.lyrics.empty", language: language))
-                            .font(NotchType.callout.weight(.medium))
-                            .foregroundStyle(.white.opacity(0.48))
                             .frame(maxWidth: .infinity, alignment: .center)
                             .frame(height: 76)
-                    } else {
-                        HStack(spacing: 8) {
-                            NotchLyricInterludeDots(
-                                tint: accentNSColor,
-                                isPlaying: track.isPlaying,
-                                reduceMotion: reduceMotion
-                            )
-                            .frame(width: 34, height: 14)
-                            Text(verbatim: L10n.string("notch.lyrics.loading", language: language))
-                                .font(NotchType.callout.weight(.medium))
-                                .foregroundStyle(.white.opacity(0.50))
                         }
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .frame(height: 76)
                     }
+                    .id(MusicRecordingKey(track))
+                    .accessibilityIdentifier("notch.music.lyrics")
+                    .transition(.identity)
                 }
-                .accessibilityIdentifier("notch.music.lyrics")
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 5)))
             }
+            .frame(height: showLyrics ? 76 : 0)
+            .clipped()
+            .padding(.bottom, showLyrics ? 0 : -7)
+            .allowsHitTesting(showLyrics)
 
             // Centered Plush Apple Dynamic Island Transport Controls (soft-rounded sculpted glyphs, zero sharp tips)
             ZStack {
@@ -473,9 +447,22 @@ struct NotchNowPlayingCardView: View {
                 }
             }
             .padding(.top, -2)
+            .visualEffect { controls, proxy in
+                let room = proxy.bounds(of: .named("notch.surface")).map { $0.maxY - proxy.size.height } ?? 12
+                return controls.opacity(max(0, min(1, room / 10)))
+            }
         }
         .padding(.horizontal, earRadius + 12)
         .padding(.bottom, 12)
+        .visualEffect { content, proxy in
+            // The shared cover stays outside this layer. Fade the metadata before
+            // the moving walls reach the controls or the compact lyric takes over.
+            let surface = proxy.bounds(of: .named("notch.surface")) ?? CGRect(origin: .zero, size: proxy.size)
+            let horizontalRoom = (surface.width - proxy.size.width + 20) / 20
+            let verticalRoom = (surface.height - topBarHeight - 60) / 40
+            return content.opacity(max(0, min(1, horizontalRoom, verticalRoom)))
+        }
+        .onChange(of: track.trackID) { dragScrubFraction = nil }
         .accessibilityIdentifier("notch.now_playing.card")
     }
 
@@ -659,7 +646,8 @@ private struct NotchNowPlayingScrubberRow: View {
             }
             .focusable(canSeek && track.duration > 0)
             .onKeyPress(keys: [.leftArrow, .rightArrow], phases: [.down, .repeat]) { press in
-                guard canSeek, track.duration > 0, dragScrubFraction == nil else { return .ignored }
+                guard canSeek, track.duration > 0, dragScrubFraction == nil,
+                      press.modifiers.isDisjoint(with: [.command, .control, .shift]) else { return .ignored }
                 let step: Double = press.modifiers.contains(.option) ? 1 : 5
                 hoverFraction = nil
                 let target = displayedElapsed + (press.key == .leftArrow ? -step : step)

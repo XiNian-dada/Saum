@@ -218,6 +218,10 @@ struct NotchIslandSurfaceView: View {
         return .notchMorph(offsetY: offsetY, scale: 0.97, blurRadius: 3)
     }
 
+    private var interactiveTransition: AnyTransition {
+        reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.95, anchor: .top))
+    }
+
     var body: some View {
         let effectiveBottomRadius = reduceMotion ? bottomRadius : (liquidBottomRadius ?? bottomRadius)
         let shape = NotchPeninsulaShape(topEarRadius: earRadius, bottomCornerRadius: effectiveBottomRadius)
@@ -296,7 +300,7 @@ struct NotchIslandSurfaceView: View {
                 switch model.phase {
                 case .collapsed, .hoverPeek:
                     collapsedAndHoverContent
-                        .transition(reduceMotion ? .opacity : .notchMorph(offsetY: 0, scale: 0.94, blurRadius: 3))
+                        .transition(.opacity)
                 case .focusHUD:
                     if let hud = model.focusHUD {
                         focusHUDStrip(hud)
@@ -400,7 +404,7 @@ struct NotchIslandSurfaceView: View {
                             onDismiss: onCollapse
                         )
                         .frame(height: height, alignment: .top)
-                        .id(event.stableID)
+                        .id(event.presentationID)
                         .transition(reduceMotion ? .opacity : .notchMorph(offsetY: 4, scale: 0.96, blurRadius: 4))
                     }
                 case .schedulePeek:
@@ -437,14 +441,13 @@ struct NotchIslandSurfaceView: View {
                         isBenchMode: isBenchMode
                     )
                     .offset(y: rubberStretch * 0.35)
-                    .transition(topAnchorTransition(offsetY: 6))
+                    .transition(interactiveTransition)
                 case .nowPlaying:
                     if let track = model.nowPlayingTrack {
                         let activeOutputSymbol = model.audioRoutingSnapshot.outputDevices
                             .first(where: \.isDefault)?.symbolName ?? "airplayaudio"
                         NotchNowPlayingCardView(
                             track: track,
-                            artwork: model.nowPlayingArtwork,
                             accentNSColor: model.nowPlayingAccentColor,
                             clockTick: model.clockTick,
                             language: appState.language,
@@ -472,8 +475,10 @@ struct NotchIslandSurfaceView: View {
                             onOpenAgenda: onOpenAgendaFromMusic,
                             onCollapse: onCollapse
                         )
+                        .frame(width: width, height: height, alignment: .topLeading)
                         .offset(y: rubberStretch * 0.35)
-                        .transition(topAnchorTransition(offsetY: 6))
+                        .clipped()
+                        .transition(.asymmetric(insertion: .identity, removal: .opacity))
                     }
                 case .downloadProgress:
                     if let item = model.downloadCardItem {
@@ -496,7 +501,7 @@ struct NotchIslandSurfaceView: View {
                                     allowsFileAccess: !previewMusic && !isBenchMode && !appState.suppressPreferencesPersistence,
                                     fileExists: { FileManager.default.fileExists(atPath: $0.path) })
                             }, onInteractionChanged: { model.onDownloadInteractionChanged?($0) }, onCollapse: onCollapse)
-                            .transition(topAnchorTransition(offsetY: 6))
+                            .transition(interactiveTransition)
                     }
                 case .mirror:
                     if let mirrorController {
@@ -512,15 +517,18 @@ struct NotchIslandSurfaceView: View {
                             onOpenAgenda: onOpenAgendaFromMusic,
                             onCollapse: onCollapse
                         )
-                        .transition(topAnchorTransition(offsetY: 6))
+                        .transition(interactiveTransition)
                     }
                 case .expanded:
                     expandedContent
+                        .frame(width: width, height: height, alignment: .topLeading)
                         .offset(y: rubberStretch * 0.35)
-                        .transition(topAnchorTransition(offsetY: 6))
+                        .clipped()
+                        .transition(interactiveTransition)
                 }
             }
             .frame(width: width, height: renderedHeight)
+            .overlay(alignment: .topLeading) { musicArtwork }
             .coordinateSpace(name: "notch.surface")
             .clipShape(shape)
             .shadow(
@@ -584,7 +592,6 @@ struct NotchIslandSurfaceView: View {
                 }
             }
             .offset(x: model.currentHorizontalOffset)
-
             Spacer(minLength: 0)
         }
         .frame(width: NotchIslandController.canvasWidth, height: NotchIslandController.canvasHeight, alignment: .top)
@@ -739,5 +746,4 @@ struct NotchIslandSurfaceView: View {
             NSWorkspace.shared.activateFileViewerSelecting([url])
         }
     }
-
 }

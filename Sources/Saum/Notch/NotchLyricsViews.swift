@@ -24,12 +24,12 @@ struct NotchLyricInterludeDots: View {
                 Circle()
                     .fill(dotColor)
                     .frame(width: dotSize, height: dotSize)
-                    .scaleEffect(shouldPulse ? 1.16 : 0.94)
-                    .opacity(isPlaying ? (shouldPulse ? 0.92 : 0.36) : 0.40)
+                    .scaleEffect(reduceMotion ? 1.0 : (shouldPulse ? 1.16 : 0.94))
+                    .opacity(reduceMotion ? (isPlaying ? 0.78 : 0.40) : (isPlaying ? (shouldPulse ? 0.92 : 0.36) : 0.40))
                     .animation(
                         shouldPulse
                             ? .easeInOut(duration: 0.72).repeatForever(autoreverses: true).delay(Double(idx) * 0.20)
-                            : .easeOut(duration: 0.16),
+                            : (reduceMotion ? nil : .easeOut(duration: 0.16)),
                         value: shouldPulse
                     )
             }
@@ -101,6 +101,8 @@ private struct LyricRailItem: Identifiable {
     let id: String
     let slot: Int // -1 = previous, 0 = active, +1 = next
     let kind: Kind
+
+    var slotID: String { String(slot) }
 }
 
 /// The stage wakes at line boundaries with Apple Music continuous vertical rail glide.
@@ -118,13 +120,16 @@ struct NotchAppleMusicLyricsStage: View {
 
     @State private var syncNow = Date()
     @State private var nextRailLineID: String?
+    @State private var railSettlesAt: TimeInterval = 0
+
+    private static let railMotionDuration: TimeInterval = 0.30
 
     private var lyricHighlightColor: Color { Color(nsColor: NotchLyricHighlightColor.resolve(accentNSColor)) }
     private var railAnimation: Animation {
         if externalScrubElapsed != nil {
             return .easeOut(duration: 0.14)
         }
-        return reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.50, bounce: 0.0)
+        return reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: Self.railMotionDuration, bounce: 0.0)
     }
 
     private struct SyncTaskKey: Equatable {
@@ -304,11 +309,15 @@ struct NotchAppleMusicLyricsStage: View {
     private func railStage(items: [LyricRailItem], stateKey: String) -> some View {
         // The edge transition enters from below and exits above. Only a single forward
         // step follows that path. Reversals and seeks would sweep rows through one another.
+        // A forward step immediately after another change can still meet those conditions.
+        // Let the rail settle before reusing that path so transient rows cannot pile up.
         let isForwardStep = stateKey == nextRailLineID && externalScrubElapsed == nil
+            && ProcessInfo.processInfo.systemUptime >= railSettlesAt
         let upcomingLineID = items.first(where: { $0.slot == 1 })?.id
-        let slotStride: CGFloat = isActiveItemMultiline(in: items) ? 33 : 26
+        // Reduce Motion keeps the same focusable row at each position. Only its text crossfades.
+        let slotStride: CGFloat = reduceMotion ? 29 : (isActiveItemMultiline(in: items) ? 33 : 26)
         ZStack(alignment: .center) {
-            ForEach(items) { item in
+            ForEach(items, id: reduceMotion ? \.slotID : \.id) { item in
                 NotchRailLyricRow(
                     item: item,
                     slotStride: slotStride,
@@ -334,6 +343,9 @@ struct NotchAppleMusicLyricsStage: View {
         }
         .onChange(of: upcomingLineID, initial: true) { _, nextID in
             nextRailLineID = nextID
+        }
+        .onChange(of: stateKey, initial: true) { _, _ in
+            railSettlesAt = ProcessInfo.processInfo.systemUptime + Self.railMotionDuration
         }
     }
 }
@@ -366,7 +378,7 @@ private struct NotchRailLyricRow: View {
             if isActive {
                 return (isPaused && !reduceMotion) ? 0.965 : 1.0
             }
-            return (isHovered && interactive) ? 0.80 : 0.76
+            return (isHovered && interactive && !reduceMotion) ? 0.80 : 0.76
         }()
 
         let targetOpacity: Double = {
@@ -415,9 +427,9 @@ private struct NotchRailLyricRow: View {
             .frame(maxWidth: .infinity, minHeight: 24, alignment: .center)
 
         case .text(let text, let words, _):
-            let showTimedCanvas = isActive && !words.isEmpty
-            // Render the word-timed Metal Canvas as a centered overlay so toggling `showTimedCanvas`
-            // never changes the row's layout height (which would otherwise shift `Text` mid-glide).
+            let showTimedCanvas = isActive && !reduceMotion && !words.isEmpty
+            // Keep the text and timed Canvas geometrically aligned, then switch visibility in one
+            // update so their glyphs never crossfade over each other.
             let content = Text(verbatim: text)
                 .font(.system(size: 17, weight: .bold))
                 .multilineTextAlignment(.center)
@@ -425,11 +437,10 @@ private struct NotchRailLyricRow: View {
                 .lineLimit(isActive ? 2 : 1)
                 .minimumScaleFactor(0.85)
                 .truncationMode(.tail)
-                .foregroundStyle((isActive && words.isEmpty) ? highlightColor : .white)
+                .foregroundStyle((isActive && !showTimedCanvas) ? highlightColor : .white)
                 .padding(.horizontal, 4)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .opacity(showTimedCanvas ? 0 : 1)
-                .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.16), value: showTimedCanvas)
                 .overlay(alignment: .center) {
                     if showTimedCanvas {
                         NotchTimedLyricLine(
@@ -439,14 +450,20 @@ private struct NotchRailLyricRow: View {
                             accentNSColor: accentNSColor,
                             reduceMotion: reduceMotion
                         )
-                        .transition(.opacity)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .center)
+                .transaction(value: showTimedCanvas) { transaction in
+                    transaction.animation = nil
+                    transaction.disablesAnimations = true
+                }
 
             // Keep a single structurally-stable view tree across Next -> Active -> Previous without
             // `.disabled(true)` dimming, while seekable rows remain keyboard-focusable and VoiceOver-activatable.
             content
+                .id(reduceMotion ? item.id : "")
+                .transition(.opacity)
+                .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
                 .onTapGesture {
                     if let seekTime { onSeekToTime(seekTime) }
@@ -609,7 +626,7 @@ struct NotchCollapsedLyricStripView: View {
     @ViewBuilder
     private func compactLineContent(stageID: String, text: String, words: [SongLyrics.Word]) -> some View {
         Group {
-            if !words.isEmpty {
+            if !words.isEmpty && !reduceMotion {
                 NotchCompactTimedLyricLine(
                     words: words,
                     track: track,
@@ -627,6 +644,8 @@ struct NotchCollapsedLyricStripView: View {
                     .frame(maxWidth: .infinity, alignment: .center)
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: text))
         .id(stageID)
         .transition(reduceMotion ? .opacity : .compactChinLyricLine)
     }

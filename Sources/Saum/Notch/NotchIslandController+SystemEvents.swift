@@ -227,19 +227,7 @@ extension NotchIslandController {
             nowPlayingTickTask?.cancel()
             nowPlayingTickTask = nil
             if !appState.prefs.notchShowNowPlaying {
-                lyricsLoadTask?.cancel()
-                lyricsLoadTask = nil
-                lyricsLoadingKey = nil
-                if model.nowPlayingTrack != nil || model.nowPlayingLyrics != nil {
-                    model.nowPlayingTrack = nil
-                    model.nowPlayingArtwork = nil
-                    model.nowPlayingLyrics = nil
-                    model.nowPlayingLyricsFailed = false
-                    syncPanelMousePassThrough()
-                }
-                if model.phase == .nowPlaying {
-                    collapse()
-                }
+                dismissNowPlayingAndClearTrack()
             }
         }
     }
@@ -319,28 +307,36 @@ extension NotchIslandController {
         }
     }
 
-    func showSystemEvent(_ payload: NotchSystemEventPayload) {
+    func showSystemEvent(
+        _ payload: NotchSystemEventPayload,
+        completingTimerAt completionDate: Date? = nil
+    ) {
         cancelHoverAndDismissTasks()
         cancelDetailsRevealTask()
 
         let start = ContinuousClock.now
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let isInPlaceModeMorph: Bool = {
-            guard model.phase == .systemEvent,
-                  case .listeningMode(let current) = model.systemEvent,
-                  case .listeningMode(let incoming) = payload else { return false }
-            return current.deviceKey == incoming.deviceKey
-        }()
-        let wingWidth: CGFloat? = isInPlaceModeMorph
+        let reduceMotion = motionAccessibilityOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let revealsDetailsImmediately = completionDate != nil
+        let isInPlaceUpdate = model.phase == .systemEvent && model.systemEvent?.presentationID == payload.presentationID
+        let wingWidth: CGFloat? = isInPlaceUpdate
             ? model.systemEventWingWidth
             : peripheralMenuBarGeometry().flatMap {
                 NotchSystemEventCard.wingWidth(cutout: $0.cutout, bar: $0.bar, statusFrames: $0.statusFrames)
             }
 
-        withAnimation(SaumMotion.Notch.adaptive(isInPlaceModeMorph ? SaumMotion.Notch.morph : SaumMotion.Notch.hud, reduceMotion: reduceMotion)) {
+        withAnimation(SaumMotion.Notch.adaptive(isInPlaceUpdate ? SaumMotion.Notch.morph : SaumMotion.Notch.hud, reduceMotion: reduceMotion)) {
+            if let completionDate {
+                model.clockTick = completionDate
+                model.activeTimer = nil
+                countdownHintTask?.cancel()
+                countdownHintTask = nil
+                countdownHintDismissTask?.cancel()
+                countdownHintDismissTask = nil
+                model.activeCountdownHint = nil
+            }
             model.clearTransientPayloads(.allTransients, preserving: [.systemEvent, .airPodsShowcase])
             model.systemEventWingWidth = wingWidth
-            model.systemEventDetailsRevealed = reduceMotion || isInPlaceModeMorph
+            model.systemEventDetailsRevealed = reduceMotion || isInPlaceUpdate || revealsDetailsImmediately
             model.systemEvent = payload
             model.phase = .systemEvent
         }
@@ -355,7 +351,7 @@ extension NotchIslandController {
         case .listeningMode: 2_600
         default: 4_200
         }
-        if !reduceMotion && !isInPlaceModeMorph {
+        if !reduceMotion && !isInPlaceUpdate && !revealsDetailsImmediately {
             detailsRevealTask = Task { [weak self] in
                 try? await Task.sleep(until: start.advanced(by: .milliseconds(SaumChoreography.contentDelayMs)), clock: .continuous)
                 guard !Task.isCancelled, let self,
@@ -686,13 +682,15 @@ extension NotchIslandController {
         let now = Date()
         let remaining = timer.remainingSeconds(at: now)
         if remaining <= 0.2 {
-            model.activeTimer = nil
-            clearCountdownHint(animated: false)
-            syncPanelMousePassThrough()
+            let completion = NotchSystemEventPayload.timerComplete(
+                id: UUID(),
+                duration: totalDuration,
+                isBreak: isBreak
+            )
+            showSystemEvent(completion, completingTimerAt: now)
             if !isPreviewSurface && !appState.suppressPreferencesPersistence {
                 NSSound(named: NSSound.Name("Glass"))?.play()
             }
-            receiveSystemEvent(.timerComplete(id: UUID(), duration: totalDuration, isBreak: isBreak), forceImmediate: true)
             return
         }
 
