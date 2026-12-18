@@ -451,7 +451,11 @@ extension NotchIslandController {
     }
 
     func cancelPendingTimers() {
-        if isPreviewSurface { settingsPreviewTask?.cancel(); settingsPreviewTask = nil }
+        if isPreviewSurface {
+            settingsPreviewTask?.cancel()
+            settingsPreviewTask = nil
+            pendingAudio = nil
+        }
         downloadDismissTask?.cancel()
         downloadDismissTask = nil
         usbUpdateTask?.cancel()
@@ -468,6 +472,8 @@ extension NotchIslandController {
         restingClearanceRefreshTask = nil
         audioDisconnectGraceTask?.cancel()
         audioDisconnectGraceTask = nil
+        airPodsMorphTask?.cancel()
+        airPodsMorphTask = nil
         notificationExpiryTask?.cancel()
         notificationExpiryTask = nil
         countdownTickTask?.cancel()

@@ -1,10 +1,13 @@
 import AppKit
 import AVFoundation
+import Metal
 import SceneKit
 import SwiftUI
 import SaumCore
 
 struct AirPodsLive3DStageView: NSViewRepresentable {
+    @MainActor private static let sharedMetalDevice: MTLDevice? = MTLCreateSystemDefaultDevice()
+
     let model: AirPodsModel
     let targetPose: AirPodsCasePose
     let reduceMotion: Bool
@@ -25,7 +28,6 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
         var latestAlignToFront = false
         var loadGeneration = 0
         var loadTask: Task<Void, Never>?
-        var detachedLoadTask: Task<AirPodsSceneKitBuilder.DetachedRigComponents, Never>?
 
         var poseTimer: Timer?
         var alignTimer: Timer?
@@ -338,7 +340,13 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> SCNView {
-        let view = SCNView(frame: .zero)
+        let options: [String: Any]? = Self.sharedMetalDevice.map {
+            [
+                SCNView.Option.preferredDevice.rawValue: $0,
+                SCNView.Option.preferredRenderingAPI.rawValue: NSNumber(value: SCNRenderingAPI.metal.rawValue)
+            ]
+        }
+        let view = SCNView(frame: .zero, options: options)
         view.backgroundColor = .clear
         view.wantsLayer = true
         view.layer?.isOpaque = false
@@ -430,8 +438,6 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
         coordinator.loadGeneration &+= 1
         coordinator.loadTask?.cancel()
         coordinator.loadTask = nil
-        coordinator.detachedLoadTask?.cancel()
-        coordinator.detachedLoadTask = nil
         coordinator.pendingModel = nil
         coordinator.rig?.pivotNode.removeAllActions()
         coordinator.rig = nil
@@ -491,7 +497,7 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
         coordinator.loadGeneration &+= 1
         let generation = coordinator.loadGeneration
         coordinator.loadTask?.cancel()
-        coordinator.detachedLoadTask?.cancel()
+        coordinator.loadTask = nil
         coordinator.pendingModel = model
         coordinator.rig?.pivotNode.removeAllActions()
         coordinator.stopTimers()
@@ -499,19 +505,23 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
         coordinator.currentModel = nil
 
         let model = self.model
-        let detachedTask = Task.detached(priority: .userInitiated) {
-            AirPodsSceneKitBuilder.loadTemplate(for: model)
+        if AirPodsSceneKitBuilder.hasCachedTemplate(for: model) {
+            installRig(into: view, coordinator: coordinator)
+            return
         }
-        coordinator.detachedLoadTask = detachedTask
+        view.scene = nil
         coordinator.loadTask = Task { @MainActor [weak coordinator, weak view] in
-            let template = await detachedTask.value
-            AirPodsSceneKitBuilder.cacheTemplate(template, for: model)
+            await Task.yield()
             guard !Task.isCancelled,
                   let coordinator,
                   let view,
                   coordinator.loadGeneration == generation,
                   coordinator.pendingModel == model else { return }
-            coordinator.detachedLoadTask = nil
+            let template = AirPodsSceneKitBuilder.loadTemplate(for: model)
+            guard !Task.isCancelled,
+                  coordinator.loadGeneration == generation,
+                  coordinator.pendingModel == model else { return }
+            AirPodsSceneKitBuilder.cacheTemplate(template, for: model)
             self.installRig(into: view, coordinator: coordinator)
             coordinator.loadTask = nil
         }

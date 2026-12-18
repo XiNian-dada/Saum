@@ -177,7 +177,7 @@ final class NotchIslandModel {
     var isAirPodsShowcaseHandingOff: Bool { airPodsShowcaseStage != .idle }
     var airPodsShowcaseConnecting = false
     var airPodsShowcaseTargetWingWidth: CGFloat?
-    var airPodsShowcaseHandoffPlacement: NotchAudioNotice.Placement?
+    var airPodsShowcaseHandoffNotice: NotchAudioNotice?
     var weatherNotice: WeatherGreetingNotice?
     var weatherWingWidth: CGFloat?
     var weatherDetailsRevealed = false
@@ -487,7 +487,9 @@ final class NotchIslandModel {
                 if airPodsShowcaseTargetWingWidth != nil {
                     return notchHeight + NotchAudioConnectionCard.wideDetailsHeight
                 }
-                return notchHeight + NotchAudioConnectionCard.crowdedEarDetailsHeight
+                return notchHeight + (airPodsShowcaseHandoffNotice?.battery?.hasEarReadings == true
+                    ? NotchAudioConnectionCard.crowdedEarDetailsHeight
+                    : NotchAudioConnectionCard.crowdedCompactDetailsHeight)
             }
             let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
             return topBarHeight + NotchAirPodsShowcaseCard.bodyHeight
@@ -540,7 +542,7 @@ final class NotchIslandModel {
         if !preserveTargetGeometry {
             airPodsShowcaseConnecting = false
             airPodsShowcaseTargetWingWidth = nil
-            airPodsShowcaseHandoffPlacement = nil
+            airPodsShowcaseHandoffNotice = nil
         }
     }
 

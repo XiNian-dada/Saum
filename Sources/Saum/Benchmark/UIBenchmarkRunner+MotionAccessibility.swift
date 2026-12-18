@@ -25,8 +25,8 @@ extension UIBenchmarkRunner {
         func preview(_ effect: NotchPreviewEffect) {
             for (index, controller) in controllers.enumerated() {
                 controller.motionAccessibilityOverride = index == 1
-                controller.playEmbeddedShowcase(effect)
                 controller.model.reduceAudioPreviewMotion = index == 1
+                controller.playEmbeddedShowcase(effect)
             }
         }
         func update(_ action: (NotchIslandController) -> Void) {
@@ -36,10 +36,16 @@ extension UIBenchmarkRunner {
             update { $0.showEmbeddedDisabledNotch() }
         }
         func check(_ phase: NotchIslandPhase) {
-            for (index, controller) in controllers.enumerated() where controller.model.phase != phase {
-                self.recordAssertionFailure(
-                    "accessibility side=\(index) expected=\(phase) actual=\(controller.model.phase)"
-                )
+            for (index, controller) in controllers.enumerated() {
+                if controller.model.phase != phase {
+                    self.recordAssertionFailure(
+                        "accessibility side=\(index) expected=\(phase) actual=\(controller.model.phase)"
+                    )
+                } else if phase != .collapsed, controller.model.currentHeight <= controller.model.notchHeight {
+                    self.recordAssertionFailure(
+                        "accessibility side=\(index) phase=\(phase) unexpanded height=\(controller.model.currentHeight)"
+                    )
+                }
             }
         }
 
@@ -94,7 +100,8 @@ extension UIBenchmarkRunner {
             (1800, "music-check", { check(.nowPlaying) }),
             (350, "music-dismiss", { dismiss() }),
             (600, "airpods-sequence", { preview(.airPodsConnect) }),
-            (2400, "airpods-dismiss", { dismiss() }),
+            (900, "airpods-check", { check(.audioConnection) }),
+            (1500, "airpods-dismiss", { dismiss() }),
             (600, "airpods-case", { preview(.airPodsCaseOpen) }),
             (5800, "airpods-case-dismiss", { dismiss() }),
             (600, "timer-complete", { preview(.timerComplete) }),

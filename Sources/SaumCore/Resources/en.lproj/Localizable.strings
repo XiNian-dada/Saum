@@ -1159,6 +1159,7 @@
 
 /* AirPods Case-Open Proximity Showcase */
 "notch.airpods.case_open_badge" = "Case Open";
+"notch.airpods.open_short" = "Open";
 "notch.airpods.over_ear_badge" = "Nearby";
 "notch.airpods.case_short" = "Case";
 "notch.airpods.headset_short" = "Battery";

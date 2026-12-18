@@ -120,7 +120,7 @@ struct NotchAirPodsShowcaseCard: View {
     let isPairedToThisMac: Bool
     let handoffStage: AirPodsShowcaseHandoffStage
     let isConnecting: Bool
-    let handoffPlacement: NotchAudioNotice.Placement?
+    let handoffNotice: NotchAudioNotice?
     let useCustomAssets: Bool
     let language: AppLanguage
     let notchWidth: CGFloat
@@ -132,6 +132,7 @@ struct NotchAirPodsShowcaseCard: View {
     let onDismiss: () -> Void
     let onFrontAlignedForHandoff: () -> Void
 
+    @Namespace private var readoutNamespace
     @State private var lidOpened = false
     @State private var appeared = false
     @State private var morphStore = AirPodsMorphProgressStore()
@@ -143,13 +144,15 @@ struct NotchAirPodsShowcaseCard: View {
     var isPreparingOrShrinking: Bool { handoffStage != .idle }
     var isShrinkingToWing: Bool { handoffStage == .shrinkingToWing }
 
+    private var readout: Namespace.ID? { reduceMotion ? nil : readoutNamespace }
+
     var asset: AirPodsShowcaseAssetResolver.Asset {
         AirPodsShowcaseAssetResolver.resolve(for: packet.model, useCustomAssets: useCustomAssets)
     }
 
     var heroPose: AirPodsCasePose {
         if isPreparingOrShrinking {
-            return AirPodsCasePose(placement: handoffPlacement ?? packet.audioPlacement)
+            return AirPodsCasePose(placement: handoffNotice?.placement ?? packet.audioPlacement)
         }
         return AirPodsCasePose(
             lidOpen: lidOpened,
@@ -169,7 +172,8 @@ struct NotchAirPodsShowcaseCard: View {
             }
             return 28
         }()
-        let targetWingCenterY: CGFloat = targetWingWidth != nil ? (notchHeight * 0.5) : (notchHeight + 16)
+        let belowNotchY: CGFloat = handoffNotice?.battery?.hasEarReadings == true ? 16 : 19
+        let targetWingCenterY: CGFloat = targetWingWidth != nil ? (notchHeight * 0.5) : (notchHeight + belowNotchY)
         let restingHeroCenterX = cardWidth * 0.5
         let restingHeroCenterY = topBarHeight + 56
         let morphOffsetX = isShrinkingToWing ? (targetWingCenterX - restingHeroCenterX) : 0
@@ -187,13 +191,23 @@ struct NotchAirPodsShowcaseCard: View {
                         .fill(Color(red: 0.28, green: 0.88, blue: 0.48))
                         .frame(width: 4, height: 4)
                         .accessibilityHidden(true)
-                    Text(L10n.string(!packet.model.hasChargingCase ? "notch.airpods.over_ear_badge" : "notch.airpods.case_open_badge", language: language))
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.58))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                    let fullLabel = L10n.string(packet.model.hasChargingCase ? "notch.airpods.case_open_badge" : "notch.airpods.over_ear_badge", language: language)
+                    ViewThatFits(in: .horizontal) {
+                        Text(verbatim: fullLabel).fixedSize()
+                        if packet.model.hasChargingCase {
+                            Text(verbatim: L10n.string("notch.airpods.open_short", language: language))
+                        } else {
+                            Image(systemName: packet.model.deviceSymbolName)
+                        }
+                    }
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.70))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .accessibilityLabel(Text(verbatim: fullLabel))
                 }
                 .padding(.leading, max(16, earRadius + 10))
+                .padding(.trailing, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 Color.clear.frame(width: notchWidth)
@@ -231,90 +245,32 @@ struct NotchAirPodsShowcaseCard: View {
                     value: isShrinkingToWing
                 )
 
-            // Bottom device name, L/R/Case battery rings, and optional Connect action.
-            VStack(spacing: 6) {
-                Text(verbatim: displayName)
-                    .font(.system(size: 14, weight: NotchType.titleWeight(for: language)))
-                    .foregroundStyle(.white.opacity(0.96))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-
-                HStack(spacing: 8) {
-                    if !packet.model.hasChargingCase {
-                        if let mainPct = packet.leftPercent ?? packet.rightPercent ?? packet.casePercent {
-                            batteryBadge(
-                                label: L10n.string("notch.airpods.headset_short", language: language),
-                                percent: mainPct,
-                                charging: packet.leftCharging || packet.rightCharging,
-                                isHeadset: true
-                            )
-                        }
-                    } else {
-                        if let left = packet.leftPercent {
-                            batteryBadge(
-                                label: L10n.string("notch.audio.left_short", language: language),
-                                percent: left,
-                                charging: packet.leftCharging
-                            )
-                        }
-                        if let right = packet.rightPercent {
-                            batteryBadge(
-                                label: L10n.string("notch.audio.right_short", language: language),
-                                percent: right,
-                                charging: packet.rightCharging
-                            )
-                        }
-                        if let casePct = packet.casePercent {
-                            batteryBadge(
-                                label: L10n.string("notch.airpods.case_short", language: language),
-                                percent: casePct,
-                                charging: packet.caseCharging,
-                                isCase: true
-                            )
-                        }
-                    }
-                }
-
-                if isPairedToThisMac {
-                    Button(action: onConnect) {
-                        HStack(spacing: 5) {
-                            Image(systemName: isConnecting ? "waveform" : packet.model.deviceSymbolName)
-                                .font(.system(size: 10, weight: .semibold))
-                                .frame(width: 14)
-                            Text(L10n.string(isConnecting ? "notch.airpods.connecting" : "notch.airpods.connect", language: language))
-                                .font(.system(size: 11, weight: .semibold))
-                        }
-                        .foregroundStyle(.white.opacity(isConnecting ? 0.62 : 0.90))
-                        .padding(.horizontal, 16)
-                        .frame(minWidth: 104, minHeight: 26)
-                        .contentShape(Capsule())
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(
-                                    LinearGradient(
-                                        colors: [.white.opacity(0.16), .white.opacity(0.09)],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    )
-                                )
-                        )
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .strokeBorder(.white.opacity(0.12), lineWidth: 0.5)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .frame(minWidth: 24, minHeight: 24)
-                    .disabled(isConnecting)
-                }
+            if isShrinkingToWing, let handoffNotice {
+                NotchAudioConnectionCard(
+                    notice: handoffNotice,
+                    initialPose: handoffNotice.placement,
+                    placementSteps: [],
+                    title: handoffNotice.displayName ?? displayName,
+                    language: language,
+                    notchWidth: notchWidth,
+                    notchHeight: notchHeight,
+                    wingWidth: targetWingWidth,
+                    detailsRevealed: true,
+                    seamlessFromShowcase: true,
+                    showcaseHandoffInFlight: true,
+                    reduceMotion: reduceMotion,
+                    handoffNamespace: readout
+                )
+                // The wing card becomes the sole source for each shared readout as it enters.
+                .transition(.identity)
+            } else {
+                expandedReadout
+                    .padding(.top, topBarHeight + 108)
+                    .opacity(appeared ? 1 : 0)
+                    .offset(y: reduceMotion || appeared ? 0 : 4)
+                    .allowsHitTesting(appeared && !isPreparingOrShrinking)
+                    .transition(.identity)
             }
-            .padding(.horizontal, max(24, earRadius + 16))
-            .padding(.top, topBarHeight + 108)
-            .opacity(isShrinkingToWing ? 0 : (appeared ? 1.0 : 0))
-            .offset(y: reduceMotion ? 0 : (isShrinkingToWing ? -4 : (appeared ? 0 : 4)))
-            .allowsHitTesting(appeared && !isPreparingOrShrinking)
-            .accessibilityHidden(isShrinkingToWing)
-            .animation(reduceMotion ? .easeOut(duration: 0.14) : .easeOut(duration: 0.18), value: isShrinkingToWing)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear {
@@ -352,6 +308,92 @@ struct NotchAirPodsShowcaseCard: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("notch.airpods.showcase")
+    }
+
+    private var expandedReadout: some View {
+        VStack(spacing: 6) {
+            Text(verbatim: displayName)
+                .font(.system(size: 14, weight: NotchType.titleWeight(for: language)))
+                .foregroundStyle(.white.opacity(0.96))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .minimumScaleFactor(0.85)
+                .airPodsReadout(.name, in: readout, isSource: !isShrinkingToWing)
+
+            HStack(spacing: 8) {
+                if !packet.model.hasChargingCase {
+                    if let mainPct = packet.leftPercent ?? packet.rightPercent ?? packet.casePercent {
+                        batteryBadge(
+                            label: L10n.string("notch.airpods.headset_short", language: language),
+                            percent: mainPct,
+                            charging: packet.leftCharging || packet.rightCharging,
+                            isHeadset: true
+                        )
+                        .airPodsReadout(.indicator, in: readout, isSource: !isShrinkingToWing)
+                    }
+                } else {
+                    if let left = packet.leftPercent {
+                        batteryBadge(
+                            label: L10n.string("notch.audio.left_short", language: language),
+                            percent: left,
+                            charging: packet.leftCharging
+                        )
+                        .airPodsReadout(.left, in: readout, isSource: !isShrinkingToWing)
+                    }
+                    if let right = packet.rightPercent {
+                        batteryBadge(
+                            label: L10n.string("notch.audio.right_short", language: language),
+                            percent: right,
+                            charging: packet.rightCharging
+                        )
+                        .airPodsReadout(.right, in: readout, isSource: !isShrinkingToWing)
+                    }
+                    if let casePct = packet.casePercent {
+                        batteryBadge(
+                            label: L10n.string("notch.airpods.case_short", language: language),
+                            percent: casePct,
+                            charging: packet.caseCharging,
+                            isCase: true
+                        )
+                        .airPodsReadout(.indicator, in: readout, isSource: !isShrinkingToWing)
+                    }
+                }
+            }
+
+            if isPairedToThisMac {
+                Button(action: onConnect) {
+                    HStack(spacing: 5) {
+                        Image(systemName: isConnecting ? "waveform" : packet.model.deviceSymbolName)
+                            .font(.system(size: 10, weight: .semibold))
+                            .frame(width: 14)
+                        Text(L10n.string(isConnecting ? "notch.airpods.connecting" : "notch.airpods.connect", language: language))
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundStyle(.white.opacity(isConnecting ? 0.62 : 0.90))
+                    .padding(.horizontal, 16)
+                    .frame(minWidth: 104, minHeight: 26)
+                    .contentShape(Capsule())
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [.white.opacity(0.16), .white.opacity(0.09)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                    )
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(.white.opacity(0.12), lineWidth: 0.5)
+                    )
+                }
+                .buttonStyle(.plain)
+                .frame(minWidth: 24, minHeight: 24)
+                .disabled(isConnecting)
+            }
+        }
+        .padding(.horizontal, max(24, earRadius + 16))
     }
 
     func handleHeroAlignedToFront() {

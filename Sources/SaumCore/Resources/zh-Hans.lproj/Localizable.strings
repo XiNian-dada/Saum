@@ -1159,6 +1159,7 @@
 
 /* AirPods Case-Open Proximity Showcase */
 "notch.airpods.case_open_badge" = "已开盖";
+"notch.airpods.open_short" = "开盖";
 "notch.airpods.over_ear_badge" = "已就绪";
 "notch.airpods.case_short" = "充电盒";
 "notch.airpods.headset_short" = "电量";

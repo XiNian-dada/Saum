@@ -227,6 +227,7 @@ struct NotchIslandSurfaceView: View {
         let shape = NotchPeninsulaShape(topEarRadius: earRadius, bottomCornerRadius: effectiveBottomRadius)
         let width = model.currentWidth
         let height = model.currentHeight
+        let _ = (model.audioDetailsRevealed, model.audioWingWidth, model.audioCardSessionID)
         let rubberStretch: CGFloat = reduceMotion ? 0 : model.rubberBandStretch
         let renderedHeight = height + rubberStretch
         let ambientTint = semanticAmbientTint
@@ -344,7 +345,7 @@ struct NotchIslandSurfaceView: View {
                             isPairedToThisMac: showcase.isPairedToThisMac,
                             handoffStage: model.airPodsShowcaseStage,
                             isConnecting: model.airPodsShowcaseConnecting,
-                            handoffPlacement: model.airPodsShowcaseHandoffPlacement,
+                            handoffNotice: model.airPodsShowcaseHandoffNotice,
                             useCustomAssets: appState.prefs.notchAirPodsUseCustomAssets,
                             language: appState.language,
                             notchWidth: model.notchWidth,

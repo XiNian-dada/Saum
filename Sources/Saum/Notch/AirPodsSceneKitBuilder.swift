@@ -218,7 +218,7 @@ enum AirPodsSceneKitBuilder {
     @MainActor private static var templateByModel: [AirPodsModel: DetachedRigComponents] = [:]
     @MainActor private static var templateOrder: [AirPodsModel] = []
 
-    struct DetachedRigComponents: @unchecked Sendable {
+    struct DetachedRigComponents {
         let model: AirPodsModel
         let isOverEar: Bool
         let usesBundledAsset: Bool
@@ -294,6 +294,11 @@ enum AirPodsSceneKitBuilder {
     private static let studioEnvironmentImage: CGImage = makeStudioEnvironmentImage()
 
     @MainActor
+    static func hasCachedTemplate(for model: AirPodsModel) -> Bool {
+        templateByModel[model] != nil
+    }
+
+    @MainActor
     static func buildRig(for model: AirPodsModel) -> AirPods3DSceneRig {
         if let template = templateByModel[model] {
             return makeRig(from: cloneTemplate(template))
@@ -301,7 +306,8 @@ enum AirPodsSceneKitBuilder {
         return makeRig(from: buildDetachedComponents(for: model))
     }
 
-    nonisolated static func loadTemplate(for model: AirPodsModel) -> DetachedRigComponents {
+    @MainActor
+    static func loadTemplate(for model: AirPodsModel) -> DetachedRigComponents {
         buildDetachedComponents(for: model)
     }
 
@@ -318,6 +324,11 @@ enum AirPodsSceneKitBuilder {
     @MainActor
     private static func cloneTemplate(_ template: DetachedRigComponents) -> DetachedRigComponents {
         guard template.usesBundledAsset else { return buildEmptyFallbackComponents(for: template.model) }
+
+        SCNTransaction.begin()
+        SCNTransaction.disableActions = true
+        SCNTransaction.animationDuration = 0
+        defer { SCNTransaction.commit() }
 
         let scene = SCNScene()
         scene.lightingEnvironment.contents = template.scene.lightingEnvironment.contents
@@ -337,7 +348,11 @@ enum AirPodsSceneKitBuilder {
         let rightBudNode = modelRoot.childNode(withName: "rightBud", recursively: true) ?? dummy
         let ledNode = modelRoot.childNode(withName: "led", recursively: true) ?? dummy
         let ledMaterial = (template.ledMaterial.copy() as? SCNMaterial) ?? SCNMaterial()
-        ledNode.geometry?.materials = [ledMaterial]
+        // SCNNode.clone shares geometry. A new case should not recolor an existing scene's LED.
+        if let geometry = ledNode.geometry?.copy() as? SCNGeometry {
+            geometry.materials = [ledMaterial]
+            ledNode.geometry = geometry
+        }
         let ledPreservesDiffuseTexture = ledMaterial.diffuse.contents is Data
             || ledMaterial.diffuse.contents is NSImage
             || (ledMaterial.diffuse.contents.map { CFGetTypeID($0 as CFTypeRef) == CGImage.typeID } ?? false)
@@ -387,6 +402,7 @@ enum AirPodsSceneKitBuilder {
         )
     }
 
+    @MainActor
     static func buildDetachedComponents(for model: AirPodsModel) -> DetachedRigComponents {
         if let bundled = buildBundledDetachedComponents(for: model) {
             return bundled
@@ -406,7 +422,13 @@ enum AirPodsSceneKitBuilder {
         return cameraNode
     }
 
+    @MainActor
     private static func buildEmptyFallbackComponents(for model: AirPodsModel) -> DetachedRigComponents {
+        SCNTransaction.begin()
+        SCNTransaction.disableActions = true
+        SCNTransaction.animationDuration = 0
+        defer { SCNTransaction.commit() }
+
         let isSingleUnit = !model.hasChargingCase
         let scene = SCNScene()
         let rootOffsetNode = SCNNode()
@@ -439,7 +461,13 @@ enum AirPodsSceneKitBuilder {
         )
     }
 
+    @MainActor
     private static func buildBundledDetachedComponents(for model: AirPodsModel) -> DetachedRigComponents? {
+        SCNTransaction.begin()
+        SCNTransaction.disableActions = true
+        SCNTransaction.animationDuration = 0
+        defer { SCNTransaction.commit() }
+
         let cfg = bundledConfig(for: model)
         guard let url = bundledSceneURL(named: cfg.assetName),
               let loadedScene = try? SCNScene(url: url, options: nil),

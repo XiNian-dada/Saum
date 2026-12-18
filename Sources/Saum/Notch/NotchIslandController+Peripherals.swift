@@ -60,7 +60,10 @@ extension NotchIslandController {
     func receiveAudioEvent(_ notice: NotchAudioNotice) {
         guard isSurfaceActive, isPreviewSurface || appState.prefs.notchShowAudioConnections,
               model.audioNotice?.id != notice.id else { return }
-        if settingsPreview == nil, model.phase == .collapsed || model.phase == .hoverPeek || model.phase == .weatherGreeting {
+        if isEmbeddedShowcase {
+            pendingAudio = nil
+            showAudio(notice, initialPose: notice.previousPlacement, steps: [notice.placement])
+        } else if settingsPreview == nil, model.phase == .collapsed || model.phase == .hoverPeek || model.phase == .weatherGreeting {
             showAudio(notice, initialPose: notice.previousPlacement, steps: [notice.placement])
         } else {
             pendingAudio = (notice, notice.previousPlacement, [notice.placement], .now)
@@ -78,7 +81,6 @@ extension NotchIslandController {
                 && (notice.model == nil || pending.model == nil || notice.model == pending.model))) {
             let merged = pending.adoptingHALNotice(notice)
             pendingAirPodsHandoffNotice = merged
-            model.airPodsShowcaseHandoffPlacement = merged.placement
             return
         }
         if model.phase == .audioConnection, model.audioNotice?.id == notice.id {
@@ -113,7 +115,7 @@ extension NotchIslandController {
                 audioReturning = notice.showsCaseReturn
             }
         }
-        let reduceMotion = model.reduceAudioPreviewMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let reduceMotion = model.reduceAudioPreviewMotion || effectiveReduceMotion
         withAnimation(reduceMotion ? nil : SaumMotion.Notch.content) {
             if isNewPlacementStep {
                 model.audioPlacementSteps = boundedPlacementSteps(
@@ -185,9 +187,11 @@ extension NotchIslandController {
         let resolvedSteps = steps ?? [notice.placement]
         let initialHoldMs = notice.showsCaseReturn && resolvedSteps.count >= 2 ? 1150 : 900
         audioHoldUntil = notice.previousPlacement != nil ? start.advanced(by: .milliseconds(initialHoldMs)) : nil
-        let reduceMotion = model.reduceAudioPreviewMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let reduceMotion = model.reduceAudioPreviewMotion || effectiveReduceMotion
         let wingWidth: CGFloat?
-        if let geometry = peripheralMenuBarGeometry() {
+        if seamlessFromShowcase {
+            wingWidth = model.airPodsShowcaseTargetWingWidth
+        } else if let geometry = peripheralMenuBarGeometry() {
             wingWidth = NotchAudioConnectionCard.wingWidth(
                 cutout: geometry.cutout, bar: geometry.bar, statusFrames: geometry.statusFrames
             )
@@ -196,10 +200,9 @@ extension NotchIslandController {
         }
         let immediateReveal = reduceMotion || startDetailsRevealed
         let sessionID = notice.id
-        let transitionAnim: Animation = (reduceMotion || seamlessFromShowcase)
-            ? SaumMotion.Notch.reducedFade
-            : SaumMotion.Notch.morph
-        withAnimation(transitionAnim) {
+        let transitionAnim: Animation = reduceMotion ? SaumMotion.Notch.reducedFade : SaumMotion.Notch.morph
+        // The showcase has already landed in the target pose. Replace it without a second exit.
+        withAnimation(seamlessFromShowcase && !reduceMotion ? nil : transitionAnim) {
             model.clearTransientPayloads([.usb, .weather, .volume, .systemEvent, .focusHUD, .schedulePeek])
             model.clearAirPodsShowcase(preserveTargetGeometry: seamlessFromShowcase)
             model.audioWingWidth = wingWidth
@@ -253,7 +256,6 @@ extension NotchIslandController {
             model.airPodsShowcaseStage = .idle
             model.airPodsShowcaseConnecting = false
             model.airPodsShowcaseTargetWingWidth = targetWing
-            model.airPodsShowcaseHandoffPlacement = nil
             model.phase = .airPodsShowcase
         }
         syncPanelMousePassThrough()
@@ -285,7 +287,6 @@ extension NotchIslandController {
             // confirms the connection mid-handoff.
             let merged = existing.adoptingHALNotice(incomingNotice)
             pendingAirPodsHandoffNotice = merged
-            model.airPodsShowcaseHandoffPlacement = merged.placement
             return
         }
 
@@ -296,21 +297,23 @@ extension NotchIslandController {
         let targetWing: CGFloat? = peripheralMenuBarGeometry().flatMap {
             NotchAudioConnectionCard.wingWidth(cutout: $0.cutout, bar: $0.bar, statusFrames: $0.statusFrames)
         }
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let rm = effectiveReduceMotion
 
-        // Stage 1 + 2: Keep showcase expanded while 3D model rotates front and smoothly lifts worn earbud(s).
         model.airPodsShowcase = update
         model.airPodsShowcaseTargetWingWidth = targetWing
-        model.airPodsShowcaseHandoffPlacement = initialNotice.placement
+        pendingAirPodsHandoffNotice = initialNotice
+        if rm {
+            completeAirPodsShowcaseHandoff()
+            return
+        }
+        // Stage 1 + 2: Keep showcase expanded while 3D model rotates front and smoothly lifts worn earbud(s).
         model.airPodsShowcaseStage = .preparingHero
         syncPanelMousePassThrough()
 
-        pendingAirPodsHandoffNotice = initialNotice
         airPodsMorphStartedAt = ContinuousClock.now
 
-        let prepareFallbackMs = rm ? 100 : 1650
         airPodsMorphTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(prepareFallbackMs), clock: .continuous)
+            try? await Task.sleep(for: .milliseconds(1650), clock: .continuous)
             guard !Task.isCancelled, let self else { return }
             self.beginAirPodsShowcaseWingShrink()
         }
@@ -328,15 +331,17 @@ extension NotchIslandController {
         airPodsMorphTask?.cancel()
         airPodsMorphStartedAt = ContinuousClock.now
 
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(rm ? .easeOut(duration: 0.16) : .spring(duration: AirPodsTurntableAlignment.morphFlightDuration, bounce: 0.04)) {
+        if effectiveReduceMotion {
+            completeAirPodsShowcaseHandoff()
+            return
+        }
+        withAnimation(.spring(duration: AirPodsTurntableAlignment.morphFlightDuration, bounce: 0.04)) {
             model.airPodsShowcaseStage = .shrinkingToWing
         }
         syncPanelMousePassThrough()
 
-        let settleMs = rm ? 140 : 920
         airPodsMorphTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(settleMs), clock: .continuous)
+            try? await Task.sleep(for: .milliseconds(920), clock: .continuous)
             guard !Task.isCancelled, let self else { return }
             self.completeAirPodsShowcaseHandoff()
         }
@@ -480,7 +485,7 @@ extension NotchIslandController {
         cancelHoverAndDismissTasks()
         usbUpdateTask?.cancel()
         usbShownAt = .now
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let reduceMotion = effectiveReduceMotion
         let updating = model.phase == .usbConnection && model.usbNotice?.id == notice.id
         let animation = SaumMotion.Notch.adaptive(updating ? SaumMotion.Notch.morph : SaumMotion.Notch.hud, reduceMotion: reduceMotion)
         // One metadata query per presentation; keep the same geometry for all stages of the attachment.

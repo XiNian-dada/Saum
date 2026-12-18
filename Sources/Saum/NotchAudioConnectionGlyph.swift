@@ -1,6 +1,25 @@
 import SwiftUI
 import SaumCore
 
+enum AirPodsReadout {
+    case name, left, right, indicator
+}
+
+extension View {
+    @ViewBuilder
+    func airPodsReadout(
+        _ field: AirPodsReadout,
+        in namespace: Namespace.ID?,
+        isSource: Bool = true
+    ) -> some View {
+        if let namespace {
+            matchedGeometryEffect(id: field, in: namespace, properties: .position, isSource: isSource)
+        } else {
+            self
+        }
+    }
+}
+
 struct NotchAudioConnectionCard: View {
     let notice: NotchAudioNotice
     let initialPose: NotchAudioNotice.Placement?
@@ -12,7 +31,10 @@ struct NotchAudioConnectionCard: View {
     let wingWidth: CGFloat?
     let detailsRevealed: Bool
     var seamlessFromShowcase: Bool = false
+    var showcaseHandoffInFlight: Bool = false
     let reduceMotion: Bool
+    /// During the flight, the showcase supplies the moving 3D glyph in the same coordinate space.
+    var handoffNamespace: Namespace.ID? = nil
     @State private var wiredLinked = false
     @State private var sequencer = AirPodsMotionSequencer()
     @State private var batteryRingAppeared = false
@@ -32,48 +54,55 @@ struct NotchAudioConnectionCard: View {
     }
 
     var body: some View {
-        let readoutOpacity: Double = seamlessFromShowcase && !reduceMotion && !batteryRingAppeared ? 0 : 1
         Group {
             if let wingWidth {
                 VStack(spacing: 0) {
                     HStack(spacing: 0) {
                         glyph.frame(width: wingWidth).scaleEffect(min(1, max(0.60, (wingWidth - 10) / 54)))
                         Color.clear.frame(width: notchWidth)
-                        indicator.frame(width: wingWidth)
-                            .opacity(readoutOpacity)
+                        indicator
+                            .airPodsReadout(.indicator, in: handoffNamespace, isSource: handoffNamespace != nil)
+                            .frame(width: wingWidth)
                     }
                     .frame(height: notchHeight)
                     HStack(alignment: .firstTextBaseline, spacing: 0) {
                         earReading(notice.battery?.leftPercent, side: "notch.audio.left_short")
+                            .airPodsReadout(.left, in: handoffNamespace, isSource: handoffNamespace != nil)
                             .frame(width: wingWidth)
-                        nameLabel.frame(width: notchWidth)
+                        nameLabel
+                            .airPodsReadout(.name, in: handoffNamespace, isSource: handoffNamespace != nil)
+                            .frame(width: notchWidth)
                         earReading(notice.battery?.rightPercent, side: "notch.audio.right_short")
+                            .airPodsReadout(.right, in: handoffNamespace, isSource: handoffNamespace != nil)
                             .frame(width: wingWidth)
                     }
                     .padding(.bottom, 6)
                     .frame(height: Self.wideDetailsHeight, alignment: .center)
-                    .opacity(readoutOpacity)
                     .modifier(NotchDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion, hiddenScale: 0.94, hiddenOffsetY: -4, fadeWhenReducedMotion: true))
                 }
             } else {
                 VStack(spacing: 2) {
                     HStack(spacing: 5) {
                         glyph.frame(width: 32).scaleEffect(0.79)
-                        nameLabel.frame(maxWidth: .infinity)
-                            .opacity(readoutOpacity)
-                        indicator.frame(width: 32).scaleEffect(0.90)
-                            .opacity(readoutOpacity)
+                        nameLabel
+                            .airPodsReadout(.name, in: handoffNamespace, isSource: handoffNamespace != nil)
+                            .frame(maxWidth: .infinity)
+                        indicator
+                            .airPodsReadout(.indicator, in: handoffNamespace, isSource: handoffNamespace != nil)
+                            .frame(width: 32)
+                            .scaleEffect(0.90)
                     }
                     .frame(height: notice.battery?.hasEarReadings == true ? 28 : 34)
                     if notice.battery?.hasEarReadings == true {
                         HStack(spacing: 0) {
                             earReading(notice.battery?.leftPercent, side: "notch.audio.left_short")
+                                .airPodsReadout(.left, in: handoffNamespace, isSource: handoffNamespace != nil)
                             Spacer(minLength: 0)
                             earReading(notice.battery?.rightPercent, side: "notch.audio.right_short")
+                                .airPodsReadout(.right, in: handoffNamespace, isSource: handoffNamespace != nil)
                         }
                         .padding(.horizontal, 4)
                         .frame(height: 18, alignment: .center)
-                        .opacity(readoutOpacity)
                     }
                 }
                 .padding(.horizontal, 12)
@@ -84,39 +113,48 @@ struct NotchAudioConnectionCard: View {
             }
         }
         .onAppear {
-            if !reduceMotion {
-                withAnimation(seamlessFromShowcase ? SaumMotion.Notch.content : NotchMotionTokens.glyphSequence.delay(0.10)) {
+            guard !showcaseHandoffInFlight else { return }
+            if !reduceMotion && !seamlessFromShowcase {
+                withAnimation(NotchMotionTokens.glyphSequence.delay(0.10)) {
                     batteryRingAppeared = true
                 }
             } else {
                 batteryRingAppeared = true
             }
             if notice.kind == .airPods {
-                sequencer.sync(
-                    initialPose: initialPose ?? notice.previousPlacement,
-                    steps: effectiveSteps,
-                    reduceMotion: reduceMotion
-                )
+                if reduceMotion {
+                    sequencer.stop()
+                } else {
+                    sequencer.sync(
+                        initialPose: initialPose ?? notice.previousPlacement,
+                        steps: effectiveSteps,
+                        reduceMotion: false
+                    )
+                }
             } else {
                 let motion = NotchMotionTokens.glyphSequence.delay(0.08)
                 withAnimation(reduceMotion ? nil : motion) { wiredLinked = true }
             }
         }
         .onChange(of: effectiveSteps) { _, steps in
-            guard notice.kind == .airPods else { return }
+            guard !showcaseHandoffInFlight, notice.kind == .airPods, !reduceMotion else { return }
             sequencer.sync(
                 initialPose: initialPose ?? notice.previousPlacement,
                 steps: steps,
-                reduceMotion: reduceMotion
+                reduceMotion: false
             )
         }
         .onChange(of: reduceMotion) { _, reduced in
-            guard notice.kind == .airPods else { return }
-            sequencer.sync(
-                initialPose: initialPose ?? notice.previousPlacement,
-                steps: effectiveSteps,
-                reduceMotion: reduced
-            )
+            guard !showcaseHandoffInFlight, notice.kind == .airPods else { return }
+            if reduced {
+                sequencer.stop()
+            } else {
+                sequencer.sync(
+                    initialPose: initialPose ?? notice.previousPlacement,
+                    steps: effectiveSteps,
+                    reduceMotion: false
+                )
+            }
         }
         .onDisappear {
             sequencer.stop()
@@ -131,7 +169,7 @@ struct NotchAudioConnectionCard: View {
             .font(.system(size: 12, weight: NotchType.titleWeight(for: language)))
             .foregroundStyle(.white)
             .lineLimit(1)
-            .truncationMode(.tail)
+            .truncationMode(.middle)
             .minimumScaleFactor(0.85)
     }
 
@@ -139,9 +177,19 @@ struct NotchAudioConnectionCard: View {
         notice.artworkModel(title: title)
     }
 
+    private var reducedMotionPose: AirPodsCasePose {
+        var result = AirPodsCasePose(placement: initialPose ?? notice.previousPlacement)
+        for step in effectiveSteps {
+            result = result.moving(to: step)
+        }
+        return result
+    }
+
     @ViewBuilder
     private var glyph: some View {
-        if notice.kind == .headphones {
+        if showcaseHandoffInFlight {
+            Color.clear.frame(width: 54, height: 28)
+        } else if notice.kind == .headphones {
             WiredHeadphoneGlyph(progress: (reduceMotion || wiredLinked) ? 1 : 0)
                 .accessibilityHidden(true)
         } else if let resolvedModel, !resolvedModel.hasChargingCase {
@@ -151,17 +199,11 @@ struct NotchAudioConnectionCard: View {
             )
             .accessibilityHidden(true)
         } else if let resolvedModel {
-            let basePose = sequencer.pose ?? AirPodsCasePose(placement: initialPose ?? notice.previousPlacement)
+            let livePose = sequencer.pose ?? AirPodsCasePose(placement: initialPose ?? notice.previousPlacement)
             AirPodsCaseGlyph(
                 model: resolvedModel,
-                pose: reduceMotion ? basePose.moving(to: notice.placement) : basePose
+                pose: reduceMotion ? reducedMotionPose : livePose
             )
-            .transaction {
-                if reduceMotion {
-                    $0.animation = nil
-                    $0.disablesAnimations = true
-                }
-            }
             .accessibilityHidden(true)
         } else {
             Image(systemName: "earbuds")
@@ -215,7 +257,7 @@ struct NotchAudioConnectionCard: View {
                 }
             }
         } else if let main {
-            let trimProgress = (reduceMotion || batteryRingAppeared) ? CGFloat(main) / 100 : 0
+            let trimProgress = (reduceMotion || seamlessFromShowcase || batteryRingAppeared) ? CGFloat(main) / 100 : 0
             NotchBatteryRingView(
                 percent: main,
                 isCharging: false,
@@ -224,25 +266,27 @@ struct NotchAudioConnectionCard: View {
                 trackOpacity: 0.22,
                 progressOverride: trimProgress
             ) {
-                percentage(main)
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                Text(verbatim: String(main))
+                    .font(.system(size: main >= 100 ? 9 : 10, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
             }
             .animation(reduceMotion ? nil : NotchMotionTokens.glyphSettle, value: trimProgress)
         } else if hasCase && (notice.showsCaseReturn || notice.placement.bothInCase) {
             Image(systemName: caseSymbol)
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(.white)
-                .scaleEffect((reduceMotion || batteryRingAppeared) ? 1.0 : 0.94)
+                .scaleEffect((reduceMotion || seamlessFromShowcase || batteryRingAppeared) ? 1.0 : 0.94)
         } else if model?.hasChargingCase == false {
             Image(systemName: deviceSymbol)
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(.white.opacity(0.92))
-                .scaleEffect((reduceMotion || batteryRingAppeared) ? 1.0 : 0.94)
+                .scaleEffect((reduceMotion || seamlessFromShowcase || batteryRingAppeared) ? 1.0 : 0.94)
         } else {
             Image(systemName: "checkmark.circle")
                 .font(.system(size: 19, weight: .medium))
                 .foregroundStyle(.green)
-                .scaleEffect((reduceMotion || batteryRingAppeared) ? 1.0 : 0.94)
+                .scaleEffect((reduceMotion || seamlessFromShowcase || batteryRingAppeared) ? 1.0 : 0.94)
         }
     }
 

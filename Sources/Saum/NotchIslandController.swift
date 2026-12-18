@@ -20,12 +20,10 @@ final class NotchIslandController {
     static let morphSpring: Animation = SaumMotion.Notch.morph
 
     var motionAccessibilityOverride: Bool?
+    var effectiveReduceMotion: Bool { motionAccessibilityOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     func notchAnimation(_ animation: Animation) -> Animation {
-        SaumMotion.Notch.adaptive(
-            animation,
-            reduceMotion: motionAccessibilityOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        )
+        SaumMotion.Notch.adaptive(animation, reduceMotion: effectiveReduceMotion)
     }
 
     let appState: AppState
@@ -62,7 +60,10 @@ final class NotchIslandController {
     var mirrorPrivacySuppressionUntil: ContinuousClock.Instant?
     var dropShelfGIFExportTask: Task<Void, Never>?
     var airPodsMorphTask: Task<Void, Never>?
-    var pendingAirPodsHandoffNotice: NotchAudioNotice?
+    var pendingAirPodsHandoffNotice: NotchAudioNotice? {
+        get { model.airPodsShowcaseHandoffNotice }
+        set { model.airPodsShowcaseHandoffNotice = newValue }
+    }
     var airPodsMorphStartedAt: ContinuousClock.Instant?
     var nowPlayingTickTask: Task<Void, Never>?
     var batteryMilestoneTracker = BatteryMilestoneTracker()
