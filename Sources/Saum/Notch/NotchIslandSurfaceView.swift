@@ -290,6 +290,9 @@ struct NotchIslandSurfaceView: View {
                         }
                     }
 
+                    // SwiftUI can reorder a departing sibling behind equal-z content during removal.
+                    .zIndex(-1)
+
                 switch model.phase {
                 case .collapsed, .hoverPeek:
                     collapsedAndHoverContent
@@ -297,8 +300,8 @@ struct NotchIslandSurfaceView: View {
                 case .focusHUD:
                     if let hud = model.focusHUD {
                         focusHUDStrip(hud)
-                            .id(hud.id)
-                            .transition(topAnchorTransition(offsetY: 2))
+                            .id(hud.motionKind.isPower ? nil : hud.id)
+                            .transition(hud.motionKind.isPower ? .opacity : .opacity.animation(SaumMotion.Notch.reducedFade))
                     }
                 case .usbConnection:
                     if let device = model.usbNotice {
@@ -379,7 +382,7 @@ struct NotchIslandSurfaceView: View {
                             totalHeight: height,
                             reduceMotion: reduceMotion
                         )
-                        .transition(topAnchorTransition(offsetY: 2))
+                        .transition(.opacity)
                     }
                 case .systemEvent:
                     if let event = model.systemEvent {
@@ -518,6 +521,7 @@ struct NotchIslandSurfaceView: View {
                 }
             }
             .frame(width: width, height: renderedHeight)
+            .coordinateSpace(name: "notch.surface")
             .clipShape(shape)
             .shadow(
                 color: .black.opacity(elevation.shadowOpacity),

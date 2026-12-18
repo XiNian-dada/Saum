@@ -12,7 +12,7 @@ final class NotchDropShelfClearUndo {
     var sharingPicker: NSSharingServicePicker?
 }
 
-/// Transient Focus HUD payload shown symmetrically in the Notch Island ear wings.
+/// Transient HUD payload shown in the Notch Island ear wings or centered power layout.
 struct NotchFocusHUD: Equatable {
     let id: UUID
     let symbolName: String
@@ -42,6 +42,10 @@ struct NotchFocusHUD: Equatable {
         self.title = title
         self.subtitle = subtitle
         self.motionKind = motionKind
+        if motionKind.isPower {
+            preferredWingWidth = 0
+            return
+        }
         let titleWidth = (title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: Self.fontSize, weight: .semibold)]).width
         let valueWidth = (subtitle as NSString).size(withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: Self.fontSize, weight: .medium)]).width
         preferredWingWidth = ceil(max(titleWidth + Self.iconWidth + Self.spacing, valueWidth) + Self.outerInset + Self.cutoutInset)
@@ -332,6 +336,14 @@ final class NotchIslandModel {
         }
     }
 
+    var powerLayout: NotchPowerLayout? {
+        guard focusHUD?.motionKind.isPower == true else { return nil }
+        return NotchPowerLayout(
+            hasNotch: hasHardwareNotch, notchWidth: notchWidth, notchHeight: notchHeight,
+            sideClearance: restingSideClearance, earRadius: currentEarRadius
+        )
+    }
+
     /// Logical island width in points for the current presentation phase.
     var currentWidth: CGFloat {
         let maxW = NotchIslandController.canvasWidth
@@ -360,6 +372,7 @@ final class NotchIslandModel {
         case .schedulePeek:
             return NotchWidthTier.compact.width(forNotchWidth: notchWidth, maxWidth: maxW)
         case .focusHUD:
+            if let powerLayout { return powerLayout.width }
             let compact = NotchWidthTier.compact.width(forNotchWidth: notchWidth, maxWidth: maxW)
             let needed = notchWidth + 2 * (focusHUD?.preferredWingWidth ?? 0)
             return min(maxW, max(compact, needed))
@@ -490,7 +503,7 @@ final class NotchIslandModel {
             let topPad: CGFloat = hasHardwareNotch ? max(notchHeight + 2, 34) : 10
             return topPad + 50
         case .focusHUD:
-            return max(notchHeight + 4, 38)
+            return powerLayout?.height ?? max(notchHeight + 4, 38)
         case .collapsed, .hoverPeek:
             let isHovering = phase == .hoverPeek
             let chinHeight: CGFloat = hasCollapsedChinContent ? 24 : 0

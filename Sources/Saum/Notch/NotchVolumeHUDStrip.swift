@@ -102,16 +102,25 @@ struct NotchVolumeHUDStrip: View {
                     }
                 }
                 .frame(width: 21, height: 21, alignment: .center)
+                .id(state.kind)
+                .transition(.identity)
 
                 Text(verbatim: titleText)
                     .font(NotchType.calloutTitle(for: language))
                     .foregroundStyle(isMuted ? .white.opacity(0.66) : .white.opacity(0.94))
                     .lineLimit(1)
+                    .contentTransition(.identity)
                     .minimumScaleFactor(0.85)
             }
             .padding(.leading, Self.outerInset)
             .padding(.trailing, Self.cutoutInset)
             .frame(width: wing, alignment: .leading)
+            .visualEffect { content, proxy in
+                let width = proxy.bounds(of: .named("notch.surface"))?.width ?? proxy.size.width * 2 + cutout
+                let inset = max(0, (proxy.size.width * 2 + cutout - width) / 2)
+                let opacity = max(0, min(1, (proxy.size.width - inset - 48) / 30))
+                return content.offset(x: inset).opacity(opacity)
+            }
 
             Color.clear.frame(width: cutout)
 
@@ -137,15 +146,27 @@ struct NotchVolumeHUDStrip: View {
                 Text(verbatim: "\(state.percent)%")
                     .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
                     .foregroundStyle(isMuted ? .white.opacity(0.56) : .white.opacity(0.84))
-                    .appleNumericRoll(value: Double(state.percent))
+                    .contentTransition(.identity)
+                    .animation(nil, value: state.percent)
                     .lineLimit(1)
-                    .frame(minWidth: 28, alignment: .trailing)
+                    .fixedSize()
+                    .frame(width: 36, alignment: .trailing)
             }
             .padding(.leading, Self.cutoutInset)
             .padding(.trailing, Self.outerInset)
             .frame(width: wing, alignment: .trailing)
+            .visualEffect { content, proxy in
+                let width = proxy.bounds(of: .named("notch.surface"))?.width ?? proxy.size.width * 2 + cutout
+                let inset = max(0, (proxy.size.width * 2 + cutout - width) / 2)
+                let opacity = max(0, min(1, (proxy.size.width - inset - 54) / 32))
+                return content.offset(x: -inset).opacity(opacity)
+            }
         }
-        .frame(height: totalHeight)
+        .frame(width: totalWidth, height: totalHeight)
+        .transaction(value: state.kind) { transaction in
+            transaction.animation = nil
+            transaction.disablesAnimations = true
+        }
         .onChange(of: state.effectiveLevel) { _, _ in
             guard !reduceMotion else { return }
             withAnimation(.spring(duration: 0.16, bounce: 0.18)) {
@@ -161,7 +182,7 @@ struct NotchVolumeHUDStrip: View {
                 }
             }
         }
-        .onChange(of: boundaryImpulse) { _, impulse in
+        .onChange(of: boundaryImpulse, initial: true) { _, impulse in
             guard impulse != 0, !reduceMotion else { return }
             boundaryTask?.cancel()
             withAnimation(.spring(duration: 0.15, bounce: 0.24)) {

@@ -111,6 +111,30 @@ public enum NotchRubberBand {
     }
 }
 
+/// Keep the power source and charge at fixed centers even when the title or digit count changes.
+package struct NotchPowerLayout {
+    package let bodyWidth: CGFloat
+    package let width: CGFloat
+    package let height: CGFloat
+    package let wing: CGFloat
+    package let cutoutHeight: CGFloat
+
+    package init(hasNotch: Bool, notchWidth: CGFloat, notchHeight: CGFloat, sideClearance: CGFloat, earRadius: CGFloat) {
+        cutoutHeight = hasNotch ? notchHeight : 0
+        let available = sideClearance - earRadius
+        // A three-digit percentage needs 36pt plus 9pt clearance on each side.
+        wing = hasNotch && available >= 54 ? min(64, available) : 0
+        if hasNotch {
+            bodyWidth = notchWidth + 2 * wing
+            height = notchHeight + (wing > 0 ? 28 : 50)
+        } else {
+            bodyWidth = 204
+            height = max(38, notchHeight + 4)
+        }
+        width = bodyWidth + 2 * earRadius
+    }
+}
+
 /// Resting peninsula geometry, centered on the physical notch regardless of which badge is visible.
 package struct NotchRestingLayout {
     package let wingWidth: CGFloat

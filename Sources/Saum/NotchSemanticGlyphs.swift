@@ -8,6 +8,8 @@ enum NotchHUDMotionKind: Equatable {
     case powerDisconnected
     case capsOn
     case capsOff
+
+    var isPower: Bool { self == .powerConnected || self == .powerDisconnected }
 }
 
 /// GPU-composited Apple Dynamic Island blur-crystallize transition (zero blur under Reduce Motion).
@@ -209,7 +211,7 @@ struct NotchHoverHandlePill: View {
     }
 }
 
-/// Restrained, post-open choreographed semantic glyph for Focus, Power, and Caps Lock HUD banners.
+/// Restrained, post-open choreographed semantic glyph for Focus and Caps Lock HUD banners.
 /// Delays ~0.10s so the motion plays clearly AFTER the Notch Island unfurls out of the camera housing.
 struct NotchHUDGlyph: View {
     let symbolName: String
@@ -224,43 +226,35 @@ struct NotchHUDGlyph: View {
 
     var body: some View {
         let active = settled || reduceMotion
-        Group {
-            if kind == .powerConnected || kind == .powerDisconnected {
-                NotchPowerBatteryGlyph(connected: kind == .powerConnected, active: active)
-            } else {
-                Image(systemName: symbolName)
-                    .symbolRenderingMode(.monochrome)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .rotationEffect(.degrees(kind == .focusOn && isMoon && !active ? -26 : 0))
-                    .scaleEffect(initialScale(active: active))
-                    .offset(y: initialOffsetY(active: active))
-                    .opacity(initialOpacity(active: active))
+        Image(systemName: symbolName)
+            .symbolRenderingMode(.monochrome)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(tint)
+            .rotationEffect(.degrees(kind == .focusOn && isMoon && !active ? -26 : 0))
+            .scaleEffect(initialScale(active: active))
+            .offset(y: initialOffsetY(active: active))
+            .opacity(initialOpacity(active: active))
+            .frame(width: NotchFocusHUD.iconWidth)
+            .onAppear {
+                guard !reduceMotion else {
+                    settled = true
+                    return
+                }
+                let anim: Animation = switch kind {
+                case .focusOn:
+                    .spring(duration: 0.44, bounce: 0.32).delay(0.08)
+                case .capsOn:
+                    .spring(duration: 0.36, bounce: 0.32).delay(0.07)
+                case .focusOff, .powerConnected, .powerDisconnected:
+                    .spring(duration: 0.34, bounce: 0.08).delay(0.07)
+                case .capsOff:
+                    .spring(duration: 0.30, bounce: 0.06).delay(0.06)
+                }
+                withAnimation(anim) {
+                    settled = true
+                }
             }
-        }
-        .frame(width: NotchFocusHUD.iconWidth)
-        .onAppear {
-            guard !reduceMotion else {
-                settled = true
-                return
-            }
-            let anim: Animation = switch kind {
-            case .focusOn:
-                .spring(duration: 0.44, bounce: 0.32).delay(0.08)
-            case .powerConnected:
-                .spring(duration: 0.44, bounce: 0.24).delay(0.08)
-            case .capsOn:
-                .spring(duration: 0.36, bounce: 0.32).delay(0.07)
-            case .focusOff, .powerDisconnected:
-                .spring(duration: 0.34, bounce: 0.08).delay(0.07)
-            case .capsOff:
-                .spring(duration: 0.30, bounce: 0.06).delay(0.06)
-            }
-            withAnimation(anim) {
-                settled = true
-            }
-        }
-        .accessibilityHidden(true)
+            .accessibilityHidden(true)
     }
 
     private func initialScale(active: Bool) -> CGFloat {
@@ -294,49 +288,6 @@ struct NotchHUDGlyph: View {
         default:
             return active ? 1.0 : 0.35
         }
-    }
-}
-
-/// Simple, intuitive geometric battery morph: smooth green charge fill + lightning bolt on AC connect,
-/// calm neutral fill settle on switching to battery power.
-private struct NotchPowerBatteryGlyph: View {
-    let connected: Bool
-    let active: Bool
-
-    private static let chargeGreen = Color(red: 0.22, green: 0.86, blue: 0.42)
-
-    var body: some View {
-        let fillFraction: CGFloat = connected ? (active ? 0.96 : 0.32) : (active ? 0.62 : 0.88)
-        let fillColor = connected ? Self.chargeGreen : SaumPalette.neutral
-
-        HStack(spacing: 1.2) {
-            ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 2.6, style: .continuous)
-                    .stroke(Color.white.opacity(0.68), lineWidth: 1.25)
-
-                Rectangle()
-                    .fill(fillColor)
-                    .scaleEffect(x: fillFraction, y: 1.0, anchor: .leading)
-                    .clipShape(RoundedRectangle(cornerRadius: 1.4, style: .continuous))
-                    .padding(2.0)
-
-                if connected {
-                    Image(systemName: "bolt.fill")
-                        .font(NotchType.micro.weight(.black))
-                        .foregroundStyle(Color.black.opacity(0.90))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .scaleEffect(active ? 1.0 : 0.55)
-                        .offset(y: active ? 0 : 2.5)
-                        .opacity(active ? 1.0 : 0.0)
-                }
-            }
-            .frame(width: 17.5, height: 10.5)
-
-            RoundedRectangle(cornerRadius: 0.8, style: .continuous)
-                .fill(Color.white.opacity(0.58))
-                .frame(width: 1.4, height: 4.0)
-        }
-        .scaleEffect(connected ? (active ? 1.0 : 0.90) : (active ? 0.97 : 1.03))
     }
 }
 

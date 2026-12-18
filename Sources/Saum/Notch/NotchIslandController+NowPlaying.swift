@@ -468,7 +468,7 @@ extension NotchIslandController {
             statusFrames: MenuBarOverflowController.visibleStatusFrames(excludingWindowIDs: excludedBarrierWindowIDs())
         )
         guard abs(next - model.restingSideClearance) >= 1.0 else { return }
-        if animated && model.isResting {
+        if animated && (model.isResting || (model.phase == .focusHUD && model.powerLayout != nil)) {
             withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
                 model.restingSideClearance = next
             }

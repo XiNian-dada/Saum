@@ -300,7 +300,16 @@ extension NotchIslandSurfaceView {
 
     // MARK: - Focus Mode Transient HUD
 
+    @ViewBuilder
     func focusHUDStrip(_ hud: NotchFocusHUD) -> some View {
+        if let layout = model.powerLayout {
+            NotchPowerHUD(hud: hud, layout: layout, language: appState.language)
+        } else {
+            focusAndCapsStrip(hud)
+        }
+    }
+
+    private func focusAndCapsStrip(_ hud: NotchFocusHUD) -> some View {
         let cutout = model.hasHardwareNotch ? model.notchWidth : 0
         let wing = (model.currentWidth - cutout) / 2
         let outerInset = max(NotchFocusHUD.outerInset, earRadius + 12)

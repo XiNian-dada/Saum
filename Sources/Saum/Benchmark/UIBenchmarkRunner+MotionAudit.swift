@@ -82,6 +82,7 @@ extension UIBenchmarkRunner {
         appState.language = .zhHans
         NSApp.appearance = NSAppearance(named: .darkAqua)
         log("MOTION_PLAN previews=\(NotchPreviewEffect.allCases.map(\.rawValue).joined(separator: ","))")
+        await motionPower()
         await motionTabs()
         await motionDashboard()
         closeAction()
@@ -301,6 +302,60 @@ extension UIBenchmarkRunner {
         panel.contentView = NSHostingView(rootView: view)
         panel.orderFrontRegardless()
         return panel
+    }
+
+    private func motionPower() async {
+        let c = NotchIslandController(appState: appState, isEmbeddedShowcase: true)
+        c.isSurfaceActive = true
+        c.model.hasHardwareNotch = true
+        c.model.notchWidth = 184
+        c.model.notchHeight = 32
+        c.model.restingSideClearance = 160
+        let panel = motionPanel(c.makeEmbeddedSurfaceView(), width: 544, height: 336)
+        defer {
+            c.teardownEmbeddedShowcase()
+            panel.close()
+        }
+        func check(_ connected: Bool, width: CGFloat, height: CGFloat) {
+            let expected: NotchHUDMotionKind = connected ? .powerConnected : .powerDisconnected
+            if c.model.focusHUD?.motionKind != expected || c.model.currentWidth != width || c.model.currentHeight != height {
+                self.recordAssertionFailure("Power layout mismatch for \(expected)")
+            }
+        }
+        await motionPause(350)
+        await recordMotion("power", panel, [
+            (480, "connected", { c.presentPowerChangeHUD(connected: true, percent: 36) }),
+            (740, "check-connected", { check(true, width: 328, height: 60) }),
+            (360, "battery", { c.presentPowerChangeHUD(connected: false, percent: 36) }),
+            (650, "reconnect", { c.presentPowerChangeHUD(connected: true, percent: 36) }),
+            (115, "reverse", { c.presentPowerChangeHUD(connected: false, percent: 36) }),
+            (420, "check-battery", { check(false, width: 328, height: 60) }),
+            (340, "dismiss", { c.previewCollapse() }),
+            (115, "interrupt", { c.presentPowerChangeHUD(connected: true, percent: 100) }),
+            (740, "close", { c.previewCollapse() }),
+            (520, "crowded", {
+                c.model.restingSideClearance = 20
+                c.presentPowerChangeHUD(connected: false, percent: 9)
+            }),
+            (640, "check-crowded", { check(false, width: 200, height: 82) }),
+            (180, "more-room", {
+                withAnimation(c.notchAnimation(SaumMotion.Notch.morph)) { c.model.restingSideClearance = 160 }
+            }),
+            (460, "check-room", { check(false, width: 328, height: 60) }),
+            (200, "less-room", {
+                withAnimation(c.notchAnimation(SaumMotion.Notch.morph)) { c.model.restingSideClearance = 20 }
+            }),
+            (380, "check-tight", { check(false, width: 200, height: 82) }),
+            (300, "close-crowded", { c.previewCollapse() }),
+            (520, "external", {
+                c.model.hasHardwareNotch = false
+                c.model.notchWidth = 136
+                c.model.notchHeight = 28
+                c.presentPowerChangeHUD(connected: true, percent: 78)
+            }),
+            (640, "check-external", { check(true, width: 220, height: 38) }),
+            (300, "close-external", { c.previewCollapse() })
+        ])
     }
 
     private func motionPreviews() async {

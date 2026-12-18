@@ -26,6 +26,7 @@ SECTIONS = {
     "countdown": "录制倒计时", "overflow": "顶栏扩展", "pin": "悬浮贴图",
 }
 EXTRA_SECTIONS = {
+    "power": "接通电源、切回电池与快速反向",
     "dashboard": "概览与电量变化", "lyrics": "歌词推进与播放控制", "queue": "通知与设备交接",
     "settings-preview": "设置内的预览与开合", "permissions": "引导入场与权限反馈",
     "fly-in": "截图飞入与跟随指针", "mobile": "iPhone 与 iPad 接入、断开",

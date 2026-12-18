@@ -537,7 +537,7 @@ extension NotchIslandController {
         notificationQueue.clearAll()
         axBannerByNotificationID.removeAll(keepingCapacity: false)
 
-        let rm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let rm = (motionAccessibilityOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
             || (previousPhase == .audioConnection && model.reduceAudioPreviewMotion)
         notificationIcons.removeAll(keepingCapacity: false)
         if settingsPreview == nil, showNextPendingPeripheral() {
@@ -593,7 +593,11 @@ extension NotchIslandController {
                 }
             }
             let download = takePendingDownload()
-            let motion = download == nil ? SaumMotion.Notch.collapse : SaumMotion.Notch.morph
+            // A second key press can arrive around 100 ms into dismissal. Keep
+            // enough wing width for the outgoing HUD through that first beat.
+            let closingHUD = previousPhase == .volumeHUD || model.powerLayout != nil
+            let collapseMotion = closingHUD ? Animation.easeInOut(duration: 0.26) : SaumMotion.Notch.collapse
+            let motion = download == nil ? collapseMotion : SaumMotion.Notch.morph
             withAnimation(rm ? SaumMotion.Notch.reducedFade : motion) {
                 model.clearTransientPayloads([.allTransients, .expandedControls], resetDayOffset: true)
                 model.isDropTargeted = false
