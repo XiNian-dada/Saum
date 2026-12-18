@@ -241,14 +241,10 @@ struct NotchHUDGlyph: View {
                     return
                 }
                 let anim: Animation = switch kind {
-                case .focusOn:
-                    .spring(duration: 0.44, bounce: 0.32).delay(0.08)
-                case .capsOn:
-                    .spring(duration: 0.36, bounce: 0.32).delay(0.07)
-                case .focusOff, .powerConnected, .powerDisconnected:
-                    .spring(duration: 0.34, bounce: 0.08).delay(0.07)
-                case .capsOff:
-                    .spring(duration: 0.30, bounce: 0.06).delay(0.06)
+                case .focusOn, .capsOn:
+                    SaumMotion.Notch.emphasis.delay(SaumChoreography.wingDelay)
+                case .focusOff, .capsOff, .powerConnected, .powerDisconnected:
+                    SaumMotion.Notch.content.delay(SaumChoreography.wingDelay)
                 }
                 withAnimation(anim) {
                     settled = true
@@ -259,10 +255,8 @@ struct NotchHUDGlyph: View {
 
     private func initialScale(active: Bool) -> CGFloat {
         switch kind {
-        case .focusOn:
-            return active ? 1.0 : 0.78
-        case .capsOn:
-            return active ? 1.0 : 0.84
+        case .focusOn, .capsOn:
+            return active ? 1.0 : 0.95
         case .focusOff:
             return active ? 0.94 : 1.08
         case .capsOff, .powerConnected, .powerDisconnected:
@@ -286,7 +280,7 @@ struct NotchHUDGlyph: View {
         case .focusOff:
             return active ? 0.68 : 1.0
         default:
-            return active ? 1.0 : 0.35
+            return 1.0
         }
     }
 }

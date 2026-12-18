@@ -138,7 +138,7 @@ struct NotchAirPodsShowcaseCard: View {
     @State private var morphStore = AirPodsMorphProgressStore()
 
     static let expandedWidth: CGFloat = 324
-    static let bodyHeight: CGFloat = 194
+    static let bodyHeight: CGFloat = 200
     static let heroGlyphScale: CGFloat = CGFloat(AirPods3DSceneRig.heroGlyphScale)
 
     var isPreparingOrShrinking: Bool { handoffStage != .idle }
@@ -170,7 +170,7 @@ struct NotchAirPodsShowcaseCard: View {
             if let wing = targetWingWidth {
                 return wing * 0.5
             }
-            return 28
+            return 33.5
         }()
         let belowNotchY: CGFloat = handoffNotice?.battery?.hasEarReadings == true ? 16 : 19
         let targetWingCenterY: CGFloat = targetWingWidth != nil ? (notchHeight * 0.5) : (notchHeight + belowNotchY)
@@ -223,7 +223,7 @@ struct NotchAirPodsShowcaseCard: View {
                             .background(Circle().fill(.white.opacity(0.07)))
                     }
                     .buttonStyle(.plain)
-                    .contentShape(Rectangle())
+                    .contentShape(Circle())
                     .help(L10n.string("notch.dismiss", language: language))
                 }
                 .padding(.trailing, max(16, earRadius + 10))
@@ -263,14 +263,15 @@ struct NotchAirPodsShowcaseCard: View {
                 )
                 // The wing card becomes the sole source for each shared readout as it enters.
                 .transition(.identity)
-            } else {
-                expandedReadout
-                    .padding(.top, topBarHeight + 108)
-                    .opacity(appeared ? 1 : 0)
-                    .offset(y: reduceMotion || appeared ? 0 : 4)
-                    .allowsHitTesting(appeared && !isPreparingOrShrinking)
-                    .transition(.identity)
             }
+
+            expandedReadout
+                .padding(.top, topBarHeight + 108)
+                .opacity(appeared && !isShrinkingToWing ? 1 : 0)
+                .offset(y: reduceMotion || appeared ? 0 : 4)
+                .animation(reduceMotion ? nil : SaumMotion.Notch.exit, value: isShrinkingToWing)
+                .allowsHitTesting(appeared && !isPreparingOrShrinking)
+                .accessibilityHidden(!appeared || isShrinkingToWing)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear {
@@ -320,7 +321,7 @@ struct NotchAirPodsShowcaseCard: View {
                 .minimumScaleFactor(0.85)
                 .airPodsReadout(.name, in: readout, isSource: !isShrinkingToWing)
 
-            HStack(spacing: 8) {
+            HStack(spacing: 14) {
                 if !packet.model.hasChargingCase {
                     if let mainPct = packet.leftPercent ?? packet.rightPercent ?? packet.casePercent {
                         batteryBadge(
@@ -359,6 +360,7 @@ struct NotchAirPodsShowcaseCard: View {
                     }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .center)
 
             if isPairedToThisMac {
                 Button(action: onConnect) {
@@ -533,7 +535,8 @@ struct NotchAirPodsShowcaseCard: View {
                 }
             }
         }
-        .frame(width: 72, height: 20)
+        .frame(height: 20)
+        .fixedSize(horizontal: true, vertical: false)
         .accessibilityElement(children: .combine)
     }
 }

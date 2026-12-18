@@ -53,6 +53,7 @@ struct NotchVolumeHUDStrip: View {
 
     @State private var rubberStretch: CGFloat = 1.0
     @State private var barThicknessBoost: CGFloat = 0.0
+    @State private var thicknessTask: Task<Void, Never>?
     @State private var boundaryTask: Task<Void, Never>?
 
     static let outerInset: CGFloat = 22
@@ -82,119 +83,141 @@ struct NotchVolumeHUDStrip: View {
     }
 
     var body: some View {
-        let cutout = hasHardwareNotch ? notchWidth : 0
-        let wing = max(64, (totalWidth - cutout) / 2)
         let isMuted = state.kind == .volume && (state.isMuted || state.level <= 0.005)
         let isWarmSun = state.kind == .displayBrightness
+        let topBandHeight: CGFloat = hasHardwareNotch
+            ? (totalHeight == 38 ? 32 : max(32, totalHeight - 4))
+            : totalHeight
 
-        HStack(alignment: .center, spacing: 0) {
-            HStack(spacing: 6) {
-                Group {
-                    switch state.kind {
-                    case .displayBrightness:
-                        NotchBrightnessSunGlyph(
-                            level: state.effectiveLevel,
-                            reduceMotion: reduceMotion
-                        )
-                    case .volume:
-                        NotchVolumeSpeakerGlyph(
-                            level: state.effectiveLevel,
-                            isMuted: isMuted,
-                            reduceMotion: reduceMotion
-                        )
-                    case .keyboardBacklight:
-                        Image(systemName: state.symbolName)
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(Color.white.opacity(0.96), Color.white.opacity(0.72))
-                            .font(.system(size: 13, weight: .semibold))
-                            .frame(width: 21, height: 21)
-                            .scaleEffect(reduceMotion ? 1.0 : (0.94 + 0.08 * CGFloat(state.effectiveLevel)))
-                            .animation(reduceMotion ? nil : .spring(duration: 0.26, bounce: 0.14), value: state.effectiveLevel)
-                    }
+        let leadingCluster = HStack(spacing: 6) {
+            Group {
+                switch state.kind {
+                case .displayBrightness:
+                    NotchBrightnessSunGlyph(
+                        level: state.effectiveLevel,
+                        reduceMotion: reduceMotion
+                    )
+                case .volume:
+                    NotchVolumeSpeakerGlyph(
+                        level: state.effectiveLevel,
+                        isMuted: isMuted,
+                        reduceMotion: reduceMotion
+                    )
+                case .keyboardBacklight:
+                    Image(systemName: state.symbolName)
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(Color.white.opacity(0.96), Color.white.opacity(0.72))
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(width: 21, height: 21)
+                        .scaleEffect(reduceMotion ? 1.0 : (0.94 + 0.08 * CGFloat(state.effectiveLevel)))
+                        .animation(reduceMotion ? nil : .spring(duration: 0.26, bounce: 0.14), value: state.effectiveLevel)
                 }
-                .frame(width: 21, height: 21, alignment: .center)
-                .id(state.kind)
-                .transition(.identity)
-
-                Text(verbatim: titleText)
-                    .font(NotchType.calloutTitle(for: language))
-                    .foregroundStyle(isMuted ? .white.opacity(0.66) : .white.opacity(0.94))
-                    .lineLimit(1)
-                    .contentTransition(.identity)
-                    .minimumScaleFactor(0.85)
             }
-            .padding(.leading, Self.outerInset)
-            .padding(.trailing, Self.cutoutInset)
-            .frame(width: wing, alignment: .leading)
-            .visualEffect { content, proxy in
-                let width = proxy.bounds(of: .named("notch.surface"))?.width ?? proxy.size.width * 2 + cutout
-                let inset = max(0, (proxy.size.width * 2 + cutout - width) / 2)
-                let opacity = max(0, min(1, (proxy.size.width - inset - 48) / 30))
-                return content.offset(x: inset).opacity(opacity)
-            }
+            .frame(width: 21, height: 21, alignment: .center)
+            .id(state.kind)
+            .transition(.identity)
 
-            Color.clear.frame(width: cutout)
-
-            HStack(spacing: 7) {
-                // Single-pass Animatable Canvas liquid capsule bar: fixed 8pt frame prevents
-                // GeometryReader height relayout and eliminates AnyShapeStyle shader crossfade flashes.
-                LiquidHUDProgressBar(
-                    progress: CGFloat(state.effectiveLevel),
-                    thicknessBoost: reduceMotion ? 0 : barThicknessBoost,
-                    muteFactor: isMuted ? 1 : 0,
-                    warmFactor: isWarmSun ? 1 : 0
-                )
-                .frame(height: 8)
-                .animation(reduceMotion ? nil : .spring(duration: 0.20, bounce: 0.06), value: state.effectiveLevel)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isMuted)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isWarmSun)
-                .scaleEffect(
-                    x: reduceMotion ? 1.0 : rubberStretch,
-                    y: reduceMotion ? 1.0 : (1.0 - (rubberStretch - 1.0) * 0.48),
-                    anchor: boundaryImpulse >= 0 ? .leading : .trailing
-                )
-
-                Text(verbatim: "\(state.percent)%")
-                    .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
-                    .foregroundStyle(isMuted ? .white.opacity(0.56) : .white.opacity(0.84))
-                    .contentTransition(.identity)
-                    .animation(nil, value: state.percent)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .frame(width: 36, alignment: .trailing)
-            }
-            .padding(.leading, Self.cutoutInset)
-            .padding(.trailing, Self.outerInset)
-            .frame(width: wing, alignment: .trailing)
-            .visualEffect { content, proxy in
-                let width = proxy.bounds(of: .named("notch.surface"))?.width ?? proxy.size.width * 2 + cutout
-                let inset = max(0, (proxy.size.width * 2 + cutout - width) / 2)
-                let opacity = max(0, min(1, (proxy.size.width - inset - 54) / 32))
-                return content.offset(x: -inset).opacity(opacity)
-            }
+            Text(verbatim: titleText)
+                .font(NotchType.calloutTitle(for: language))
+                .foregroundStyle(isMuted ? .white.opacity(0.66) : .white.opacity(0.94))
+                .lineLimit(1)
+                .contentTransition(.identity)
+                .animation(nil, value: state.kind)
+                .minimumScaleFactor(0.85)
         }
-        .frame(width: totalWidth, height: totalHeight)
-        .transaction(value: state.kind) { transaction in
-            transaction.animation = nil
-            transaction.disablesAnimations = true
+
+        let trailingCluster = HStack(spacing: 7) {
+            // Single-pass Animatable Canvas liquid capsule bar: fixed 8pt frame prevents
+            // GeometryReader height relayout and eliminates AnyShapeStyle shader crossfade flashes.
+            LiquidHUDProgressBar(
+                progress: CGFloat(state.effectiveLevel),
+                thicknessBoost: reduceMotion ? 0 : barThicknessBoost,
+                muteFactor: isMuted ? 1 : 0,
+                warmFactor: isWarmSun ? 1 : 0
+            )
+            .frame(height: 8)
+            .animation(reduceMotion ? nil : .spring(duration: 0.20, bounce: 0.06), value: state.effectiveLevel)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isMuted)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isWarmSun)
+            .scaleEffect(
+                x: reduceMotion ? 1.0 : rubberStretch,
+                y: reduceMotion ? 1.0 : (1.0 - (rubberStretch - 1.0) * 0.48),
+                anchor: boundaryImpulse >= 0 ? .leading : .trailing
+            )
+
+            Text(verbatim: "\(state.percent)%")
+                .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
+                .foregroundStyle(isMuted ? .white.opacity(0.56) : .white.opacity(0.84))
+                .contentTransition(.identity)
+                .animation(nil, value: state.percent)
+                .lineLimit(1)
+                .fixedSize()
+                .frame(width: 36, alignment: .trailing)
+        }
+
+        Group {
+            if hasHardwareNotch {
+                let cutout = notchWidth
+                let wing = max(64, (totalWidth - cutout) / 2)
+                HStack(alignment: .center, spacing: 0) {
+                    leadingCluster
+                        .padding(.leading, Self.outerInset)
+                        .padding(.trailing, Self.cutoutInset)
+                        .frame(width: wing, alignment: .leading)
+                        .visualEffect { content, proxy in
+                            let width = proxy.bounds(of: .named("notch.surface"))?.width ?? proxy.size.width * 2 + cutout
+                            let inset = max(0, (proxy.size.width * 2 + cutout - width) / 2)
+                            let opacity = max(0, min(1, (proxy.size.width - inset - 28) / 24))
+                            return content.offset(x: inset).opacity(opacity)
+                        }
+
+                    Color.clear.frame(width: cutout)
+
+                    trailingCluster
+                        .padding(.leading, Self.cutoutInset)
+                        .padding(.trailing, Self.outerInset)
+                        .frame(width: wing, alignment: .trailing)
+                        .visualEffect { content, proxy in
+                            let width = proxy.bounds(of: .named("notch.surface"))?.width ?? proxy.size.width * 2 + cutout
+                            let inset = max(0, (proxy.size.width * 2 + cutout - width) / 2)
+                            let opacity = max(0, min(1, (proxy.size.width - inset - 28) / 24))
+                            return content.offset(x: -inset).opacity(opacity)
+                        }
+                }
+                .frame(height: topBandHeight)
+                .frame(width: totalWidth, height: totalHeight, alignment: .top)
+            } else {
+                HStack(alignment: .center, spacing: 12) {
+                    leadingCluster
+                        .layoutPriority(1)
+                    trailingCluster
+                }
+                .padding(.horizontal, Self.outerInset)
+                .frame(width: totalWidth, height: totalHeight, alignment: .center)
+                .visualEffect { content, proxy in
+                    let width = proxy.bounds(of: .named("notch.surface"))?.width ?? totalWidth
+                    let opacity = max(0, min(1, (width - 140) / 48))
+                    return content.opacity(opacity)
+                }
+            }
         }
         .onChange(of: state.effectiveLevel) { _, _ in
-            guard !reduceMotion else { return }
+            guard !reduceMotion, !state.isMuted, state.level > 0.005, state.level < 0.995 else { return }
             withAnimation(.spring(duration: 0.16, bounce: 0.18)) {
                 barThicknessBoost = 0.85
             }
-            boundaryTask?.cancel()
-            boundaryTask = Task { @MainActor in
+            thicknessTask?.cancel()
+            thicknessTask = Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(140))
                 guard !Task.isCancelled else { return }
                 withAnimation(.spring(duration: 0.28, bounce: 0.10)) {
                     barThicknessBoost = 0.0
-                    rubberStretch = 1.0
                 }
             }
         }
         .onChange(of: boundaryImpulse, initial: true) { _, impulse in
             guard impulse != 0, !reduceMotion else { return }
+            thicknessTask?.cancel()
             boundaryTask?.cancel()
             withAnimation(.spring(duration: 0.15, bounce: 0.24)) {
                 rubberStretch = 1.065
@@ -210,6 +233,8 @@ struct NotchVolumeHUDStrip: View {
             }
         }
         .onDisappear {
+            thicknessTask?.cancel()
+            thicknessTask = nil
             boundaryTask?.cancel()
             boundaryTask = nil
         }

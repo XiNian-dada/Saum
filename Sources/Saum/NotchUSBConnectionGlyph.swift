@@ -28,13 +28,13 @@ struct NotchUSBConnectionGlyph: View {
                     kind: notice.kind,
                     reduceMotion: reduceMotion
                 )
-                .scaleEffect(1.10, anchor: .center)
+                .scaleEffect(1.04, anchor: .center)
             } else {
                 USBCablePlugScene(
                     connected: notice.kind != .disconnected,
                     reduceMotion: reduceMotion
                 )
-                .scaleEffect(1.10, anchor: .center)
+                .scaleEffect(1.04, anchor: .center)
             }
         }
         .frame(width: 42, height: notice.category.isAppleMobileDevice ? 24 : 22)
@@ -61,11 +61,7 @@ struct NotchHardwarePortSlot: View {
             Capsule(style: .continuous)
                 .fill(Color.black)
                 .overlay {
-                    Capsule(style: .continuous)
-                        .strokeBorder(
-                            Color.white.opacity(0.54 + 0.40 * activeGlow),
-                            lineWidth: 1.2
-                        )
+                    Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.54 + 0.40 * activeGlow), lineWidth: 1.2)
                 }
                 .frame(width: 3.0, height: 12.0)
         }
@@ -133,13 +129,13 @@ private struct USBFlashDriveScene: View {
             case .storageConnected:
                 ledGreen = false
                 warningBadgeVisible = false
-                withAnimation(.spring(duration: 0.52, bounce: 0.15).delay(isFirstAppear ? 0.12 : 0.0)) {
+                withAnimation(.spring(duration: 0.30, bounce: 0.14).delay(isFirstAppear ? 0.04 : 0.0)) {
                     insertion = 1.0
                 }
 
             case .volumeReady:
                 warningBadgeVisible = false
-                withAnimation(.spring(duration: 0.46, bounce: 0.14)) {
+                withAnimation(.spring(duration: 0.28, bounce: 0.14)) {
                     insertion = 1.0
                     ledGreen = true
                 }
@@ -147,23 +143,23 @@ private struct USBFlashDriveScene: View {
             case .ejected:
                 ledGreen = false
                 warningBadgeVisible = false
-                withAnimation(.spring(duration: 0.54, bounce: 0.18).delay(isFirstAppear ? 0.10 : 0.02)) {
+                withAnimation(.spring(duration: 0.30, bounce: 0.15).delay(isFirstAppear ? 0.04 : 0.0)) {
                     insertion = 0.28
                 }
 
             case .disconnected:
                 ledGreen = false
                 warningBadgeVisible = false
-                withAnimation(.spring(duration: 0.46, bounce: 0.08).delay(isFirstAppear ? 0.08 : 0.0)) {
+                withAnimation(.spring(duration: 0.28, bounce: 0.08).delay(isFirstAppear ? 0.03 : 0.0)) {
                     insertion = 0.0
                 }
 
             case .unsafeRemoval:
                 ledGreen = false
-                withAnimation(.spring(duration: 0.38, bounce: 0.10).delay(isFirstAppear ? 0.08 : 0.0)) {
+                withAnimation(.spring(duration: 0.26, bounce: 0.10).delay(isFirstAppear ? 0.03 : 0.0)) {
                     insertion = 0.08
                 }
-                withAnimation(.spring(duration: 0.42, bounce: 0.22).delay(isFirstAppear ? 0.14 : 0.06)) {
+                withAnimation(.spring(duration: 0.28, bounce: 0.18).delay(isFirstAppear ? 0.05 : 0.03)) {
                     warningBadgeVisible = true
                 }
             default:
@@ -185,16 +181,8 @@ private struct USBFlashDriveCanvas: View, Animatable {
         set { insertion = newValue }
     }
 
-    private static let bodyGradient = LinearGradient(
-        colors: [Color(white: 0.99), Color(white: 0.85)],
-        startPoint: .top,
-        endPoint: .bottom
-    )
-    private static let metalGradient = LinearGradient(
-        colors: [Color(white: 0.78), Color(white: 0.56)],
-        startPoint: .top,
-        endPoint: .bottom
-    )
+    private static let bodyGradient = LinearGradient(colors: [Color(white: 0.99), Color(white: 0.85)], startPoint: .top, endPoint: .bottom)
+    private static let metalGradient = LinearGradient(colors: [Color(white: 0.78), Color(white: 0.56)], startPoint: .top, endPoint: .bottom)
     private static let appleGreen = Color(red: 0.19, green: 0.84, blue: 0.37)
     private static let appleOrange = Color(red: 1.0, green: 0.62, blue: 0.08)
 
@@ -202,11 +190,11 @@ private struct USBFlashDriveCanvas: View, Animatable {
         let unit = min(max(insertion, 0), 1)
         let contact = min(1, max(0, (insertion - 0.80) / 0.20))
         let seatPulse = sin(contact * .pi)
-        let portX: CGFloat = 35.0
+        let portX: CGFloat = 36.5
         // Drive body + metal USB connector glide smoothly along the horizontal port axis.
         // At insertion == 1: the metal plug seats fully inside the port slot; drive shoulder sits flush at the bezel.
         // At insertion == 0.28 (.ejected): drive detaches cleanly leftward, exposing the full silver USB connector.
-        let driveCenterX: CGFloat = 13.0 + 13.65 * insertion
+        let driveCenterX: CGFloat = 14.5 + 13.65 * insertion
         let alignTilt: Double = kind == .storageConnected ? -7.0 * (1 - min(1, unit / 0.62)) : 0.0
         let driveOpacity: Double = kind == .disconnected ? (0.54 + 0.46 * unit) : 1.0
 
@@ -310,7 +298,7 @@ private struct USBFlashDriveCanvas: View, Animatable {
                     .background(Circle().fill(Color.black))
                     .scaleEffect(warningBadgeVisible ? 1.0 : 0.94)
                     .opacity(warningBadgeVisible ? 1.0 : 0.0)
-                    .position(x: driveCenterX + 4.5, y: 5.0)
+                    .position(x: driveCenterX + 4.5, y: 6.5)
             }
         }
         .frame(width: 42, height: 22)
@@ -342,8 +330,8 @@ private struct USBCablePlugScene: View {
             }
             let first = (oldVal == isConnected)
             let motion = isConnected
-                ? Animation.spring(duration: 0.52, bounce: 0.15).delay(first ? 0.12 : 0.0)
-                : Animation.spring(duration: 0.46, bounce: 0.08).delay(first ? 0.08 : 0.0)
+                ? Animation.spring(duration: 0.30, bounce: 0.14).delay(first ? 0.04 : 0.0)
+                : Animation.spring(duration: 0.28, bounce: 0.08).delay(first ? 0.03 : 0.0)
             withAnimation(motion) {
                 insertion = isConnected ? 1 : 0
             }
@@ -360,24 +348,16 @@ private struct USBCablePlugCanvas: View, Animatable {
         set { insertion = newValue }
     }
 
-    private static let bodyGradient = LinearGradient(
-        colors: [Color(white: 0.99), Color(white: 0.85)],
-        startPoint: .top,
-        endPoint: .bottom
-    )
-    private static let metalGradient = LinearGradient(
-        colors: [Color(white: 0.78), Color(white: 0.56)],
-        startPoint: .top,
-        endPoint: .bottom
-    )
+    private static let bodyGradient = LinearGradient(colors: [Color(white: 0.99), Color(white: 0.85)], startPoint: .top, endPoint: .bottom)
+    private static let metalGradient = LinearGradient(colors: [Color(white: 0.78), Color(white: 0.56)], startPoint: .top, endPoint: .bottom)
 
     var body: some View {
         let unit = min(max(insertion, 0), 1)
         let contact = min(1, max(0, (insertion - 0.80) / 0.20))
         let seatPulse = sin(contact * .pi)
         let cableWave = sin(unit * .pi) * 1.5
-        let portX: CGFloat = 35.0
-        let plugCenterX: CGFloat = 17.0 + 11.7 * insertion
+        let portX: CGFloat = 36.5
+        let plugCenterX: CGFloat = 18.5 + 11.7 * insertion
         let cableJoinX = plugCenterX - 7.5
         let plugOpacity: Double = dimming ? (0.54 + 0.46 * unit) : 1.0
 
@@ -385,7 +365,7 @@ private struct USBCablePlugCanvas: View, Animatable {
             ZStack {
                 // Smooth white braided cable curve flowing cleanly into the strain relief
                 Path { path in
-                    path.move(to: CGPoint(x: 3.5, y: 17.0))
+                    path.move(to: CGPoint(x: 4.5, y: 17.0))
                     path.addCurve(
                         to: CGPoint(x: cableJoinX, y: 11.0),
                         control1: CGPoint(x: 6.5 + 2.5 * unit, y: 17.0 - 1.5 * unit + cableWave),
@@ -467,8 +447,8 @@ private struct ExternalDisplayGlyph: View {
             }
             let first = (oldVal == isConnected)
             let anim = isConnected
-                ? Animation.spring(duration: 0.56, bounce: 0.08).delay(first ? 0.09 : 0.0)
-                : Animation.spring(duration: 0.46, bounce: 0.06).delay(first ? 0.06 : 0.0)
+                ? Animation.spring(duration: 0.30, bounce: 0.08).delay(first ? 0.04 : 0.0)
+                : Animation.spring(duration: 0.28, bounce: 0.06).delay(first ? 0.03 : 0.0)
             withAnimation(anim) {
                 wakeProgress = isConnected ? 1 : 0
             }
@@ -554,6 +534,7 @@ private struct ExternalDisplayCanvas: View, Animatable {
         }
         .frame(width: 42, height: 22)
         .scaleEffect(scale)
+        .frame(width: 42, height: 22)
         .opacity(frameOpacity)
     }
 }
@@ -575,9 +556,9 @@ struct NotchUSBConfirmationGlyph: View {
         // A card inserted into an already-connected reader can arrive directly as a mount.
         let entering = !appeared && !reduceMotion
         let confirmed = ready && !entering
-        let sealSpring: Animation? = reduceMotion ? nil : .spring(duration: 0.48, bounce: 0.16)
-        let gatherMotion: Animation? = reduceMotion ? nil : .easeInOut(duration: 0.48)
-        let checkSpring: Animation? = reduceMotion ? nil : .spring(duration: 0.42, bounce: 0.12).delay(confirmed ? 0.06 : 0)
+        let sealSpring: Animation? = reduceMotion ? nil : .spring(duration: 0.30, bounce: 0.15)
+        let gatherMotion: Animation? = reduceMotion ? nil : .easeInOut(duration: 0.30)
+        let checkSpring: Animation? = reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.12).delay(confirmed ? 0.04 : 0)
 
         ZStack {
             // Subtle green interior tint blooming cleanly once sealed.
@@ -660,8 +641,15 @@ private struct PendingOrbitalArc: View {
             .rotationEffect(.degrees(orbiting ? 270 : -90))
             .onAppear {
                 guard !reduceMotion else { return }
-                withAnimation(.linear(duration: 0.85).repeatForever(autoreverses: false)) {
-                    orbiting = true
+                withAnimation(.linear(duration: 0.85).repeatForever(autoreverses: false)) { orbiting = true }
+            }
+            .onChange(of: reduceMotion) { _, reduced in
+                if reduced {
+                    var t = Transaction()
+                    t.disablesAnimations = true
+                    withTransaction(t) { orbiting = false }
+                } else {
+                    withAnimation(.linear(duration: 0.85).repeatForever(autoreverses: false)) { orbiting = true }
                 }
             }
     }
@@ -711,18 +699,14 @@ struct NotchUSBUsageMeter: View {
                     animatedFraction = clampedFraction
                 } else {
                     animatedFraction = 0
-                    withAnimation(SaumMotion.Notch.content.delay(SaumChoreography.contentDelay)) {
-                        animatedFraction = clampedFraction
-                    }
+                    withAnimation(SaumMotion.Notch.content) { animatedFraction = clampedFraction }
                 }
             }
             .onChange(of: clampedFraction) { _, newValue in
                 if reduceMotion {
                     animatedFraction = newValue
                 } else {
-                    withAnimation(SaumMotion.Notch.content) {
-                        animatedFraction = newValue
-                    }
+                    withAnimation(SaumMotion.Notch.content) { animatedFraction = newValue }
                 }
             }
     }

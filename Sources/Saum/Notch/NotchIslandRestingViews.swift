@@ -10,13 +10,16 @@ extension NotchIslandSurfaceView {
         let hovering = model.phase == .hoverPeek
         let resting = model.isResting && model.showsNowPlayingArtworkOnLeftEar && !model.restingLayout(isHovering: hovering).hidesEarBadges
         if let track = model.nowPlayingTrack, expanded || resting {
-            let band = model.hasCollapsedChinContent ? model.notchHeight : model.currentHeight
+            let band = model.notchHeight
             let wing = model.restingLayout(isHovering: false).wingWidth
             let size: CGFloat = expanded ? 48 : min(20, max(16, floor(min(wing - 12, model.notchHeight - 12))))
-            let inset = max(5, (band - size) / 2)
+            let inset = min(max(5, (band - size) / 2), max(4, wing - size - 2))
             let top = model.hasHardwareNotch ? max(model.notchHeight, 32) : 30
             let stretch = reduceMotion ? 0 : model.rubberBandStretch * 0.35
             let radius = expanded ? SaumRadius.tile : max(5, min(7.5, bottomRadius - inset))
+            let ear = earRadius
+            let notchW = model.notchWidth
+            let allowWingFade = resting && !expanded && !reduceMotion
             NotchRestingArtworkBadge(
                 artwork: model.nowPlayingArtwork, accentColor: Color(nsColor: model.nowPlayingAccentColor),
                 sourceSymbol: track.source.symbolName, size: size, cornerRadius: radius
@@ -25,6 +28,12 @@ extension NotchIslandSurfaceView {
             .opacity(track.isPlaying ? 1 : (expanded ? 0.80 : 0.64))
             .animation(SaumMotion.Notch.adaptive(SaumMotion.Notch.emphasis, reduceMotion: reduceMotion), value: track.isPlaying)
             .offset(x: earRadius + (expanded ? 12 : inset), y: expanded ? top + 7 + stretch : (band - size) / 2)
+            .visualEffect { content, proxy in
+                let surfaceWidth = proxy.bounds(of: .named("notch.surface"))?.width ?? (wing * 2 + notchW + ear * 2)
+                let visibleWing = max(0, (surfaceWidth - notchW) * 0.5 - ear)
+                let wallOpacity = min(1, max(0, (visibleWing - (inset + size) + 8) / 8))
+                return content.opacity(allowWingFade ? wallOpacity : 1)
+            }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
             .transition(.opacity)
@@ -40,14 +49,15 @@ extension NotchIslandSurfaceView {
 
         if (model.hasLeftEarContent || model.hasRightEarContent) && !layout.hidesEarBadges {
             let baseWing = model.restingLayout(isHovering: false).wingWidth
-            let earBandHeight: CGFloat = !model.hasCollapsedChinContent
-                ? model.currentHeight
-                : model.notchHeight
+            let renderedWingWidth = max(0, layout.wingWidth)
+            let earBandHeight: CGFloat = model.notchHeight
             let ringSize: CGFloat = min(18, max(16, floor(min(baseWing - 12, model.notchHeight - 13))))
             let ringConcentricInset = max(5.5, (earBandHeight - ringSize) * 0.5)
             let artSize: CGFloat = min(20, max(16, floor(min(baseWing - 12, model.notchHeight - 12))))
             let artConcentricInset = max(5.0, (earBandHeight - artSize) * 0.5)
-            let leftOuterInset: CGFloat = model.showsNowPlayingArtworkOnLeftEar ? artConcentricInset : ringConcentricInset
+            let leftBadgeWidth: CGFloat = model.showsNowPlayingArtworkOnLeftEar ? artSize : (model.showsDownloadWings ? 18 : ringSize)
+            let leftMaxSafeInset = max(4.0, renderedWingWidth - leftBadgeWidth - 2.0)
+            let leftOuterInset = min(model.showsNowPlayingArtworkOnLeftEar ? artConcentricInset : ringConcentricInset, leftMaxSafeInset)
             let badgeHoverScale: CGFloat = (isHovering && !reduceMotion) ? 1.018 : 1.0
             HStack(spacing: 0) {
                 // Keep schedule and system badges on their original sides, nestled concentrically into the outer corners
@@ -160,22 +170,22 @@ extension NotchIslandSurfaceView {
                     + ((model.privacySensorSnapshot.cameraActive || model.privacySensorSnapshot.microphoneActive) ? 1 : 0)
                 let privacyDotDiameter: CGFloat = privacyDotCount > 1 ? 5.5 : 6.5
                 let privacyDotGroupWidth = CGFloat(privacyDotCount) * privacyDotDiameter + CGFloat(max(0, privacyDotCount - 1)) * 3
-                let privacyEarSafeInset = max(8.0, earRadius + 2.0)
                 let notchWidth = model.notchWidth
-                // Use the destination wing for layout, then follow its live rendered boundary below.
-                let renderedWingWidth = max(0, layout.wingWidth)
+                // Right ZStack already ends at `shapeWidth - earRadius`, so keep outer insets inside `renderedWingWidth`.
                 let rightOuterInset: CGFloat = {
-                    let legacyMaxSafeInset = max(6.0, renderedWingWidth - 20.0)
-                    let ideal: CGFloat
                     if model.showsNowPlayingSpectrumOnRightEar {
-                        ideal = max(6.0, (earBandHeight - 16) * 0.5)
+                        let maxSafe = max(4.0, renderedWingWidth - 18.0)
+                        return min(max(6.0, (earBandHeight - 16) * 0.5), maxSafe)
                     } else if model.showsPrivacyDotOnRightEar {
-                        ideal = privacyDotCount > 1 ? max(privacyEarSafeInset, (earBandHeight - 16) * 0.5) : max(privacyEarSafeInset, (earBandHeight - 10) * 0.5)
-                        return ideal
+                        let ideal = privacyDotCount > 1
+                            ? max(6.0, (earBandHeight - 16) * 0.5)
+                            : max(6.0, (earBandHeight - 10) * 0.5)
+                        let maxSafe = max(4.0, renderedWingWidth - privacyDotGroupWidth - 2.0)
+                        return min(ideal, maxSafe)
                     } else {
-                        ideal = max(7.0, (earBandHeight - 14) * 0.5)
+                        let maxSafe = max(4.0, renderedWingWidth - 16.0)
+                        return min(max(7.0, (earBandHeight - 14) * 0.5), maxSafe)
                     }
-                    return min(ideal, legacyMaxSafeInset)
                 }()
                 ZStack(alignment: .trailing) {
                     Color.clear
@@ -205,6 +215,7 @@ extension NotchIslandSurfaceView {
                             return result
                         }()
                         let dotDiameter = privacyDotDiameter
+                        let ear = earRadius
                         HStack(spacing: 3) {
                             ForEach(dotColors.indices, id: \.self) { index in
                                 let color = dotColors[index]
@@ -224,11 +235,11 @@ extension NotchIslandSurfaceView {
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
                         .visualEffect { content, proxy in
                             let surfaceWidth = proxy.bounds(of: .named("notch.surface"))?.width
-                                ?? (renderedWingWidth * 2 + notchWidth)
-                            let visibleWingWidth = max(0, (surfaceWidth - notchWidth) * 0.5)
+                                ?? (renderedWingWidth * 2 + notchWidth + ear * 2)
+                            let visibleWingWidth = max(0, (surfaceWidth - notchWidth) * 0.5 - ear)
                             let inwardShift = min(0, visibleWingWidth - renderedWingWidth)
                             let fadeDistance: CGFloat = 8
-                            let requiredWidth = privacyDotGroupWidth + privacyEarSafeInset
+                            let requiredWidth = privacyDotGroupWidth + rightOuterInset
                             let opacity = min(1, max(0, (visibleWingWidth - requiredWidth + fadeDistance) / fadeDistance))
                             return content.offset(x: inwardShift).opacity(opacity)
                         }
@@ -251,12 +262,17 @@ extension NotchIslandSurfaceView {
                             .padding(.trailing, rightOuterInset)
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
                     } else if model.showsDownloadWings, let item = model.activeDownload {
+                        let maxValueWidth = max(16, renderedWingWidth - rightOuterInset - 2)
                         NotchDownloadWingView(item: item, showsValue: true)
+                            .minimumScaleFactor(0.75)
+                            .frame(maxWidth: maxValueWidth, alignment: .trailing)
                             .padding(.trailing, rightOuterInset)
                             .onTapGesture(perform: onOpenDownload)
                     } else if model.showsNowPlayingSpectrumOnRightEar {
                         let track = model.nowPlayingTrack
                         let playing = track?.isPlaying == true
+                        let ear = earRadius
+                        let allowWingFade = !reduceMotion
                         let activeLyrics: SongLyrics? = track.flatMap { t in
                             model.nowPlayingLyrics?.id == MusicRecordingKey(t) ? model.nowPlayingLyrics?.lyrics : nil
                         }
@@ -276,6 +292,13 @@ extension NotchIslandSurfaceView {
                         .opacity(playing ? 1.0 : 0.48)
                         .animation(SaumMotion.Notch.adaptive(SaumMotion.Notch.micro, reduceMotion: reduceMotion), value: playing)
                         .padding(.trailing, rightOuterInset)
+                        .visualEffect { content, proxy in
+                            let surfaceWidth = proxy.bounds(of: .named("notch.surface"))?.width
+                                ?? (renderedWingWidth * 2 + notchWidth + ear * 2)
+                            let visibleWing = max(0, (surfaceWidth - notchWidth) * 0.5 - ear)
+                            let wallOpacity = min(1, max(0, (visibleWing - (rightOuterInset + 16) + 8) / 8))
+                            return content.opacity(allowWingFade ? wallOpacity : 1)
+                        }
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
                     }
                 }
@@ -311,6 +334,8 @@ extension NotchIslandSurfaceView {
                 let rec = MusicRecordingKey(track)
                 let lyrics = model.nowPlayingLyrics?.id == rec ? model.nowPlayingLyrics?.lyrics : nil
                 let restingHeight = model.notchHeight + 28
+                let collapseFloor = model.notchHeight + 14
+                let allowWallFade = !reduceMotion
                 NotchCollapsedLyricStripView(
                     track: track,
                     lyrics: lyrics,
@@ -323,7 +348,9 @@ extension NotchIslandSurfaceView {
                 .padding(.top, model.notchHeight)
                 .visualEffect { content, proxy in
                     let height = proxy.bounds(of: .named("notch.surface"))?.height ?? restingHeight
-                    return content.opacity(max(0, min(1, (restingHeight + 30 - height) / 30)))
+                    let expandOpacity = max(0, min(1, (restingHeight + 30 - height) / 30))
+                    let collapseOpacity = max(0, min(1, (height - collapseFloor) / 8))
+                    return content.opacity(allowWallFade ? min(expandOpacity, collapseOpacity) : 1.0)
                 }
                 .transition(.opacity)
             }
@@ -344,7 +371,7 @@ extension NotchIslandSurfaceView {
     @ViewBuilder
     func focusHUDStrip(_ hud: NotchFocusHUD) -> some View {
         if let layout = model.powerLayout {
-            NotchPowerHUD(hud: hud, layout: layout, language: appState.language)
+            NotchPowerHUD(hud: hud, layout: layout, language: appState.language, reduceMotionOverride: reduceMotionOverride)
         } else {
             focusAndCapsStrip(hud)
         }
@@ -352,8 +379,9 @@ extension NotchIslandSurfaceView {
 
     private func focusAndCapsStrip(_ hud: NotchFocusHUD) -> some View {
         let cutout = model.hasHardwareNotch ? model.notchWidth : 0
-        let wing = (model.currentWidth - cutout) / 2
-        let outerInset = max(NotchFocusHUD.outerInset, earRadius + 12)
+        let ear = model.currentEarRadius
+        let wing = max(0, (model.currentWidth - cutout) / 2 - ear)
+        let outerInset = max(12, NotchFocusHUD.outerInset - ear)
         return HStack(alignment: .center, spacing: 0) {
             HStack(spacing: NotchFocusHUD.spacing) {
                 NotchHUDGlyph(symbolName: hud.symbolName, tint: hud.tint, kind: hud.motionKind)
@@ -367,8 +395,8 @@ extension NotchIslandSurfaceView {
             .padding(.leading, outerInset)
             .padding(.trailing, NotchFocusHUD.cutoutInset)
             .frame(width: wing, alignment: .leading)
-            .clipped()
             .modifier(NotchWingUnfold(edge: .leading, delay: SaumChoreography.wingDelay))
+            .clipped()
 
             Color.clear.frame(width: cutout)
 
@@ -382,7 +410,9 @@ extension NotchIslandSurfaceView {
                 .padding(.trailing, outerInset)
                 .frame(width: wing, alignment: .trailing)
                 .modifier(NotchWingUnfold(edge: .trailing, delay: SaumChoreography.trailingWingDelay))
+                .clipped()
         }
+        .padding(.horizontal, ear)
         .frame(height: model.currentHeight)
     }
 
@@ -642,7 +672,7 @@ struct NotchCollapsedCountdownHintView: View {
             .fixedSize()
             .layoutPriority(1)
         }
-        .padding(.bottom, 3)
+        .padding(.bottom, 1)
         .frame(maxWidth: .infinity, alignment: .center)
         .frame(height: 24, alignment: .center)
         .clipped()

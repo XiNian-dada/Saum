@@ -13,13 +13,13 @@ struct NotchWeatherGreetingCard: View {
     let detailsRevealed: Bool
     let reduceMotion: Bool
 
-    static let wideDetailsHeight: CGFloat = 34
+    static let wideDetailsHeight: CGFloat = 38
     static let crowdedDetailsHeight: CGFloat = 54
 
     static func wingWidth(cutout: CGRect, bar: CGRect, statusFrames: [CGRect]) -> CGFloat? {
         // Reserve outer corner clearance beyond each wing so the island never touches neighboring status items.
         let available = NotchRestingLayout.sideClearance(cutout: cutout, menuBar: bar, statusFrames: statusFrames) - 10
-        return available >= 54 ? min(76, available) : nil
+        return available >= 54 ? min(82, available) : nil
     }
 
     private var snapshot: WeatherSnapshot { notice.snapshot }
@@ -122,19 +122,20 @@ struct NotchWeatherGreetingCard: View {
     }
 
     private func greetingSummaryLine(compact: Bool) -> some View {
-        HStack(spacing: 0) {
-            Text(verbatim: notice.greeting)
-                .font(.system(size: compact ? 11 : 12, weight: NotchType.titleWeight(for: language)))
-                .foregroundStyle(.white.opacity(0.96))
-            Text(verbatim: " · ")
-                .font(.system(size: compact ? 11 : 12, weight: .medium))
-                .foregroundStyle(.white.opacity(0.38))
-            Text(verbatim: notice.advice)
-                .font(.system(size: compact ? 11 : 12, weight: .medium))
-                .foregroundStyle(.white.opacity(0.84))
-        }
-        .lineLimit(1)
-        .truncationMode(.tail)
+        let greeting = Text(verbatim: notice.greeting)
+            .font(.system(size: compact ? 11 : 12, weight: NotchType.titleWeight(for: language)))
+            .foregroundStyle(.white.opacity(0.96))
+        let separator = Text(verbatim: " · ")
+            .foregroundStyle(.white.opacity(0.38))
+        let advice = Text(verbatim: notice.advice)
+            .foregroundStyle(.white.opacity(0.84))
+        return Text("\(greeting)\(separator)\(advice)")
+            .font(.system(size: compact ? 11 : 12, weight: .medium))
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+            .multilineTextAlignment(.center)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .center)
     }
 
     private func formattedTemperature(_ celsius: Double) -> String {

@@ -18,16 +18,19 @@ struct NotchDownloadCardView: View {
     @State private var shimmer = false
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: isCompleted ? 0 : 12) {
             HStack(spacing: 12) {
                 HStack(spacing: 12) {
-                    Image(systemName: isCompleted ? "checkmark.circle.fill" : "arrow.down.circle.fill")
-                        .foregroundStyle(isCompleted ? SaumPalette.normal : NotchInk.primary)
-                        .contentTransition(.identity)
-                        .font(.system(size: 24, weight: .medium))
-                        .frame(width: 30, height: 30)
-                        .animation(nil, value: isCompleted)
-                        .accessibilityHidden(true)
+                    ZStack {
+                        Image(systemName: isCompleted ? "checkmark.circle.fill" : "arrow.down.circle.fill")
+                            .id(isCompleted)
+                            .foregroundStyle(isCompleted ? SaumPalette.normal : NotchInk.primary)
+                            .font(.system(size: 24, weight: .medium))
+                            .transition(.opacity)
+                    }
+                    .frame(width: 30, height: 30)
+                    .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: isCompleted)
+                    .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.displayName).font(NotchType.headline).lineLimit(1).truncationMode(.middle)
                             .help(item.displayName)
@@ -58,7 +61,7 @@ struct NotchDownloadCardView: View {
                 }
                 Button(action: onOpenFolder) {
                     Image(systemName: "folder").font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(NotchInk.secondary).frame(width: 30, height: 30)
+                        .foregroundStyle(NotchInk.secondary).frame(width: 30, height: 30, alignment: .trailing).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!allowsFileAccess || item.isPreview)
@@ -92,9 +95,10 @@ struct NotchDownloadCardView: View {
             }
         }
         .padding(.horizontal, earRadius + 16)
-        .padding(.top, notchHeight + 12)
-        .padding(.bottom, 17)
+        .padding(.top, notchHeight + 14)
+        .padding(.bottom, 15)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .animation(reduceMotion ? nil : SaumMotion.Notch.content, value: isCompleted)
         .contentShape(Rectangle())
         .task(id: animatesIndeterminateProgress) {
             var transaction = Transaction()

@@ -29,8 +29,8 @@ struct AppleMobileDeviceGlyph: View {
             }
             let first = (oldVal == isConnected)
             let anim = isConnected
-                ? Animation.spring(duration: 0.56, bounce: 0.12).delay(first ? 0.08 : 0.0)
-                : Animation.spring(duration: 0.46, bounce: 0.06).delay(first ? 0.06 : 0.0)
+                ? Animation.spring(duration: 0.30, bounce: 0.12).delay(first ? 0.04 : 0.0)
+                : Animation.spring(duration: 0.28, bounce: 0.06).delay(first ? 0.03 : 0.0)
             withAnimation(anim) {
                 wakeProgress = isConnected ? 1 : 0
             }
@@ -158,6 +158,7 @@ private struct AppleMobileDeviceCanvas: View, Animatable {
         .rotationEffect(.degrees(tiltDeg))
         .offset(y: settleOffsetY)
         .scaleEffect(scale)
+        .frame(width: 42, height: 24)
         .opacity(frameOpacity)
     }
 

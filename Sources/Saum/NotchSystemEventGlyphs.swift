@@ -44,6 +44,9 @@ struct NotchBatteryMilestoneGlyph: View {
                         .stroke(Color.white.opacity(0.76), lineWidth: 1.3)
 
                     RoundedRectangle(cornerRadius: 1.9, style: .continuous)
+                        .fill(Color.white.opacity(0.16))
+                        .padding(2.3)
+                    RoundedRectangle(cornerRadius: 1.9, style: .continuous)
                         .fill(fillColor)
                         .overlay {
                             if isPositiveMilestone && !reduceMotion {
@@ -281,7 +284,7 @@ struct NotchNetworkGlyph: View {
                     phase = 1.0
                 }
             case .restoredOnline(.wifi), .restoredOnline(.other):
-                withAnimation(.easeOut(duration: 0.52).delay(0.08)) {
+                withAnimation(SaumMotion.Notch.content.delay(0.08)) {
                     phase = 1.0
                 }
             case .wentOffline:
@@ -567,9 +570,11 @@ struct NotchAirPodsListeningModeGlyph: View {
             if mode != .off {
                 Circle()
                     .fill(accentColor.opacity(0.24))
-                    .frame(width: compact ? 18 : 22, height: compact ? 18 : 22)
-                    .blur(radius: 4.5)
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.34), value: mode)
+                    .frame(width: 16, height: 16)
+                    .blur(radius: 3.5)
+                    .frame(width: 22, height: 22)
+                    .clipShape(Circle())
+                    .animation(reduceMotion ? nil : SaumMotion.Notch.content, value: mode)
             }
 
             AirPodsListeningModeCanvas(
@@ -599,7 +604,7 @@ struct NotchAirPodsListeningModeGlyph: View {
             pulseProgress = 0.0
         }
         DispatchQueue.main.async {
-            withAnimation(.spring(duration: 0.52, bounce: 0.20)) {
+            withAnimation(SaumMotion.Notch.emphasis) {
                 pulseProgress = 1.0
             }
         }

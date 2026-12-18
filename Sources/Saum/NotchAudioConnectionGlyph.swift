@@ -58,7 +58,10 @@ struct NotchAudioConnectionCard: View {
             if let wingWidth {
                 VStack(spacing: 0) {
                     HStack(spacing: 0) {
-                        glyph.frame(width: wingWidth).scaleEffect(min(1, max(0.60, (wingWidth - 10) / 54)))
+                        glyph
+                            .frame(width: 54, height: 28)
+                            .scaleEffect(min(1, max(0.60, (wingWidth - 10) / 54)))
+                            .frame(width: wingWidth, height: notchHeight)
                         Color.clear.frame(width: notchWidth)
                         indicator
                             .airPodsReadout(.indicator, in: handoffNamespace, isSource: handoffNamespace != nil)
@@ -83,14 +86,18 @@ struct NotchAudioConnectionCard: View {
             } else {
                 VStack(spacing: 2) {
                     HStack(spacing: 5) {
-                        glyph.frame(width: 32).scaleEffect(0.79)
+                        glyph
+                            .frame(width: 54, height: 28)
+                            .scaleEffect(0.79)
+                            .frame(width: 43, height: 28)
                         nameLabel
                             .airPodsReadout(.name, in: handoffNamespace, isSource: handoffNamespace != nil)
                             .frame(maxWidth: .infinity)
+                            .modifier(NotchDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion, hiddenScale: 0.94, hiddenOffsetY: -4, fadeWhenReducedMotion: true))
                         indicator
                             .airPodsReadout(.indicator, in: handoffNamespace, isSource: handoffNamespace != nil)
-                            .frame(width: 32)
                             .scaleEffect(0.90)
+                            .frame(width: 42, alignment: .trailing)
                     }
                     .frame(height: notice.battery?.hasEarReadings == true ? 28 : 34)
                     if notice.battery?.hasEarReadings == true {
@@ -103,12 +110,12 @@ struct NotchAudioConnectionCard: View {
                         }
                         .padding(.horizontal, 4)
                         .frame(height: 18, alignment: .center)
+                        .modifier(NotchDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion, hiddenScale: 0.94, hiddenOffsetY: -4, fadeWhenReducedMotion: true))
                     }
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
                 .frame(width: notchWidth)
-                .modifier(NotchDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion, hiddenScale: 0.94, hiddenOffsetY: -4, fadeWhenReducedMotion: true))
                 .padding(.top, notchHeight + 2)
             }
         }
