@@ -1,4 +1,5 @@
 import AppKit
+import CoreGraphics
 import QuartzCore
 
 /// Renders a non-activating, GPU-accelerated CoreAnimation fly-in thumbnail that arcs from a captured
@@ -233,7 +234,9 @@ final class ScreenshotFlyInAnimator {
         let imageLayer = CALayer()
         imageLayer.position = .zero
         imageLayer.bounds = CGRect(origin: .zero, size: sourceRect.size)
-        imageLayer.contents = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        if let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            imageLayer.contents = Self.thumbnailImage(cgImage)
+        }
         imageLayer.contentsGravity = .resizeAspectFill
         imageLayer.contentsScale = backingScale
         imageLayer.masksToBounds = true
@@ -245,6 +248,23 @@ final class ScreenshotFlyInAnimator {
         containerLayer.addSublayer(imageLayer)
         hostView.layer?.addSublayer(containerLayer)
         return (containerLayer, imageLayer)
+    }
+
+    private static func thumbnailImage(_ image: CGImage) -> CGImage {
+        let maximumDimension = 320
+        let longestSide = max(image.width, image.height)
+        guard longestSide > maximumDimension else { return image }
+        let scale = CGFloat(maximumDimension) / CGFloat(longestSide)
+        let width = max(1, Int((CGFloat(image.width) * scale).rounded()))
+        let height = max(1, Int((CGFloat(image.height) * scale).rounded()))
+        let colorSpace = image.colorSpace ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return image }
+        context.interpolationQuality = .medium
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage() ?? image
     }
 
     private func runMouseChasingFlyIn(

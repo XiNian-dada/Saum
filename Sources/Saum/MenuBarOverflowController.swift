@@ -18,9 +18,7 @@ struct CapturedOverflowItem: Identifiable {
     let axMenuBarItem: AXUIElement?
 
     var displayTitle: String {
-        if let name = resolvedAppName, !name.isEmpty {
-            return name
-        }
+        if let name = resolvedAppName, !name.isEmpty { return name }
         return snapshot.displayName
     }
 }
@@ -99,6 +97,7 @@ final class MenuBarOverflowController {
     var dismissalLocalMonitor: Any?
     var dismissalGlobalMonitor: Any?
     var idleTask: Task<Void, Never>?
+    var idleReclaimTask: Task<Void, Never>?
     var yieldVisibilityTask: Task<Void, Never>?
     var nativeInterfaceIsOpen: (() -> Bool)?
     var nativeInterfaceWatchTask: Task<Void, Never>?
@@ -125,6 +124,7 @@ final class MenuBarOverflowController {
 
     init(state: AppState) {
         self.state = state
+        AXElementHelpers.ensureSystemWideTimeout()
     }
 
     func attach(statusItem: NSStatusItem?, barrierStatusItem: NSStatusItem?) {
@@ -153,12 +153,7 @@ final class MenuBarOverflowController {
         }
 
         if let screen = activeMenuBarScreen() {
-            let rightWidth: Double?
-            if let auxRight = screen.auxiliaryTopRightArea {
-                rightWidth = Double(auxRight.width)
-            } else {
-                rightWidth = nil
-            }
+            let rightWidth = screen.auxiliaryTopRightArea.map { Double($0.width) }
             if state.detectedRightSafeZonePt != rightWidth {
                 state.detectedRightSafeZonePt = rightWidth
             }
@@ -215,15 +210,10 @@ final class MenuBarOverflowController {
         guard isShown else { return false }
         let item = CapturedOverflowItem(
             snapshot: StatusBarWindowSnapshot(
-                windowID: .max, ownerPID: getpid(), ownerName: "Saum",
-                bounds: .zero, isOnscreen: false
+                windowID: .max, ownerPID: getpid(), ownerName: "Saum", bounds: .zero, isOnscreen: false
             ),
-            image: nil,
-            fallbackAppIcon: nil,
-            fallbackSymbolName: nil,
-            resolvedAppName: nil,
-            resolvedPID: nil,
-            axMenuBarItem: nil
+            image: nil, fallbackAppIcon: nil, fallbackSymbolName: nil,
+            resolvedAppName: nil, resolvedPID: nil, axMenuBarItem: nil
         )
         let wasYielding = state.isYieldingMenuBarSpace
         activateItem(item, isRightClick: false, destination: nil)
@@ -233,6 +223,9 @@ final class MenuBarOverflowController {
     }
 
     func show(takingKeyboardFocus: Bool = false, asSettingsPreview: Bool = false) {
+        AXElementHelpers.ensureSystemWideTimeout()
+        idleReclaimTask?.cancel()
+        idleReclaimTask = nil
         statusItem?.button?.highlight(true)
         let wasClosing = dismissalID != nil
         dismissalID = nil
@@ -423,9 +416,21 @@ final class MenuBarOverflowController {
         self.panel = nil
         shelfScreenID = nil
         dismissalID = nil
+        scheduleIdleResourceReclaim()
+    }
+
+    func scheduleIdleResourceReclaim() {
+        idleReclaimTask?.cancel()
+        idleReclaimTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(12))
+            guard !Task.isCancelled else { return }
+            self?.releaseIdleResources()
+        }
     }
 
     func releaseIdleResources() {
+        idleReclaimTask?.cancel()
+        idleReclaimTask = nil
         guard panel == nil, forwardingReveal == nil else { return }
         yieldVisibilityTask?.cancel()
         yieldVisibilityTask = nil
@@ -640,12 +645,8 @@ final class MenuBarOverflowController {
                 self.close()
                 self.onOpenOverflowSettings?()
             },
-            onRequestScreenRecording: { [weak self] in
-                self?.requestScreenRecordingPermission()
-            },
-            onRequestAccessibility: { [weak self] in
-                self?.requestAccessibilityPermission()
-            }
+            onRequestScreenRecording: { [weak self] in self?.requestScreenRecordingPermission() },
+            onRequestAccessibility: { [weak self] in self?.requestAccessibilityPermission() }
         )
 
         let hosting: NSHostingController<OverflowShelfPanelView>
@@ -710,12 +711,7 @@ final class MenuBarOverflowController {
 
     func cocoaToQuartz(_ rect: NSRect) -> CGRect {
         let primaryHeight = NSScreen.screens.first?.frame.height ?? NSScreen.main?.frame.height ?? 0
-        return CGRect(
-            x: rect.minX,
-            y: primaryHeight - rect.maxY,
-            width: rect.width,
-            height: rect.height
-        )
+        return CGRect(x: rect.minX, y: primaryHeight - rect.maxY, width: rect.width, height: rect.height)
     }
 
     static func hasOpenPopupMenuWindow(ownerPIDs: Set<pid_t>) -> Bool {

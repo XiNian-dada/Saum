@@ -431,6 +431,7 @@ extension MenuBarOverflowController {
         return await first + last
     }
     nonisolated static func resolveExtraMenuBarItems(in apps: [NSRunningApplication]) -> sending [ResolvedExtraItem] {
+        AXElementHelpers.ensureSystemWideTimeout()
         let ownPID = getpid()
         var results: [ResolvedExtraItem] = []
         results.reserveCapacity(16)
@@ -440,27 +441,38 @@ extension MenuBarOverflowController {
             guard pid > 0, pid != ownPID else { continue }
             let bid = app.bundleIdentifier ?? ""
             let appEl = AXUIElementCreateApplication(pid)
-            AXUIElementSetMessagingTimeout(appEl, 0.03)
-            guard let menuBar = axElement(appEl, kAXExtrasMenuBarAttribute) else { continue }
-            let children = axChildren(menuBar)
+            AXElementHelpers.stampTimeout(appEl, 0.04)
+            guard let menuBar = AXElementHelpers.element(appEl, kAXExtrasMenuBarAttribute, timeout: 0.04) else { continue }
+            AXElementHelpers.stampTimeout(menuBar, 0.04)
+            let children = axChildren(menuBar, timeout: 0.04)
             guard !children.isEmpty else { continue }
             let appName = app.localizedName ?? bid
             let isControlCenter = bid.lowercased() == "com.apple.controlcenter"
-            for child in children where axString(child, kAXRoleAttribute) != kAXPopoverRole as String {
+            for child in children {
+                AXElementHelpers.stampTimeout(child, 0.04)
+                guard AXElementHelpers.string(child, kAXRoleAttribute, timeout: 0.04) != kAXPopoverRole as String else {
+                    continue
+                }
                 if isControlCenter {
-                    let axID = axString(child, kAXIdentifierAttribute)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    let axDesc = axString(child, kAXDescriptionAttribute)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    let axTitle = axString(child, kAXTitleAttribute)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let axID = AXElementHelpers.string(child, kAXIdentifierAttribute, timeout: 0.04)?
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let axDesc = AXElementHelpers.string(child, kAXDescriptionAttribute, timeout: 0.04)?
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let axTitle = AXElementHelpers.string(child, kAXTitleAttribute, timeout: 0.04)?
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     if (axID.isEmpty && axDesc.isEmpty && axTitle.isEmpty)
                         || axID.lowercased().hasPrefix("com.apple.menuextra.") {
                         continue
                     }
                 }
+                let resolvedName = isControlCenter
+                    ? (AXElementHelpers.string(child, kAXDescriptionAttribute, timeout: 0.04) ?? appName)
+                    : appName
                 results.append(
                     ResolvedExtraItem(
                         pid: pid,
-                        appName: isControlCenter ? (axString(child, kAXDescriptionAttribute) ?? appName) : appName,
-                        frame: axRect(of: child),
+                        appName: resolvedName,
+                        frame: AXElementHelpers.frame(of: child, timeout: 0.04),
                         axItem: child
                     )
                 )
@@ -538,14 +550,21 @@ extension MenuBarOverflowController {
         AXElementHelpers.element(element, attribute)
     }
     nonisolated static func axChildren(_ element: AXUIElement) -> [AXUIElement] {
+        axChildren(element, timeout: AXElementHelpers.defaultElementTimeout)
+    }
+    nonisolated static func axChildren(_ element: AXUIElement, timeout: Float) -> [AXUIElement] {
+        AXElementHelpers.stampTimeout(element, timeout)
         var ref: CFTypeRef?
         if AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &ref) == .success,
            let children = ref as? [AXUIElement], !children.isEmpty {
+            for child in children { AXElementHelpers.stampTimeout(child, timeout) }
             return children
         }
         guard AXUIElementCopyAttributeValue(element, kAXVisibleChildrenAttribute as CFString, &ref) == .success else {
             return []
         }
-        return (ref as? [AXUIElement]) ?? []
+        let children = (ref as? [AXUIElement]) ?? []
+        for child in children { AXElementHelpers.stampTimeout(child, timeout) }
+        return children
     }
 }

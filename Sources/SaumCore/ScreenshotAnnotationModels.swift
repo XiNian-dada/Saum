@@ -409,7 +409,7 @@ public enum ScreenshotSelectionGeometry {
 
     /// Returns the screen-local `contentRect` required by `NSWindow(contentRect:styleMask:backing:defer:screen:)`.
     ///
-    /// AppKit offsets `contentRect.origin` by `screen.frame.origin` whenever a non-nil `screen` is passed;
+    /// AppKit offsets `contentRect.origin` by `screen.frame.origin` whenever a non-nil `screen` is passed,
     /// passing a global `screen.frame` would double-offset secondary displays (e.g. displays stacked above or
     /// left of the primary display).
     public static func screenLocalContentRect(for screenFrame: CGRect) -> CGRect {

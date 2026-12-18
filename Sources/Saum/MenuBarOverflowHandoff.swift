@@ -62,6 +62,7 @@ extension MenuBarOverflowController {
 
                     if frame.height > 40, primaryPIDs.contains(pid), Self.hasAccessibilityPermission {
                         if let window = Self.movableStatusPanel(of: pid, matching: frame) {
+                            AXElementHelpers.stampTimeout(window, 0.08)
                             if self.forwardingReveal != nil {
                                 self.watchNativePanelUntilClosed(windowID: id, ownerPID: pid)
                             }
@@ -143,7 +144,7 @@ extension MenuBarOverflowController {
                     }
                     return
                 }
-                try? await Task.sleep(for: .milliseconds(5))
+                try? await Task.sleep(for: .milliseconds(16))
             }
         }
     }
@@ -159,6 +160,7 @@ extension MenuBarOverflowController {
 
     /// Guards against a delayed app layout pass snapping a freshly placed panel back to the left edge.
     func scheduleSnapbackGuard(for window: AXUIElement, destination: PanelAnchor, isOpen: @escaping () -> Bool) {
+        AXElementHelpers.stampTimeout(window, 0.08)
         postClickRestoreTask?.cancel()
         postClickRestoreTask = Task { @MainActor [weak self] in
             defer { if !Task.isCancelled { self?.postClickRestoreTask = nil } }
@@ -180,6 +182,7 @@ extension MenuBarOverflowController {
 
     private static func movableStatusPanel(of pid: pid_t, matching frame: CGRect) -> AXUIElement? {
         let panels = statusPanels(of: pid).filter { window in
+            AXElementHelpers.stampTimeout(window, 0.08)
             var settable = DarwinBoolean(false)
             return AXUIElementIsAttributeSettable(window, kAXPositionAttribute as CFString, &settable) == .success
                 && settable.boolValue

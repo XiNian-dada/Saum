@@ -55,10 +55,17 @@ enum RecordingGIFExporter {
             try Task.checkCancellation()
             let time = CMTime(seconds: timestamp, preferredTimescale: 600)
             do {
-                let image = try await generator.image(at: time).image
-                autoreleasepool {
-                    CGImageDestinationAddImage(destination, image, frameProperties)
+                var decodedImage: CGImage? = try await generator.image(at: time).image
+                let compactImage = autoreleasepool {
+                    decodedImage.flatMap { compactFrame($0, maximumSize: plan.outputPixelSize) }
                 }
+                decodedImage = nil
+                let wasAdded = autoreleasepool {
+                    guard let compactImage else { return false }
+                    CGImageDestinationAddImage(destination, compactImage, frameProperties)
+                    return true
+                }
+                guard wasAdded else { throw RecordingGIFExportError.invalidVideo }
                 addedFrames += 1
             } catch {
                 if Task.isCancelled { throw CancellationError() }
@@ -73,6 +80,29 @@ enum RecordingGIFExporter {
         }
         try fileManager.moveItem(at: temporaryURL, to: finalURL)
         return finalURL
+    }
+
+    private static func compactFrame(_ image: CGImage, maximumSize: CGSize) -> CGImage? {
+        let scale = min(
+            1,
+            CGFloat(maximumSize.width) / CGFloat(image.width),
+            CGFloat(maximumSize.height) / CGFloat(image.height)
+        )
+        let width = max(1, Int((CGFloat(image.width) * scale).rounded()))
+        let height = max(1, Int((CGFloat(image.height) * scale).rounded()))
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return nil }
+        context.interpolationQuality = .medium
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()
     }
 }
 

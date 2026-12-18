@@ -134,8 +134,13 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
 
     @objc private func copyImage() {
         guard let image else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.writeObjects([image])
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let pngData = NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:]) else {
+            return
+        }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setData(pngData, forType: .png)
         copyFeedbackTask?.cancel()
         copyButton?.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))

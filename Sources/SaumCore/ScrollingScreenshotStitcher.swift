@@ -67,7 +67,9 @@ public struct ScrollingScreenshotStitcher: Sendable {
             if initialHeight == frame.height {
                 baseFrame = frame
             } else {
-                guard let cropped = frame.cropping(to: CGRect(x: 0, y: 0, width: frame.width, height: initialHeight)) else {
+                guard let cropped = Self.detachCroppedSlice(
+                    frame, rect: CGRect(x: 0, y: 0, width: frame.width, height: initialHeight)
+                ) else {
                     return .rejectedOverlap
                 }
                 baseFrame = cropped
@@ -75,7 +77,9 @@ public struct ScrollingScreenshotStitcher: Sendable {
 
             let seamY = Self.interiorSeamY(forHeight: baseFrame.height)
             if seamY > 0, seamY < baseFrame.height,
-               let topSlice = baseFrame.cropping(to: CGRect(x: 0, y: 0, width: baseFrame.width, height: seamY)) {
+               let topSlice = Self.detachCroppedSlice(
+                baseFrame, rect: CGRect(x: 0, y: 0, width: baseFrame.width, height: seamY)
+               ) {
                 committedSlices = [topSlice]
                 committedHeight = seamY
                 tailStartY = seamY
@@ -117,14 +121,15 @@ public struct ScrollingScreenshotStitcher: Sendable {
         if actualDelta < delta {
             // Reached height cap mid-step: commit previous tail cleanly, then append only the remaining bottom rows.
             if tailStartY < previousFrame.height,
-               let prevTail = previousFrame.cropping(
-                   to: CGRect(x: 0, y: tailStartY, width: previousFrame.width, height: previousFrame.height - tailStartY)
+               let prevTail = Self.detachCroppedSlice(
+                   previousFrame,
+                   rect: CGRect(x: 0, y: tailStartY, width: previousFrame.width, height: previousFrame.height - tailStartY)
                ) {
                 committedSlices.append(prevTail)
                 committedHeight += prevTail.height
             }
-            guard let finalStrip = frame.cropping(
-                to: CGRect(x: 0, y: frame.height - delta, width: frame.width, height: actualDelta)
+            guard let finalStrip = Self.detachCroppedSlice(
+                frame, rect: CGRect(x: 0, y: frame.height - delta, width: frame.width, height: actualDelta)
             ) else {
                 return .rejectedOverlap
             }
@@ -156,8 +161,8 @@ public struct ScrollingScreenshotStitcher: Sendable {
         if correspondingY >= stickyTop {
             let stripHeight = newTailStartY - correspondingY
             guard stripHeight > 0,
-                  let cleanStrip = frame.cropping(
-                      to: CGRect(x: 0, y: correspondingY, width: frame.width, height: stripHeight)
+                  let cleanStrip = Self.detachCroppedSlice(
+                      frame, rect: CGRect(x: 0, y: correspondingY, width: frame.width, height: stripHeight)
                   ) else {
                 return .rejectedOverlap
             }
@@ -166,8 +171,8 @@ public struct ScrollingScreenshotStitcher: Sendable {
         } else {
             let bridgeHeight = min(stickyTop - correspondingY, previousFrame.height - tailStartY)
             if bridgeHeight > 0 {
-                guard let bridgeSlice = previousFrame.cropping(
-                    to: CGRect(x: 0, y: tailStartY, width: previousFrame.width, height: bridgeHeight)
+                guard let bridgeSlice = Self.detachCroppedSlice(
+                    previousFrame, rect: CGRect(x: 0, y: tailStartY, width: previousFrame.width, height: bridgeHeight)
                 ) else {
                     return .rejectedOverlap
                 }
@@ -177,8 +182,8 @@ public struct ScrollingScreenshotStitcher: Sendable {
             let currentStart = correspondingY + bridgeHeight
             let stripHeight = newTailStartY - currentStart
             if stripHeight > 0 {
-                guard let cleanStrip = frame.cropping(
-                    to: CGRect(x: 0, y: currentStart, width: frame.width, height: stripHeight)
+                guard let cleanStrip = Self.detachCroppedSlice(
+                    frame, rect: CGRect(x: 0, y: currentStart, width: frame.width, height: stripHeight)
                 ) else {
                     return .rejectedOverlap
                 }
@@ -209,8 +214,8 @@ public struct ScrollingScreenshotStitcher: Sendable {
         if tailStartY < lastFrame.height {
             if tailStartY == 0 {
                 allSlices.append(lastFrame)
-            } else if let tail = lastFrame.cropping(
-                to: CGRect(x: 0, y: tailStartY, width: lastFrame.width, height: lastFrame.height - tailStartY)
+            } else if let tail = Self.detachCroppedSlice(
+                lastFrame, rect: CGRect(x: 0, y: tailStartY, width: lastFrame.width, height: lastFrame.height - tailStartY)
             ) {
                 allSlices.append(tail)
             }
@@ -248,6 +253,26 @@ public struct ScrollingScreenshotStitcher: Sendable {
         lastFrame = nil
         tailStartY = 0
         previousSignature = nil
+    }
+
+    private static func detachCroppedSlice(_ source: CGImage, rect: CGRect) -> CGImage? {
+        guard let cropped = source.cropping(to: rect) else { return nil }
+        if rect.height >= CGFloat(source.height) * 0.85 { return cropped }
+        let width = cropped.width
+        let height = cropped.height
+        let colorSpace = cropped.colorSpace ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: cropped.bitsPerComponent,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: cropped.bitmapInfo.rawValue
+        ) else { return cropped }
+        context.interpolationQuality = .none
+        context.draw(cropped, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage() ?? cropped
     }
 
     private static func stickyTopInset(forHeight height: Int) -> Int {

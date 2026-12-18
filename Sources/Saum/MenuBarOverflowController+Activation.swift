@@ -15,7 +15,7 @@ extension MenuBarOverflowController {
     }
     func currentMenuBarItem(for item: CapturedOverflowItem, in windows: [StatusBarWindowSnapshot]) -> AXUIElement? {
         guard windows.contains(where: { $0.windowID == item.id && $0.ownerPID == item.snapshot.ownerPID }) else { return nil }
-        return item.axMenuBarItem
+        return item.axMenuBarItem.map { AXElementHelpers.stampTimeout($0, 0.08) }
     }
     func activateItem(_ item: CapturedOverflowItem, isRightClick: Bool, destination: PanelAnchor?) {
         guard isShown, inlineMenu == nil, forwardingTask == nil else { return }
@@ -135,11 +135,13 @@ extension MenuBarOverflowController {
         }
         if proxy.requestedNativeMenu {
             forwardingTask?.cancel()
+            AXElementHelpers.stampTimeout(target, 0.08)
             openOriginalMenu(for: item, target: target)
             return true
         }
         if let selection = proxy.selectedElement {
             // Dispatch only after AppKit has finished tracking the local menu.
+            AXElementHelpers.stampTimeout(selection, 0.08)
             let status = AXUIElementPerformAction(selection, kAXPressAction as CFString)
             let activated = status == .actionUnsupported
                 ? AXUIElementPerformAction(selection, kAXPickAction as CFString) == .success
@@ -180,7 +182,8 @@ extension MenuBarOverflowController {
         let notchRightEdge = screen.auxiliaryTopRightArea?.minX
         let original = item.snapshot
         let hasNativeMenu = !retryMirror && !isRightClick && initialAXTarget.map { target in
-            Self.axChildren(target).contains { Self.axString($0, kAXRoleAttribute) == kAXMenuRole as String }
+            AXElementHelpers.stampTimeout(target, 0.08)
+            return Self.axChildren(target, timeout: 0.08).contains { Self.axString($0, kAXRoleAttribute) == kAXMenuRole as String }
         } == true
         func clickPoint(_ current: StatusBarWindowSnapshot?, checkingOwner: Bool = false) -> CGPoint? {
             MenuBarOverflowPlanner.nativeClickPoint(
@@ -403,7 +406,7 @@ extension MenuBarOverflowController {
         }
     }
     static func performNativeAXAction(on target: AXUIElement, isRightClick: Bool) -> AXError? {
-        AXUIElementSetMessagingTimeout(target, 0.25)
+        AXElementHelpers.stampTimeout(target, 0.08)
         if isRightClick {
             var names: CFArray?
             guard AXUIElementCopyActionNames(target, &names) == .success,
@@ -532,10 +535,12 @@ extension MenuBarOverflowController {
     }
     static func windows(of pid: pid_t) -> [AXUIElement] {
         let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.06)
+        AXElementHelpers.stampTimeout(app, 0.08)
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success else { return [] }
-        return value as? [AXUIElement] ?? []
+        let list = value as? [AXUIElement] ?? []
+        for window in list { AXElementHelpers.stampTimeout(window, 0.08) }
+        return list
     }
     static func expectedWindowOrigin(
         for frame: CGRect,
@@ -555,6 +560,7 @@ extension MenuBarOverflowController {
         return point
     }
     static func place(_ window: AXUIElement, at anchor: PanelAnchor, content: CGRect? = nil, centered: Bool = false) -> Bool {
+        AXElementHelpers.stampTimeout(window, 0.08)
         var writable = DarwinBoolean(false)
         guard let frame = axRect(of: window),
               AXUIElementIsAttributeSettable(window, kAXPositionAttribute as CFString, &writable) == .success,
@@ -569,12 +575,13 @@ extension MenuBarOverflowController {
     }
     static func statusPanels(of pid: pid_t) -> [AXUIElement] {
         let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.06)
-        let extras = axElement(app, kAXExtrasMenuBarAttribute).map(axChildren) ?? []
+        AXElementHelpers.stampTimeout(app, 0.08)
+        let extras = axElement(app, kAXExtrasMenuBarAttribute).map { axChildren($0, timeout: 0.08) } ?? []
         let panelSubroles: Set<String> = [
             kAXSystemDialogSubrole as String, kAXDialogSubrole as String, kAXUnknownSubrole as String, ""
         ]
         let candidates = (windows(of: pid) + extras).filter { element in
+            AXElementHelpers.stampTimeout(element, 0.08)
             let role = axString(element, kAXRoleAttribute)
             if role == kAXPopoverRole as String { return true }
             guard role == kAXWindowRole as String,
@@ -596,6 +603,7 @@ extension MenuBarOverflowController {
         return children.filter { axRect(of: $0)?.isEmpty == false }
     }
     func openAccessiblePanel(from target: AXUIElement, pid: pid_t, destination: PanelAnchor, item: CapturedOverflowItem) {
+        AXElementHelpers.stampTimeout(target, 0.08)
         let previous = Self.statusPanels(of: pid)
         let baselineNormalWindows = Self.normalAppWindowIDs(for: pid)
         let hadPopupMenuBefore = Self.hasOpenPopupMenuWindow(ownerPIDs: [pid])
@@ -641,7 +649,7 @@ extension MenuBarOverflowController {
                         if !self.isSettingsPreview { self.close() }
                         return
                     }
-                    try? await Task.sleep(for: .milliseconds(5))
+                    try? await Task.sleep(for: .milliseconds(16))
                 } while ContinuousClock.now < deadline
                 guard !Task.isCancelled else { return }
                 if !isControlCenter {
@@ -706,6 +714,9 @@ extension MenuBarOverflowController {
             onRequestYieldSpace?(false, false)
         case nil:
             break
+        }
+        if reveal != nil, panel == nil {
+            scheduleIdleResourceReclaim()
         }
     }
     func showMenuFeedback(_ key: String, for item: CapturedOverflowItem) {

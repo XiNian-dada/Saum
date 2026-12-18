@@ -12,13 +12,11 @@ private struct ScreenshotExportRequest: Sendable {
     let scale: CGFloat
     let scaleY: CGFloat
     let needsPNG: Bool
-    let needsTIFF: Bool
 }
 
 private struct ScreenshotExportResult: Sendable {
     let image: CGImage
     let pngData: Data?
-    let tiffData: Data?
     let selectionSize: CGSize
     let screenRect: CGRect
 }
@@ -160,10 +158,10 @@ final class ScreenshotOverlayWindowController: NSObject {
         exportTask = Task { [weak self] in
             guard let self else { return }
             defer { if self.sessionGeneration == generation { self.exportTask = nil } }
-            guard let exported = await exportSelection(needsPNG: true, needsTIFF: true),
+            guard let exported = await exportSelection(needsPNG: true),
                   !Task.isCancelled, self.sessionGeneration == generation,
                   let pngData = exported.pngData else { return }
-            writeToPasteboard(pngData: pngData, tiffData: exported.tiffData)
+            writeToPasteboard(pngData: pngData)
             let callback = onConfirmStow
             dismiss()
             callback?(pngData, exported.image, exported.screenRect)
@@ -177,10 +175,10 @@ final class ScreenshotOverlayWindowController: NSObject {
         exportTask = Task { [weak self] in
             guard let self else { return }
             defer { if self.sessionGeneration == generation { self.exportTask = nil } }
-            guard let exported = await exportSelection(needsPNG: true, needsTIFF: true),
+            guard let exported = await exportSelection(needsPNG: true),
                   !Task.isCancelled, self.sessionGeneration == generation,
                   let pngData = exported.pngData else { return }
-            writeToPasteboard(pngData: pngData, tiffData: exported.tiffData)
+            writeToPasteboard(pngData: pngData)
             let callback = onCopyOnly
             dismiss()
             callback?(pngData, exported.image, exported.screenRect)
@@ -194,7 +192,7 @@ final class ScreenshotOverlayWindowController: NSObject {
         exportTask = Task { [weak self] in
             guard let self else { return }
             defer { if self.sessionGeneration == generation { self.exportTask = nil } }
-            guard let exported = await exportSelection(needsPNG: false, needsTIFF: false),
+            guard let exported = await exportSelection(needsPNG: false),
                   !Task.isCancelled, self.sessionGeneration == generation else { return }
             let callback = onPin
             dismiss()
@@ -209,7 +207,7 @@ final class ScreenshotOverlayWindowController: NSObject {
         exportTask = Task { [weak self] in
             guard let self else { return }
             defer { if self.sessionGeneration == generation { self.exportTask = nil } }
-            guard let exported = await exportSelection(needsPNG: true, needsTIFF: false),
+            guard let exported = await exportSelection(needsPNG: true),
                   !Task.isCancelled, self.sessionGeneration == generation,
                   let pngData = exported.pngData,
                   let window = overlayWindow else { return }
@@ -456,9 +454,8 @@ final class ScreenshotOverlayWindowController: NSObject {
     // MARK: - Retina Export
 
     func exportSelection(
-        needsPNG: Bool = true,
-        needsTIFF: Bool = true
-    ) async -> (pngData: Data?, tiffData: Data?, image: NSImage, screenRect: NSRect)? {
+        needsPNG: Bool = true
+    ) async -> (pngData: Data?, image: NSImage, screenRect: NSRect)? {
         guard let capture, let canvasView,
               let selection = canvasView.selectionRect,
               selection.width >= 2,
@@ -479,8 +476,7 @@ final class ScreenshotOverlayWindowController: NSObject {
             annotations: canvasView.annotations,
             scale: scaleX,
             scaleY: scaleY,
-            needsPNG: needsPNG,
-            needsTIFF: needsTIFF
+            needsPNG: needsPNG
         )
         guard let result = await Task.detached(priority: .userInitiated, operation: {
             Self.renderExport(request)
@@ -489,16 +485,13 @@ final class ScreenshotOverlayWindowController: NSObject {
         bitmap.size = result.selectionSize
         let outputImage = NSImage(size: result.selectionSize)
         outputImage.addRepresentation(bitmap)
-        return (result.pngData, result.tiffData, outputImage, result.screenRect)
+        return (result.pngData, outputImage, result.screenRect)
     }
 
-    func writeToPasteboard(pngData: Data, tiffData: Data?) {
+    func writeToPasteboard(pngData: Data) {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setData(pngData, forType: .png)
-        if let tiffData {
-            pasteboard.setData(tiffData, forType: .tiff)
-        }
     }
 
     nonisolated private static func renderExport(_ request: ScreenshotExportRequest) -> ScreenshotExportResult? {
@@ -541,13 +534,10 @@ final class ScreenshotOverlayWindowController: NSObject {
         context.restoreGState()
         guard let rendered = context.makeImage() else { return nil }
         let pngData = request.needsPNG ? encode(rendered, type: UTType.png.identifier as CFString) : nil
-        let tiffData = request.needsTIFF ? encode(rendered, type: UTType.tiff.identifier as CFString) : nil
         if request.needsPNG && pngData == nil { return nil }
-        if request.needsTIFF && tiffData == nil { return nil }
         return ScreenshotExportResult(
             image: rendered,
             pngData: pngData,
-            tiffData: tiffData,
             selectionSize: request.selection.size,
             screenRect: ScreenshotSelectionGeometry.globalAppKitRect(
                 fromFlippedViewRect: request.selection,

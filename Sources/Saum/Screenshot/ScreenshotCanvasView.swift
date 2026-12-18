@@ -22,14 +22,17 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
 
     var selectionRect: CGRect? {
         didSet {
+            let containsMosaic = history.items.contains { $0.kind == .mosaic }
             if oldValue != selectionRect {
-                mosaicCache.removeAll()
+                if containsMosaic { mosaicCache.removeAll() }
                 activeMosaicBacking = nil
             }
             if let old = oldValue, let current = selectionRect, old.origin != current.origin {
-                history.rebase(from: old.origin, to: current.origin)
+                let dx = old.minX - current.minX
+                let dy = old.minY - current.minY
+                if dx != 0 || dy != 0 { history.rebase(from: old.origin, to: current.origin) }
                 activeDraft = activeDraft?.translated(by: CGSize(
-                    width: old.minX - current.minX, height: old.minY - current.minY
+                    width: dx, height: dy
                 ))
             }
         }
@@ -44,6 +47,7 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
     var inlineToast: NSTextField?
     var inlineToastTask: Task<Void, Never>?
     var steppedColorPoint: CGPoint?
+    var previousEyedropperDirtyRect: CGRect?
     var colorScrollDelta: CGFloat = 0
     var hoveredWindowRect: CGRect?
     var history = ScreenshotAnnotationHistory()
@@ -174,6 +178,9 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.clip(to: dirtyRect)
 
         // 1. Frozen Retina display snapshot (flip locally for CGContext.draw).
         ctx.saveGState()
@@ -406,18 +413,24 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
 
     // MARK: - Mouse & Keyboard Interaction
 
+    private func invalidateEyedropper(at point: CGPoint) {
+        let rect = CGRect(x: point.x - 44, y: point.y - 44, width: 88, height: 88)
+        setNeedsDisplay(previousEyedropperDirtyRect.map { $0.union(rect) } ?? rect)
+        previousEyedropperDirtyRect = rect
+    }
+
     override func mouseMoved(with event: NSEvent) {
         steppedColorPoint = nil
         let point = convert(event.locationInWindow, from: nil)
         if !toolbarView.isHidden && toolbarView.frame.contains(point) {
             if currentTool == .eyedropper {
-                needsDisplay = true
+                invalidateEyedropper(at: point)
             }
             NSCursor.arrow.set()
             return
         }
         if currentTool == .eyedropper {
-            needsDisplay = true
+            invalidateEyedropper(at: point)
             NSCursor.crosshair.set()
             return
         }
@@ -572,6 +585,7 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
 
     override func mouseUp(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        activeMosaicBacking = nil
 
         if finishAnnotationDrag() { return }
         if isCreatingSelection {

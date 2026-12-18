@@ -267,7 +267,11 @@ final class ScrollingCaptureSession {
 }
 
 private struct StitchPipelineState: Sendable {
-    var stitcher: ScrollingScreenshotStitcher
+    var pixelWidth = 0
+    var pixelHeight = 0
+    var frameCount = 0
+    var reachedBottom = false
+    var reachedHeightLimit = false
     var isStopped = false
     var preview: CGImage?
 }
@@ -277,6 +281,7 @@ private final class ScrollingStitchPipeline: NSObject, SCStreamOutput, SCStreamD
     private let onProgress: @Sendable (ScrollingCaptureProgress) -> Void
     private let onFailure: @Sendable (String) -> Void
     private let state: OSAllocatedUnfairLock<StitchPipelineState>
+    private let stitcherLock: OSAllocatedUnfairLock<ScrollingScreenshotStitcher>
 
     init(
         backingScale: CGFloat,
@@ -294,41 +299,53 @@ private final class ScrollingStitchPipeline: NSObject, SCStreamOutput, SCStreamD
         )
         self.onProgress = onProgress
         self.onFailure = onFailure
-        self.state = OSAllocatedUnfairLock(initialState: StitchPipelineState(stitcher: stitcher))
+        self.stitcherLock = OSAllocatedUnfairLock(initialState: stitcher)
+        self.state = OSAllocatedUnfairLock(initialState: StitchPipelineState())
         super.init()
     }
 
     func currentProgress(markBottom: Bool) -> ScrollingCaptureProgress {
         state.withLock { box in
             ScrollingCaptureProgress(
-                pixelWidth: box.stitcher.totalPixelWidth,
-                pixelHeight: box.stitcher.totalPixelHeight,
-                frameCount: box.stitcher.frameCount,
-                reachedBottom: markBottom || box.stitcher.hasReachedBottom,
-                reachedHeightLimit: box.stitcher.hasReachedHeightLimit,
+                pixelWidth: box.pixelWidth,
+                pixelHeight: box.pixelHeight,
+                frameCount: box.frameCount,
+                reachedBottom: markBottom || box.reachedBottom,
+                reachedHeightLimit: box.reachedHeightLimit,
                 previewImage: box.preview
             )
         }
     }
 
     func finalizeAndReset() async -> CGImage? {
-        let lock = state
-        return await Task.detached(priority: .userInitiated) {
-            lock.withLock { box in
-                box.isStopped = true
-                box.preview = nil
-                let image = box.stitcher.finalize()
-                box.stitcher.reset()
-                return image
+        state.withLock { box in
+            box.isStopped = true
+            box.preview = nil
+        }
+        return await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                let result = stitcherLock.withLock { stitcher -> CGImage? in
+                    let image = stitcher.finalize()
+                    stitcher.reset()
+                    return image
+                }
+                continuation.resume(returning: result)
             }
-        }.value
+        }
     }
 
     func reset() {
         state.withLock { box in
             box.isStopped = true
             box.preview = nil
-            box.stitcher.reset()
+            box.pixelWidth = 0
+            box.pixelHeight = 0
+            box.frameCount = 0
+            box.reachedBottom = false
+            box.reachedHeightLimit = false
+        }
+        queue.async { [self] in
+            stitcherLock.withLock { $0.reset() }
         }
     }
 
@@ -337,7 +354,9 @@ private final class ScrollingStitchPipeline: NSObject, SCStreamOutput, SCStreamD
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen,
+        let (isStopped, previousPreview) = state.withLock { ($0.isStopped, $0.preview) }
+        guard !isStopped,
+              type == .screen,
               CMSampleBufferIsValid(sampleBuffer),
               CMSampleBufferDataIsReady(sampleBuffer),
               Self.isCompleteFrame(sampleBuffer),
@@ -346,38 +365,66 @@ private final class ScrollingStitchPipeline: NSObject, SCStreamOutput, SCStreamD
             return
         }
 
-        let snapshot: ScrollingCaptureProgress? = state.withLock { box in
-            guard !box.isStopped else { return nil }
-            let previousFrameCount = box.stitcher.frameCount
-            let status = box.stitcher.append(cgImage)
-            switch status {
-            case .initial, .appended, .heightLimitReached:
-                let preview = box.stitcher.frameCount > previousFrameCount
-                    ? Self.makeThumbnail(cgImage, previous: box.preview, totalHeight: box.stitcher.totalPixelHeight) : nil
-                box.preview = preview ?? box.preview
-                return ScrollingCaptureProgress(
-                    pixelWidth: box.stitcher.totalPixelWidth,
-                    pixelHeight: box.stitcher.totalPixelHeight,
-                    frameCount: box.stitcher.frameCount,
-                    reachedBottom: box.stitcher.hasReachedBottom,
-                    reachedHeightLimit: box.stitcher.hasReachedHeightLimit,
-                    previewImage: preview
-                )
-            case .unchanged:
-                return ScrollingCaptureProgress(
-                    pixelWidth: box.stitcher.totalPixelWidth,
-                    pixelHeight: box.stitcher.totalPixelHeight,
-                    frameCount: box.stitcher.frameCount,
-                    reachedBottom: box.stitcher.hasReachedBottom,
-                    reachedHeightLimit: box.stitcher.hasReachedHeightLimit,
-                    previewImage: nil
-                )
-            case .rejectedOverlap:
-                return nil
-            }
+        let outcome = stitcherLock.withLock { stitcher -> (
+            status: ScrollingStitchStatus,
+            frameAdvanced: Bool,
+            width: Int,
+            height: Int,
+            frameCount: Int,
+            reachedBottom: Bool,
+            reachedHeightLimit: Bool
+        ) in
+            let previousFrameCount = stitcher.frameCount
+            let status = stitcher.append(cgImage)
+            return (
+                status: status,
+                frameAdvanced: stitcher.frameCount > previousFrameCount,
+                width: stitcher.totalPixelWidth,
+                height: stitcher.totalPixelHeight,
+                frameCount: stitcher.frameCount,
+                reachedBottom: stitcher.hasReachedBottom,
+                reachedHeightLimit: stitcher.hasReachedHeightLimit
+            )
         }
-        if let snapshot {
+
+        switch outcome.status {
+        case .initial, .appended, .heightLimitReached:
+            let preview = outcome.frameAdvanced
+                ? Self.makeThumbnail(cgImage, previous: previousPreview, totalHeight: outcome.height) : nil
+            let snapshot = ScrollingCaptureProgress(
+                pixelWidth: outcome.width,
+                pixelHeight: outcome.height,
+                frameCount: outcome.frameCount,
+                reachedBottom: outcome.reachedBottom,
+                reachedHeightLimit: outcome.reachedHeightLimit,
+                previewImage: preview
+            )
+            let stillActive = state.withLock { box -> Bool in
+                guard !box.isStopped else { return false }
+                box.pixelWidth = snapshot.pixelWidth
+                box.pixelHeight = snapshot.pixelHeight
+                box.frameCount = snapshot.frameCount
+                box.reachedBottom = snapshot.reachedBottom
+                box.reachedHeightLimit = snapshot.reachedHeightLimit
+                if let preview { box.preview = preview }
+                return true
+            }
+            if stillActive {
+                onProgress(snapshot)
+            }
+        case .unchanged:
+            guard !state.withLock({ $0.isStopped }) else { return }
+            let snapshot = ScrollingCaptureProgress(
+                pixelWidth: outcome.width,
+                pixelHeight: outcome.height,
+                frameCount: outcome.frameCount,
+                reachedBottom: outcome.reachedBottom,
+                reachedHeightLimit: outcome.reachedHeightLimit,
+                previewImage: nil
+            )
             onProgress(snapshot)
+        case .rejectedOverlap:
+            return
         }
     }
 
