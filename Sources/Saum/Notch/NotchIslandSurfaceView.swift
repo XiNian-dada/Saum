@@ -70,9 +70,7 @@ struct NotchIslandSurfaceView: View {
     var onOpenDownload: () -> Void = {}
     var onCollapse: () -> Void = {}
 
-    var earRadius: CGFloat {
-        model.currentEarRadius
-    }
+    var earRadius: CGFloat { model.currentEarRadius }
 
     var bottomRadius: CGFloat {
         switch model.phase {
@@ -194,16 +192,17 @@ struct NotchIslandSurfaceView: View {
 
     var completionEventID: String? {
         switch model.phase {
+        case .downloadProgress:
+            guard let item = model.downloadCardItem, item.phase == .completed else { return nil }
+            return "download-complete-\(item.id)"
         case .usbConnection:
             guard let device = model.usbNotice, device.kind == .volumeReady else { return nil }
             return "usb-ready-\(device.id)"
         case .systemEvent:
             guard case .battery(let notice) = model.systemEvent else { return nil }
             switch notice.kind {
-            case .chargeLimitReached, .fullyCharged:
-                return "battery-done-\(notice.id.uuidString)"
-            case .low20, .critical10:
-                return nil
+            case .chargeLimitReached, .fullyCharged: return "battery-done-\(notice.id.uuidString)"
+            case .low20, .critical10: return nil
             }
         case .audioConnection:
             guard let sessionID = model.audioCardSessionID, !model.audioSeamlessFromShowcase else { return nil }
@@ -219,7 +218,10 @@ struct NotchIslandSurfaceView: View {
     }
 
     private var interactiveTransition: AnyTransition {
-        reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.95, anchor: .top))
+        reduceMotion ? .opacity : .asymmetric(
+            insertion: .opacity.combined(with: .scale(scale: 0.95, anchor: .top)),
+            removal: .opacity.animation(SaumMotion.Notch.exit)
+        )
     }
 
     var body: some View {
@@ -287,11 +289,7 @@ struct NotchIslandSurfaceView: View {
                     }
                     .overlay {
                         if !reduceMotion && completionEventID != nil {
-                            SaumSpecularSheen(
-                                progress: completionSheenProgress,
-                                peakOpacity: SaumEdgeLight.cardSheenOpacity,
-                                bandWidthFraction: 0.32
-                            )
+                            SaumSpecularSheen(progress: completionSheenProgress, peakOpacity: SaumEdgeLight.cardSheenOpacity, bandWidthFraction: 0.32)
                         }
                     }
 
@@ -532,12 +530,7 @@ struct NotchIslandSurfaceView: View {
             .overlay(alignment: .topLeading) { musicArtwork }
             .coordinateSpace(name: "notch.surface")
             .clipShape(shape)
-            .shadow(
-                color: .black.opacity(elevation.shadowOpacity),
-                radius: elevation.shadowRadius,
-                x: 0,
-                y: elevation.shadowY
-            )
+            .shadow(color: .black.opacity(elevation.shadowOpacity), radius: elevation.shadowRadius, x: 0, y: elevation.shadowY)
             .onChange(of: completionEventID) { _, newValue in
                 completionSheenProgress = 0
                 guard newValue != nil, !reduceMotion else { return }
@@ -545,9 +538,7 @@ struct NotchIslandSurfaceView: View {
                     completionSheenProgress = 1.0
                 }
             }
-            .onAppear {
-                liquidBottomRadius = bottomRadius
-            }
+            .onAppear { liquidBottomRadius = bottomRadius }
             .onChange(of: bottomRadius) { oldValue, newValue in
                 if reduceMotion {
                     liquidBottomRadius = newValue
@@ -608,7 +599,6 @@ struct NotchIslandSurfaceView: View {
         case .ejected: appState.t("notch.usb.state.ejected")
         case .unsafeRemoval: appState.t("notch.usb.state.unsafe")
         }
-        let isUSBIntroduction = !device.kind.isDisplay && !device.kind.isDeparture
         // Unified hardware glyph across all states of the same device (USB drive, USB-C cable, or display).
         let glyph = NotchUSBConnectionGlyph(notice: device)
         let indicator = Group {
@@ -648,8 +638,9 @@ struct NotchIslandSurfaceView: View {
             insertion: .opacity.combined(with: .offset(y: 3)).animation(SaumMotion.Notch.content.delay(SaumChoreography.wingDelay)),
             removal: .opacity.animation(SaumMotion.Notch.exit)
         )
+        let reservesStorageWidth = device.kind == .storageConnected || device.kind == .volumeReady
         let caption = ZStack(alignment: .leading) {
-            if isUSBIntroduction {
+            if reservesStorageWidth {
                 // Reserve both localized widths so the confirmation stays anchored as the word changes.
                 Text(appState.t("notch.usb.state.connected")).hidden()
                 Text(appState.t("notch.usb.state.ready")).hidden()
@@ -660,6 +651,8 @@ struct NotchIslandSurfaceView: View {
         }
         .font(NotchType.caption)
         .foregroundStyle(captionTint)
+        .lineLimit(1)
+        .minimumScaleFactor(0.85)
         let nameTransition: AnyTransition = reduceMotion ? .opacity : .asymmetric(
             insertion: .opacity.combined(with: .offset(y: 3)).animation(SaumMotion.Notch.content.delay(SaumChoreography.wingDelay)),
             removal: .opacity.animation(SaumMotion.Notch.exit)
@@ -676,10 +669,7 @@ struct NotchIslandSurfaceView: View {
             return appState.f("notch.usb.usage", usage.used.formatted(format), usage.total.formatted(format))
         }
         let detail = VStack(spacing: 4) {
-            ZStack {
-                name
-            }
-            .frame(maxWidth: .infinity, minHeight: 17, alignment: .center)
+            ZStack { name }.frame(maxWidth: .infinity, minHeight: 17, alignment: .center)
             if let usage, let fraction = device.usage?.fraction {
                 NotchUSBUsageMeter(text: usage, fraction: fraction)
                     .transition(
@@ -693,25 +683,33 @@ struct NotchIslandSurfaceView: View {
                     .font(NotchType.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 4)))
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -2)))
             }
         }
         let isClickable = (device.kind == .volumeReady && !previewMusic)
         return VStack(spacing: 0) {
             if let layout = model.usbLayout, layout.usesWings {
                 let usableWing = max(0, layout.wing - earRadius)
+                let badgeStrings = reservesStorageWidth ? [status, appState.t("notch.usb.state.connected"), appState.t("notch.usb.state.ready")] : [status]
+                let maxCaptionWidth = badgeStrings.map { ($0 as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]).width }.max() ?? 0
+                let showsWingCaption = usableWing >= (16 + 4.5 + maxCaptionWidth * 0.85 + 8)
                 HStack(spacing: 0) {
                     glyph
-                        .frame(width: 42, height: 22)
+                        .frame(width: 42, height: device.category.isAppleMobileDevice ? 24 : 22)
                         .scaleEffect(min(1, max(0.55, (usableWing - 10) / 42)))
                         .frame(width: usableWing)
                     Color.clear.frame(width: model.notchWidth)
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 4.5) { indicator; caption }.fixedSize()
+                    if showsWingCaption {
+                        HStack(spacing: 4.5) {
+                            indicator
+                            caption
+                        }
+                        .padding(.horizontal, 4)
+                        .frame(width: usableWing)
+                    } else {
                         indicator
+                            .frame(width: usableWing)
                     }
-                    .padding(.horizontal, 6)
-                    .frame(width: usableWing)
                 }
                 .padding(.horizontal, earRadius)
                 .frame(height: model.notchHeight)

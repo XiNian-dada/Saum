@@ -28,10 +28,10 @@ struct NotchMirrorView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: Self.previewHeight)
                 .background(NotchSurface.wellFill)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay {
                     NotchTopLitBorder(
-                        shape: RoundedRectangle(cornerRadius: 14, style: .continuous),
+                        shape: RoundedRectangle(cornerRadius: 12, style: .continuous),
                         topOpacity: NotchSurface.cardTopRimOpacity,
                         bottomOpacity: NotchSurface.cardBottomRimOpacity
                     )
@@ -46,12 +46,15 @@ struct NotchMirrorView: View {
     private var header: some View {
         HStack(spacing: 0) {
             HStack(spacing: 5) {
-                if controller.status == .running {
-                    Circle()
-                        .fill(SaumPalette.cameraInUse)
-                        .frame(width: 6, height: 6)
-                        .shadow(color: SaumPalette.cameraInUse.opacity(0.7), radius: 3)
-                }
+                Circle()
+                    .fill(SaumPalette.cameraInUse)
+                    .frame(width: 6, height: 6)
+                    .shadow(color: SaumPalette.cameraInUse.opacity(0.7), radius: 3)
+                    .opacity(controller.status == .running ? 1 : 0)
+                    .animation(
+                        SaumMotion.Notch.adaptive(SaumMotion.Notch.micro, reduceMotion: reduceMotion),
+                        value: controller.status == .running
+                    )
                 Image(systemName: "person.crop.rectangle")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(NotchInk.secondary)

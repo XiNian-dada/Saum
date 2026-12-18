@@ -57,22 +57,28 @@ extension NotchIslandSurfaceView {
                         .help(appState.t("notch.calendar.prev_day"))
                         .accessibilityLabel(appState.t("notch.calendar.prev_day"))
 
-                        Text(dayHeaderTitle(for: agenda))
-                            .font(NotchType.calloutTitle(for: appState.language))
-                            .monospacedDigit()
-                            .foregroundStyle(NotchInk.primary)
-                            .lineLimit(1)
-                            .fixedSize()
-                            .id(agenda.dayOffset)
-                            .transition(
-                                reduceMotion
-                                    ? .opacity
-                                    : .asymmetric(
-                                        insertion: .opacity.combined(with: .offset(x: model.daySlideDirection >= 0 ? 8 : -8)),
-                                        removal: .opacity.combined(with: .offset(x: model.daySlideDirection >= 0 ? -8 : 8))
-                                            .animation(SaumMotion.Notch.exit)
-                                    )
-                            )
+                        ZStack {
+                            Text(dayHeaderTitle(for: agenda))
+                                .font(NotchType.calloutTitle(for: appState.language))
+                                .monospacedDigit()
+                                .foregroundStyle(NotchInk.primary)
+                                .lineLimit(1)
+                                .fixedSize()
+                                .id(agenda.dayOffset)
+                                .transition(
+                                    reduceMotion
+                                        ? .opacity
+                                        : .asymmetric(
+                                            insertion: .opacity
+                                                .combined(with: .offset(x: model.daySlideDirection >= 0 ? 8 : -8))
+                                                .animation(SaumMotion.Notch.content.delay(0.03)),
+                                            removal: .opacity
+                                                .combined(with: .offset(x: model.daySlideDirection >= 0 ? -8 : 8))
+                                                .animation(SaumMotion.Notch.exit)
+                                        )
+                                )
+                        }
+                        .frame(minWidth: 92, alignment: .center)
 
                         Button {
                             onSelectDayOffset(model.selectedDayOffset + 1)
@@ -159,11 +165,18 @@ extension NotchIslandSurfaceView {
                     .fill(Color.white.opacity(0.08))
                     .frame(height: 0.5)
 
-                // Vertically scrollable full-day event list with airy directional blur-glide transition
+                // Vertically scrollable full-day event list with crisp directional glide transition
                 let dir: CGFloat = model.daySlideDirection >= 0 ? 1 : -1
                 let dayTransition: AnyTransition = reduceMotion
                     ? .opacity
-                    : .notchDayGlide(direction: dir)
+                    : .asymmetric(
+                        insertion: .opacity
+                            .combined(with: .offset(x: dir * 12))
+                            .animation(SaumMotion.Notch.content.delay(0.05)),
+                        removal: .opacity
+                            .combined(with: .offset(x: -dir * 6))
+                            .animation(SaumMotion.Notch.exit)
+                    )
 
                 Group {
                     if agenda.isEmpty {

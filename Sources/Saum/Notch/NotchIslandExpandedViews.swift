@@ -7,6 +7,7 @@ extension NotchIslandSurfaceView {
 
     var expandedContent: some View {
         let topBarHeight: CGFloat = model.hasHardwareNotch ? max(model.notchHeight, 32) : 30
+        let allowWallFade = !reduceMotion
 
         return VStack(alignment: .leading, spacing: 9) {
             // Tier 1: Flanking the hardware notch directly in the top-left & top-right ears (zero wasted top void)
@@ -142,7 +143,7 @@ extension NotchIslandSurfaceView {
             .padding(.top, model.hasHardwareNotch ? 0 : 6)
 
             // Tier 2: Airy Schedule Card (Hero current/next event + circular end countdown ring + quiet secondary line)
-            if appState.prefs.notchShowCalendar {
+            if model.showCalendarSection {
                 calendarCard
                     .modifier(NotchTierReveal(delay: SaumChoreography.contentDelay, offsetY: 5))
             }
@@ -231,6 +232,7 @@ extension NotchIslandSurfaceView {
                     .buttonStyle(NotchTactileButtonStyle())
                     .help(appState.t("notch.music.open_card"))
                     .accessibilityLabel(appState.t("notch.music.open_card"))
+                    .transition(footerSubBarTransition)
                 }
 
                 if !model.showTimerPresetBar {
@@ -243,15 +245,37 @@ extension NotchIslandSurfaceView {
 
                 if !hidingSecondaryFooterControls {
                     footerAudioControls
+                        .transition(footerSubBarTransition)
                     footerUtilityRail
+                        .transition(footerSubBarTransition)
                 }
             }
+            .frame(minHeight: 26)
             .modifier(NotchTierReveal(delay: SaumChoreography.footerDelay, offsetY: 4))
         }
         .padding(.horizontal, earRadius + 12)
         .padding(.bottom, 12)
         .frame(width: model.currentWidth, height: model.currentHeight, alignment: .topLeading)
+        .visualEffect { content, proxy in
+            let bounds = proxy.bounds(of: .named("notch.surface")) ?? CGRect(origin: .zero, size: proxy.size)
+            let inset = max(0, (proxy.size.width - bounds.width) * 0.5)
+            let room = max(0, bounds.height - 64)
+            let opacity = min(max(0, 1 - inset / 18), min(1, room / 24))
+            return content.opacity(allowWallFade ? opacity : 1)
+        }
         .clipped()
+    }
+
+    private var footerSubBarTransition: AnyTransition {
+        reduceMotion
+            ? .opacity
+            : .asymmetric(
+                insertion: .opacity
+                    .combined(with: .scale(scale: 0.96, anchor: .trailing))
+                    .animation(SaumMotion.Notch.content.delay(0.06)),
+                removal: .opacity
+                    .animation(SaumMotion.Notch.exit)
+            )
     }
 
     var footerUtilityRail: some View {
@@ -381,12 +405,12 @@ extension NotchIslandSurfaceView {
                 .menuStyle(.borderlessButton)
                 .fixedSize()
                 .padding(.horizontal, 6)
-                .frame(height: 24)
+                .frame(height: 22)
                 .background(tint.opacity(0.16), in: Capsule())
                 .accessibilityLabel(appState.t(NotchRailTool.timer.titleKey))
                 .accessibilityValue(timer.formattedClock(at: model.clockTick))
             }
-            .transition(.identity)
+            .transition(footerSubBarTransition)
         } else if model.showTimerPresetBar {
             let presets = UserPreferences.sanitizedFocusTimerPresets(appState.prefs.focusTimerPresetsMinutes)
             HStack(spacing: 4) {
@@ -401,7 +425,7 @@ extension NotchIslandSurfaceView {
                     .lineLimit(1)
                     .fixedSize()
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 3.5)
+                    .frame(height: 22)
                     .background(
                         ZStack {
                             Capsule().fill(amber.opacity(0.18))
@@ -416,13 +440,13 @@ extension NotchIslandSurfaceView {
                         .font(.system(size: 10, weight: .semibold))
                         .scaleEffect(0.84)
                         .foregroundStyle(NotchInk.secondary)
-                        .frame(width: 20, height: 20)
+                        .frame(width: 22, height: 22)
                         .background(NotchSurface.controlFill, in: Circle())
                         .overlay(NotchTopLitBorder(shape: Circle(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
                 }
                 .buttonStyle(NotchTactileButtonStyle())
             }
-            .transition(.identity)
+            .transition(footerSubBarTransition)
         }
     }
 
@@ -446,7 +470,7 @@ extension NotchIslandSurfaceView {
                     .monospacedDigit()
                     .foregroundStyle(.white.opacity(0.84))
                     .padding(.horizontal, 5)
-                    .frame(minWidth: 20, minHeight: 20)
+                    .frame(minWidth: 22, minHeight: 22)
                     .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14))
                     .background(Color.white.opacity(0.12), in: Capsule())
             }
@@ -462,7 +486,7 @@ extension NotchIslandSurfaceView {
                     .scaleEffect(0.84)
                     .foregroundStyle(NotchInk.secondary)
                     .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-                    .frame(width: 24, height: 24)
+                    .frame(width: 22, height: 22)
                     .contentShape(Circle())
                     .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.14))
                     .background(Color.white.opacity(0.12), in: Circle())
@@ -477,7 +501,7 @@ extension NotchIslandSurfaceView {
                     .font(.system(size: 10, weight: .semibold))
                     .scaleEffect(0.82)
                     .foregroundStyle(NotchInk.secondary)
-                    .frame(width: 24, height: 24)
+                    .frame(width: 22, height: 22)
                     .contentShape(Circle())
                     .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.14))
                     .background(Color.white.opacity(0.10), in: Circle())
@@ -486,7 +510,7 @@ extension NotchIslandSurfaceView {
             .help(appState.t("notch.timer.cancel"))
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 3)
+        .padding(.vertical, 2)
         .background(tint.opacity(0.16), in: Capsule())
         .overlay(Capsule().strokeBorder(tint.opacity(0.32), lineWidth: 0.5))
         .fixedSize()
@@ -521,7 +545,7 @@ extension NotchIslandSurfaceView {
                     Image(systemName: "cup.and.saucer.fill")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(warmGold)
-                        .frame(width: 24, height: 22)
+                        .frame(width: 22, height: 22)
                         .background(warmGold.opacity(0.18), in: Capsule())
                         .overlay(Capsule().strokeBorder(warmGold.opacity(0.36), lineWidth: 0.5))
                 }
@@ -531,6 +555,7 @@ extension NotchIslandSurfaceView {
                 .contextMenu {
                     keepAwakeContextMenu(for: awake)
                 }
+                .transition(footerSubBarTransition)
             } else {
                 HStack(spacing: 5) {
                     Image(systemName: "cup.and.saucer.fill")
@@ -550,7 +575,7 @@ extension NotchIslandSurfaceView {
                             .font(.system(size: 10, weight: .semibold))
                             .scaleEffect(0.82)
                             .foregroundStyle(NotchInk.secondary)
-                            .frame(width: 20, height: 20)
+                            .frame(width: 22, height: 22)
                             .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.14))
                             .background(Color.white.opacity(0.10), in: Circle())
                     }
@@ -558,7 +583,7 @@ extension NotchIslandSurfaceView {
                     .help(appState.t("keep_awake.stop"))
                 }
                 .padding(.horizontal, 8)
-                .padding(.vertical, 3)
+                .padding(.vertical, 2)
                 .background(warmGold.opacity(0.16), in: Capsule())
                 .overlay(Capsule().strokeBorder(warmGold.opacity(0.34), lineWidth: 0.5))
                 .fixedSize()
@@ -566,7 +591,7 @@ extension NotchIslandSurfaceView {
                 .contextMenu {
                     keepAwakeContextMenu(for: awake)
                 }
-                .transition(.identity)
+                .transition(footerSubBarTransition)
             }
         } else if model.showKeepAwakePresetBar {
             HStack(spacing: 4) {
@@ -584,13 +609,13 @@ extension NotchIslandSurfaceView {
                         .font(.system(size: 10, weight: .semibold))
                         .scaleEffect(0.84)
                         .foregroundStyle(NotchInk.secondary)
-                        .frame(width: 20, height: 20)
+                        .frame(width: 22, height: 22)
                         .background(NotchSurface.controlFill, in: Circle())
                         .overlay(NotchTopLitBorder(shape: Circle(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
                 }
                 .buttonStyle(NotchTactileButtonStyle())
             }
-            .transition(.identity)
+            .transition(footerSubBarTransition)
         }
     }
 
@@ -627,7 +652,7 @@ extension NotchIslandSurfaceView {
             .lineLimit(1)
             .fixedSize()
             .padding(.horizontal, 8)
-            .padding(.vertical, 3.5)
+            .frame(height: 22)
             .background(
                 ZStack {
                     Capsule().fill(warmGold.opacity(0.18))

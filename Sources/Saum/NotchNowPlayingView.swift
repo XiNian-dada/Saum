@@ -204,7 +204,7 @@ struct NotchNowPlayingCardView: View {
         let title = (source?.name(in: language) ?? "Apple Music") as NSString
         let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
         let titleWidth = title.size(withAttributes: [.font: font]).width
-        let earContent = max(80, ceil(14 + 5.5 + titleWidth + 6))
+        let earContent = max(80, ceil(14 + 5.5 + titleWidth + 10))
         let centerSpacer = hasHardwareNotch ? notchWidth + 16 : 8
         return min(maxWidth, centerSpacer + 2 * (earRadius + 12 + earContent))
     }
@@ -230,8 +230,9 @@ struct NotchNowPlayingCardView: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.88)
                     }
-                    .padding(.vertical, 2)
-                    .contentShape(Rectangle())
+                    .padding(.horizontal, 5)
+                    .frame(height: 22)
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(NotchTactileButtonStyle())
                 .help(L10n.string("notch.music.open_player", language: language))
@@ -297,24 +298,26 @@ struct NotchNowPlayingCardView: View {
                 .overlay(HoverHighlightBackdrop(cornerRadius: 12, hoverColor: .white, hoverAlpha: 0.12).allowsHitTesting(false))
                 .help(L10n.string("notch.music.open_player", language: language))
 
+                let subtitleText: String? = if !track.subtitle.isEmpty {
+                    track.subtitle
+                } else if !track.isPlaying {
+                    L10n.string("notch.music.paused", language: language)
+                } else {
+                    nil
+                }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: track.title)
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.97))
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    if !track.subtitle.isEmpty {
-                        Text(verbatim: track.subtitle)
-                            .font(NotchType.callout.weight(.medium))
-                            .foregroundStyle(.white.opacity(0.56))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    } else if !track.isPlaying {
-                        Text(verbatim: L10n.string("notch.music.paused", language: language))
-                            .font(NotchType.callout.weight(.medium))
-                            .foregroundStyle(.white.opacity(0.52))
-                            .lineLimit(1)
-                    }
+                    Text(verbatim: subtitleText ?? " ")
+                        .font(NotchType.callout.weight(.medium))
+                        .foregroundStyle(.white.opacity(!track.subtitle.isEmpty ? 0.56 : 0.52))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .opacity(subtitleText == nil ? 0 : 1)
+                        .accessibilityHidden(subtitleText == nil)
                 }
                 .id(track.trackID)
                 .contextMenu {

@@ -10,6 +10,7 @@ extension NotchIslandSurfaceView {
         let totalCount = items.count + model.notificationOverflowCount
         let topBarHeight: CGFloat = max(model.notchHeight, 32)
         let hidePreview = model.notificationPrivacyMode || (model.hideNotificationPreview && !model.isNotificationStackHovered)
+        let allowWallFade = !reduceMotion
         let headerBellColor: Color = {
             if !model.notificationPrivacyMode, let sev = items.first?.item.severity {
                 return sev == .critical ? .red : (sev == .warning ? .orange : .accentColor)
@@ -40,7 +41,7 @@ extension NotchIslandSurfaceView {
                 .padding(.leading, earRadius + 14)
 
                 Spacer()
-                    .frame(width: model.hasHardwareNotch ? model.notchWidth : 0)
+                    .frame(width: model.hasHardwareNotch ? model.notchWidth + 12 : 0)
 
                 HStack(spacing: 0) {
                     Spacer(minLength: 0)
@@ -91,6 +92,10 @@ extension NotchIslandSurfaceView {
                             ? .opacity
                             : .notchMorph(offsetY: 6, scale: 0.95, blurRadius: 3)
                     )
+                    .visualEffect { content, proxy in
+                        let room = proxy.bounds(of: .named("notch.surface")).map { $0.maxY - proxy.size.height } ?? 12
+                        return content.opacity(allowWallFade ? max(0, min(1, room / 6)) : 1)
+                    }
 
                     if row.id != items.last?.id {
                         Rectangle()
@@ -109,6 +114,10 @@ extension NotchIslandSurfaceView {
                         .monospacedDigit()
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.top, 4)
+                        .visualEffect { content, proxy in
+                            let room = proxy.bounds(of: .named("notch.surface")).map { $0.maxY - proxy.size.height } ?? 12
+                            return content.opacity(allowWallFade ? max(0, min(1, room / 6)) : 1)
+                        }
                 }
             }
             .padding(.top, model.hasHardwareNotch ? 2 : 8)

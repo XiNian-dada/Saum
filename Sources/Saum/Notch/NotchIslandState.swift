@@ -376,7 +376,9 @@ final class NotchIslandModel {
             let compact = NotchWidthTier.compact.width(forNotchWidth: notchWidth, maxWidth: maxW)
             let needed = notchWidth + 2 * (focusHUD?.preferredWingWidth ?? 0)
             return min(maxW, max(compact, needed))
-        case .usbConnection: return notchWidth + 2 * (usbLayout?.wing ?? 8)
+        case .usbConnection:
+            let wing = (usbLayout?.usesWings == true ? usbLayout?.wing : nil) ?? currentEarRadius
+            return notchWidth + 2 * wing
         case .audioConnection:
             // Keep the menu-bar strip aligned with the camera even as the card extends below it.
             return notchWidth + 2 * ((audioWingWidth ?? 0) + currentEarRadius)
@@ -417,15 +419,16 @@ final class NotchIslandModel {
         if notificationPrivacyMode || (hideNotificationPreview && !isNotificationStackHovered) {
             return 46
         }
+        let otpExtra: CGFloat = NotchOTPExtractor.extract(from: item.displayHeadline + "\n" + item.displayBody) != nil ? 25 : 0
         let body = item.displayBody
         if body.isEmpty {
-            return 42
+            return 42 + otpExtra
         }
         var visualUnits: Double = 0
         for scalar in body.unicodeScalars {
             visualUnits += scalar.isASCII ? 1.0 : 1.8
         }
-        return visualUnits > 46 ? 62 : 47
+        return (visualUnits > 46 ? 62 : 47) + otpExtra
     }
 
     /// Logical island height in points for the current presentation phase.
@@ -452,8 +455,8 @@ final class NotchIslandModel {
             return topBarHeight + bodyHeight
         case .nowPlaying:
             let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
-            let bodyHeight: CGFloat = (nowPlayingTrack?.duration ?? 0) > 1.0 ? 124 : 102
-            return topBarHeight + bodyHeight + (showLyrics ? 80 : 0)
+            let bodyHeight: CGFloat = (nowPlayingTrack?.duration ?? 0) > 1.0 ? 132 : 110
+            return topBarHeight + bodyHeight + (showLyrics ? 83 : 0)
         case .mirror:
             let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
             return topBarHeight + 8 + NotchMirrorView.previewHeight + 12
@@ -467,7 +470,7 @@ final class NotchIslandModel {
             let bottomPad: CGFloat = 14
             return min(NotchIslandController.canvasHeight - 16, topBarHeight + max(48, rowsHeight) + dividersHeight + overflowHeight + bottomPad)
         case .usbConnection:
-            let baseDetailsHeight: CGFloat = usbLayout?.usesWings == true ? 34 : 58
+            let baseDetailsHeight: CGFloat = usbLayout?.usesWings == true ? 34 : 62
             let secondaryRowHeight: CGFloat = if usbNotice?.usage != nil {
                 24
             } else if usbNotice?.kind == .unsafeRemoval {

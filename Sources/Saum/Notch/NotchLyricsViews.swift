@@ -68,11 +68,11 @@ private extension AnyTransition {
     static var appleMusicRailEdge: AnyTransition {
         .asymmetric(
             insertion: .modifier(
-                active: LyricDepthModifier(offsetY: 26, scale: 0.70, opacity: 0.0),
+                active: LyricDepthModifier(offsetY: 26, scale: 0.96, opacity: 0.0),
                 identity: LyricDepthModifier(offsetY: 0, scale: 1.0, opacity: 1.0)
             ),
             removal: .modifier(
-                active: LyricDepthModifier(offsetY: -26, scale: 0.70, opacity: 0.0),
+                active: LyricDepthModifier(offsetY: -26, scale: 0.96, opacity: 0.0),
                 identity: LyricDepthModifier(offsetY: 0, scale: 1.0, opacity: 1.0)
             )
         )
@@ -83,11 +83,11 @@ private extension AnyTransition {
             insertion: .modifier(
                 active: LyricDepthModifier(offsetY: 13, scale: 0.96, opacity: 0.0),
                 identity: LyricDepthModifier(offsetY: 0, scale: 1.0, opacity: 1.0)
-            ),
+            ).animation(SaumMotion.Notch.content),
             removal: .modifier(
                 active: LyricDepthModifier(offsetY: -13, scale: 0.96, opacity: 0.0),
                 identity: LyricDepthModifier(offsetY: 0, scale: 1.0, opacity: 1.0)
-            )
+            ).animation(SaumMotion.Notch.exit)
         )
     }
 }
@@ -116,11 +116,17 @@ struct NotchAppleMusicLyricsStage: View {
     let language: AppLanguage
     let canSeek: Bool
     let reduceMotion: Bool
+    var availableWidth: CGFloat? = nil
     let onSeekToTime: (TimeInterval) -> Void
 
     @State private var syncNow = Date()
     @State private var nextRailLineID: String?
     @State private var railSettlesAt: TimeInterval = 0
+    @State private var stageWidth: CGFloat?
+
+    private var resolvedStageWidth: CGFloat {
+        stageWidth ?? availableWidth ?? NotchTimedLyricLine.defaultMaxWidth
+    }
 
     private static let railMotionDuration: TimeInterval = 0.30
 
@@ -185,13 +191,21 @@ struct NotchAppleMusicLyricsStage: View {
         }
         .frame(maxWidth: .infinity, alignment: .center)
         .frame(height: 76, alignment: .center)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { newWidth in
+            guard newWidth > 0 else { return }
+            if stageWidth.map({ abs($0 - newWidth) > 0.5 }) ?? true {
+                stageWidth = newWidth
+            }
+        }
         .clipped()
         .mask(
             LinearGradient(
                 stops: [
                     .init(color: .clear, location: 0.0),
-                    .init(color: .white, location: 0.10),
-                    .init(color: .white, location: 0.88),
+                    .init(color: .white, location: 0.06),
+                    .init(color: .white, location: 0.93),
                     .init(color: .clear, location: 1.0)
                 ],
                 startPoint: .top,
@@ -296,13 +310,14 @@ struct NotchAppleMusicLyricsStage: View {
     }
 
     private func isActiveItemMultiline(in items: [LyricRailItem]) -> Bool {
+        let slotWidth = resolvedStageWidth
         guard let active = items.first(where: { $0.slot == 0 }) else { return false }
         guard case .text(let text, let words, _) = active.kind else { return false }
         if !words.isEmpty {
-            return NotchTimedLyricLine.estimatedIsMultiline(words: words)
+            return NotchTimedLyricLine.estimatedIsMultiline(words: words, maxWidth: slotWidth)
         }
         let width = (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 17, weight: .bold)]).width
-        return width > 356
+        return width > max(120, slotWidth - 8)
     }
 
     @ViewBuilder
@@ -328,6 +343,7 @@ struct NotchAppleMusicLyricsStage: View {
                     language: language,
                     canSeek: canSeek,
                     reduceMotion: reduceMotion,
+                    availableWidth: resolvedStageWidth,
                     onSeekToTime: onSeekToTime
                 )
                 .zIndex(item.slot == 0 ? 2 : 1)
@@ -361,6 +377,7 @@ private struct NotchRailLyricRow: View {
     let language: AppLanguage
     let canSeek: Bool
     let reduceMotion: Bool
+    let availableWidth: CGFloat
     let onSeekToTime: (TimeInterval) -> Void
 
     @State private var isHovered = false
@@ -448,7 +465,8 @@ private struct NotchRailLyricRow: View {
                             track: track,
                             scrub: scrub,
                             accentNSColor: accentNSColor,
-                            reduceMotion: reduceMotion
+                            reduceMotion: reduceMotion,
+                            availableWidth: availableWidth
                         )
                     }
                 }
@@ -511,7 +529,7 @@ struct NotchCollapsedLyricStripView: View {
 
     private var lyricHighlightColor: Color { Color(nsColor: NotchLyricHighlightColor.resolve(accentNSColor)) }
     private var lineAnimation: Animation {
-        reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.44, bounce: 0.0)
+        reduceMotion ? .easeOut(duration: 0.14) : SaumMotion.Notch.content
     }
 
     private struct SyncTaskKey: Equatable {

@@ -27,13 +27,9 @@ final class NotchDropHostingContainerView: NSView {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override func wantsPeriodicDraggingUpdates() -> Bool {
-        false
-    }
+    override func wantsPeriodicDraggingUpdates() -> Bool { false }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
         let accepted = canAccept(sender) && isDropPointAccepted(screenPoint(for: sender))
@@ -105,14 +101,10 @@ final class NotchDropHostingContainerView: NSView {
 
     private func canAccept(_ info: any NSDraggingInfo) -> Bool {
         let seq = info.draggingSequenceNumber
-        if seq == cachedDragSequence {
-            return cachedDragAccepted
-        }
+        if seq == cachedDragSequence { return cachedDragAccepted }
         let pb = info.draggingPasteboard
-        let accepted = pb.canReadObject(
-            forClasses: [NSURL.self],
-            options: [.urlReadingFileURLsOnly: true]
-        ) || (pb.types?.contains(NSPasteboard.PasteboardType("NSFilenamesPboardType")) == true)
+        let accepted = pb.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+            || (pb.types?.contains(NSPasteboard.PasteboardType("NSFilenamesPboardType")) == true)
         cachedDragSequence = seq
         cachedDragAccepted = accepted
         return accepted
@@ -120,14 +112,10 @@ final class NotchDropHostingContainerView: NSView {
 
     private func extractFileURLs(from info: any NSDraggingInfo) -> [URL] {
         let pb = info.draggingPasteboard
-        if let objects = pb.readObjects(
-            forClasses: [NSURL.self],
-            options: [.urlReadingFileURLsOnly: true]
-        ) as? [URL], !objects.isEmpty {
+        if let objects = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !objects.isEmpty {
             return objects.filter(\.isFileURL)
         }
-        if let paths = pb.propertyList(forType: NSPasteboard.PasteboardType("NSFilenamesPboardType")) as? [String],
-           !paths.isEmpty {
+        if let paths = pb.propertyList(forType: NSPasteboard.PasteboardType("NSFilenamesPboardType")) as? [String], !paths.isEmpty {
             return paths.map { URL(fileURLWithPath: $0) }
         }
         return []
@@ -159,12 +147,7 @@ private struct NotchNativeFileDragOverlay: NSViewRepresentable {
     var isBenchMode = false
     func makeNSView(context: Context) -> DragSourceNSView {
         let view = DragSourceNSView()
-        view.urls = urls
-        view.previewIcons = previewIcons
-        view.onTap = onTap
-        view.onCommandClick = onCommandClick
-        view.onPressChanged = onPressChanged
-        view.isBenchMode = isBenchMode
+        updateNSView(view, context: context)
         return view
     }
     func updateNSView(_ nsView: DragSourceNSView, context: Context) {
@@ -286,6 +269,13 @@ struct NotchDropShelfContentView: View {
     @State private var selection = NotchDropShelfSelection()
     @State private var previewActions = DropShelfTileActions()
 
+    private var shelfControlTransition: AnyTransition {
+        reduceMotion ? .opacity : .asymmetric(
+            insertion: .opacity.combined(with: .scale(scale: 0.96)).animation(SaumMotion.Notch.content.delay(0.05)),
+            removal: .opacity.animation(SaumMotion.Notch.exit)
+        )
+    }
+
     var body: some View {
         let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
 
@@ -310,7 +300,7 @@ struct NotchDropShelfContentView: View {
                             .padding(.horizontal, 5.5)
                             .padding(.vertical, 1.5)
                             .background(Color.white.opacity(0.14), in: Capsule())
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
+                            .transition(shelfControlTransition)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -338,7 +328,7 @@ struct NotchDropShelfContentView: View {
                                 .notchControlChrome(in: Capsule())
                         }
                         .buttonStyle(NotchTactileButtonStyle())
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
+                        .transition(shelfControlTransition)
                     }
 
                     NotchCircleIconButton(
@@ -417,8 +407,10 @@ struct NotchDropShelfContentView: View {
                 .onTapGesture(perform: onAddFiles)
                 .onHover { isEmptyHovered = $0 }
                 .help(L10n.string("notch.drop.add_files", language: language))
+                .transition(shelfControlTransition)
             } else {
                 let selectedItems = selection.selectedItems(in: items)
+                VStack(spacing: 10) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(items) { item in
@@ -485,13 +477,11 @@ struct NotchDropShelfContentView: View {
                 HStack(spacing: 6) {
                     Text(verbatim: statusMessage ?? L10n.string(selectedItems.isEmpty ? "notch.drop.drag_out_hint" : "notch.drop.space_preview", language: language))
                         .font(NotchType.caption)
-                        .foregroundStyle(
-                            statusMessage != nil
-                                ? SaumPalette.warning.opacity(0.92)
-                                : .white.opacity(0.54)
-                        )
+                        .foregroundStyle(statusMessage != nil ? SaumPalette.warning.opacity(0.92) : .white.opacity(0.54))
                         .lineLimit(1)
                         .truncationMode(.tail)
+                        .id(statusMessage != nil)
+                        .transition(.opacity)
                     if canUndoClear {
                         Button(action: onUndoClear) {
                             Text(verbatim: L10n.string("notch.drop.undo", language: language))
@@ -526,6 +516,7 @@ struct NotchDropShelfContentView: View {
                     }
                     .buttonStyle(NotchTactileButtonStyle())
                     .help(L10n.string("notch.drop.airdrop_help", language: language))
+                    .transition(shelfControlTransition)
 
                     if items.count >= 2 {
                         ZStack {
@@ -554,9 +545,7 @@ struct NotchDropShelfContentView: View {
                                     urls: items.map(\.url),
                                     previewIcons: items.map { iconsByID[$0.id] },
                                     onTap: nil,
-                                    onPressChanged: { pressed in
-                                        if isDragAllPressed != pressed { isDragAllPressed = pressed }
-                                    },
+                                    onPressChanged: { pressed in if isDragAllPressed != pressed { isDragAllPressed = pressed } },
                                     isBenchMode: isBenchMode
                                 )
                             )
@@ -564,8 +553,11 @@ struct NotchDropShelfContentView: View {
                         .fixedSize()
                         .scaleEffect(isDragAllPressed && !reduceMotion ? 0.93 : 1.0)
                         .animation(reduceMotion ? nil : SaumMotion.Notch.press, value: isDragAllPressed)
+                        .transition(shelfControlTransition)
                     }
                 }
+                }
+                .transition(shelfControlTransition)
             }
         }
         .padding(.horizontal, earRadius + 12)
@@ -591,6 +583,13 @@ private struct DropShelfItemTile: View {
     @State private var isHovered = false
     @State private var actions = DropShelfTileActions()
     @State private var isCopied = false
+
+    private var shelfControlTransition: AnyTransition {
+        reduceMotion ? .opacity : .asymmetric(
+            insertion: .opacity.combined(with: .scale(scale: 0.96)).animation(SaumMotion.Notch.content.delay(0.05)),
+            removal: .opacity.animation(SaumMotion.Notch.exit)
+        )
+    }
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -645,23 +644,17 @@ private struct DropShelfItemTile: View {
                     }
                 }
             )
-            .overlay(
-                NotchTopLitBorder(shape: RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
-            )
+            .overlay(NotchTopLitBorder(shape: RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)))
             .overlay(
                 NotchNativeFileDragOverlay(
                     urls: dragItems.map(\.url),
                     previewIcons: dragItems.map { $0.id == item.id ? icon : nil },
                     onTap: onReveal,
                     onCommandClick: onCommandClick,
-                    onPressChanged: { pressed in
-                        if isPressed != pressed { isPressed = pressed }
-                    },
+                    onPressChanged: { pressed in if isPressed != pressed { isPressed = pressed } },
                     isBenchMode: isBenchMode
                 )
             )
-            .scaleEffect(isPressed && !reduceMotion ? 0.93 : 1.0)
-            .animation(reduceMotion ? nil : SaumMotion.Notch.press, value: isPressed)
             .overlay {
                 if isSelected {
                     RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
@@ -669,6 +662,8 @@ private struct DropShelfItemTile: View {
                         .allowsHitTesting(false)
                 }
             }
+            .scaleEffect(isPressed && !reduceMotion ? 0.93 : 1.0)
+            .animation(reduceMotion ? nil : SaumMotion.Notch.press, value: isPressed)
 
             Button(action: onRemove) {
                 Image(systemName: "xmark")

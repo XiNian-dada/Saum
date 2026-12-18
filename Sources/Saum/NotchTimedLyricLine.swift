@@ -84,15 +84,17 @@ private func trimmingTrailingWhitespace(_ text: String) -> String {
 /// + crisp source-over inner OLED halo (zero blend-mode flash on syllable completion or line exit),
 /// and monotonic rising-tide elevation inside a single `Canvas`.
 struct NotchTimedLyricLine: View {
+    static let defaultMaxWidth: CGFloat = 364
+
     let words: [SongLyrics.Word]
     let track: NowPlayingTrack
     let scrub: TimeInterval?
     let accentNSColor: NSColor
     let reduceMotion: Bool
-    var availableWidth: CGFloat = 364
+    var availableWidth: CGFloat? = nil
     @Environment(\.displayScale) private var displayScale
 
-    static func estimatedIsMultiline(words: [SongLyrics.Word], maxWidth: CGFloat = 364) -> Bool {
+    static func estimatedIsMultiline(words: [SongLyrics.Word], maxWidth: CGFloat = defaultMaxWidth) -> Bool {
         LyricLineLayout.compute(words: words, maxWidth: max(120, maxWidth)).canvasHeight > 40
     }
 
@@ -101,13 +103,14 @@ struct NotchTimedLyricLine: View {
     }
 
     var body: some View {
-        let initialLayout = NotchLyricLayoutCache.lyric(words: words, width: max(120, availableWidth))
+        let resolvedWidth = max(120, availableWidth ?? Self.defaultMaxWidth)
+        let initialLayout = NotchLyricLayoutCache.lyric(words: words, width: resolvedWidth)
         let highlightColor = NotchLyricHighlightColor.resolve(accentNSColor)
 
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !shouldRunDisplayLink)) { timeline in
             let elapsed = scrub ?? track.estimatedElapsed(at: timeline.date)
             Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: false) { ctx, size in
-                let layout = abs(size.width - initialLayout.containerWidth) > 10
+                let layout = abs(max(120, size.width - 8) - initialLayout.containerWidth) > 10
                     ? NotchLyricLayoutCache.lyric(words: words, width: max(120, size.width))
                     : initialLayout
                 drawLine(ctx: ctx, size: size, layout: layout, elapsed: elapsed, highlightColor: highlightColor)
@@ -120,6 +123,7 @@ struct NotchTimedLyricLine: View {
     private func drawLine(ctx: GraphicsContext, size: CGSize, layout: LyricLineLayout, elapsed: TimeInterval, highlightColor: NSColor) {
         let font = NotchLyricLayoutCache.font(size: layout.fontSize, weight: .bold)
         let originXOffset = (size.width - layout.containerWidth) * 0.5
+        let originYOffset = (size.height - layout.canvasHeight) * 0.5
         let auraColor = Color.white
         let crestColor = Color.white
 
@@ -129,7 +133,7 @@ struct NotchTimedLyricLine: View {
                 : item.word.appleMusicMotion(at: elapsed)
             let rect = CGRect(
                 x: item.rect.minX + originXOffset,
-                y: item.rect.minY,
+                y: item.rect.minY + originYOffset,
                 width: item.rect.width,
                 height: item.rect.height
             )
