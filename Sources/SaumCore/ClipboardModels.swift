@@ -254,10 +254,19 @@ public enum ClipboardCaptureLimits {
 public enum ClipboardSearchEngine {
     public static func filter(_ items: [ClipboardItem], query: String, category: ClipboardFilterCategory) -> [ClipboardItem] {
         let words = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        if words.isEmpty {
+            return items.filter { item in
+                category == .all || (category == .pinned ? item.isPinned : category.rawValue == item.kind.rawValue)
+            }.sorted { left, right in
+                if left.isPinned != right.isPinned { return left.isPinned }
+                if left.lastUsedAt != right.lastUsedAt { return left.lastUsedAt > right.lastUsedAt }
+                return uuidPrecedes(left.id, right.id)
+            }
+        }
         return items.compactMap { item -> (ClipboardItem, Int)? in
             guard category == .all || (category == .pinned ? item.isPinned : category.rawValue == item.kind.rawValue) else { return nil }
             var score = 0
-            let searchText = words.isEmpty ? "" : item.normalizedSearchText.lowercased()
+            let searchText = item.normalizedSearchText
             for word in words {
                 guard let value = match(word, in: searchText) else { return nil }
                 score += value
@@ -267,8 +276,17 @@ public enum ClipboardSearchEngine {
             if left.0.isPinned != right.0.isPinned { return left.0.isPinned }
             if left.1 != right.1 { return left.1 > right.1 }
             if left.0.lastUsedAt != right.0.lastUsedAt { return left.0.lastUsedAt > right.0.lastUsedAt }
-            return left.0.id.uuidString < right.0.id.uuidString
+            return uuidPrecedes(left.0.id, right.0.id)
         }.map(\.0)
+    }
+
+    private static func uuidPrecedes(_ lhs: UUID, _ rhs: UUID) -> Bool {
+        withUnsafeBytes(of: lhs.uuid) { left in
+            withUnsafeBytes(of: rhs.uuid) { right in
+                guard let lBase = left.baseAddress, let rBase = right.baseAddress else { return false }
+                return memcmp(lBase, rBase, 16) < 0
+            }
+        }
     }
 
     private static func match(_ word: String, in text: String) -> Int? {

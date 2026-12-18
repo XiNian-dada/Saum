@@ -219,9 +219,11 @@ final class AppKitTabDeckNSView: NSView {
         let activeHost: NSHostingView<AnyView>
         if let cached = hosts[selectedTab] {
             if cached.superview !== self {
-                cached.frame = bounds
                 cached.autoresizingMask = [.width, .height]
                 addSubview(cached)
+                if cached.frame != bounds {
+                    cached.frame = bounds
+                }
             } else if cached.frame != bounds && bounds.width > 1 {
                 cached.frame = bounds
             }
@@ -231,10 +233,10 @@ final class AppKitTabDeckNSView: NSView {
             activeHost = cached
         } else {
             let created = buildHost(for: selectedTab)
-            created.frame = bounds
             created.autoresizingMask = [.width, .height]
             created.isHidden = false
             addSubview(created)
+            created.frame = bounds
             hosts[selectedTab] = created
             activeHost = created
         }
@@ -284,7 +286,11 @@ final class AppKitTabDeckNSView: NSView {
             Self.scrollable(OverviewTabView(state: state))
         case .processes:
             AnyView(ScrollViewReader { proxy in
-                Self.scrollable(ProcessesTabView(state: state, scrollProxy: proxy))
+                ScrollView {
+                    ProcessesTabView(state: state, scrollProxy: proxy)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                }
             })
         case .battery:
             Self.scrollable(BatteryTabView(state: state))
@@ -303,7 +309,7 @@ final class AppKitTabDeckNSView: NSView {
     private static func scrollable(_ content: some View) -> AnyView {
         AnyView(
             ScrollView {
-                AnyView(content)
+                content
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
             }

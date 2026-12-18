@@ -3,7 +3,7 @@ import SaumCore
 
 private struct StartupSearchEntry: Identifiable {
     let item: StartupItem
-    let normalizedSearchText: String
+    var normalizedSearchText: String?
     let identity: StartupItem.DisplayIdentity
     let scopeText: String
     let runtimeText: String
@@ -27,11 +27,10 @@ struct StartupTabView: View {
 
     init(state: AppState) {
         self.state = state
-        let entries = Self.makeSearchEntries(from: state.filteredStartupItems, language: state.language)
-        let visible = Self.filter(entries, query: "")
-        _indexedItems = State(initialValue: entries)
-        _visibleItems = State(initialValue: visible.items)
-        _issueCount = State(initialValue: visible.issueCount)
+        let snapshot = Self.makeSearchEntries(from: state.filteredStartupItems, language: state.language, includeNormalizedSearch: false)
+        _indexedItems = State(initialValue: snapshot.entries)
+        _visibleItems = State(initialValue: snapshot.entries)
+        _issueCount = State(initialValue: snapshot.issueCount)
     }
 
     var body: some View {
@@ -76,11 +75,12 @@ struct StartupTabView: View {
                     .padding(.vertical, 6)
                 }
             } else if !items.isEmpty {
+                let lastItemID = items.last?.id
                 SurfaceCard(padding: 10) {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(items) { item in
                             startupRow(item)
-                            if item.id != items.last?.id {
+                            if item.id != lastItemID {
                                 SaumHairlineDivider(leadingInset: 28)
                             }
                         }
@@ -327,57 +327,71 @@ struct StartupTabView: View {
     }
 
     private func refreshSearchIndex() {
-        let entries = Self.makeSearchEntries(from: state.filteredStartupItems, language: state.language)
-        indexedItems = entries
-        updateVisibleItems(query: search, entries: entries)
+        let trimmedQuery = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let snapshot = Self.makeSearchEntries(from: state.filteredStartupItems, language: state.language, includeNormalizedSearch: !trimmedQuery.isEmpty)
+        indexedItems = snapshot.entries
+        let result = trimmedQuery.isEmpty
+            ? (items: snapshot.entries, issueCount: snapshot.issueCount)
+            : Self.filter(snapshot.entries, trimmedQuery: trimmedQuery)
+        visibleItems = result.items
+        issueCount = result.issueCount
     }
 
-    private func updateVisibleItems(query: String, entries: [StartupSearchEntry]? = nil) {
-        let result = Self.filter(entries ?? indexedItems, query: query)
+    private func updateVisibleItems(query: String) {
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedQuery.isEmpty else {
+            visibleItems = indexedItems
+            issueCount = indexedItems.reduce(0) { $0 + ($1.item.issue.hasProblem ? 1 : 0) }
+            return
+        }
+        if indexedItems.contains(where: { $0.normalizedSearchText == nil }) {
+            var populated = indexedItems
+            Self.populateNormalizedSearchText(&populated)
+            indexedItems = populated
+        }
+        let result = Self.filter(indexedItems, trimmedQuery: trimmedQuery)
         visibleItems = result.items
         issueCount = result.issueCount
     }
 
     private static func makeSearchEntries(
-        from items: [StartupItem],
-        language: AppLanguage
-    ) -> [StartupSearchEntry] {
+        from items: [StartupItem], language: AppLanguage, includeNormalizedSearch: Bool
+    ) -> (entries: [StartupSearchEntry], issueCount: Int) {
         let identities = StartupItem.resolvedDisplayIdentities(for: items)
-        return items.map { item in
-            let identity = identities[item.id] ?? {
-                let base = item.baseDisplayIdentity
-                return StartupItem.DisplayIdentity(
-                    title: base.title,
-                    identifier: base.identifier,
-                    disambiguator: nil
-                )
-            }()
-            let searchText = "\(item.label) \(item.plistPath) \(item.executablePath ?? "")"
-            return StartupSearchEntry(
-                item: item,
-                normalizedSearchText: normalize(searchText),
-                identity: identity,
+        var entries: [StartupSearchEntry] = []
+        entries.reserveCapacity(items.count)
+        var issues = 0
+        for item in items {
+            if item.issue.hasProblem { issues += 1 }
+            let identity = identities[item.id] ?? StartupItem.DisplayIdentity(
+                title: item.baseDisplayIdentity.title, identifier: item.baseDisplayIdentity.identifier, disambiguator: nil
+            )
+            let folded = includeNormalizedSearch ? normalize("\(item.label) \(item.plistPath) \(item.executablePath ?? "")") : nil
+            entries.append(StartupSearchEntry(
+                item: item, normalizedSearchText: folded, identity: identity,
                 scopeText: item.scope.localizedDisplayName(language: language),
                 runtimeText: item.runtimeState.localizedLabel(language: language),
                 enablementText: item.enablement.localizedLabel(language: language)
-            )
+            ))
+        }
+        return (entries, issues)
+    }
+
+    private static func populateNormalizedSearchText(_ entries: inout [StartupSearchEntry]) {
+        for idx in entries.indices where entries[idx].normalizedSearchText == nil {
+            let item = entries[idx].item
+            entries[idx].normalizedSearchText = normalize("\(item.label) \(item.plistPath) \(item.executablePath ?? "")")
         }
     }
 
-    private static func filter(
-        _ entries: [StartupSearchEntry],
-        query: String
-    ) -> (items: [StartupSearchEntry], issueCount: Int) {
-        let normalizedQuery = normalize(query)
+    private static func filter(_ entries: [StartupSearchEntry], trimmedQuery: String) -> (items: [StartupSearchEntry], issueCount: Int) {
+        let normalizedQuery = normalize(trimmedQuery)
         var visible: [StartupSearchEntry] = []
         visible.reserveCapacity(entries.count)
         var issues = 0
-        for entry in entries where normalizedQuery.isEmpty
-            || entry.normalizedSearchText.contains(normalizedQuery) {
+        for entry in entries where (entry.normalizedSearchText ?? "").contains(normalizedQuery) {
             visible.append(entry)
-            if entry.item.issue.hasProblem {
-                issues += 1
-            }
+            if entry.item.issue.hasProblem { issues += 1 }
         }
         return (visible, issues)
     }

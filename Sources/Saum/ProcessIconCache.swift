@@ -53,27 +53,49 @@ private actor ProcessIconLoadLimiter {
 
 @MainActor
 final class ProcessIconCache {
+    private enum CachedLookup {
+        case image(NSImage)
+        case missing
+    }
+
     static let shared = ProcessIconCache()
     private static let pointSize = NSSize(width: 18, height: 18)
-    private let cache = LRUCache<String, NSImage>(capacity: 128)
+    private let cache = LRUCache<String, CachedLookup>(capacity: 128)
     private var pending: [String: Task<CGImage?, Never>] = [:]
     private let fallback = NSWorkspace.shared.icon(forFile: "/bin/sh")
 
     private init() {}
 
+    func cachedLookup(forExecutablePath path: String) -> NSImage?? {
+        guard let bundlePath = Self.resolveAppBundlePath(path) else { return .some(nil) }
+        guard let lookup = cache.get(bundlePath) else { return nil }
+        switch lookup {
+        case .image(let image): return .some(image)
+        case .missing: return .some(nil)
+        }
+    }
+
     func cachedIcon(forExecutablePath path: String) -> NSImage? {
-        guard let bundlePath = Self.resolveAppBundlePath(path) else { return nil }
-        return cache.get(bundlePath)
+        guard let bundlePath = Self.resolveAppBundlePath(path),
+              case .image(let image)? = cache.get(bundlePath) else { return nil }
+        return image
     }
 
     func fallbackIcon() -> NSImage { fallback }
 
     func resolveIcon(forExecutablePath path: String) async -> NSImage {
         guard let bundlePath = Self.resolveAppBundlePath(path) else { return fallback }
-        if let image = cache.get(bundlePath) { return image }
+        if let cached = cache.get(bundlePath) {
+            if case .image(let image) = cached { return image }
+            return fallback
+        }
         if let task = pending[bundlePath] {
             let cgImage = await task.value
-            return cache.get(bundlePath) ?? cgImage.map { NSImage(cgImage: $0, size: Self.pointSize) } ?? fallback
+            if let cached = cache.get(bundlePath) {
+                if case .image(let image) = cached { return image }
+                return fallback
+            }
+            return cgImage.map { NSImage(cgImage: $0, size: Self.pointSize) } ?? fallback
         }
 
         let limiter = ProcessIconLoadLimiter.shared
@@ -87,7 +109,11 @@ final class ProcessIconCache {
         let cgImage = await task.value
         pending[bundlePath] = nil
         let resolved = cgImage.map { NSImage(cgImage: $0, size: Self.pointSize) } ?? fallback
-        cache.set(bundlePath, value: resolved)
+        if cgImage == nil {
+            cache.set(bundlePath, value: .missing)
+        } else {
+            cache.set(bundlePath, value: .image(resolved))
+        }
         return resolved
     }
 
@@ -131,6 +157,7 @@ struct ProcessIconView: View {
             .resizable()
             .frame(width: size, height: size)
             .task(id: executablePath) {
+                if ProcessIconCache.shared.cachedLookup(forExecutablePath: executablePath) != nil { return }
                 image = await ProcessIconCache.shared.resolveIcon(forExecutablePath: executablePath)
             }
     }

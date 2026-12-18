@@ -201,7 +201,10 @@ final class ClipboardMonitor {
         Task { [weak self] in
             guard let self else { return }
             do {
-                _ = try await store.upsert(item, imageData: imageData, maxUnpinnedCount: currentPrefs.clipboardMaxItems)
+                let stored = try await store.upsert(item, imageData: imageData, maxUnpinnedCount: currentPrefs.clipboardMaxItems)
+                if stored.lightweightSummary().isPayloadDeferred || stored.hasRichFormatting {
+                    panelPayloadCache.set(stored.id, value: stored)
+                }
                 await refreshFromStore()
             } catch {
                 return
@@ -327,12 +330,15 @@ final class ClipboardMonitor {
         ingestTask = Task { [weak self] in
             guard let self else { return }
             do {
-                _ = try await store.upsert(
+                let stored = try await store.upsert(
                     item,
                     imageData: imageData,
                     maxUnpinnedCount: currentPrefs.clipboardMaxItems,
                     maxImageDiskBytes: ClipboardCaptureLimits.maxTotalImageDiskBytes
                 )
+                if stored.lightweightSummary().isPayloadDeferred || stored.hasRichFormatting {
+                    panelPayloadCache.set(stored.id, value: stored)
+                }
                 await refreshFromStore()
             } catch {
                 // Ignore transient store errors without disrupting foreground work.

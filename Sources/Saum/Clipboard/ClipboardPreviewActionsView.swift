@@ -41,6 +41,9 @@ struct ClipboardPreviewActionsView: View {
     @State private var isTransforming = false
     @State private var cachedTransformKey: String?
     @State private var cachedTextTransforms: [ClipboardTextTransform] = []
+    @State private var hasExistingFile = true
+    @State private var hasMissingFile = false
+    @State private var verifiedFileItemID: UUID?
 
     private var transformInput: String { item.textContent ?? item.previewText }
 
@@ -65,14 +68,13 @@ struct ClipboardPreviewActionsView: View {
                     transformMenu
                 }
             case .file:
-                let urls = item.filePaths.map { URL(fileURLWithPath: $0) }
-                let existing = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
+                let isVerified = verifiedFileItemID == item.id
+                let canReveal = isVerified ? hasExistingFile : !item.filePaths.isEmpty
                 action("clipboard.preview.reveal_finder", symbol: "folder") {
-                    let current = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
-                    if !current.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(current) }
+                    revealExistingFilesInFinder()
                 }
-                .disabled(existing.isEmpty)
-                if existing.count != urls.count {
+                .disabled(!canReveal)
+                if isVerified && hasMissingFile {
                     Text(L10n.string("clipboard.preview.file_missing", language: language))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -114,6 +116,21 @@ struct ClipboardPreviewActionsView: View {
                     .accessibilityAddTraits(.updatesFrequently)
             }
         }
+        .task(id: item.id) {
+            let itemID = item.id
+            guard item.kind == .file else {
+                hasExistingFile = true
+                hasMissingFile = false
+                verifiedFileItemID = itemID
+                return
+            }
+            let paths = item.filePaths
+            let status = await Task.detached(priority: .userInitiated) { Self.probeFiles(paths) }.value
+            guard !Task.isCancelled, item.id == itemID else { return }
+            hasExistingFile = status.anyExists
+            hasMissingFile = status.anyMissing
+            verifiedFileItemID = itemID
+        }
         .task(id: transformRequestID) {
             let key = transformRequestID
             let input = transformInput
@@ -121,16 +138,10 @@ struct ClipboardPreviewActionsView: View {
             let transforms: [ClipboardTextTransform]
             if input.utf8.count > 16_384 {
                 transforms = await Task.detached(priority: .userInitiated) {
-                    ClipboardTextTransformer.availableTransforms(
-                        for: input,
-                        isPayloadDeferred: deferred
-                    )
+                    ClipboardTextTransformer.availableTransforms(for: input, isPayloadDeferred: deferred)
                 }.value
             } else {
-                transforms = ClipboardTextTransformer.availableTransforms(
-                    for: input,
-                    isPayloadDeferred: deferred
-                )
+                transforms = ClipboardTextTransformer.availableTransforms(for: input, isPayloadDeferred: deferred)
             }
             guard !Task.isCancelled, key == transformRequestID else { return }
             cachedTextTransforms = transforms
@@ -207,17 +218,11 @@ struct ClipboardPreviewActionsView: View {
         let itemID = item.id
         isTransforming = true
         activeTransformTask = Task { @MainActor in
-            defer {
-                if activeTransformID == transformID { isTransforming = false }
-            }
-            let source: String?
-            if item.isPayloadDeferred || item.textContent == nil {
-                source = await monitor.loadFullText(for: item)
-            } else {
-                source = item.textContent
-            }
-            guard !Task.isCancelled, item.id == itemID, activeTransformID == transformID,
-                  let source else {
+            defer { if activeTransformID == transformID { isTransforming = false } }
+            let source = (item.isPayloadDeferred || item.textContent == nil)
+                ? await monitor.loadFullText(for: item)
+                : item.textContent
+            guard !Task.isCancelled, item.id == itemID, activeTransformID == transformID, let source else {
                 if !Task.isCancelled, item.id == itemID, activeTransformID == transformID {
                     showFeedback("clipboard.preview.transform_failed")
                 }
@@ -232,10 +237,35 @@ struct ClipboardPreviewActionsView: View {
                 output = ClipboardTextTransformer.apply(transform, to: source)
             }
             guard !Task.isCancelled, item.id == itemID, activeTransformID == transformID else { return }
-            if let output {
-                copyText(output)
-            } else {
-                showFeedback("clipboard.preview.transform_failed")
+            if let output { copyText(output) } else { showFeedback("clipboard.preview.transform_failed") }
+        }
+    }
+
+    private nonisolated static func probeFiles(_ paths: [String]) -> (anyExists: Bool, anyMissing: Bool) {
+        var foundExisting = false
+        var foundMissing = false
+        let manager = FileManager.default
+        for path in paths where !Task.isCancelled {
+            if manager.fileExists(atPath: path) { foundExisting = true } else { foundMissing = true }
+            if foundExisting && foundMissing { break }
+        }
+        return (foundExisting, foundMissing)
+    }
+
+    private func revealExistingFilesInFinder() {
+        let paths = item.filePaths
+        let itemID = item.id
+        Task { @MainActor in
+            let existingPaths = await Task.detached(priority: .userInitiated) {
+                paths.filter { FileManager.default.fileExists(atPath: $0) }
+            }.value
+            if item.id == itemID {
+                hasExistingFile = !existingPaths.isEmpty
+                hasMissingFile = existingPaths.count != paths.count
+                verifiedFileItemID = itemID
+            }
+            if !existingPaths.isEmpty {
+                NSWorkspace.shared.activateFileViewerSelecting(existingPaths.map { URL(fileURLWithPath: $0) })
             }
         }
     }

@@ -313,14 +313,17 @@ private struct OverviewCapacityRow: View {
     var detailContrast: Color = .white
 
     var body: some View {
+        let clamped = min(max(percent / 100, 0), 1)
+        let quantizedStep = Int((clamped * 100).rounded())
+        let quantizedTrim = CGFloat(quantizedStep) / 100
         HStack(spacing: 12) {
             ZStack {
                 Circle().stroke(Color.primary.opacity(contrast == .increased ? 0.24 : 0.10), lineWidth: 3)
                 Circle()
-                    .trim(from: 0, to: min(max(percent / 100, 0), 1))
+                    .trim(from: 0, to: quantizedTrim)
                     .stroke(tint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                    .animation(reduceMotion ? nil : SaumMotion.gentle, value: percent)
+                    .animation(reduceMotion ? nil : SaumMotion.gentle, value: quantizedStep)
                 Image(systemName: symbol).font(.system(size: 13, weight: .medium))
             }
             .frame(width: 34, height: 34)

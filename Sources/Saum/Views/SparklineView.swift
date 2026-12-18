@@ -23,51 +23,46 @@ struct SparklineView: View {
                 return CGPoint(x: x, y: y)
             }
 
+            guard let first = points.first, let last = points.last else { return }
+
             var linePath = Path()
-            var fillPath = Path()
-
-            if let first = points.first {
-                linePath.move(to: first)
-                fillPath.move(to: CGPoint(x: first.x, y: height))
-                fillPath.addLine(to: first)
-
-                if points.count == 2 {
-                    linePath.addLine(to: points[1])
-                    fillPath.addLine(to: points[1])
-                } else {
-                    for idx in 1..<points.count {
-                        let prev = points[idx - 1]
-                        let curr = points[idx]
-                        let middle = (prev.x + curr.x) / 2
-                        let start = CGPoint(x: middle, y: prev.y)
-                        let end = CGPoint(x: middle, y: curr.y)
-                        linePath.addCurve(to: curr, control1: start, control2: end)
-                        fillPath.addCurve(to: curr, control1: start, control2: end)
-                    }
+            linePath.move(to: first)
+            if points.count == 2 {
+                linePath.addLine(to: last)
+            } else {
+                for idx in 1..<points.count {
+                    let prev = points[idx - 1]
+                    let curr = points[idx]
+                    let middle = (prev.x + curr.x) / 2
+                    linePath.addCurve(
+                        to: curr,
+                        control1: CGPoint(x: middle, y: prev.y),
+                        control2: CGPoint(x: middle, y: curr.y)
+                    )
                 }
             }
 
-            if let last = points.last {
-                fillPath.addLine(to: CGPoint(x: last.x, y: height))
-                fillPath.closeSubpath()
+            var fillPath = linePath
+            fillPath.addLine(to: CGPoint(x: last.x, y: height))
+            fillPath.addLine(to: CGPoint(x: first.x, y: height))
+            fillPath.closeSubpath()
 
-                context.fill(
-                    fillPath,
-                    with: .linearGradient(
-                        Gradient(colors: [color.opacity(0.24), .clear]),
-                        startPoint: CGPoint(x: 0, y: linePath.boundingRect.minY),
-                        endPoint: CGPoint(x: 0, y: height)
-                    )
+            context.fill(
+                fillPath,
+                with: .linearGradient(
+                    Gradient(colors: [color.opacity(0.24), .clear]),
+                    startPoint: CGPoint(x: 0, y: linePath.boundingRect.minY),
+                    endPoint: CGPoint(x: 0, y: height)
                 )
-                context.stroke(
-                    linePath,
-                    with: .color(color),
-                    style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
-                )
+            )
+            context.stroke(
+                linePath,
+                with: .color(color),
+                style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
+            )
 
-                let dotRect = CGRect(x: last.x - 2.5, y: last.y - 2.5, width: 5, height: 5)
-                context.fill(Path(ellipseIn: dotRect), with: .color(color))
-            }
+            let dotRect = CGRect(x: last.x - 2.5, y: last.y - 2.5, width: 5, height: 5)
+            context.fill(Path(ellipseIn: dotRect), with: .color(color))
         }
         .frame(height: chartHeight)
         .overlay {

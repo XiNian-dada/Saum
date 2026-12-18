@@ -737,7 +737,7 @@ private final class PowerConduitNSView: NSView {
         anim.duration = duration
         anim.repeatCount = .infinity
         anim.isRemovedOnCompletion = false
-        anim.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        anim.preferredFrameRateRange = CAFrameRateRange(minimum: 24, maximum: 30, preferred: 30)
         return anim
     }
 

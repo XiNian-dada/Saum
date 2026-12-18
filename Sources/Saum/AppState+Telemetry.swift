@@ -164,7 +164,7 @@ extension AppState {
                 }
             } else {
                 // No SMC or SmartBattery probe needed on this tick.
-                // Only use closed-lightweight vitals when the popover is actually closed; when open on non-hardware tabs
+                // Only use closed-lightweight vitals when the popover is actually closed, and use full vitals on open non-hardware tabs
                 // (or desktop Overview without SMC cards), keep full load/swap/disk/network vitals and preserve last known thermal metrics.
                 let preservedThermal: SMCThermalPowerSnapshot? = closedLightweight ? nil : SMCThermalPowerSnapshot(
                     socPeakTempC: latestSampledVitals?.socPeakTempC,
@@ -242,9 +242,18 @@ extension AppState {
             self.hasManualFans = manual
         }
         if forcePublish || shouldPublishClosedFans(from: self.fans, to: sampled) {
-            if self.fans != sampled {
+            if !fansEquivalentAtWholeRPM(self.fans, sampled) {
                 self.fans = sampled
             }
+        }
+    }
+
+    private func fansEquivalentAtWholeRPM(_ lhs: [FanInfo], _ rhs: [FanInfo]) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        return zip(lhs, rhs).allSatisfy { previous, next in
+            Int(previous.actualRPM.rounded()) == Int(next.actualRPM.rounded())
+                && Int(previous.targetRPM.rounded()) == Int(next.targetRPM.rounded())
+                && previous.mode == next.mode
         }
     }
 
@@ -478,6 +487,7 @@ extension AppState {
     }
 
     func scheduleFullProcessRefreshIfStale(delayMs: Int) {
+        if selectedTab == .battery { recomputeHighEnergyApps() }
         let stale = processTreeRoots.isEmpty
             || (lastFullProcessSampleAt.map { Date().timeIntervalSince($0) > 5.5 } ?? true)
         guard stale else { return }
@@ -582,7 +592,7 @@ extension AppState {
                     self.scheduleProcessDisplayDerivation(debounceMs: 0)
                 }
 
-                self.recomputeHighEnergyApps()
+                if self.selectedTab == .battery { self.recomputeHighEnergyApps() }
                 self.recomputeTelemetryAnomalies()
 
             case .degradedLightweight(let light):
@@ -689,7 +699,7 @@ extension AppState {
                 // re-derive against the freshly sorted tree instead of committing stale pre-change rows.
                 self.scheduleProcessDisplayDerivation(debounceMs: 0)
             }
-            self.recomputeHighEnergyApps()
+            if self.selectedTab == .battery { self.recomputeHighEnergyApps() }
         }
     }
 
