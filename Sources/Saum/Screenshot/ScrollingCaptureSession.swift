@@ -69,16 +69,6 @@ final class ScrollingCaptureSession {
             throw ScreenRecordingError.displayUnavailable
         }
 
-        let bundleID = Bundle.main.bundleIdentifier
-        let saumApps = content.applications.filter { application in
-            guard let bundleID else { return false }
-            return application.bundleIdentifier == bundleID
-        }
-        let excludedWindows = content.windows.filter { window in
-            guard let bundleID else { return false }
-            return window.owningApplication?.bundleIdentifier == bundleID
-        }
-
         let sourceRect = ScreenRecordingConfiguration.clampedSourceRect(
             region.displayLocalPointRect,
             displaySize: CGSize(width: display.width, height: display.height)
@@ -124,9 +114,7 @@ final class ScrollingCaptureSession {
         config.scalesToFit = true
         config.capturesAudio = false
 
-        let filter = saumApps.isEmpty
-            ? SCContentFilter(display: display, excludingWindows: excludedWindows)
-            : SCContentFilter(display: display, excludingApplications: saumApps, exceptingWindows: [])
+        let filter = screenshotContentFilter(content: content, display: display)
         let stream = SCStream(filter: filter, configuration: config, delegate: pipeline)
 
         do {
@@ -138,7 +126,7 @@ final class ScrollingCaptureSession {
         }
 
         guard !Task.isCancelled, startGeneration == generation else {
-            try? await stream.stopCapture()
+            await stopScreenshotStream(stream)
             pipeline.reset()
             return
         }
@@ -165,17 +153,11 @@ final class ScrollingCaptureSession {
         setAutoScrolling(false)
         isActive = false
         previewImage = nil
-        let activeStream = stream
-        let activePipeline = pipeline
-        let scale = activeRegion?.backingScale ?? 2.0
-        stream = nil
-        pipeline = nil
-        activeRegion = nil
+        let active = detachActiveCapture()
+        let scale = active.region?.backingScale ?? 2.0
 
-        if let activeStream {
-            try? await activeStream.stopCapture()
-        }
-        guard let activePipeline, let cgImage = await activePipeline.finalizeAndReset() else {
+        await stopScreenshotStream(active.stream)
+        guard let activePipeline = active.pipeline, let cgImage = await activePipeline.finalizeAndReset() else {
             return nil
         }
 
@@ -203,15 +185,17 @@ final class ScrollingCaptureSession {
         startGeneration &+= 1
         setAutoScrolling(false)
         isActive = false
-        let activeStream = stream
-        let activePipeline = pipeline
+        let active = detachActiveCapture()
+        await stopScreenshotStream(active.stream)
+        active.pipeline?.reset()
+    }
+
+    private func detachActiveCapture() -> (stream: SCStream?, pipeline: ScrollingStitchPipeline?, region: ScreenRecordingRegion?) {
+        let active = (stream, pipeline, activeRegion)
         stream = nil
         pipeline = nil
         activeRegion = nil
-        if let activeStream {
-            try? await activeStream.stopCapture()
-        }
-        activePipeline?.reset()
+        return active
     }
 
     private func setAutoScrolling(_ enabled: Bool) {
@@ -226,6 +210,7 @@ final class ScrollingCaptureSession {
         let primaryMaxY = (NSScreen.screens.first(where: { $0.frame.origin == .zero }) ?? NSScreen.screens.first)?
             .frame.maxY ?? 0
         let centerAppKit = CGPoint(x: region.globalAppKitRect.midX, y: region.globalAppKitRect.midY)
+        // AppKit screen Y grows upward; CGEvent's Quartz screen origin is at the primary display's top.
         let quartzCenter = CGPoint(x: centerAppKit.x, y: primaryMaxY - centerAppKit.y)
 
         let timer = DispatchSource.makeTimerSource(queue: .main)
@@ -359,7 +344,7 @@ private final class ScrollingStitchPipeline: NSObject, SCStreamOutput, SCStreamD
               type == .screen,
               CMSampleBufferIsValid(sampleBuffer),
               CMSampleBufferDataIsReady(sampleBuffer),
-              Self.isCompleteFrame(sampleBuffer),
+              isCompleteScreenCaptureFrame(sampleBuffer, unmarkedFramesAreComplete: true),
               let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer),
               let cgImage = Self.makeIndependentCGImage(from: pixelBuffer) else {
             return
@@ -443,17 +428,8 @@ private final class ScrollingStitchPipeline: NSObject, SCStreamOutput, SCStreamD
         return context.makeImage()
     }
 
-    private static func isCompleteFrame(_ sampleBuffer: CMSampleBuffer) -> Bool {
-        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false)
-            as? [[SCStreamFrameInfo: Any]],
-              let raw = attachments.first?[.status] as? Int,
-              let status = SCFrameStatus(rawValue: raw) else {
-            return true
-        }
-        return status == .complete
-    }
-
     private static func makeIndependentCGImage(from pixelBuffer: CVPixelBuffer) -> CGImage? {
+        // SCStream reuses pixel buffers after the callback; copy bytes before unlocking or handing work off.
         CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
 

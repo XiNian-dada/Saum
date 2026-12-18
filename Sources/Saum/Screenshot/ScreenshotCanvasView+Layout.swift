@@ -32,6 +32,7 @@ extension ScreenshotCanvasView {
     }
 
     func updateHoveredWindow(at viewPoint: CGPoint) {
+        // AppKit screen coordinates are bottom-left based; the flipped canvas point is top-left based.
         let screenPoint = CGPoint(x: capture.screen.frame.minX + viewPoint.x,
                                   y: capture.screen.frame.maxY - viewPoint.y)
         let candidate = ScreenshotWindowCandidate.topMostWindow(at: screenPoint, from: capture.windowCandidates)

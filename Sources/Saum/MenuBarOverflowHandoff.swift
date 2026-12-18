@@ -205,6 +205,7 @@ extension MenuBarOverflowController {
         return sameOrigin.count == 1 ? sameOrigin.first : nil
     }
 
+    /// optionIncludingWindow asks WindowServer about this known popup even if it is not on-screen.
     private static func isWindowOnScreen(_ windowID: CGWindowID, ownerPID: pid_t) -> Bool {
         guard let win = (CGWindowListCopyWindowInfo(.optionIncludingWindow, windowID) as? [[String: Any]])?.first else {
             return false
@@ -215,40 +216,36 @@ extension MenuBarOverflowController {
 
     /// Watches an open native popup/panel window and restores the menu bar barrier only after it closes.
     private func watchNativePanelUntilClosed(windowID: CGWindowID, ownerPID: pid_t) {
-        nativeInterfaceWatchTask?.cancel()
         let initialMouseDownCount = CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown)
         let baselineNormalWindows = Set(Self.normalAppWindowIDs(for: ownerPID))
         let startedAt = ContinuousClock.now
-        nativeInterfaceWatchTask = Task { @MainActor [weak self] in
-            let deadline = ContinuousClock.now.advanced(by: .seconds(300))
-            while !Task.isCancelled && ContinuousClock.now < deadline {
-                let interval: Duration = startedAt.duration(to: .now) < .seconds(3) ? .milliseconds(80) : .milliseconds(220)
-                try? await Task.sleep(for: interval)
-                guard !Task.isCancelled, let self, self.forwardingReveal != nil else { return }
-                if !Self.isWindowOnScreen(windowID, ownerPID: ownerPID) {
-                    self.nativeInterfaceWatchTask = nil
-                    self.nativeInterfaceIsOpen = nil
-                    self.restoreForwardingReveal()
-                    let openedNormal = !Set(Self.normalAppWindowIDs(for: ownerPID)).subtracting(baselineNormalWindows).isEmpty
-                    let clicked = CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown) != initialMouseDownCount
-                    let pointerInside = self.panel?.frame.contains(self.pointerLocation()) ?? false
-                    if !self.isSettingsPreview,
-                       MenuBarOverflowPlanner.shouldDismissShelfAfterNativeInterface(
-                           interfaceClosed: true,
-                           openedNormalAppWindow: openedNormal,
-                           mouseDownCountChanged: clicked,
-                           pointerInsideShelf: pointerInside
-                       ) {
-                        self.close()
-                    } else {
-                        self.resetIdleCountdown()
-                    }
-                    return
+        watchNativeInterface(
+            deadline: ContinuousClock.now.advanced(by: .seconds(300)),
+            interval: { instant in
+                startedAt.duration(to: instant) < .seconds(3) ? .milliseconds(80) : .milliseconds(220)
+            },
+            isOpen: { Self.isWindowOnScreen(windowID, ownerPID: ownerPID) },
+            didClose: { [weak self] in
+                guard let self, self.forwardingReveal != nil else { return }
+                self.nativeInterfaceIsOpen = nil
+                self.restoreForwardingReveal()
+                let currentNormalWindows = Set(Self.normalAppWindowIDs(for: ownerPID))
+                let openedNormal = !currentNormalWindows.subtracting(baselineNormalWindows).isEmpty
+                let clicked = CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown) != initialMouseDownCount
+                let pointerInside = self.panel?.frame.contains(self.pointerLocation()) ?? false
+                if !self.isSettingsPreview,
+                   MenuBarOverflowPlanner.shouldDismissShelfAfterNativeInterface(
+                    interfaceClosed: true,
+                    openedNormalAppWindow: openedNormal,
+                    mouseDownCountChanged: clicked,
+                    pointerInsideShelf: pointerInside
+                   ) {
+                    self.close()
+                } else {
+                    self.resetIdleCountdown()
                 }
-            }
-            guard !Task.isCancelled else { return }
-            self?.nativeInterfaceWatchTask = nil
-            self?.restoreForwardingReveal()
-        }
+            },
+            didExpire: { [weak self] in self?.restoreForwardingReveal() }
+        )
     }
 }

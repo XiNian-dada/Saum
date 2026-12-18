@@ -44,15 +44,12 @@ extension AppState {
                 guard !Task.isCancelled else { return }
                 self.terminatingPIDs.remove(process.pid)
 
-                if SystemActions.isProcessStillRunning(process) {
-                    self.forceKillEligibleTargetsByPID[process.pid] = process
-                    await self.requestFullProcessRefresh(force: true)
-                    await self.refreshAuditsOnce()
+                let stillRunning = SystemActions.isProcessStillRunning(process)
+                self.forceKillEligibleTargetsByPID[process.pid] = stillRunning ? process : nil
+                await self.requestFullProcessRefresh(force: true)
+                await self.refreshAuditsOnce()
+                if stillRunning {
                     self.setActionFeedback(self.f("feedback.process_still_running_fmt", process.name, process.pid), isError: true)
-                } else {
-                    self.forceKillEligibleTargetsByPID.removeValue(forKey: process.pid)
-                    await self.requestFullProcessRefresh(force: true)
-                    await self.refreshAuditsOnce()
                 }
             }
         case .failure(let error):
@@ -200,30 +197,23 @@ extension AppState {
         guard !suppressPreferencesPersistence else { return }
         autoUpdateStartupTask?.cancel()
         autoUpdateStartupTask = nil
-        let lastChecked = prefs.lastUpdateCheckTimestamp > 0
-            ? Date(timeIntervalSince1970: prefs.lastUpdateCheckTimestamp)
-            : nil
-        guard AppUpdateEvaluator.shouldPerformAutomaticCheck(
-            enabled: prefs.autoCheckUpdates,
-            lastCheckedAt: lastChecked
-        ) else {
-            return
-        }
+        guard shouldCheckForUpdatesAutomatically else { return }
         autoUpdateStartupTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(8))
             guard !Task.isCancelled, let self, !self.suppressPreferencesPersistence,
                   self.prefs.autoCheckUpdates, self.updateCheckState != .checking else {
                 return
             }
-            let checkedAt = self.prefs.lastUpdateCheckTimestamp > 0
-                ? Date(timeIntervalSince1970: self.prefs.lastUpdateCheckTimestamp)
-                : nil
-            guard AppUpdateEvaluator.shouldPerformAutomaticCheck(
-                enabled: self.prefs.autoCheckUpdates,
-                lastCheckedAt: checkedAt
-            ) else { return }
+            guard self.shouldCheckForUpdatesAutomatically else { return }
             self.checkForUpdates(userInitiated: false)
         }
+    }
+
+    private var shouldCheckForUpdatesAutomatically: Bool {
+        AppUpdateEvaluator.shouldPerformAutomaticCheck(
+            enabled: prefs.autoCheckUpdates,
+            lastCheckedAt: prefs.lastUpdateCheckTimestamp > 0 ? Date(timeIntervalSince1970: prefs.lastUpdateCheckTimestamp) : nil
+        )
     }
 
     public func openSettingsForUpdateCheck() {
@@ -557,23 +547,14 @@ extension AppState {
 
         Task {
             let result = await SystemActions.applyFanControl(request: request, language: language)
-            self.isApplyingFan = false
-            switch result {
-            case .success:
-                self.prefs.fanAutoCurveEnabled = false
-                self.lastCurveAppliedPercent = nil
-                switch request {
-                case .restoreAuto:
-                    self.fanActionMessage = self.t("fans.msg.restored")
-                case .setTargetRPM(_, let rpm):
-                    self.fanActionMessage = self.f("fans.msg.applied_rpm_fmt", Int(rpm.rounded()))
-                }
-                self.fanActionIsError = false
-            case .failure(let error):
-                self.fanActionMessage = error.localizedDescription
-                self.fanActionIsError = true
+            let successMessage: String
+            switch request {
+            case .restoreAuto:
+                successMessage = t("fans.msg.restored")
+            case .setTargetRPM(_, let rpm):
+                successMessage = f("fans.msg.applied_rpm_fmt", Int(rpm.rounded()))
             }
-            self.refreshFansOnly()
+            finishManualFanAction(result, successMessage: successMessage)
         }
     }
 
@@ -585,19 +566,8 @@ extension AppState {
 
         Task {
             let result = await SystemActions.applyFanBatch(targets, language: language)
-            self.isApplyingFan = false
-            switch result {
-            case .success:
-                self.prefs.fanAutoCurveEnabled = false
-                self.lastCurveAppliedPercent = nil
-                let summary = targets.map { "#\($0.fanIndex)=\(Int($0.rpm.rounded()))" }.joined(separator: ", ")
-                self.fanActionMessage = self.f("fans.msg.applied_batch_fmt", summary)
-                self.fanActionIsError = false
-            case .failure(let error):
-                self.fanActionMessage = error.localizedDescription
-                self.fanActionIsError = true
-            }
-            self.refreshFansOnly()
+            let summary = targets.map { "#\($0.fanIndex)=\(Int($0.rpm.rounded()))" }.joined(separator: ", ")
+            finishManualFanAction(result, successMessage: f("fans.msg.applied_batch_fmt", summary))
         }
     }
 

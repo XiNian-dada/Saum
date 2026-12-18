@@ -471,18 +471,13 @@ extension AppState {
                 isApplyingBattery = false
             }
             if hasManualFans {
-                let res = await SystemActions.applyFanControl(request: .restoreAuto(fanIndex: nil), language: language)
-                if case .failure(let err) = res {
-                    self.showQuitFanGuard = false
-                    self.selectedTab = .fans
-                    self.fanActionMessage = err.localizedDescription
-                    self.fanActionIsError = true
-                    self.refreshFansOnly()
+                let result = await SystemActions.applyFanControl(request: .restoreAuto(fanIndex: nil), language: language)
+                finishManualFanAction(result)
+                if case .failure = result {
+                    showQuitFanGuard = false
+                    selectedTab = .fans
                     return
                 }
-                prefs.fanAutoCurveEnabled = false
-                lastCurveAppliedPercent = nil
-                refreshFansOnly()
             }
             if hasActiveBatteryOverride {
                 refreshAlDenteStatus()
@@ -540,6 +535,23 @@ extension AppState {
             .disableDischarge(allowCharging: !prefs.chargeLimitEnabled),
             limitEnabled: prefs.chargeLimitEnabled
         )
+    }
+
+    func finishManualFanAction(_ result: Result<String, ActionError>, successMessage: String? = nil) {
+        isApplyingFan = false
+        switch result {
+        case .success:
+            prefs.fanAutoCurveEnabled = false
+            lastCurveAppliedPercent = nil
+            if let successMessage {
+                fanActionMessage = successMessage
+                fanActionIsError = false
+            }
+        case .failure(let error):
+            fanActionMessage = error.localizedDescription
+            fanActionIsError = true
+        }
+        refreshFansOnly()
     }
 
 }

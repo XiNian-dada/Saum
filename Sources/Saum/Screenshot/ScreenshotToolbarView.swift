@@ -41,10 +41,10 @@ final class ScreenshotToolbarView: NSVisualEffectView {
 
     var toolButtons: [(ScreenshotToolKind, NSButton)] = []
     var colorButtons: [(ScreenshotColorPreset, ScreenshotSwatchButton)] = []
-    private let groups = NSStackView()
-    private let toolRow = NSStackView()
-    private let actionRow = NSStackView()
-    private let palette = NSStackView()
+    private let groups = ScreenshotHUDChrome.makeStack(spacing: 4)
+    private let toolRow = ScreenshotHUDChrome.makeStack(spacing: 4)
+    private let actionRow = ScreenshotHUDChrome.makeStack(spacing: 4)
+    private let palette = ScreenshotHUDChrome.makeStack(spacing: 4)
     private let colorMenu = NSPopUpButton(frame: .zero, pullsDown: false)
     private var colorDivider: NSView!
     private var widthDivider: NSView!
@@ -72,28 +72,14 @@ final class ScreenshotToolbarView: NSVisualEffectView {
     init(language: AppLanguage, isStowEnabled: Bool) {
         self.language = language
         super.init(frame: .zero)
-        let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        material = .hudWindow
-        blendingMode = .withinWindow
-        state = reduceTransparency ? .inactive : .active
-        appearance = NSAppearance(named: .darkAqua)
-        wantsLayer = true
-        layer?.cornerRadius = 14
-        layer?.cornerCurve = .continuous
-        layer?.masksToBounds = true
-        if reduceTransparency {
-            layer?.backgroundColor = NSColor(calibratedWhite: 0.14, alpha: 1.0).cgColor
-        }
-        layer?.borderWidth = 1
-        layer?.borderColor = NSColor.white.withAlphaComponent(increaseContrast ? 0.36 : 0.14).cgColor
+        ScreenshotHUDChrome.styleHUDSurface(
+            self,
+            cornerRadius: 14,
+            blendingMode: .withinWindow,
+            borderOpacity: 0.14,
+            masksToBounds: true
+        )
 
-        for row in [groups, toolRow, palette, actionRow] {
-            row.orientation = .horizontal
-            row.alignment = .centerY
-            row.spacing = 4
-            row.translatesAutoresizingMaskIntoConstraints = false
-        }
         groups.addArrangedSubview(toolRow)
         actionDivider = makeSeparator()
         groups.addArrangedSubview(actionDivider)
@@ -111,12 +97,13 @@ final class ScreenshotToolbarView: NSVisualEffectView {
             (.eyedropper, "eyedropper", L10n.string("screenshot.tool.eyedropper", language: language))
         ]
 
+        let shortcuts: [ScreenshotToolKind: String] = [
+            .arrow: "1", .ellipse: "2", .rectangle: "3", .pen: "4",
+            .mosaic: "5", .text: "6", .step: "7", .eyedropper: "8"
+        ]
         for (kind, symbol, tooltip) in toolSpecs {
             let btn = makeIconButton(symbolName: symbol, tooltip: tooltip)
             btn.setButtonType(.toggle)
-            let shortcuts: [ScreenshotToolKind: String] = [
-                .arrow: "1", .ellipse: "2", .rectangle: "3", .pen: "4", .mosaic: "5", .text: "6", .step: "7", .eyedropper: "8"
-            ]
             if let shortcut = shortcuts[kind] {
                 let labeled = "\(tooltip) (\(shortcut))"
                 btn.toolTip = labeled
@@ -169,94 +156,41 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         widthMenu.action = #selector(handleWidthMenu(_:))
         toolRow.addArrangedSubview(widthMenu)
 
-        undoButton = makeIconButton(
-            symbolName: "arrow.uturn.backward",
-            tooltip: L10n.string("screenshot.action.undo", language: language)
-        )
-        undoButton.target = self
-        undoButton.action = #selector(handleUndo)
-        actionRow.addArrangedSubview(undoButton)
-
-        redoButton = makeIconButton(
-            symbolName: "arrow.uturn.forward",
-            tooltip: L10n.string("screenshot.action.redo", language: language)
-        )
-        redoButton.target = self
-        redoButton.action = #selector(handleRedo)
-        actionRow.addArrangedSubview(redoButton)
+        undoButton = addActionIconButton(symbolName: "arrow.uturn.backward", key: "screenshot.action.undo", action: #selector(handleUndo))
+        redoButton = addActionIconButton(symbolName: "arrow.uturn.forward", key: "screenshot.action.redo", action: #selector(handleRedo))
 
         actionRow.addArrangedSubview(makeSeparator())
 
-        let saveButton = makeIconButton(
-            symbolName: "square.and.arrow.down",
-            tooltip: L10n.string("screenshot.action.save", language: language)
-        )
-        saveButton.target = self
-        saveButton.action = #selector(handleSave)
-        actionRow.addArrangedSubview(saveButton)
+        addActionIconButton(symbolName: "square.and.arrow.down", key: "screenshot.action.save", action: #selector(handleSave))
 
         if isStowEnabled {
-            let stowButton = makeIconButton(
-                symbolName: "tray.and.arrow.down",
-                tooltip: L10n.string("screenshot.action.stow", language: language)
-            )
-            stowButton.target = self
-            stowButton.action = #selector(handleDone)
-            actionRow.addArrangedSubview(stowButton)
+            addActionIconButton(symbolName: "tray.and.arrow.down", key: "screenshot.action.stow", action: #selector(handleDone))
         }
 
-        ocrButton = makeIconButton(
-            symbolName: "text.viewfinder",
-            tooltip: L10n.string("screenshot.action.ocr", language: language)
-        )
-        ocrButton.target = self
-        ocrButton.action = #selector(handleOCR)
-        actionRow.addArrangedSubview(ocrButton)
+        ocrButton = addActionIconButton(symbolName: "text.viewfinder", key: "screenshot.action.ocr", action: #selector(handleOCR))
 
-        let scrollCaptureButton = makeIconButton(
-            symbolName: "scroll",
-            tooltip: L10n.string("screenshot.action.scroll_capture", language: language)
-        )
-        scrollCaptureButton.target = self
-        scrollCaptureButton.action = #selector(handleScrollCapture)
-        actionRow.addArrangedSubview(scrollCaptureButton)
+        addActionIconButton(symbolName: "scroll", key: "screenshot.action.scroll_capture", action: #selector(handleScrollCapture))
 
-        let recordButton = makeIconButton(
-            symbolName: "record.circle",
-            tooltip: L10n.string("screenshot.action.record", language: language)
-        )
+        let recordButton = addActionIconButton(symbolName: "record.circle", key: "screenshot.action.record", action: #selector(handleRecord))
         recordButton.contentTintColor = NSColor.systemRed.withAlphaComponent(0.92)
-        recordButton.target = self
-        recordButton.action = #selector(handleRecord)
-        actionRow.addArrangedSubview(recordButton)
 
         actionRow.addArrangedSubview(makeSeparator())
 
-        let cancelButton = makeIconButton(
-            symbolName: "xmark",
-            tooltip: L10n.string("screenshot.action.cancel", language: language)
+        addActionIconButton(symbolName: "xmark", key: "screenshot.action.cancel", action: #selector(handleCancel))
+        addActionIconButton(
+            symbolName: "pin", key: "screenshot.action.pin", action: #selector(handlePin), tooltipSuffix: " (P)"
         )
-        cancelButton.target = self
-        cancelButton.action = #selector(handleCancel)
-        actionRow.addArrangedSubview(cancelButton)
 
-        let pinButton = makeIconButton(symbolName: "pin", tooltip: L10n.string("screenshot.action.pin", language: language) + " (P)")
-        pinButton.target = self
-        pinButton.action = #selector(handlePin)
-        actionRow.addArrangedSubview(pinButton)
-
-        let doneButton = makeDoneButton(title: L10n.string("screenshot.action.copy", language: language))
-        doneButton.target = self
-        doneButton.action = #selector(handleCopy)
+        let doneButton = makeActionDoneButton(
+            title: L10n.string("screenshot.action.copy", language: language),
+            action: #selector(handleCopy)
+        )
         actionRow.addArrangedSubview(doneButton)
 
         addSubview(groups)
-        NSLayoutConstraint.activate([
-            groups.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            groups.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            groups.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            groups.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8)
-        ])
+        ScreenshotHUDChrome.pinToEdges(
+            groups, of: self, insets: NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+        )
     }
 
     @available(*, unavailable)
@@ -437,27 +371,28 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         )?.withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
     }
 
+    @discardableResult
+    private func addActionIconButton(
+        symbolName: String, key: String, action: Selector, tooltipSuffix: String = ""
+    ) -> NSButton {
+        let tooltip = L10n.string(key, language: language) + tooltipSuffix
+        let button = makeIconButton(symbolName: symbolName, tooltip: tooltip)
+        button.target = self
+        button.action = action
+        actionRow.addArrangedSubview(button)
+        return button
+    }
+
+    private func makeActionDoneButton(title: String, action: Selector) -> NSButton {
+        let button = makeDoneButton(title: title)
+        button.target = self
+        button.action = action
+        return button
+    }
+
     func makeIconButton(symbolName: String, tooltip: String) -> NSButton {
-        let button = NSButton(frame: .zero)
-        button.isBordered = false
-        button.bezelStyle = .regularSquare
-        button.setButtonType(.momentaryChange)
-        button.toolTip = tooltip
-        button.setAccessibilityLabel(tooltip)
-        button.wantsLayer = true
-        button.layer?.cornerRadius = 6
-        button.layer?.cornerCurve = .continuous
-        let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: tooltip)?
-            .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
-        image?.isTemplate = true
-        button.image = image
+        let button = ScreenshotHUDChrome.makeToolbarIconButton(symbol: symbolName, tooltip: tooltip)
         button.imagePosition = .imageOnly
-        button.contentTintColor = NSColor.white.withAlphaComponent(0.84)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            button.widthAnchor.constraint(equalToConstant: 26),
-            button.heightAnchor.constraint(equalToConstant: 26)
-        ])
         return button
     }
 
@@ -517,185 +452,4 @@ final class ScreenshotToolbarView: NSVisualEffectView {
     @objc func handleRecord() { onRecord?() }
     @objc func handleCancel() { onCancel?() }
     @objc func handleDone() { onDone?() }
-}
-
-// MARK: - Toolbar Custom Controls
-
-/// Symmetrically padded pill button with exact optical centering for SF Symbol + label pairs.
-@MainActor
-final class ScreenshotPillButton: NSButton {
-    private let symbolImage: NSImage?
-    private var labelAttributed: NSAttributedString
-    private let labelFont: NSFont
-    private let labelColor: NSColor
-    private let horizontalPadding: CGFloat
-    private let fixedHeight: CGFloat
-    private let iconTitleSpacing: CGFloat
-    private let fillColor: NSColor
-
-    override var title: String {
-        didSet {
-            labelAttributed = NSAttributedString(
-                string: title,
-                attributes: [.font: labelFont, .foregroundColor: labelColor]
-            )
-            setAccessibilityLabel(title)
-            invalidateIntrinsicContentSize()
-            needsDisplay = true
-        }
-    }
-
-    init(
-        title: String,
-        symbolName: String? = nil,
-        symbolPointSize: CGFloat = 12,
-        symbolWeight: NSFont.Weight = .semibold,
-        font: NSFont = NSFont.systemFont(ofSize: 12, weight: .semibold),
-        foregroundColor: NSColor = .white,
-        backgroundColor: NSColor,
-        cornerRadius: CGFloat = 6,
-        horizontalPadding: CGFloat = 10,
-        fixedHeight: CGFloat = 24,
-        iconTitleSpacing: CGFloat = 5
-    ) {
-        if let symbolName {
-            let config = NSImage.SymbolConfiguration(pointSize: symbolPointSize, weight: symbolWeight)
-                .applying(.init(paletteColors: [foregroundColor]))
-            self.symbolImage = NSImage(systemSymbolName: symbolName, accessibilityDescription: title)?
-                .withSymbolConfiguration(config)
-        } else {
-            self.symbolImage = nil
-        }
-        self.labelFont = font
-        self.labelColor = foregroundColor
-        self.labelAttributed = NSAttributedString(
-            string: title,
-            attributes: [.font: font, .foregroundColor: foregroundColor]
-        )
-        self.horizontalPadding = horizontalPadding
-        self.fixedHeight = fixedHeight
-        self.iconTitleSpacing = iconTitleSpacing
-        self.fillColor = backgroundColor
-        super.init(frame: .zero)
-
-        isBordered = false
-        bezelStyle = .regularSquare
-        setButtonType(.momentaryChange)
-        self.title = title
-        setAccessibilityLabel(title)
-        wantsLayer = true
-        layer?.cornerRadius = cornerRadius
-        layer?.cornerCurve = .continuous
-        layer?.backgroundColor = backgroundColor.cgColor
-        translatesAutoresizingMaskIntoConstraints = false
-        setContentHuggingPriority(.required, for: .horizontal)
-        setContentCompressionResistancePriority(.required, for: .horizontal)
-        NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: fixedHeight)
-        ])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override var intrinsicContentSize: NSSize {
-        let textSize = labelAttributed.size()
-        let iconWidth = symbolImage?.size.width ?? 0
-        let contentWidth = (iconWidth > 0 ? iconWidth + iconTitleSpacing : 0) + ceil(textSize.width)
-        return NSSize(
-            width: ceil(contentWidth + horizontalPadding * 2),
-            height: fixedHeight
-        )
-    }
-
-    override func highlight(_ flag: Bool) {
-        super.highlight(flag)
-        layer?.backgroundColor = (flag ? fillColor.withAlphaComponent(0.78) : fillColor).cgColor
-        needsDisplay = true
-    }
-
-    private func pixelAligned(_ value: CGFloat) -> CGFloat {
-        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-        return (value * scale).rounded() / scale
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let textSize = labelAttributed.size()
-        let iconSize = symbolImage?.size ?? .zero
-        let hasIcon = symbolImage != nil && iconSize.width > 0
-        let contentWidth = (hasIcon ? iconSize.width + iconTitleSpacing : 0) + textSize.width
-        var cursorX = pixelAligned((bounds.width - contentWidth) * 0.5)
-
-        if let symbolImage, hasIcon {
-            let iconRect = NSRect(
-                x: cursorX,
-                y: pixelAligned((bounds.height - iconSize.height) * 0.5),
-                width: iconSize.width,
-                height: iconSize.height
-            )
-            symbolImage.draw(in: iconRect)
-            cursorX += iconSize.width + iconTitleSpacing
-        }
-
-        let textPoint = NSPoint(
-            x: cursorX,
-            y: pixelAligned((bounds.height - textSize.height) * 0.5)
-        )
-        labelAttributed.draw(at: textPoint)
-    }
-}
-
-@MainActor
-final class ScreenshotSwatchButton: NSButton {
-    let preset: ScreenshotColorPreset
-    var isSelectedSwatch: Bool = false {
-        didSet {
-            if oldValue != isSelectedSwatch {
-                needsDisplay = true
-            }
-        }
-    }
-
-    init(preset: ScreenshotColorPreset, language: AppLanguage) {
-        self.preset = preset
-        super.init(frame: .zero)
-        isBordered = false
-        title = ""
-        toolTip = L10n.string("screenshot.color.\(preset.rawValue)", language: language)
-        setAccessibilityLabel(toolTip ?? "")
-        translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: 24),
-            heightAnchor.constraint(equalToConstant: 24)
-        ])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let dotRect = bounds.insetBy(dx: 4, dy: 4)
-        let c = preset.rgba
-        let fillColor = NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a)
-        fillColor.setFill()
-        NSBezierPath(ovalIn: dotRect).fill()
-
-        if preset == .black || preset == .white {
-            NSColor.white.withAlphaComponent(0.28).setStroke()
-            let border = NSBezierPath(ovalIn: dotRect.insetBy(dx: 0.5, dy: 0.5))
-            border.lineWidth = 1
-            border.stroke()
-        }
-
-        if isSelectedSwatch {
-            NSColor.white.withAlphaComponent(0.95).setStroke()
-            let ring = NSBezierPath(ovalIn: bounds.insetBy(dx: 1.5, dy: 1.5))
-            ring.lineWidth = 1.75
-            ring.stroke()
-        }
-    }
 }

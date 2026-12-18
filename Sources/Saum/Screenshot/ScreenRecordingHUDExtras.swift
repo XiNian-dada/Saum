@@ -11,10 +11,12 @@ final class ScreenRecordingCountdown {
     private var previousApp: NSRunningApplication?
 
     func makePanel(in region: NSRect, language: AppLanguage) -> (NSPanel, NSButton) {
-        let hint = NSTextField(labelWithString: L10n.string("screenshot.recording.countdown.hint", language: language))
-        hint.alignment = .center
-        hint.font = .systemFont(ofSize: 10)
-        hint.textColor = .secondaryLabelColor
+        let hint = ScreenshotHUDChrome.makeLabel(
+            L10n.string("screenshot.recording.countdown.hint", language: language),
+            font: .systemFont(ofSize: 10),
+            color: .secondaryLabelColor,
+            alignment: .center
+        )
         hint.sizeToFit()
         let cardWidth = max(264, ceil(hint.fittingSize.width) + 28)
         let cardHeight: CGFloat = 138
@@ -32,21 +34,8 @@ final class ScreenRecordingCountdown {
         panel.backgroundColor = .clear
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-        let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         let glass = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: cardWidth, height: cardHeight))
-        glass.material = .hudWindow
-        glass.state = reduceTransparency ? .inactive : .active
-        glass.appearance = NSAppearance(named: .darkAqua)
-        glass.wantsLayer = true
-        glass.layer?.cornerRadius = 24
-        glass.layer?.cornerCurve = .continuous
-        glass.layer?.masksToBounds = true
-        if reduceTransparency {
-            glass.layer?.backgroundColor = NSColor(calibratedWhite: 0.14, alpha: 1.0).cgColor
-        }
-        glass.layer?.borderWidth = 1
-        glass.layer?.borderColor = NSColor.white.withAlphaComponent(increaseContrast ? 0.36 : 0.16).cgColor
+        ScreenshotHUDChrome.styleHUDSurface(glass, cornerRadius: 24, masksToBounds: true)
         let skipTitle = L10n.string("screenshot.recording.countdown.skip", language: language)
         let button = NSButton(frame: NSRect(x: 0, y: 34, width: cardWidth, height: cardHeight - 38))
         button.isBordered = false
@@ -129,8 +118,7 @@ final class ScreenRecordingCountdown {
     func close() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
-        panel?.orderOut(nil)
-        panel?.close()
+        ScreenshotHUDChrome.closePanel(panel)
         panel = nil
         if NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier {
             previousApp?.activate()

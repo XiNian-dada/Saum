@@ -137,8 +137,7 @@ final class ScreenshotOverlayWindowController: NSObject {
         canvasView = nil
         if let window = overlayWindow {
             window.keyHandler = nil
-            window.orderOut(nil)
-            window.close()
+            ScreenshotHUDChrome.closePanel(window)
         }
         overlayWindow = nil
         capture = nil
@@ -152,66 +151,54 @@ final class ScreenshotOverlayWindowController: NSObject {
     // MARK: - Actions
 
     func confirmStow() {
-        guard exportTask == nil else { return }
-        canvasView?.commitActiveTextField()
-        let generation = sessionGeneration
-        exportTask = Task { [weak self] in
-            guard let self else { return }
-            defer { if self.sessionGeneration == generation { self.exportTask = nil } }
-            guard let exported = await exportSelection(needsPNG: true),
-                  !Task.isCancelled, self.sessionGeneration == generation,
-                  let pngData = exported.pngData else { return }
+        beginExport(needsPNG: true) { [weak self] pngData, image, screenRect in
+            guard let self, let pngData else { return }
             writeToPasteboard(pngData: pngData)
             let callback = onConfirmStow
             dismiss()
-            callback?(pngData, exported.image, exported.screenRect)
+            callback?(pngData, image, screenRect)
         }
     }
 
     func copySelection() {
-        guard exportTask == nil else { return }
-        canvasView?.commitActiveTextField()
-        let generation = sessionGeneration
-        exportTask = Task { [weak self] in
-            guard let self else { return }
-            defer { if self.sessionGeneration == generation { self.exportTask = nil } }
-            guard let exported = await exportSelection(needsPNG: true),
-                  !Task.isCancelled, self.sessionGeneration == generation,
-                  let pngData = exported.pngData else { return }
+        beginExport(needsPNG: true) { [weak self] pngData, image, screenRect in
+            guard let self, let pngData else { return }
             writeToPasteboard(pngData: pngData)
             let callback = onCopyOnly
             dismiss()
-            callback?(pngData, exported.image, exported.screenRect)
+            callback?(pngData, image, screenRect)
         }
     }
 
     func pinSelection() {
-        guard exportTask == nil else { return }
-        canvasView?.commitActiveTextField()
-        let generation = sessionGeneration
-        exportTask = Task { [weak self] in
+        beginExport(needsPNG: false) { [weak self] _, image, screenRect in
             guard let self else { return }
-            defer { if self.sessionGeneration == generation { self.exportTask = nil } }
-            guard let exported = await exportSelection(needsPNG: false),
-                  !Task.isCancelled, self.sessionGeneration == generation else { return }
             let callback = onPin
             dismiss()
-            callback?(exported.image, exported.screenRect)
+            callback?(image, screenRect)
         }
     }
 
     func saveSelection() {
+        beginExport(needsPNG: true) { [weak self] pngData, _, _ in
+            guard let self, let pngData, let window = overlayWindow else { return }
+            presentSavePanel(pngData, window: window)
+        }
+    }
+
+    private func beginExport(
+        needsPNG: Bool,
+        completion: @escaping (Data?, NSImage, NSRect) -> Void
+    ) {
         guard exportTask == nil else { return }
         canvasView?.commitActiveTextField()
         let generation = sessionGeneration
         exportTask = Task { [weak self] in
             guard let self else { return }
-            defer { if self.sessionGeneration == generation { self.exportTask = nil } }
-            guard let exported = await exportSelection(needsPNG: true),
-                  !Task.isCancelled, self.sessionGeneration == generation,
-                  let pngData = exported.pngData,
-                  let window = overlayWindow else { return }
-            presentSavePanel(pngData, window: window)
+            defer { if sessionGeneration == generation { exportTask = nil } }
+            guard let exported = await exportSelection(needsPNG: needsPNG),
+                  !Task.isCancelled, sessionGeneration == generation else { return }
+            completion(exported.pngData, exported.image, exported.screenRect)
         }
     }
 
@@ -383,9 +370,7 @@ final class ScreenshotOverlayWindowController: NSObject {
     }
 
     private func writeStringToPasteboard(_ text: String) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        ScreenshotHUDChrome.writeToPasteboard(text)
     }
 
     private func showTransientFeedback(_ message: String) {
@@ -403,34 +388,22 @@ final class ScreenshotOverlayWindowController: NSObject {
         guard let canvasView else { return }
         feedbackBanner?.removeFromSuperview()
 
-        let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         let banner = NSVisualEffectView(frame: .zero)
-        banner.material = .hudWindow
-        banner.blendingMode = .withinWindow
-        banner.state = reduceTransparency ? .inactive : .active
-        banner.appearance = NSAppearance(named: .darkAqua)
-        banner.wantsLayer = true
-        banner.layer?.cornerRadius = SaumRadius.subcard
-        banner.layer?.cornerCurve = .continuous
-        if reduceTransparency {
-            banner.layer?.backgroundColor = NSColor(calibratedWhite: 0.14, alpha: 1.0).cgColor
-        }
-        banner.layer?.borderWidth = 1
-        banner.layer?.borderColor = NSColor.white.withAlphaComponent(increaseContrast ? 0.36 : 0.18).cgColor
+        ScreenshotHUDChrome.styleHUDSurface(
+            banner,
+            cornerRadius: SaumRadius.subcard,
+            blendingMode: .withinWindow,
+            borderOpacity: 0.18
+        )
 
-        let label = NSTextField(labelWithString: message)
-        label.font = NSFont.systemFont(ofSize: 12, weight: .medium)
-        label.textColor = .white
-        label.alignment = .center
+        let label = ScreenshotHUDChrome.makeLabel(
+            message, font: .systemFont(ofSize: 12, weight: .medium), alignment: .center
+        )
         label.translatesAutoresizingMaskIntoConstraints = false
         banner.addSubview(label)
-        NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: banner.leadingAnchor, constant: 14),
-            label.trailingAnchor.constraint(equalTo: banner.trailingAnchor, constant: -14),
-            label.topAnchor.constraint(equalTo: banner.topAnchor, constant: 8),
-            label.bottomAnchor.constraint(equalTo: banner.bottomAnchor, constant: -8)
-        ])
+        ScreenshotHUDChrome.pinToEdges(
+            label, of: banner, insets: NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)
+        )
 
         banner.layoutSubtreeIfNeeded()
         let size = banner.fittingSize
@@ -489,9 +462,7 @@ final class ScreenshotOverlayWindowController: NSObject {
     }
 
     func writeToPasteboard(pngData: Data) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setData(pngData, forType: .png)
+        ScreenshotHUDChrome.writeToPasteboard(pngData, type: .png)
     }
 
     nonisolated private static func renderExport(_ request: ScreenshotExportRequest) -> ScreenshotExportResult? {
@@ -533,7 +504,9 @@ final class ScreenshotOverlayWindowController: NSObject {
         )
         context.restoreGState()
         guard let rendered = context.makeImage() else { return nil }
-        let pngData = request.needsPNG ? encode(rendered, type: UTType.png.identifier as CFString) : nil
+        let pngData = request.needsPNG
+            ? ScreenshotImageEncoder.encode(rendered, type: UTType.png.identifier as CFString)
+            : nil
         if request.needsPNG && pngData == nil { return nil }
         return ScreenshotExportResult(
             image: rendered,
@@ -544,14 +517,6 @@ final class ScreenshotOverlayWindowController: NSObject {
                 in: request.screenFrame
             )
         )
-    }
-
-    nonisolated private static func encode(_ image: CGImage, type: CFString) -> Data? {
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, type, 1, nil) else { return nil }
-        CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination) else { return nil }
-        return data as Data
     }
 
     static func defaultScreenshotFilename() -> String {

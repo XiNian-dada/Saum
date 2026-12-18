@@ -45,6 +45,11 @@ final class OverflowAXPathMenuActionProxy: NSObject, NSMenuDelegate {
         selectedPath = paths[ObjectIdentifier(sender)]
     }
 
+    func addNativeMenuRequest(to menu: NSMenu) {
+        let item = menu.addItem(withTitle: nativeMenuTitle, action: #selector(openNativeMenu), keyEquivalent: "")
+        item.target = self
+    }
+
     @objc func selectItem(_ sender: NSMenuItem) {
         select(sender)
     }
@@ -275,67 +280,6 @@ extension MenuBarOverflowController {
             : pressed == .success
     }
 
-    @MainActor
-    func fallbackAfterMirrorMiss(
-        for item: CapturedOverflowItem,
-        current: StatusBarWindowSnapshot,
-        target: AXUIElement?,
-        at destination: PanelAnchor
-    ) {
-        if let target {
-            var pid: pid_t = 0
-            if AXUIElementGetPid(target, &pid) == .success, !requiresVisibleIcon.contains(item.id) {
-                let isControlCenter = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.controlcenter"
-                AXUIElementSetMessagingTimeout(target, 0.10)
-                let children = Self.axChildren(target)
-                let hasAXMenuChild = children.contains { child in
-                    AXUIElementSetMessagingTimeout(child, 0.08)
-                    let role = Self.axString(child, kAXRoleAttribute)
-                    return role == (kAXMenuRole as String) || role == (kAXMenuItemRole as String)
-                }
-                let supportsPressAction = Self.supportsInteractiveAXAction(target)
-                let disposition = OverflowAXMirrorPolicy.fallbackDisposition(
-                    isControlCenter: isControlCenter,
-                    hasAXMenuChild: hasAXMenuChild,
-                    supportsPressAction: supportsPressAction,
-                    title: Self.axString(target, kAXTitleAttribute),
-                    description: Self.axString(target, kAXDescriptionAttribute),
-                    fallbackHeader: item.displayTitle
-                )
-                switch disposition {
-                case .openAccessiblePanel:
-                    openAccessiblePanel(from: target, pid: pid, destination: destination, item: item)
-                    return
-                case .revealNativeIcon:
-                    break
-                case let .presentPassiveStatusSummary(header, detail):
-                    let proxy = OverflowAXMenuActionProxy(nativeMenuTitle: state.t("overflow.action.open_original"))
-                    let menu = NSMenu()
-                    menu.addItem(.sectionHeader(title: header))
-                    if let detail, !detail.isEmpty {
-                        let row = menu.addItem(withTitle: detail, action: nil, keyEquivalent: "")
-                        row.attributedTitle = NSAttributedString(
-                            string: detail,
-                            attributes: [.foregroundColor: NSColor.secondaryLabelColor]
-                        )
-                    }
-                    menu.addItem(.separator())
-                    proxy.addOriginalMenuItem(to: menu)
-                    _ = track(menu: menu, proxy: proxy, for: item, target: target, at: destination)
-                    return
-                }
-            }
-        }
-        activateViaReveal(
-            item: item,
-            initialWindow: current,
-            initialAXTarget: target,
-            isRightClick: false,
-            destination: destination,
-            retryMirror: false
-        )
-    }
-
     // MARK: - Budgeted AX Traversal Helpers
 
     nonisolated private static func remainingSeconds(until deadline: ContinuousClock.Instant) -> Double {
@@ -345,7 +289,7 @@ extension MenuBarOverflowController {
         return Double(components.seconds) + Double(components.attoseconds) / 1_000_000_000_000_000_000
     }
 
-    nonisolated private static func supportsInteractiveAXAction(_ element: AXUIElement) -> Bool {
+    nonisolated static func supportsInteractiveAXAction(_ element: AXUIElement) -> Bool {
         AXUIElementSetMessagingTimeout(element, 0.08)
         var namesRef: CFArray?
         let status = AXUIElementCopyActionNames(element, &namesRef)

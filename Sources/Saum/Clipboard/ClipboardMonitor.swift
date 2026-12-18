@@ -126,18 +126,17 @@ final class ClipboardMonitor {
 
     func copyItem(_ item: ClipboardItem, plainTextOnly: Bool = false) async -> Bool {
         let item = await fullItem(for: item)
+        let didWrite: Bool
         if let text = item.textContent {
             let representation = NSPasteboardItem()
             guard representation.setString(text, forType: .string) else { return false }
             let rich = item.richRepresentations(plainTextOnly: plainTextOnly)
             if let rtf = rich.rtf, !representation.setData(rtf, forType: .rtf) { return false }
             if let html = rich.html, !representation.setData(html, forType: .html) { return false }
-            pasteboard.clearContents()
-            guard pasteboard.writeObjects([representation]) else { return false }
+            didWrite = replacePasteboardContents { pasteboard.writeObjects([representation]) }
         } else if !plainTextOnly, !item.filePaths.isEmpty {
             let urls = item.filePaths.map { URL(fileURLWithPath: $0) as NSURL }
-            pasteboard.clearContents()
-            guard pasteboard.writeObjects(urls) else { return false }
+            didWrite = replacePasteboardContents { pasteboard.writeObjects(urls) }
         } else if !plainTextOnly,
                   let filename = item.imageBlobFilename,
                   let data = await store.loadImageData(blobFilename: filename) {
@@ -145,11 +144,11 @@ final class ClipboardMonitor {
             let pasteboardType: NSPasteboard.PasteboardType = (lower.hasSuffix(".jpg") || lower.hasSuffix(".jpeg"))
                 ? NSPasteboard.PasteboardType("public.jpeg")
                 : .png
-            pasteboard.clearContents()
-            guard pasteboard.setData(data, forType: pasteboardType) else { return false }
+            didWrite = replacePasteboardContents { pasteboard.setData(data, forType: pasteboardType) }
         } else {
             return false
         }
+        guard didWrite else { return false }
         if !plainTextOnly {
             pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType(ClipboardPrivacyPolicy.internalMarkerType))
         }
@@ -161,6 +160,11 @@ final class ClipboardMonitor {
             await self.refreshFromStore()
         }
         return true
+    }
+
+    private func replacePasteboardContents(_ write: () -> Bool) -> Bool {
+        pasteboard.clearContents()
+        return write()
     }
 
     func togglePin(id: UUID) {
@@ -383,9 +387,11 @@ final class ClipboardMonitor {
         source.resume()
     }
 
+    /// Checks privacy markers before payload reads because concealed and transient providers may expose data lazily.
     private func checkPasteboard(fromAppActivation: Bool = false) {
         guard isMonitoring, recording.canRecord else { return }
-        let changed = pasteboard.changeCount != lastChangeCount
+        let changeCount = pasteboard.changeCount
+        let changed = changeCount != lastChangeCount
         guard fromAppActivation || changed else { return }
         let app = NSWorkspace.shared.frontmostApplication
         defer {
@@ -395,32 +401,30 @@ final class ClipboardMonitor {
             }
         }
         guard changed else { return }
-        lastChangeCount = pasteboard.changeCount
-        let types = Set((pasteboard.types ?? []).map(\.rawValue))
+        lastChangeCount = changeCount
+        let pasteboardTypes = pasteboard.types ?? []
+        let types = Set(pasteboardTypes.map(\.rawValue))
         let excludedBundleIDs = Set(currentPrefs.clipboardExcludedBundleIDs)
-        let sourceBundleID = fromAppActivation && previousActiveBundleID != app?.bundleIdentifier
+        let sourceChanged = fromAppActivation && previousActiveBundleID != app?.bundleIdentifier
+        let sourceBundleID = sourceChanged
             ? previousActiveBundleID ?? app?.bundleIdentifier
             : app?.bundleIdentifier
-        let sourceAppName = fromAppActivation && previousActiveBundleID != app?.bundleIdentifier
+        let sourceAppName = sourceChanged
             ? previousActiveAppName ?? app?.localizedName
             : app?.localizedName
-        let ignorePreviousApp = fromAppActivation && ClipboardPrivacyPolicy.shouldIgnore(
-            pasteboardTypes: types,
-            sourceBundleID: previousActiveBundleID,
-            excludedBundleIDs: excludedBundleIDs,
-            ignoreConcealed: currentPrefs.clipboardIgnoreConcealed
-        )
-        let ignoreCurrentApp = ClipboardPrivacyPolicy.shouldIgnore(
-            pasteboardTypes: types,
-            sourceBundleID: app?.bundleIdentifier,
-            excludedBundleIDs: excludedBundleIDs,
-            ignoreConcealed: currentPrefs.clipboardIgnoreConcealed
-        )
-        guard !ignorePreviousApp, !ignoreCurrentApp else {
-            return
-        }
+        let sources = fromAppActivation
+            ? [previousActiveBundleID, app?.bundleIdentifier]
+            : [app?.bundleIdentifier]
+        guard !sources.contains(where: { source in
+            ClipboardPrivacyPolicy.shouldIgnore(
+                pasteboardTypes: types,
+                sourceBundleID: source,
+                excludedBundleIDs: excludedBundleIDs,
+                ignoreConcealed: currentPrefs.clipboardIgnoreConcealed
+            )
+        }) else { return }
 
-        if pasteboard.types?.contains(.fileURL) == true,
+        if pasteboardTypes.contains(.fileURL),
            let urls = pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL] {
             let paths = urls.filter(\.isFileURL).map(\.path)
             if !paths.isEmpty,
@@ -435,14 +439,11 @@ final class ClipboardMonitor {
         }
 
         if currentPrefs.clipboardStoreImages {
-            if let png = pasteboard.data(forType: .png) {
-                guard png.count <= ClipboardImageCaptureLimits.maximumRawInputBytes else { return }
-                captureImage(png, isPNG: true, appName: sourceAppName, bundleID: sourceBundleID)
-                return
-            }
-            if let tiff = pasteboard.data(forType: .tiff) {
-                guard tiff.count <= ClipboardImageCaptureLimits.maximumRawInputBytes else { return }
-                captureImage(tiff, isPNG: false, appName: sourceAppName, bundleID: sourceBundleID)
+            let imageTypes: [(NSPasteboard.PasteboardType, Bool)] = [(.png, true), (.tiff, false)]
+            for (type, isPNG) in imageTypes {
+                guard let imageData = pasteboard.data(forType: type) else { continue }
+                guard imageData.count <= ClipboardImageCaptureLimits.maximumRawInputBytes else { return }
+                captureImage(imageData, isPNG: isPNG, appName: sourceAppName, bundleID: sourceBundleID)
                 return
             }
         }
@@ -508,7 +509,7 @@ final class ClipboardMonitor {
         ) else {
             return nil
         }
-        if let png = encodeImage(image, utType: UTType.png.identifier, quality: nil),
+        if let png = ScreenshotImageEncoder.encode(image, type: UTType.png.identifier as CFString),
            png.count <= ClipboardCaptureLimits.maxImageBytes {
             return (png, image.width, image.height, "png")
         }
@@ -532,29 +533,15 @@ final class ClipboardMonitor {
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
             guard let scaled = context.makeImage() else { continue }
             for quality in [0.82, 0.68, 0.54, 0.4] {
-                if let jpeg = encodeImage(scaled, utType: UTType.jpeg.identifier, quality: quality),
+                if let jpeg = ScreenshotImageEncoder.encode(
+                    scaled, type: UTType.jpeg.identifier as CFString, quality: quality
+                ),
                    jpeg.count <= ClipboardCaptureLimits.maxImageBytes {
                     return (jpeg, width, height, "jpg")
                 }
             }
         }
         return nil
-    }
-
-    private nonisolated static func encodeImage(
-        _ image: CGImage,
-        utType: String,
-        quality: Double?
-    ) -> Data? {
-        let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(output, utType as CFString, 1, nil) else {
-            return nil
-        }
-        let options: CFDictionary? = quality.map {
-            [kCGImageDestinationLossyCompressionQuality: $0] as CFDictionary
-        }
-        CGImageDestinationAddImage(destination, image, options)
-        return CGImageDestinationFinalize(destination) ? (output as Data) : nil
     }
 
     private func installObservers() {

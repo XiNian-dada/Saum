@@ -279,8 +279,9 @@ struct ClipboardPreviewActionsView: View {
     }
 
     private func copyText(_ text: String) {
-        NSPasteboard.general.clearContents()
-        if NSPasteboard.general.setString(text, forType: .string) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        if pasteboard.setString(text, forType: .string) {
             showFeedback("clipboard.preview.copied")
         } else {
             showFeedback("clipboard.preview.copy_failed")
@@ -308,7 +309,7 @@ private struct ClipboardImageTransfer: Transferable {
             guard let data = await value.monitor.imageData(filename: value.filename) else {
                 throw CocoaError(.fileReadNoSuchFile)
             }
-            let url = try await ClipboardDragExport.shared.stage(data, extension: URL(fileURLWithPath: value.filename).pathExtension)
+            let url = try await ClipboardTemporaryExport.shared.stage(data, extension: URL(fileURLWithPath: value.filename).pathExtension)
             return Data(url.absoluteString.utf8)
         }
     }
@@ -320,31 +321,9 @@ private struct ClipboardTextTransfer: Transferable {
     static var transferRepresentation: some TransferRepresentation {
         ProxyRepresentation(exporting: \.text)
         DataRepresentation(exportedContentType: .fileURL) { value in
-            let url = try await ClipboardDragExport.shared.stage(Data(value.text.utf8), extension: "txt")
+            let url = try await ClipboardTemporaryExport.shared.stage(Data(value.text.utf8), extension: "txt")
             return Data(url.absoluteString.utf8)
         }
-    }
-}
-
-private actor ClipboardDragExport {
-    static let shared = ClipboardDragExport()
-
-    func stage(_ data: Data, extension suffix: String) throws -> URL {
-        let manager = FileManager.default
-        let directory = manager.temporaryDirectory.appendingPathComponent("SaumClipboardExport", isDirectory: true)
-        try manager.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let files = (try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        for file in files where UUID(uuidString: file.deletingPathExtension().lastPathComponent) != nil {
-            if let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-               modified < Date().addingTimeInterval(-86_400) {
-                try? manager.removeItem(at: file)
-            }
-        }
-        let destination = directory.appendingPathComponent(UUID().uuidString).appendingPathExtension(suffix)
-        guard manager.createFile(atPath: destination.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        return destination
     }
 }
 

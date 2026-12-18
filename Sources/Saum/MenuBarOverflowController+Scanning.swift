@@ -159,9 +159,12 @@ extension MenuBarOverflowController {
             if itemsChanged { self.updatePanelContent() }
         }
     }
+    /// Includes off-screen status-item windows because hidden menu extras still need discovery.
+    /// This path deliberately uses optionAll, unlike interaction checks that care about visible windows.
     nonisolated static func statusWindowsForShelf() async -> [StatusBarWindowSnapshot] {
         scanRawStatusWindows()
     }
+    /// Uses optionOnScreenOnly for geometry that must represent currently visible status items.
     nonisolated static func visibleStatusFrames(excludingWindowIDs: Set<CGWindowID> = []) -> [CGRect] {
         guard let rawList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return []
@@ -188,6 +191,7 @@ extension MenuBarOverflowController {
         }
         return frames
     }
+    /// Defaults to optionAll so off-screen menu extras remain discoverable. Use optionOnScreenOnly for visible geometry.
     nonisolated static func scanRawStatusWindows(windowID: CGWindowID? = nil, options: CGWindowListOption = .optionAll) -> [StatusBarWindowSnapshot] {
         let options: CGWindowListOption = windowID == nil ? options : .optionIncludingWindow
         guard let rawList = CGWindowListCopyWindowInfo(options, windowID ?? kCGNullWindowID) as? [[String: Any]] else {
@@ -238,6 +242,8 @@ extension MenuBarOverflowController {
             excludedRects: excluded
         )
     }
+    /// Captures WindowServer window surfaces through SkyLight's CGS window-list image service.
+    /// CGWindowList provides status-item metadata, while this API can capture known off-screen menu extras by window ID.
     enum SkyLightWindowCapture {
         private typealias SLWindowListCreateImageFromArrayFn = @convention(c) (
             CGRect,

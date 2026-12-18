@@ -185,11 +185,7 @@ struct StartupTabView: View {
 
                 Menu {
                     if item.canToggleInUserDomain {
-                        if item.isDisabled {
-                            Button(state.t("startup.enable")) { itemPendingToggle = item }
-                        } else {
-                            Button(state.t("startup.disable_with_ellipsis"), role: .destructive) { itemPendingToggle = item }
-                        }
+                        startupToggleButton(item, disableLabel: state.t("startup.disable_with_ellipsis"))
                         Divider()
                     }
                     Button(state.t("startup.reveal_plist")) { SystemActions.revealInFinder(path: item.plistPath) }
@@ -265,25 +261,19 @@ struct StartupTabView: View {
 
                         if item.issue.hasProblem {
                             let muteKey = AnomalyEngine.startupMuteKey(label: item.label)
-                            if state.isMuteKeySuppressed(muteKey) {
-                                Button(state.t("alerts.restore")) { state.unmuteAnomalyKey(muteKey) }
-                                    .compactPillButton(.neutral)
-                            } else {
-                                Button(state.t("alerts.action.ignore")) { state.muteAnomalyKey(muteKey, displayName: item.label) }
-                                    .compactPillButton(.neutral)
+                            let isMuted = state.isMuteKeySuppressed(muteKey)
+                            Button(state.t(isMuted ? "alerts.restore" : "alerts.action.ignore")) {
+                                if isMuted { state.unmuteAnomalyKey(muteKey) }
+                                else { state.muteAnomalyKey(muteKey, displayName: item.label) }
                             }
+                            .compactPillButton(.neutral)
                         }
 
                         Spacer()
 
                         if item.canToggleInUserDomain {
-                            if item.isDisabled {
-                                Button(state.t("startup.enable")) { itemPendingToggle = item }
-                                    .compactPillButton(.neutral)
-                            } else {
-                                Button("\(state.t("startup.disable"))…", role: .destructive) { itemPendingToggle = item }
-                                    .compactPillButton(.destructive)
-                            }
+                            startupToggleButton(item, disableLabel: "\(state.t("startup.disable"))…")
+                                .compactPillButton(item.isDisabled ? .neutral : .destructive)
                         }
                     }
                 }
@@ -311,12 +301,14 @@ struct StartupTabView: View {
             Button(state.t("startup.reveal_plist")) { SystemActions.revealInFinder(path: item.plistPath) }
             if item.canToggleInUserDomain {
                 Divider()
-                if item.isDisabled {
-                    Button(state.t("startup.enable")) { itemPendingToggle = item }
-                } else {
-                    Button("\(state.t("startup.disable"))…", role: .destructive) { itemPendingToggle = item }
-                }
+                startupToggleButton(item, disableLabel: "\(state.t("startup.disable"))…")
             }
+        }
+    }
+
+    private func startupToggleButton(_ item: StartupItem, disableLabel: String) -> some View {
+        Button(item.isDisabled ? state.t("startup.enable") : disableLabel, role: item.isDisabled ? nil : .destructive) {
+            itemPendingToggle = item
         }
     }
 
@@ -366,7 +358,7 @@ struct StartupTabView: View {
             let identity = identities[item.id] ?? StartupItem.DisplayIdentity(
                 title: item.baseDisplayIdentity.title, identifier: item.baseDisplayIdentity.identifier, disambiguator: nil
             )
-            let folded = includeNormalizedSearch ? normalize("\(item.label) \(item.plistPath) \(item.executablePath ?? "")") : nil
+            let folded = includeNormalizedSearch ? searchText(for: item) : nil
             entries.append(StartupSearchEntry(
                 item: item, normalizedSearchText: folded, identity: identity,
                 scopeText: item.scope.localizedDisplayName(language: language),
@@ -380,8 +372,12 @@ struct StartupTabView: View {
     private static func populateNormalizedSearchText(_ entries: inout [StartupSearchEntry]) {
         for idx in entries.indices where entries[idx].normalizedSearchText == nil {
             let item = entries[idx].item
-            entries[idx].normalizedSearchText = normalize("\(item.label) \(item.plistPath) \(item.executablePath ?? "")")
+            entries[idx].normalizedSearchText = searchText(for: item)
         }
+    }
+
+    private static func searchText(for item: StartupItem) -> String {
+        normalize("\(item.label) \(item.plistPath) \(item.executablePath ?? "")")
     }
 
     private static func filter(_ entries: [StartupSearchEntry], trimmedQuery: String) -> (items: [StartupSearchEntry], issueCount: Int) {

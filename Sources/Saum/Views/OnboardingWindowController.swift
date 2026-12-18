@@ -181,13 +181,11 @@ struct WelcomeEdgeHorizon: View {
     @State private var expanded = false
 
     var body: some View {
+        let frameShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         ZStack(alignment: .top) {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            frameShape
                 .fill(Color(nsColor: .controlBackgroundColor))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.5)
-                )
+                .overlay(frameShape.strokeBorder(Color.white.opacity(0.11), lineWidth: 0.5))
 
             // Miniature translucent macOS menu bar
             VStack(spacing: 0) {
@@ -209,7 +207,7 @@ struct WelcomeEdgeHorizon: View {
                 .background(Color.black.opacity(0.32))
                 Spacer()
             }
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .clipShape(frameShape)
 
             // Authentic dead-center concave-ear Notch Peninsula expanding smoothly from the top edge
             let ear: CGFloat = 7
@@ -237,13 +235,7 @@ struct WelcomeEdgeHorizon: View {
         .frame(width: 468, height: 66)
         .contentShape(Rectangle())
         .onTapGesture {
-            if reduceMotion {
-                expanded.toggle()
-            } else {
-                withAnimation(SaumMotion.smooth) {
-                    expanded.toggle()
-                }
-            }
+            withNotchMotion(SaumMotion.smooth, reduceMotion: reduceMotion) { expanded.toggle() }
         }
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(accessibilityLabel)

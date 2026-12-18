@@ -211,16 +211,15 @@ extension ScreenshotCanvasView {
         )
         let capsuleY = min(bounds.height - capsuleHeight - 12, loupeRect.maxY + 8)
         let capsuleRect = CGRect(x: capsuleX, y: capsuleY, width: capsuleWidth, height: capsuleHeight)
-        let capsulePath = CGPath(roundedRect: capsuleRect, cornerWidth: 12, cornerHeight: 12, transform: nil)
-
         context.saveGState()
-        context.setFillColor(NSColor(srgbRed: 0.08, green: 0.09, blue: 0.11, alpha: 0.92).cgColor)
-        context.addPath(capsulePath)
-        context.fillPath()
-        context.setStrokeColor(NSColor.white.withAlphaComponent(0.22).cgColor)
-        context.setLineWidth(1)
-        context.addPath(capsulePath)
-        context.strokePath()
+        drawRoundedChromeRect(
+            capsuleRect,
+            cornerRadius: 12,
+            fillColor: NSColor(srgbRed: 0.08, green: 0.09, blue: 0.11, alpha: 0.92),
+            strokeColor: .white.withAlphaComponent(0.22),
+            lineWidth: 1,
+            in: context
+        )
 
         let swatchRect = CGRect(x: capsuleX + 11, y: capsuleY + 15, width: 16, height: 16)
         let swatchColor = NSColor(
@@ -235,7 +234,6 @@ extension ScreenshotCanvasView {
         context.setLineWidth(1)
         context.strokeEllipse(in: swatchRect)
         context.restoreGState()
-
         // Flipped coordinates (+Y down): primary readout on top row, hint on bottom row.
         labelText.draw(at: CGPoint(x: capsuleX + 34, y: capsuleY + 7))
         hintText.draw(at: CGPoint(x: capsuleX + 34, y: capsuleY + 25))

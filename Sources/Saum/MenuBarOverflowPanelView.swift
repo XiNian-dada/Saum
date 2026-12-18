@@ -1,8 +1,4 @@
 import AppKit
-import ApplicationServices
-import CoreGraphics
-import Darwin
-import ScreenCaptureKit
 import SwiftUI
 import SaumCore
 
@@ -55,22 +51,16 @@ struct OverflowShelfPanelView: View {
         let hairlineColor = Color.primary.opacity(contrast == .increased ? 0.26 : 0.12)
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
-                if isLoading && items.isEmpty {
-                    HStack(spacing: 6) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text(state.t("overflow.loading"))
-                            .font(.callout.weight(.medium))
-                            .foregroundStyle(Color.readableSecondary)
-                    }
-                    .padding(.leading, 2)
-                    .frame(minHeight: 30)
-                } else if items.isEmpty {
-                    HStack(spacing: 5) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.body)
-                            .foregroundStyle(SaumPalette.normal)
-                        Text(state.t("overflow.empty"))
+                if items.isEmpty {
+                    HStack(spacing: isLoading ? 6 : 5) {
+                        if isLoading {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.body)
+                                .foregroundStyle(SaumPalette.normal)
+                        }
+                        Text(state.t(isLoading ? "overflow.loading" : "overflow.empty"))
                             .font(.callout.weight(.medium))
                             .foregroundStyle(Color.readableSecondary)
                     }
@@ -108,24 +98,17 @@ struct OverflowShelfPanelView: View {
                         help: state.t("overflow.action.yield_native"),
                         action: onYieldNativeBar
                     )
-                    Button {
+                    toolbarIconButton(
+                        symbol: "arrow.clockwise", help: state.t("overflow.action.refresh"),
+                        rotation: reduceMotion ? 0 : Double(refreshSpinCount) * 360
+                    ) {
                         if !reduceMotion {
                             withAnimation(.spring(duration: 0.28, bounce: 0.16)) {
                                 refreshSpinCount += 1
                             }
                         }
                         onRefresh()
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(Color.readableSecondary)
-                            .rotationEffect(.degrees(reduceMotion ? 0 : Double(refreshSpinCount) * 360))
-                            .frame(width: 26, height: 26)
-                            .interactiveRow(cornerRadius: 13)
                     }
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.90))
-                    .help(state.t("overflow.action.refresh"))
-                    .accessibilityLabel(state.t("overflow.action.refresh"))
                     toolbarIconButton(
                         symbol: isSettingsPreview ? "chevron.backward" : "gearshape",
                         help: state.t(isSettingsPreview ? "overflow.action.back_to_settings" : "overflow.action.settings"),
@@ -189,15 +172,11 @@ struct OverflowShelfPanelView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
                     if !hasScreenRecording {
-                        Button(state.t("overflow.perm.grant_screen")) {
-                            onRequestScreenRecording()
-                        }
+                        Button(state.t("overflow.perm.grant_screen"), action: onRequestScreenRecording)
                         .compactPillButton(.neutral)
                     }
                     if !hasAccessibility {
-                        Button(state.t("overflow.perm.grant_ax")) {
-                            onRequestAccessibility()
-                        }
+                        Button(state.t("overflow.perm.grant_ax"), action: onRequestAccessibility)
                         .compactPillButton(.neutral)
                     }
                 }
@@ -234,10 +213,15 @@ struct OverflowShelfPanelView: View {
     }
 
     func toolbarIconButton(symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        toolbarIconButton(symbol: symbol, help: help, rotation: 0, action: action)
+    }
+
+    private func toolbarIconButton(symbol: String, help: String, rotation: Double, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(Color.readableSecondary)
+                .rotationEffect(.degrees(rotation))
                 .frame(width: 26, height: 26)
                 .interactiveRow(cornerRadius: 13)
         }
@@ -269,14 +253,10 @@ struct OverflowIconTile: View {
                     .aspectRatio(contentMode: .fit)
                     .frame(width: 19, height: 19)
                     .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
-            } else if let symbol = item.fallbackSymbolName {
-                Image(systemName: symbol)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.primary.opacity(0.86))
             } else {
-                Image(systemName: "app.dashed")
+                Image(systemName: item.fallbackSymbolName ?? "app.dashed")
                     .font(.body.weight(.medium))
-                    .foregroundStyle(Color.readableSecondary)
+                    .foregroundStyle(item.fallbackSymbolName == nil ? Color.readableSecondary : Color.primary.opacity(0.86))
             }
         }
         .accessibilityHidden(true)

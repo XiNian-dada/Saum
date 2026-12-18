@@ -1,0 +1,212 @@
+import AppKit
+import Darwin
+import Foundation
+import SaumCore
+
+extension AppDelegate {
+    func launchBenchmark(benchArg: String, state: AppState, notch: NotchIslandController) {
+        let filter: String? = benchArg.hasPrefix("--ui-bench=")
+            ? String(benchArg.dropFirst("--ui-bench=".count))
+            : nil
+        let captureDir: URL? = CommandLine.arguments
+            .first(where: { $0.hasPrefix("--ui-bench-capture=") })
+            .map { URL(fileURLWithPath: String($0.dropFirst("--ui-bench-capture=".count))) }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let featureHooks = makeBenchmarkFeatureHooks(notch: notch)
+            let runner = UIBenchmarkRunner(
+                appState: state,
+                popoverProvider: { [weak self] in self?.popover },
+                openAction: { [weak self] in self?.openPopoverProgrammatically() },
+                closeAction: { [weak self] in
+                    guard let pop = self?.popover else { return }
+                    pop.animates = false
+                    pop.close()
+                    pop.animates = true
+                },
+                reclaimAction: { [weak self] in await self?.performIdleMemoryReclaimNow() },
+                beforeExit: { [weak self] in
+                    guard let self else { return }
+                    self.overflowController?.tearDown()
+                    self.overflowController = nil
+                    if let barrier = self.barrierStatusItem {
+                        barrier.length = 0
+                        NSStatusBar.system.removeStatusItem(barrier)
+                        self.barrierStatusItem = nil
+                    }
+                    if let main = self.statusItem {
+                        NSStatusBar.system.removeStatusItem(main)
+                        self.statusItem = nil
+                    }
+                    // Allow macOS 26 Control Center a brief beat to purge throwaway SaumBench proxy windows before POSIX exit.
+                    try? await Task.sleep(for: .milliseconds(80))
+                },
+                featureHooks: featureHooks,
+                captureDirectory: captureDir
+            )
+            await runner.run(filter: filter)
+        }
+    }
+
+    private func makeBenchmarkFeatureHooks(notch: NotchIslandController) -> UIBenchmarkRunner.FeatureHooks {
+        UIBenchmarkRunner.FeatureHooks(
+            statusBarButton: { [weak self] in self?.statusItem?.button },
+            setYieldSpace: { [weak self] active in self?.setYieldMenuBarSpace(active, scheduleAutoRestore: false) },
+            toggleOverflowBar: { [weak self] in self?.handleSecondaryStatusBarClick() },
+            overflowPanelViewProvider: { [weak self] in self?.overflowController?.panelContentViewForBench },
+            shelfScanFinished: { [weak self] in self?.overflowController?.shelfScanFinishedForBench == true },
+            setShelfBenchPointer: { [weak self] point in
+                guard let shelf = self?.overflowController else { return }
+                shelf.pointerLocation = { point ?? NSEvent.mouseLocation }
+                shelf.resetIdleCountdown()
+            },
+            verifyUnavailableOverflowTarget: { [weak self] in
+                await self?.overflowController?.verifyUnavailableTargetForBench() ?? false
+            },
+            syncNotchState: { [weak self] in self?.notchIslandController?.syncEnabledState() },
+            isNotchPanelAlive: { [weak self] in self?.notchIslandController?.isPanelAlive ?? false },
+            isNotchIgnoringMouseEvents: { [weak self] in self?.notchIslandController?.isPanelIgnoringMouseEvents ?? true },
+            notchPanelViewProvider: { [weak self] in self?.notchIslandController?.panelContentViewForBench },
+            notchController: { [weak notch] in notch },
+            settingsPreviewPhase: { [weak notch] in notch?.settingsPreviewPhase },
+            settingsPreviewController: { [weak notch] in notch?.settingsPreview },
+            endSettingsPreview: { [weak notch] in notch?.endSettingsPreview() },
+            expandNotch: { [weak self] in self?.notchIslandController?.previewExpand() },
+            collapseNotch: { [weak self] in self?.notchIslandController?.previewCollapse() },
+            previewNotchHoverPeek: { [weak self] in self?.notchIslandController?.previewHoverPeek() },
+            previewNotchFocusHUD: { [weak self] in self?.notchIslandController?.previewFocusHUD() },
+            previewNotchSchedulePeek: { [weak self] in self?.notchIslandController?.previewSchedulePeek() },
+            injectNotchSample: { [weak self] focusActive, events in
+                self?.notchIslandController?.injectBenchSampleData(focusActive: focusActive, sampleEvents: events)
+            },
+            previewNotchNotificationStack: { [weak self] count in
+                self?.notchIslandController?.injectBenchNotificationStack(count: count)
+            },
+            notchMenuBarClearanceProvider: { [weak self] in
+                guard let self,
+                      let (notchScreen, minX, maxX) = self.notchIslandController?.collapsedHorizontalBoundsOnScreen,
+                      let win = self.statusItem?.button?.window,
+                      win.isVisible,
+                      win.screen == notchScreen else {
+                    return nil
+                }
+                return (
+                    islandMinX: minX,
+                    islandMaxX: maxX,
+                    statusMinX: win.frame.minX,
+                    statusMaxX: win.frame.maxX
+                )
+            },
+            openOnboarding: { [weak self] step in self?.presentOnboarding(initialStep: step, activateApp: false) },
+            selectOnboardingStep: { [weak self] step in self?.onboardingController?.model.select(step) ?? false },
+            closeOnboarding: { [weak self] in self?.onboardingController?.dismiss(markCompleted: false, completedNormally: false) },
+            onboardingWindowProvider: { [weak self] in self?.onboardingController?.windowForBench },
+            isOnboardingAlive: { [weak self] in self?.onboardingController?.isWindowAlive ?? false },
+            settingsWindowProvider: { [weak self] in self?.settingsWindowController?.windowForBench },
+            isSettingsWindowAlive: { [weak self] in self?.settingsWindowController?.isWindowAlive ?? false }
+        )
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if isBenchMode {
+            return .terminateNow
+        }
+        if isFinalizingTermination {
+            return .terminateLater
+        }
+        if barrierStatusItem == nil && statusItem == nil {
+            return .terminateNow
+        }
+
+        isFinalizingTermination = true
+        cleanMinimalAlignTask?.cancel()
+        cleanMinimalAlignTask = nil
+        yieldRestoreTask?.cancel()
+        yieldRestoreTask = nil
+        barrierLayoutSettleTask?.cancel()
+        barrierLayoutSettleTask = nil
+        overflowController?.tearDown()
+        overflowController = nil
+
+        // Collapse item lengths first, then allow Control Center XPC slot teardown to flush cleanly
+        // so neither `Saum.Barrier` nor `Saum.Primary` leaves behind orphaned `Item-0` ghost windows.
+        barrierStatusItem?.length = 0
+        statusItem?.length = 0
+
+        Self.scheduleTerminationTimer(after: 0.04) { [weak self] in
+            MainActor.assumeIsolated {
+                self?.removeHideBarrier()
+                self?.removePrimaryStatusItem()
+                Self.scheduleTerminationTimer(after: 0.10) {
+                    MainActor.assumeIsolated {
+                        sender.reply(toApplicationShouldTerminate: true)
+                    }
+                }
+            }
+        }
+        return .terminateLater
+    }
+
+    private static func scheduleTerminationTimer(after delay: TimeInterval, action: @escaping @Sendable () -> Void) {
+        let timer = Timer(timeInterval: delay, repeats: false) { _ in action() }
+        RunLoop.main.add(timer, forMode: .common)
+        RunLoop.main.add(timer, forMode: .modalPanel)
+    }
+
+    func installTerminationSignalHandlers() {
+        guard terminationSignalSources.isEmpty else { return }
+        let signalQueue = DispatchQueue.global(qos: .userInitiated)
+        for sig in [SIGTERM, SIGINT] {
+            Darwin.signal(sig, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: sig, queue: signalQueue)
+            source.setEventHandler {
+                let mainLoop = CFRunLoopGetMain()
+                CFRunLoopPerformBlock(mainLoop, CFRunLoopMode.commonModes.rawValue) {
+                    MainActor.assumeIsolated {
+                        NSApp.terminate(nil)
+                    }
+                }
+                CFRunLoopWakeUp(mainLoop)
+            }
+            source.resume()
+            terminationSignalSources.append(source)
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        cleaningModeController.exit()
+        for source in terminationSignalSources {
+            source.cancel()
+        }
+        terminationSignalSources.removeAll()
+        barrierLayoutSettleTask?.cancel()
+        barrierLayoutSettleTask = nil
+        benchmarkAppsObservation?.invalidate()
+        benchmarkAppsObservation = nil
+        appState?.shutdownBackgroundResources()
+        screenshotCoordinator.tearDown()
+        appState?.restoreTransientHardwareOverridesOnQuit()
+        appState?.flushPendingPreferencesSave()
+        unmountPopoverTask?.cancel()
+        unmountPopoverTask = nil
+        yieldRestoreTask?.cancel()
+        yieldRestoreTask = nil
+        overflowController?.tearDown()
+        overflowController = nil
+        notchIslandController?.stop()
+        notchIslandController = nil
+        settingsWindowController?.close()
+        settingsWindowController = nil
+        onboardingController?.dismiss(markCompleted: false, completedNormally: false)
+        onboardingController = nil
+        hotkeyManager.stop()
+        tearDownClipboard()
+        // Remove both status items cleanly while preserving their `Preferred Position` defaults
+        // so ControlCenter on macOS 26 does not retain orphaned proxy or barrier windows across restarts.
+        removeHideBarrier()
+        removePrimaryStatusItem()
+        isTrackingStatusBar = false
+        statusBarObservationGeneration &+= 1
+    }
+
+}

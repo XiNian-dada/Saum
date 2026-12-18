@@ -1,0 +1,441 @@
+import AppKit
+import SaumCore
+
+@MainActor
+enum ScreenshotHUDChrome {
+    static func makeDarkHUDContainer() -> NSVisualEffectView {
+        let view = NSVisualEffectView(frame: .zero)
+        styleHUDSurface(view, cornerRadius: SaumRadius.card)
+        return view
+    }
+
+    static func styleHUDSurface(
+        _ view: NSVisualEffectView,
+        cornerRadius: CGFloat,
+        blendingMode: NSVisualEffectView.BlendingMode = .behindWindow,
+        borderOpacity: CGFloat = 0.16,
+        masksToBounds: Bool = false
+    ) {
+        let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let borderAlpha: CGFloat = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 0.36 : borderOpacity
+        view.material = .hudWindow
+        view.blendingMode = blendingMode
+        view.state = reduceTransparency ? .inactive : .active
+        view.appearance = NSAppearance(named: .darkAqua)
+        styleLayer(
+            view,
+            cornerRadius: cornerRadius,
+            backgroundColor: reduceTransparency ? NSColor(calibratedWhite: 0.14, alpha: 1.0) : nil,
+            borderColor: .white.withAlphaComponent(borderAlpha),
+            borderWidth: 1,
+            masksToBounds: masksToBounds
+        )
+    }
+
+    static func makeFloatingPanel(
+        size: NSSize, anchorRect: NSRect, movableByWindowBackground: Bool = false
+    ) -> NSPanel {
+        let origin = makePanelOrigin(size: size, anchorRect: anchorRect)
+        let panel = NSPanel(
+            contentRect: NSRect(origin: origin, size: size),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isFloatingPanel = true
+        panel.isMovableByWindowBackground = movableByWindowBackground
+        panel.level = .statusBar
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        // Keep transient HUDs from taking the key window; callers that need focus opt in explicitly.
+        return panel
+    }
+
+    static func makeLabel(
+        _ text: String,
+        font: NSFont,
+        color: NSColor = .white,
+        alignment: NSTextAlignment = .left
+    ) -> NSTextField {
+        let label = NSTextField(labelWithString: text)
+        label.font = font
+        label.textColor = color
+        label.alignment = alignment
+        return label
+    }
+
+    static func makeSpinner() -> NSProgressIndicator {
+        let spinner = NSProgressIndicator()
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isDisplayedWhenStopped = false
+        spinner.isHidden = true
+        return spinner
+    }
+
+    static func styleLayer(
+        _ view: NSView,
+        cornerRadius: CGFloat,
+        backgroundColor: NSColor? = nil,
+        borderColor: NSColor? = nil,
+        borderWidth: CGFloat = 0,
+        masksToBounds: Bool = false
+    ) {
+        view.wantsLayer = true
+        guard let layer = view.layer else { return }
+        styleLayer(
+            layer,
+            cornerRadius: cornerRadius,
+            backgroundColor: backgroundColor,
+            borderColor: borderColor,
+            borderWidth: borderWidth,
+            masksToBounds: masksToBounds
+        )
+    }
+
+    static func styleLayer(
+        _ layer: CALayer,
+        cornerRadius: CGFloat,
+        backgroundColor: NSColor? = nil,
+        borderColor: NSColor? = nil,
+        borderWidth: CGFloat = 0,
+        masksToBounds: Bool = false
+    ) {
+        layer.cornerRadius = cornerRadius
+        layer.cornerCurve = .continuous
+        if let backgroundColor { layer.backgroundColor = backgroundColor.cgColor }
+        if let borderColor { layer.borderColor = borderColor.cgColor }
+        if borderWidth > 0 { layer.borderWidth = borderWidth }
+        layer.masksToBounds = masksToBounds
+    }
+
+    static func pinToEdges(
+        _ view: NSView,
+        of container: NSView,
+        insets: NSEdgeInsets = NSEdgeInsets()
+    ) {
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: insets.left),
+            view.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -insets.right),
+            view.topAnchor.constraint(equalTo: container.topAnchor, constant: insets.top),
+            view.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -insets.bottom)
+        ])
+    }
+
+    static func makeStack(
+        orientation: NSUserInterfaceLayoutOrientation = .horizontal,
+        alignment: NSLayoutConstraint.Attribute = .centerY,
+        spacing: CGFloat = 8,
+        edgeInsets: NSEdgeInsets = NSEdgeInsets()
+    ) -> NSStackView {
+        let stack = NSStackView()
+        stack.orientation = orientation
+        stack.alignment = alignment
+        stack.spacing = spacing
+        stack.edgeInsets = edgeInsets
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        return stack
+    }
+
+    static func presentFloatingPanel(
+        containing contentView: NSView,
+        anchorRect: NSRect,
+        movableByWindowBackground: Bool = false
+    ) -> NSPanel {
+        contentView.layoutSubtreeIfNeeded()
+        let panel = makeFloatingPanel(
+            size: contentView.fittingSize,
+            anchorRect: anchorRect,
+            movableByWindowBackground: movableByWindowBackground
+        )
+        panel.contentView = contentView
+        panel.orderFrontRegardless()
+        return panel
+    }
+
+    static func closePanel(_ panel: NSWindow?) {
+        panel?.orderOut(nil)
+        panel?.close()
+    }
+
+    static func makeToastPanel(
+        message: String,
+        font: NSFont,
+        anchorRect: NSRect,
+        movableByWindowBackground: Bool = false
+    ) -> NSPanel {
+        let container = makeDarkHUDContainer()
+        let label = makeLabel(message, font: font)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(label)
+        pinToEdges(label, of: container, insets: NSEdgeInsets(top: 9, left: 14, bottom: 9, right: 14))
+        return presentFloatingPanel(
+            containing: container,
+            anchorRect: anchorRect,
+            movableByWindowBackground: movableByWindowBackground
+        )
+    }
+
+    static func presentToast(
+        message: String,
+        font: NSFont,
+        anchorRect: NSRect,
+        movableByWindowBackground: Bool = false,
+        duration: Duration,
+        onDismiss: @escaping @MainActor () -> Void
+    ) -> (panel: NSPanel, dismissalTask: Task<Void, Never>) {
+        let panel = makeToastPanel(
+            message: message,
+            font: font,
+            anchorRect: anchorRect,
+            movableByWindowBackground: movableByWindowBackground
+        )
+        return (panel, makeDismissTask(after: duration, onDismiss: onDismiss))
+    }
+
+    static func makeDismissTask(
+        after duration: Duration,
+        onDismiss: @escaping @MainActor () -> Void
+    ) -> Task<Void, Never> {
+        Task { @MainActor in
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled else { return }
+            onDismiss()
+        }
+    }
+
+    static func writeToPasteboard(_ data: Data, type: NSPasteboard.PasteboardType) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setData(data, forType: type)
+    }
+
+    static func writeToPasteboard(_ text: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
+    static func makePanelOrigin(size: NSSize, anchorRect: NSRect) -> CGPoint {
+        let screen = NSScreen.screens.first(where: { $0.frame.intersects(anchorRect) }) ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let x = min(max(visible.minX + 12, anchorRect.midX - size.width * 0.5), visible.maxX - size.width - 12)
+        let belowY = anchorRect.minY - size.height - 14
+        let aboveY = anchorRect.maxY + 14
+        let y: CGFloat
+        if belowY >= visible.minY + 12 {
+            y = belowY
+        } else if aboveY + size.height <= visible.maxY - 12 {
+            y = aboveY
+        } else {
+            y = visible.minY + 24
+        }
+        return CGPoint(x: x, y: y)
+    }
+
+    static func makeIconButton(
+        symbol: String, tooltip: String, target: AnyObject, action: Selector
+    ) -> NSButton {
+        makeStyledIconButton(
+            symbol: symbol,
+            tooltip: tooltip,
+            target: target,
+            action: action,
+            size: NSSize(width: 26, height: 24),
+            cornerRadius: 7,
+            backgroundColor: NSColor.white.withAlphaComponent(0.10),
+            pointSize: 12,
+            weight: .semibold,
+            tint: .white
+        )
+    }
+
+    @discardableResult
+    static func addIconButton(
+        to stack: NSStackView,
+        symbol: String,
+        tooltip: String,
+        target: AnyObject,
+        action: Selector
+    ) -> NSButton {
+        let button = makeIconButton(symbol: symbol, tooltip: tooltip, target: target, action: action)
+        stack.addArrangedSubview(button)
+        return button
+    }
+
+    @discardableResult
+    static func addIconButton(
+        to stack: NSStackView,
+        symbol: String,
+        titleKey: String,
+        language: AppLanguage,
+        target: AnyObject,
+        action: Selector
+    ) -> NSButton {
+        addIconButton(
+            to: stack,
+            symbol: symbol,
+            tooltip: L10n.string(titleKey, language: language),
+            target: target,
+            action: action
+        )
+    }
+
+    static func makeToolbarIconButton(symbol: String, tooltip: String) -> NSButton {
+        makeStyledIconButton(
+            symbol: symbol,
+            tooltip: tooltip,
+            size: NSSize(width: 26, height: 26),
+            cornerRadius: 6,
+            pointSize: 13,
+            weight: .medium,
+            tint: .white.withAlphaComponent(0.84)
+        )
+    }
+
+    private static func makeStyledIconButton(
+        symbol: String,
+        tooltip: String,
+        target: AnyObject? = nil,
+        action: Selector? = nil,
+        size: NSSize,
+        cornerRadius: CGFloat,
+        backgroundColor: NSColor? = nil,
+        pointSize: CGFloat,
+        weight: NSFont.Weight,
+        tint: NSColor
+    ) -> NSButton {
+        let button = NSButton(frame: .zero)
+        button.isBordered = false
+        button.bezelStyle = .regularSquare
+        button.setButtonType(.momentaryChange)
+        button.toolTip = tooltip
+        button.setAccessibilityLabel(tooltip)
+        button.target = target
+        button.action = action
+        styleLayer(button, cornerRadius: cornerRadius, backgroundColor: backgroundColor)
+        button.image = makeSymbolImage(symbol, description: tooltip, pointSize: pointSize, weight: weight)
+        button.contentTintColor = tint
+        button.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: size.width),
+            button.heightAnchor.constraint(equalToConstant: size.height)
+        ])
+        return button
+    }
+
+    static func makePlainSymbolButton(
+        symbol: String,
+        title: String,
+        target: AnyObject,
+        action: Selector,
+        size: CGFloat = 24
+    ) -> (button: NSButton, image: NSImage?) {
+        let image = makeSymbolImage(symbol, description: title)
+        let button = NSButton(image: image ?? NSImage(), target: target, action: action)
+        button.isBordered = false
+        button.contentTintColor = .white
+        button.toolTip = title
+        button.setAccessibilityLabel(title)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: size),
+            button.heightAnchor.constraint(equalToConstant: size)
+        ])
+        return (button, image)
+    }
+
+    static func updateIconButton(
+        _ button: NSButton?,
+        symbol: String,
+        tooltip: String,
+        tint: NSColor? = nil
+    ) {
+        guard let button else { return }
+        let image = makeSymbolImage(symbol, description: tooltip)
+        button.image = image
+        button.toolTip = tooltip
+        button.setAccessibilityLabel(tooltip)
+        if let tint { button.contentTintColor = tint }
+    }
+
+    static func makeStopButton(title: String, target: AnyObject, action: Selector) -> NSButton {
+        makePillButton(
+            title: title,
+            symbolName: "stop.fill",
+            symbolPointSize: 10,
+            font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+            backgroundColor: .systemRed,
+            target: target,
+            action: action
+        )
+    }
+
+    static func makeDoneButton(title: String, target: AnyObject, action: Selector) -> NSButton {
+        makePillButton(
+            title: title,
+            symbolName: "checkmark",
+            symbolPointSize: 11,
+            symbolWeight: .bold,
+            font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+            backgroundColor: .controlAccentColor,
+            target: target,
+            action: action
+        )
+    }
+
+    static func makeTextButton(
+        title: String, action: Selector, representedURL: URL, target: AnyObject
+    ) -> NSButton {
+        makePillButton(
+            title: title,
+            font: NSFont.systemFont(ofSize: 12, weight: .medium),
+            backgroundColor: NSColor.white.withAlphaComponent(0.14),
+            target: target,
+            action: action,
+            representedURL: representedURL
+        )
+    }
+
+    private static func makePillButton(
+        title: String,
+        symbolName: String? = nil,
+        symbolPointSize: CGFloat = 12,
+        symbolWeight: NSFont.Weight = .semibold,
+        font: NSFont,
+        backgroundColor: NSColor,
+        target: AnyObject,
+        action: Selector,
+        representedURL: URL? = nil
+    ) -> NSButton {
+        let button = ScreenshotPillButton(
+            title: title,
+            symbolName: symbolName,
+            symbolPointSize: symbolPointSize,
+            symbolWeight: symbolWeight,
+            font: font,
+            backgroundColor: backgroundColor,
+            cornerRadius: 6,
+            horizontalPadding: 10,
+            fixedHeight: 24,
+            iconTitleSpacing: 5
+        )
+        button.target = target
+        button.action = action
+        if let representedURL { button.cell?.representedObject = representedURL }
+        return button
+    }
+
+    private static func makeSymbolImage(
+        _ symbol: String, description: String, pointSize: CGFloat = 12, weight: NSFont.Weight = .semibold
+    ) -> NSImage? {
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: description)?
+            .withSymbolConfiguration(.init(pointSize: pointSize, weight: weight))
+        image?.isTemplate = true
+        return image
+    }
+}

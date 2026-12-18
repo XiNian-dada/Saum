@@ -20,37 +20,39 @@ enum SaumMotion {
 extension AnyTransition {
     /// Anchor-aware top disclosure reveal with fast exit so collapsing rows never feel sluggish.
     static var appleReveal: AnyTransition {
-        .asymmetric(
-            insertion: .opacity
-                .combined(with: .scale(scale: 0.96, anchor: .top))
-                .combined(with: .offset(y: -5)),
-            removal: .opacity
-                .combined(with: .scale(scale: 0.98, anchor: .top))
-                .combined(with: .offset(y: -3))
-                .animation(.easeOut(duration: 0.15))
-        )
+        anchoredCardSwap(insertionScale: 0.96, insertionY: -5, removalScale: 0.98, removalY: -3, exitDuration: 0.15)
     }
 
     /// Subtle spatial card swap for section and editor transitions.
     static var appleCardSwap: AnyTransition {
-        .asymmetric(
-            insertion: .opacity
-                .combined(with: .scale(scale: 0.975, anchor: .top))
-                .combined(with: .offset(y: 6)),
-            removal: .opacity
-                .combined(with: .scale(scale: 0.985, anchor: .top))
-                .combined(with: .offset(y: -4))
-                .animation(.easeOut(duration: 0.14))
-        )
+        anchoredCardSwap(insertionScale: 0.975, insertionY: 6, removalScale: 0.985, removalY: -4, exitDuration: 0.14)
     }
 
     static var appleControlSwap: AnyTransition {
-        .asymmetric(
-            insertion: .opacity
-                .combined(with: .scale(scale: 0.98, anchor: .top))
-                .combined(with: .offset(y: -3))
-                .animation(.easeOut(duration: 0.18).delay(0.10)),
-            removal: .opacity.animation(.easeOut(duration: 0.10))
+        anchoredCardSwap(
+            insertionScale: 0.98, insertionY: -3, removalScale: nil, removalY: 0,
+            exitDuration: 0.10, insertionDuration: 0.18, insertionDelay: 0.10
+        )
+    }
+
+    private static func anchoredCardSwap(
+        insertionScale: CGFloat, insertionY: CGFloat, removalScale: CGFloat?, removalY: CGFloat,
+        exitDuration: Double, insertionDuration: Double? = nil, insertionDelay: Double = 0
+    ) -> AnyTransition {
+        let insertion = AnyTransition.opacity
+            .combined(with: .scale(scale: insertionScale, anchor: .top))
+            .combined(with: .offset(y: insertionY))
+        let removal = removalScale.map {
+            AnyTransition.opacity
+                .combined(with: .scale(scale: $0, anchor: .top))
+                .combined(with: .offset(y: removalY))
+        } ?? .opacity
+        let animatedInsertion = insertionDuration.map {
+            insertion.animation(.easeOut(duration: $0).delay(insertionDelay))
+        } ?? insertion
+        return .asymmetric(
+            insertion: animatedInsertion,
+            removal: removal.animation(.easeOut(duration: exitDuration))
         )
     }
 }
@@ -361,12 +363,7 @@ private struct HoverHighlightRepresentable: NSViewRepresentable {
 
     func makeNSView(context: Context) -> HoverBackdropNSView {
         let view = HoverBackdropNSView()
-        view.configure(
-            cornerRadius: cornerRadius,
-            isCapsule: isCapsule,
-            hoverColor: hoverColor,
-            hoverAlpha: hoverAlpha
-        )
+        updateNSView(view, context: context)
         return view
     }
 
@@ -592,19 +589,16 @@ extension View {
                 self.buttonStyle(.glass)
             }
         } else {
-            if prominent {
-                self.buttonStyle(.borderedProminent)
-            } else {
-                self.buttonStyle(.bordered)
-            }
+            saumBorderedButton(prominent: prominent)
         }
         #else
-        if prominent {
-            self.buttonStyle(.borderedProminent)
-        } else {
-            self.buttonStyle(.bordered)
-        }
+        saumBorderedButton(prominent: prominent)
         #endif
+    }
+
+    @ViewBuilder
+    private func saumBorderedButton(prominent: Bool) -> some View {
+        if prominent { buttonStyle(.borderedProminent) } else { buttonStyle(.bordered) }
     }
 
     @ViewBuilder
@@ -643,5 +637,19 @@ extension View {
 
     func interactiveRow(cornerRadius: CGFloat = SaumRadius.row) -> some View {
         modifier(InteractiveRowModifier(cornerRadius: cornerRadius))
+    }
+}
+
+struct NotchOptionalMatchedGeometry: ViewModifier {
+    let id: String
+    let namespace: Namespace.ID?
+    var properties: MatchedGeometryProperties = .frame
+
+    func body(content: Content) -> some View {
+        if let namespace {
+            content.matchedGeometryEffect(id: id, in: namespace, properties: properties)
+        } else {
+            content
+        }
     }
 }

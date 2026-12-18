@@ -97,11 +97,8 @@ enum ScreenshotAnnotationRenderer {
             case .rectangle:
                 drawRectangle(annotation, in: ctx)
             case .pen:
-                if annotation.id == incrementalPenID, let incrementalPenPath {
-                    drawPen(annotation, path: incrementalPenPath, in: ctx)
-                } else {
-                    drawPen(annotation, in: ctx)
-                }
+                let path = annotation.id == incrementalPenID ? incrementalPenPath : nil
+                drawPen(annotation, path: path, in: ctx)
             case .mosaic:
                 drawMosaic(
                     annotation,
@@ -263,24 +260,7 @@ enum ScreenshotAnnotationRenderer {
         ctx.restoreGState()
     }
 
-    private static func drawPen(_ annotation: ScreenshotAnnotation, path: CGPath, in ctx: CGContext) {
-        let points = annotation.points
-        guard points.count >= 3, let last = points.last else {
-            drawPen(annotation, in: ctx)
-            return
-        }
-        ctx.saveGState()
-        ctx.setStrokeColor(cgColor(for: annotation.color))
-        ctx.setLineWidth(annotation.lineWidth)
-        ctx.setLineCap(.round)
-        ctx.setLineJoin(.round)
-        ctx.addPath(path)
-        ctx.addLine(to: last)
-        ctx.strokePath()
-        ctx.restoreGState()
-    }
-
-    private static func drawPen(_ annotation: ScreenshotAnnotation, in ctx: CGContext) {
+    private static func drawPen(_ annotation: ScreenshotAnnotation, path: CGPath?, in ctx: CGContext) {
         let pts = annotation.points.isEmpty ? [annotation.startPoint, annotation.endPoint] : annotation.points
         guard let first = pts.first else { return }
 
@@ -295,25 +275,24 @@ enum ScreenshotAnnotationRenderer {
         if pts.count == 1 {
             let r = annotation.lineWidth * 0.5
             ctx.fillEllipse(in: CGRect(x: first.x - r, y: first.y - r, width: annotation.lineWidth, height: annotation.lineWidth))
-            ctx.restoreGState()
-            return
-        }
-
-        ctx.move(to: first)
-        if pts.count == 2 {
-            ctx.addLine(to: pts[1])
+        } else if let path, pts.count >= 3, let last = pts.last {
+            ctx.addPath(path)
+            ctx.addLine(to: last)
         } else {
-            for index in 1 ..< pts.count {
-                let prev = pts[index - 1]
-                let curr = pts[index]
-                let mid = CGPoint(x: (prev.x + curr.x) * 0.5, y: (prev.y + curr.y) * 0.5)
-                ctx.addQuadCurve(to: mid, control: prev)
+            ctx.move(to: first)
+            if pts.count == 2 {
+                ctx.addLine(to: pts[1])
+            } else {
+                for index in 1 ..< pts.count {
+                    let prev = pts[index - 1]
+                    let curr = pts[index]
+                    let mid = CGPoint(x: (prev.x + curr.x) * 0.5, y: (prev.y + curr.y) * 0.5)
+                    ctx.addQuadCurve(to: mid, control: prev)
+                }
+                if let last = pts.last { ctx.addLine(to: last) }
             }
-            if let last = pts.last {
-                ctx.addLine(to: last)
-            }
+            ctx.strokePath()
         }
-        ctx.strokePath()
         ctx.restoreGState()
     }
 
@@ -352,6 +331,8 @@ enum ScreenshotAnnotationRenderer {
         guard !localRect.isNull, localRect.width >= 2, localRect.height >= 2 else { return }
 
         let blockPoints = max(8.0, min(18.0, annotation.lineWidth * 2.5))
+        let columns = max(1, Int((localRect.width / blockPoints).rounded(.up)))
+        let rows = max(1, Int((localRect.height / blockPoints).rounded(.up)))
         let cacheKey = MosaicCacheKey(
             id: annotation.id,
             originX: selectionOrigin.x,
@@ -416,38 +397,21 @@ enum ScreenshotAnnotationRenderer {
 
             if !srcPixelRect.isNull, srcPixelRect.width >= 1, srcPixelRect.height >= 1,
                let patch = baseImage.cropping(to: srcPixelRect) {
-                let cols = max(1, Int((localRect.width / blockPoints).rounded(.up)))
-                let rows = max(1, Int((localRect.height / blockPoints).rounded(.up)))
-                let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-                if let tinyCtx = CGContext(
-                    data: nil,
-                    width: cols,
-                    height: rows,
-                    bitsPerComponent: 8,
-                    bytesPerRow: 0,
-                    space: colorSpace,
-                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-                ) {
-                    tinyCtx.interpolationQuality = .medium
-                    tinyCtx.draw(patch, in: CGRect(x: 0, y: 0, width: cols, height: rows))
-                    if let pixelated = tinyCtx.makeImage() {
-                        if shouldCache { mosaicCache.insert(pixelated, for: cacheKey) }
-                        drawPixelated(pixelated, in: localRect, context: ctx)
-                        ctx.restoreGState()
-                        return
-                    }
+                if let pixelated = makePixelatedImage(patch, columns: columns, rows: rows) {
+                    if shouldCache { mosaicCache.insert(pixelated, for: cacheKey) }
+                    drawPixelated(pixelated, in: localRect, context: ctx)
+                    ctx.restoreGState()
+                    return
                 }
             }
         }
 
         // Clean checkerboard fallback when baseImage is unavailable.
         _ = scale
-        let cols = max(1, Int((localRect.width / blockPoints).rounded(.up)))
-        let rows = max(1, Int((localRect.height / blockPoints).rounded(.up)))
-        let stepX = localRect.width / CGFloat(cols)
+        let stepX = localRect.width / CGFloat(columns)
         let stepY = localRect.height / CGFloat(rows)
         for row in 0 ..< rows {
-            for col in 0 ..< cols {
+            for col in 0 ..< columns {
                 let gray: CGFloat = (row + col).isMultiple(of: 2) ? 0.36 : 0.56
                 ctx.setFillColor(CGColor(srgbRed: gray, green: gray, blue: gray, alpha: 0.92))
                 ctx.fill(
@@ -474,6 +438,10 @@ enum ScreenshotAnnotationRenderer {
               let crop = image.cropping(to: cropPixelRect.integral) else { return nil }
         let columns = max(1, Int((selectionSize.width / blockSize).rounded(.up)))
         let rows = max(1, Int((selectionSize.height / blockSize).rounded(.up)))
+        return makePixelatedImage(crop, columns: columns, rows: rows)
+    }
+
+    private static func makePixelatedImage(_ image: CGImage, columns: Int, rows: Int) -> CGImage? {
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         guard let context = CGContext(
             data: nil,
@@ -485,7 +453,7 @@ enum ScreenshotAnnotationRenderer {
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
         context.interpolationQuality = .medium
-        context.draw(crop, in: CGRect(x: 0, y: 0, width: columns, height: rows))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: columns, height: rows))
         return context.makeImage()
     }
 

@@ -1,6 +1,17 @@
 import AppKit
+import ImageIO
 @preconcurrency import ScreenCaptureKit
 import SaumCore
+
+enum ScreenshotImageEncoder {
+    static func encode(_ image: CGImage, type: CFString, quality: Double? = nil) -> Data? {
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, type, 1, nil) else { return nil }
+        let options = quality.map { [kCGImageDestinationLossyCompressionQuality: $0] as CFDictionary }
+        CGImageDestinationAddImage(destination, image, options)
+        return CGImageDestinationFinalize(destination) ? output as Data : nil
+    }
+}
 
 /// Errors emitted while preparing or capturing an active display screenshot.
 enum ScreenshotCaptureError: Error, LocalizedError, Sendable {

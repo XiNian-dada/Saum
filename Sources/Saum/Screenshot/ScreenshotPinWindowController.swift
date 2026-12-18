@@ -54,19 +54,19 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
         view.saveTitle = L10n.string("screenshot.action.save", language: language)
         view.closeTitle = L10n.string("screenshot.pin.close", language: language)
         view.imageScaling = .scaleAxesIndependently
-        view.wantsLayer = true
-        view.layer?.cornerRadius = 6
-        view.layer?.cornerCurve = .continuous
-        view.layer?.masksToBounds = true
-        view.layer?.borderWidth = 1 / (panel.screen?.backingScaleFactor ?? 2)
-        view.layer?.borderColor = NSColor.white.withAlphaComponent(0.6).cgColor
-        let controls = NSStackView()
-        controls.orientation = .horizontal
-        controls.spacing = 2
-        controls.wantsLayer = true
-        controls.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.82).cgColor
-        controls.layer?.cornerRadius = 15
-        controls.layer?.cornerCurve = .continuous
+        ScreenshotHUDChrome.styleLayer(
+            view,
+            cornerRadius: 6,
+            borderColor: .white.withAlphaComponent(0.6),
+            borderWidth: 1 / (panel.screen?.backingScaleFactor ?? 2),
+            masksToBounds: true
+        )
+        let controls = ScreenshotHUDChrome.makeStack(spacing: 2)
+        ScreenshotHUDChrome.styleLayer(
+            controls,
+            cornerRadius: 15,
+            backgroundColor: .black.withAlphaComponent(0.82)
+        )
         controls.edgeInsets = NSEdgeInsets(top: 3, left: 5, bottom: 3, right: 5)
         let specs = [
             ("doc.on.doc.fill", "screenshot.pin.copy", #selector(copyImage)),
@@ -75,26 +75,18 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
         ]
         for (symbol, key, action) in specs {
             let title = L10n.string(key, language: language)
-            let image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
-                .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
-            image?.isTemplate = true
-            let button = NSButton(image: image ?? NSImage(), target: self, action: action)
-            button.isBordered = false
-            button.contentTintColor = .white
-            button.toolTip = title
-            button.setAccessibilityLabel(title)
-            button.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                button.widthAnchor.constraint(equalToConstant: 24),
-                button.heightAnchor.constraint(equalToConstant: 24)
-            ])
+            let (button, image) = ScreenshotHUDChrome.makePlainSymbolButton(
+                symbol: symbol,
+                title: title,
+                target: self,
+                action: action
+            )
             controls.addArrangedSubview(button)
             if action == #selector(copyImage) {
                 copyButton = button
                 copyButtonImage = image
             }
         }
-        controls.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(controls)
         NSLayoutConstraint.activate([
             controls.centerXAnchor.constraint(equalTo: view.centerXAnchor),
@@ -104,13 +96,11 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
         controls.isHidden = true
         view.controls = controls
         let feedback = ScreenshotPinFeedbackView()
-        feedback.wantsLayer = true
-        feedback.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.82).cgColor
-        feedback.layer?.cornerRadius = 14
-        feedback.layer?.cornerCurve = .continuous
-        feedback.label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        feedback.label.textColor = .white
-        feedback.label.alignment = .center
+        ScreenshotHUDChrome.styleLayer(
+            feedback,
+            cornerRadius: 14,
+            backgroundColor: .black.withAlphaComponent(0.82)
+        )
         feedback.label.lineBreakMode = .byTruncatingTail
         feedback.translatesAutoresizingMaskIntoConstraints = false
         feedback.label.translatesAutoresizingMaskIntoConstraints = false
@@ -326,7 +316,9 @@ final class ScreenshotReferencePanel: NSPanel {
 
 @MainActor
 private final class ScreenshotPinFeedbackView: NSView {
-    let label = NSTextField(labelWithString: "")
+    let label = ScreenshotHUDChrome.makeLabel(
+        "", font: .monospacedDigitSystemFont(ofSize: 12, weight: .medium), alignment: .center
+    )
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 

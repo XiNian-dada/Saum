@@ -118,6 +118,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
         close()
     }
 
+    /// Restores the originating app and waits for key focus before synthesizing its paste shortcut.
     func selectItem(_ item: ClipboardItem, plainTextOnly: Bool, copyOnly: Bool = false) {
         guard activeSelectionToken == nil else { return }
         let token = UUID()
@@ -149,7 +150,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
                     try? await Task.sleep(for: .milliseconds(15))
                 }
             }
-            // Wait for key-window focus restoration after orderOut and physical Return key release.
+            // orderOut restores the prior key window; also let the physical Return key release before ⌘V.
             try? await Task.sleep(for: .milliseconds(90))
             guard postCloseGeneration == self.presentationGeneration,
                   !targetApp.isTerminated,
@@ -194,51 +195,8 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
         let generation = presentationGeneration
         Task { [weak self] in
             guard let self, let data = await monitor.imageData(filename: filename) else { return }
-            let exportedURL = await Task.detached(priority: .userInitiated) { () -> URL? in
-                let manager = FileManager.default
-                let directory = URL(fileURLWithPath: NSTemporaryDirectory())
-                    .appendingPathComponent("SaumClipboardExport", isDirectory: true)
-                do {
-                    try manager.createDirectory(
-                        at: directory,
-                        withIntermediateDirectories: true,
-                        attributes: [.posixPermissions: 0o700]
-                    )
-                    let cutoff = Date().addingTimeInterval(-86_400)
-                    let existing = (try? manager.contentsOfDirectory(
-                        at: directory,
-                        includingPropertiesForKeys: [.contentModificationDateKey]
-                    )) ?? []
-                    for staleURL in existing {
-                        let modified = (try? staleURL.resourceValues(forKeys: [.contentModificationDateKey])
-                            .contentModificationDate) ?? .distantPast
-                        if modified < cutoff {
-                            try? manager.removeItem(at: staleURL)
-                        }
-                    }
-                    let destination = directory.appendingPathComponent("\(UUID().uuidString).png")
-                    if filename.lowercased().hasSuffix(".png") {
-                        try data.write(to: destination, options: .atomic)
-                        try? manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
-                        return destination
-                    }
-                    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-                          let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil),
-                          let target = CGImageDestinationCreateWithURL(
-                              destination as CFURL,
-                              UTType.png.identifier as CFString,
-                              1,
-                              nil
-                          ) else {
-                        return nil
-                    }
-                    CGImageDestinationAddImage(target, cgImage, nil)
-                    guard CGImageDestinationFinalize(target) else { return nil }
-                    try? manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
-                    return destination
-                } catch {
-                    return nil
-                }
+            let exportedURL = await Task.detached(priority: .userInitiated) {
+                try? await ClipboardTemporaryExport.shared.stagePNG(data, sourceFilename: filename)
             }.value
             guard let exportedURL, generation == self.presentationGeneration else { return }
             self.onSendToDropShelf?([exportedURL])
@@ -259,6 +217,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
     }
 
     private func makePanel() -> ClipboardFloatingPanel {
+        // It accepts keyboard focus without activating Saum; selection later restores the originating app.
         let result = ClipboardFloatingPanel(
             contentRect: CGRect(x: 0, y: 0, width: 580, height: 440),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -275,6 +234,45 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
         result.hidesOnDeactivate = false
         result.delegate = self
         return result
+    }
+}
+
+actor ClipboardTemporaryExport {
+    static let shared = ClipboardTemporaryExport()
+
+    func stage(_ data: Data, extension suffix: String) throws -> URL {
+        let manager = FileManager.default
+        let directory = manager.temporaryDirectory.appendingPathComponent("SaumClipboardExport", isDirectory: true)
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let files = (try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for file in files where UUID(uuidString: file.deletingPathExtension().lastPathComponent) != nil {
+            if let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+               modified < Date().addingTimeInterval(-86_400) {
+                try? manager.removeItem(at: file)
+            }
+        }
+        let destination = directory.appendingPathComponent(UUID().uuidString).appendingPathExtension(suffix)
+        guard manager.createFile(atPath: destination.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        return destination
+    }
+
+    func stagePNG(_ data: Data, sourceFilename: String) throws -> URL {
+        let pngData: Data
+        if sourceFilename.lowercased().hasSuffix(".png") {
+            pngData = data
+        } else {
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            guard let encoded = ScreenshotImageEncoder.encode(image, type: UTType.png.identifier as CFString) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            pngData = encoded
+        }
+        return try stage(pngData, extension: "png")
     }
 }
 

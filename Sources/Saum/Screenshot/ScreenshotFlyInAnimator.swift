@@ -239,11 +239,13 @@ final class ScreenshotFlyInAnimator {
         }
         imageLayer.contentsGravity = .resizeAspectFill
         imageLayer.contentsScale = backingScale
-        imageLayer.masksToBounds = true
-        imageLayer.cornerRadius = 6
-        imageLayer.cornerCurve = .continuous
-        imageLayer.borderWidth = 1
-        imageLayer.borderColor = NSColor.white.withAlphaComponent(0.28).cgColor
+        ScreenshotHUDChrome.styleLayer(
+            imageLayer,
+            cornerRadius: 6,
+            borderColor: .white.withAlphaComponent(0.28),
+            borderWidth: 1,
+            masksToBounds: true
+        )
 
         containerLayer.addSublayer(imageLayer)
         hostView.layer?.addSublayer(containerLayer)

@@ -6,6 +6,41 @@ import os
 import SaumCore
 @preconcurrency import ScreenCaptureKit
 
+/// Stop callback delivery before draining the writer queue, which may still retain captured sample buffers.
+@MainActor
+func stopScreenshotStream(_ stream: SCStream?) async {
+    guard let stream else { return }
+    try? await stream.stopCapture()
+}
+
+func screenshotContentFilter(content: SCShareableContent, display: SCDisplay) -> SCContentFilter {
+    let bundleID = Bundle.main.bundleIdentifier
+    let applications = content.applications.filter { application in
+        guard let bundleID else { return false }
+        return application.bundleIdentifier == bundleID
+    }
+    let windows = content.windows.filter { window in
+        guard let bundleID else { return false }
+        return window.owningApplication?.bundleIdentifier == bundleID
+    }
+    return applications.isEmpty
+        ? SCContentFilter(display: display, excludingWindows: windows)
+        : SCContentFilter(display: display, excludingApplications: applications, exceptingWindows: [])
+}
+
+func isCompleteScreenCaptureFrame(
+    _ sampleBuffer: CMSampleBuffer,
+    unmarkedFramesAreComplete: Bool
+) -> Bool {
+    guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false)
+        as? [[SCStreamFrameInfo: Any]],
+          let statusRaw = attachments.first?[.status] as? Int,
+          let status = SCFrameStatus(rawValue: statusRaw) else {
+        return unmarkedFramesAreComplete
+    }
+    return status == .complete
+}
+
 enum ScreenRecordingError: Error, LocalizedError, Sendable {
     case permissionDenied
     case displayUnavailable
@@ -82,16 +117,6 @@ final class ScreenRecordingSession {
             throw ScreenRecordingError.displayUnavailable
         }
 
-        let bundleID = Bundle.main.bundleIdentifier
-        let saumApps = content.applications.filter { application in
-            guard let bundleID else { return false }
-            return application.bundleIdentifier == bundleID
-        }
-        let excludedWindows = content.windows.filter { window in
-            guard let bundleID else { return false }
-            return window.owningApplication?.bundleIdentifier == bundleID
-        }
-
         let destinationURL = try Self.makeOutputURL()
         let sourceRect = ScreenRecordingConfiguration.clampedSourceRect(
             region.displayLocalPointRect,
@@ -113,9 +138,7 @@ final class ScreenRecordingSession {
         config.sampleRate = 48_000
         config.channelCount = 2
 
-        let filter = saumApps.isEmpty
-            ? SCContentFilter(display: display, excludingWindows: excludedWindows)
-            : SCContentFilter(display: display, excludingApplications: saumApps, exceptingWindows: [])
+        let filter = screenshotContentFilter(content: content, display: display)
 
         for actualCaptureAudio in captureAudio ? [true, false] : [false] {
             guard !Task.isCancelled, startGeneration == generation else { return }
@@ -149,7 +172,7 @@ final class ScreenRecordingSession {
                     throw ScreenRecordingError.writerSetupFailed(failureMessage)
                 }
                 guard !Task.isCancelled, startGeneration == generation else {
-                    try? await stream.stopCapture()
+                    await stopScreenshotStream(stream)
                     await pipeline.drainAndCancel()
                     return
                 }
@@ -161,9 +184,7 @@ final class ScreenRecordingSession {
                 self.status = .recording
                 return
             } catch {
-                if let attemptStream {
-                    try? await attemptStream.stopCapture()
-                }
+                await stopScreenshotStream(attemptStream)
                 if let attemptPipeline {
                     await attemptPipeline.drainAndCancel()
                 }
@@ -202,21 +223,12 @@ final class ScreenRecordingSession {
             throw ScreenRecordingError.noFramesCaptured
         }
         status = .finalizing
-        let activeStream = stream
-        let activePipeline = pipeline
-        let targetURL = outputURL
-        stream = nil
-        pipeline = nil
-        pipelineID = nil
-        isAudioAvailable = false
-        isAudioMuted = false
+        let active = detachActiveCapture(clearOutput: false)
 
-        if let activeStream {
-            try? await activeStream.stopCapture()
-        }
+        await stopScreenshotStream(active.stream)
         defer { status = .idle }
 
-        guard let activePipeline, let targetURL else {
+        guard let activePipeline = active.pipeline, let targetURL = active.outputURL else {
             throw ScreenRecordingError.noFramesCaptured
         }
         try await activePipeline.finish()
@@ -225,20 +237,24 @@ final class ScreenRecordingSession {
 
     func cancel() async {
         startGeneration &+= 1
-        let activeStream = stream
-        let activePipeline = pipeline
+        let active = detachActiveCapture(clearOutput: true)
+        status = .idle
+
+        await stopScreenshotStream(active.stream)
+        await active.pipeline?.drainAndCancel()
+    }
+
+    private func detachActiveCapture(
+        clearOutput: Bool
+    ) -> (stream: SCStream?, pipeline: ScreenRecordingWriterPipeline?, outputURL: URL?) {
+        let active = (stream, pipeline, outputURL)
         stream = nil
         pipeline = nil
         pipelineID = nil
-        outputURL = nil
         isAudioAvailable = false
         isAudioMuted = false
-        status = .idle
-
-        if let activeStream {
-            try? await activeStream.stopCapture()
-        }
-        await activePipeline?.drainAndCancel()
+        if clearOutput { outputURL = nil }
+        return active
     }
 
     private static func makeOutputURL() throws -> URL {
@@ -373,20 +389,17 @@ private final class ScreenRecordingWriterPipeline: NSObject, SCStreamOutput, SCS
 
         if alreadyFinished {
             if writer.status == .completed { return }
-            writer.cancelWriting()
-            try? FileManager.default.removeItem(at: outputURL)
+            discardOutput()
             throw ScreenRecordingError.exportFailed(failureMessage ?? writer.error?.localizedDescription ?? "Writer stopped.")
         }
 
         guard sessionStarted else {
-            writer.cancelWriting()
-            try? FileManager.default.removeItem(at: outputURL)
+            discardOutput()
             throw ScreenRecordingError.noFramesCaptured
         }
         guard writer.status == .writing else {
             let detail = writer.error?.localizedDescription ?? "Writer is not recording."
-            writer.cancelWriting()
-            try? FileManager.default.removeItem(at: outputURL)
+            discardOutput()
             throw ScreenRecordingError.exportFailed(detail)
         }
         if sessionEndPTS.isValid, sessionEndPTS > sessionStartPTS {
@@ -407,6 +420,10 @@ private final class ScreenRecordingWriterPipeline: NSObject, SCStreamOutput, SCS
     func drainAndCancel() async {
         finishedFlag.withLock { $0 = true }
         await Self.drain(queue)
+        discardOutput()
+    }
+
+    private func discardOutput() {
         writer.cancelWriting()
         try? FileManager.default.removeItem(at: outputURL)
     }
@@ -454,7 +471,7 @@ private final class ScreenRecordingWriterPipeline: NSObject, SCStreamOutput, SCS
         }
 
         if type == .screen {
-            guard Self.isCompleteScreenFrame(sampleBuffer),
+            guard isCompleteScreenCaptureFrame(sampleBuffer, unmarkedFramesAreComplete: false),
                   let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
             if let pauseStart = pauseStartPTS {
                 let delta = CMTimeSubtract(rawPTS, pauseStart)
@@ -522,16 +539,6 @@ private final class ScreenRecordingWriterPipeline: NSObject, SCStreamOutput, SCS
         if !sessionEndPTS.isValid || end > sessionEndPTS {
             sessionEndPTS = end
         }
-    }
-
-    private static func isCompleteScreenFrame(_ sampleBuffer: CMSampleBuffer) -> Bool {
-        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false)
-            as? [[SCStreamFrameInfo: Any]],
-              let statusRaw = attachments.first?[.status] as? Int,
-              let status = SCFrameStatus(rawValue: statusRaw) else {
-            return false
-        }
-        return status == .complete
     }
 
     private func adjustedSampleBuffer(_ sampleBuffer: CMSampleBuffer, offset: CMTime) -> CMSampleBuffer? {

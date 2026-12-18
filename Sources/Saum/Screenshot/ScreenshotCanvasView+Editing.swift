@@ -190,14 +190,16 @@ extension ScreenshotCanvasView {
     func showInlineToast(_ key: String, duration: Double = 1.2) {
         inlineToastTask?.cancel()
         inlineToast?.removeFromSuperview()
-        let label = NSTextField(labelWithString: L10n.string(key, language: language))
-        label.font = .systemFont(ofSize: 12, weight: .medium)
-        label.textColor = .white
-        label.alignment = .center
-        label.wantsLayer = true
-        label.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.88).cgColor
-        label.layer?.cornerRadius = 12
-        label.layer?.cornerCurve = .continuous
+        let label = ScreenshotHUDChrome.makeLabel(
+            L10n.string(key, language: language),
+            font: .systemFont(ofSize: 12, weight: .medium),
+            alignment: .center
+        )
+        ScreenshotHUDChrome.styleLayer(
+            label,
+            cornerRadius: 12,
+            backgroundColor: .black.withAlphaComponent(0.88)
+        )
         label.sizeToFit()
         label.frame = CGRect(x: bounds.midX - (label.frame.width + 28) / 2, y: 70, width: label.frame.width + 28, height: 28)
         addSubview(label)
@@ -233,12 +235,13 @@ extension ScreenshotCanvasView {
         field.isEditable = true
         field.isSelectable = true
         field.delegate = self
-        field.wantsLayer = true
-        field.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.38).cgColor
-        field.layer?.cornerRadius = 4
-        field.layer?.cornerCurve = .continuous
-        field.layer?.borderWidth = 1
-        field.layer?.borderColor = NSColor.white.withAlphaComponent(0.45).cgColor
+        ScreenshotHUDChrome.styleLayer(
+            field,
+            cornerRadius: 4,
+            backgroundColor: .black.withAlphaComponent(0.38),
+            borderColor: .white.withAlphaComponent(0.45),
+            borderWidth: 1
+        )
         field.placeholderString = L10n.string("screenshot.tool.text", language: language)
 
         addSubview(field)

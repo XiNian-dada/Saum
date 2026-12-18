@@ -25,10 +25,11 @@ extension AppState {
         auditTask = Task { [weak self] in
             // Stagger initial audit 1.5s after launch so startup never stacks vitals + processes + audits simultaneously.
             try? await Task.sleep(for: .milliseconds(1500))
-            guard let self else { return }
+            guard !Task.isCancelled, let self else { return }
             if !self.isDisplaySleeping { await self.refreshAuditsOnce() }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(self.isPopoverOpen ? 180 : 600))
+                guard !Task.isCancelled else { return }
                 if !self.isDisplaySleeping { await self.refreshAuditsOnce() }
             }
         }
@@ -89,215 +90,6 @@ extension AppState {
         isDisplaySleeping = false
         rescheduleProcessLoop()
         Task { await refreshVitalsOnce() }
-    }
-    func refreshBatteryOnlyAsync() async {
-        guard batteryPresence != .absent else { return }
-        let smc = self.smcClient
-        let previousVitals = latestSampledVitals
-        let previousBattery = latestSampledBattery
-        let options: SMCSampleOptions = [.batteryTempAndPower, .batteryControl]
-        let readBat = await Task.detached(priority: .userInitiated) {
-            let selective = smc.readSelectiveSnapshot(options: options)
-            let mergedThermal = BatteryMonitor.mergeSelectiveThermalPower(
-                sampled: selective.thermalPower,
-                options: options,
-                previousVitals: previousVitals,
-                previousBattery: previousBattery
-            )
-            return BatteryMonitor.readTelemetryResult(
-                smcClient: smc,
-                preloadedThermalPower: mergedThermal,
-                preloadedControlState: selective.batteryControl
-            )
-        }.value
-        lastBatteryPowerSampleAt = Date()
-        _ = applySampledBattery(readBat, forcePublish: isPopoverOpen)
-    }
-    var hardwareConsumerTab: HardwareConsumerTab {
-        switch selectedTab {
-        case .overview: return .overview
-        case .processes: return .processes
-        case .battery: return .battery
-        case .fans: return .fans
-        case .startup: return .startup
-        case .ports: return .ports
-        }
-    }
-    func refreshVitalsOnce() async {
-        guard !isSamplingVitals else {
-            if isPopoverOpen {
-                pendingVitalsRefresh = true
-            }
-            return
-        }
-        isSamplingVitals = true
-        defer { isSamplingVitals = false }
-        repeat {
-            pendingVitalsRefresh = false
-            onMusicSamplingTick?()
-            let plan = currentVitalsProbePlan
-            let sampled: SystemVitals
-            let now = Date()
-            let closedLightweight = plan.useLightweightClosedVitals
-            var batteryFreshlySampled = false
-            if plan.requiresAnyHardwareProbe {
-                let smc = self.smcClient
-                let smcOptions = plan.smcOptions
-                let shouldReadBattery = plan.readSmartBattery
-                let previousVitals = latestSampledVitals
-                let previousBattery = latestSampledBattery
-                let hw = await Task.detached(priority: closedLightweight ? .utility : .userInitiated) {
-                    let selective = smc.readSelectiveSnapshot(options: smcOptions)
-                    let mergedThermal = BatteryMonitor.mergeSelectiveThermalPower(
-                        sampled: selective.thermalPower,
-                        options: smcOptions,
-                        previousVitals: previousVitals,
-                        previousBattery: previousBattery
-                    )
-                    let bat: BatteryReadResult?
-                    if shouldReadBattery {
-                        bat = BatteryMonitor.readTelemetryResult(
-                            smcClient: smc,
-                            preloadedThermalPower: mergedThermal,
-                            preloadedControlState: selective.batteryControl ?? SMCBatteryControlState(
-                                chargingInhibited: previousBattery?.isChargingInhibitedSMC ?? false,
-                                dischargeActive: previousBattery?.isAdapterInhibitedSMC ?? false,
-                                supportsChargeControl: previousBattery?.supportsChargeControl ?? false,
-                                supportsDischargeControl: previousBattery?.supportsDischargeControl ?? false
-                            )
-                        )
-                    } else {
-                        bat = nil
-                    }
-                    return (selective, mergedThermal, bat)
-                }.value
-
-                sampled = await vitalsSampler.sample(
-                    preloadedThermalPower: hw.1,
-                    includeThermalPower: true,
-                    lightweightClosedMode: closedLightweight,
-                    includeGPU: prefs.showMenuBarGPU && !prefs.menuBarDotOnly,
-                    includeNetwork: prefs.showMenuBarNetwork && !prefs.menuBarDotOnly
-                )
-                lastHardwareSMCSampleAt = now
-                if smcOptions.contains(.batteryTempAndPower) {
-                    lastBatteryPowerSampleAt = now
-                }
-                if let batResult = hw.2 {
-                    batteryFreshlySampled = applySampledBattery(batResult, forcePublish: isPopoverOpen)
-                    if case .transientError = batResult { await stopForcedDischargeForInvalidTelemetryIfNeeded() }
-                }
-                if let readFans = hw.0.fans {
-                    lastFansHardwareSampleAt = now
-                    applySampledFans(readFans, forcePublish: isPopoverOpen)
-                }
-            } else {
-                // No SMC or SmartBattery probe needed on this tick.
-                // Only use closed-lightweight vitals when the popover is actually closed, and use full vitals on open non-hardware tabs
-                // (or desktop Overview without SMC cards), keep full load/swap/disk/network vitals and preserve last known thermal metrics.
-                let preservedThermal: SMCThermalPowerSnapshot? = closedLightweight ? nil : SMCThermalPowerSnapshot(
-                    socPeakTempC: latestSampledVitals?.socPeakTempC,
-                    batteryTempC: latestSampledBattery?.batteryTempC,
-                    systemPowerW: latestSampledVitals?.systemPowerW,
-                    adapterPowerW: latestSampledBattery?.adapterPowerW,
-                    batteryPowerW: latestSampledBattery?.batteryPowerW
-                )
-                sampled = await vitalsSampler.sample(
-                    preloadedThermalPower: preservedThermal,
-                    includeThermalPower: false,
-                    lightweightClosedMode: closedLightweight,
-                    includeGPU: prefs.showMenuBarGPU && !prefs.menuBarDotOnly,
-                    includeNetwork: prefs.showMenuBarNetwork && !prefs.menuBarDotOnly
-                )
-            }
-            lastVitalsSampleAt = now
-            lastCompletedVitalsProbePlan = plan
-            latestSampledVitals = sampled
-            if isPopoverOpen || shouldPublishClosedVitals(from: self.vitals, to: sampled) {
-                self.vitals = sampled
-            }
-            internalCPUHistory.append(TrendSample(timestamp: sampled.timestamp, value: sampled.cpuTotalPercent))
-            if internalCPUHistory.count > 30 { internalCPUHistory.removeFirst(internalCPUHistory.count - 30) }
-            internalMemoryHistory.append(TrendSample(timestamp: sampled.timestamp, value: sampled.memoryUsedPercent))
-            if internalMemoryHistory.count > 30 { internalMemoryHistory.removeFirst(internalMemoryHistory.count - 30) }
-            if isPopoverOpen {
-                self.lastUpdated = now
-                self.cpuHistory = internalCPUHistory
-                self.memoryHistory = internalMemoryHistory
-            }
-            if batteryFreshlySampled {
-                await enforceBatteryPolicyIfNeeded(telemetry: latestSampledBattery)
-            }
-            if plan.smcOptions.contains(.socTemp) && plan.smcOptions.contains(.fans) {
-                await enforceFanCurveIfNeeded(sampledTempC: sampled.socPeakTempC, currentFans: latestSampledFans, at: now)
-            }
-            recomputeTelemetryAnomalies()
-        } while pendingVitalsRefresh && isPopoverOpen && !Task.isCancelled
-    }
-    @discardableResult
-    func applySampledBattery(_ result: BatteryReadResult, forcePublish: Bool) -> Bool {
-        let resolution = batteryPresenceTracker.record(result, previousTelemetry: latestSampledBattery)
-        if case .transientError = result { return false }
-        let batteryChanged = latestSampledBattery != resolution.telemetry
-        latestSampledBattery = resolution.telemetry
-        updateActiveBatteryOverrideFlag()
-        if resolution.shouldPublish,
-           forcePublish || shouldPublishClosedBattery(from: self.battery, to: resolution.telemetry) {
-            if self.battery != resolution.telemetry {
-                self.battery = resolution.telemetry
-            }
-        }
-        if resolution.telemetry?.isExternalConnected == true && !prefs.snoozedAnomalyUntilAC.isEmpty {
-            prefs.snoozedAnomalyUntilAC = []
-        }
-        if KeepAwakePolicy.shouldAutoReleaseForLowBattery(
-            telemetry: resolution.telemetry,
-            isActive: keepAwakeState != nil
-        ) {
-            stopKeepAwake(reason: .lowBattery(percent: resolution.telemetry?.chargePercent ?? KeepAwakePolicy.lowBatteryAutoReleasePercent))
-        }
-        if resolution.isFreshPresent || batteryChanged { onBatteryTelemetrySampled?(resolution.telemetry) }
-        return resolution.isFreshPresent
-    }
-    func applySampledFans(_ sampled: [FanInfo], forcePublish: Bool) {
-        latestSampledFans = sampled
-        let manual = sampled.contains { $0.mode == .manual }
-        if self.hasManualFans != manual {
-            self.hasManualFans = manual
-        }
-        if forcePublish || shouldPublishClosedFans(from: self.fans, to: sampled) {
-            if !fansEquivalentAtWholeRPM(self.fans, sampled) {
-                self.fans = sampled
-            }
-        }
-    }
-    private func fansEquivalentAtWholeRPM(_ lhs: [FanInfo], _ rhs: [FanInfo]) -> Bool {
-        guard lhs.count == rhs.count else { return false }
-        return zip(lhs, rhs).allSatisfy { previous, next in
-            Int(previous.actualRPM.rounded()) == Int(next.actualRPM.rounded())
-                && Int(previous.targetRPM.rounded()) == Int(next.targetRPM.rounded())
-                && previous.mode == next.mode
-        }
-    }
-    func updateActiveBatteryOverrideFlag() {
-        let active = isDischargeActive || (latestSampledBattery?.isAdapterInhibitedSMC == true)
-        if hasActiveBatteryOverride != active {
-            hasActiveBatteryOverride = active
-        }
-    }
-    func shouldPublishClosedBattery(from prev: BatteryTelemetry?, to next: BatteryTelemetry?) -> Bool {
-        guard !prefs.menuBarDotOnly && prefs.showMenuBarBattery else { return false }
-        guard let prev, let next else { return prev != next }
-        return prev.chargePercent != next.chargePercent
-            || prev.isCharging != next.isCharging
-            || prev.isExternalConnected != next.isExternalConnected
-            || prev.isChargingInhibitedSMC != next.isChargingInhibitedSMC
-            || prev.isAdapterInhibitedSMC != next.isAdapterInhibitedSMC
-    }
-    func shouldPublishClosedFans(from prev: [FanInfo], to next: [FanInfo]) -> Bool {
-        guard !prefs.menuBarDotOnly && prefs.showMenuBarFanRPM else { return false }
-        guard let p0 = prev.first, let n0 = next.first else { return prev.isEmpty != next.isEmpty }
-        return Int(p0.actualRPM.rounded()) != Int(n0.actualRPM.rounded()) || p0.mode != n0.mode
     }
     func batteryDecision(
         for battery: BatteryTelemetry, limitEnabled: Bool, topUp: Bool? = nil
@@ -453,56 +245,6 @@ extension AppState {
         }
     }
 
-    func refreshFansOnly() {
-        let smc = self.smcClient
-        Task { [weak self] in
-            let readFans = await Task.detached(priority: .userInitiated) {
-                try? smc.readFans()
-            }.value
-            if let self, let readFans {
-                self.applySampledFans(readFans, forcePublish: self.isPopoverOpen)
-            }
-        }
-    }
-
-    func refreshHelperStatusAsync(force: Bool = false) {
-        if isCheckingHelper {
-            if force {
-                pendingHelperRecheck = true
-            }
-            return
-        }
-        isCheckingHelper = true
-        pendingHelperRecheck = false
-        lastHelperCheckAt = Date()
-        Task { [weak self] in
-            let status = await Task.detached(priority: .utility) {
-                let installed = SystemActions.isSMCHelperInstalled()
-                let version = installed ? SystemActions.checkHelperVersion() : nil
-                return (installed, version)
-            }.value
-            guard let self else { return }
-            self.isCheckingHelper = false
-            if self.isSMCHelperInstalled != status.0 {
-                self.isSMCHelperInstalled = status.0
-            }
-            if self.helperVersion != status.1 {
-                self.helperVersion = status.1
-            }
-            if !self.hasCheckedHelperVersion {
-                self.hasCheckedHelperVersion = true
-            }
-            if self.pendingHelperRecheck {
-                self.pendingHelperRecheck = false
-                self.refreshHelperStatusAsync(force: false)
-            }
-        }
-    }
-
-    func refreshHelperStatus() {
-        refreshHelperStatusAsync(force: true)
-    }
-
     func scheduleFullProcessRefreshIfStale(delayMs: Int) {
         if selectedTab == .battery { recomputeHighEnergyApps() }
         let stale = processTreeRoots.isEmpty
@@ -599,12 +341,7 @@ extension AppState {
                     // Sort mode kept flipping during retries: schedule a clean rebuild against the committed snapshot.
                     self.rebuildProcessTree()
                 } else if self.commitGuard.canCommitBundledDisplay(displayInputRevision: builtDisplayInputRevision) {
-                    self.inFlightProcessDeriveTask?.cancel()
-                    self.inFlightProcessDeriveTask = nil
-                    self.commitGuard.markBundledDisplayCommitted(displayInputRevision: builtDisplayInputRevision)
-                    if self.derivedProcessDisplay != finalComputed.1 {
-                        self.derivedProcessDisplay = finalComputed.1
-                    }
+                    self.commitBundledProcessDisplay(finalComputed.1, revision: builtDisplayInputRevision)
                 } else {
                     self.scheduleProcessDisplayDerivation(debounceMs: 0)
                 }
@@ -658,25 +395,45 @@ extension AppState {
         )
     }
 
-    private nonisolated static func buildTreeAndDeriveDisplay(
-        from entries: [ProcessEntry],
-        inputs: ProcessDisplayInputs
-    ) -> ((roots: [ProcessNode], ancestorChainByPID: [Int32: [ProcessEntry]]), DerivedProcessDisplay) {
-        let tree = ProcessTreeBuilder.buildTree(from: entries, sortByCPU: inputs.sortByCPU)
-        let derived = ProcessDisplayDeriver.derive(
+    private nonisolated static func deriveProcessDisplay(
+        inputs: ProcessDisplayInputs,
+        roots: [ProcessNode],
+        flatEntries: [ProcessEntry],
+        ancestorChainByPID: [Int32: [ProcessEntry]]
+    ) -> DerivedProcessDisplay {
+        ProcessDisplayDeriver.derive(
             isTreeMode: inputs.isTreeMode,
             sortByCPU: inputs.sortByCPU,
             query: inputs.query,
-            roots: tree.roots,
-            flatEntries: entries,
-            ancestorChainByPID: tree.ancestorChainByPID,
+            roots: roots,
+            flatEntries: flatEntries,
+            ancestorChainByPID: ancestorChainByPID,
             expandedPIDs: inputs.expandedPIDs,
             inspectedPID: inputs.inspectedPID,
             runawayThresholdSeconds: inputs.runawayThresholdSeconds,
             language: inputs.language,
             hoverOrder: inputs.hoverOrder
         )
+    }
+
+    private nonisolated static func buildTreeAndDeriveDisplay(
+        from entries: [ProcessEntry],
+        inputs: ProcessDisplayInputs
+    ) -> ((roots: [ProcessNode], ancestorChainByPID: [Int32: [ProcessEntry]]), DerivedProcessDisplay) {
+        let tree = ProcessTreeBuilder.buildTree(from: entries, sortByCPU: inputs.sortByCPU)
+        let derived = deriveProcessDisplay(
+            inputs: inputs, roots: tree.roots, flatEntries: entries, ancestorChainByPID: tree.ancestorChainByPID
+        )
         return (tree, derived)
+    }
+
+    private func commitBundledProcessDisplay(_ display: DerivedProcessDisplay, revision: UInt64) {
+        inFlightProcessDeriveTask?.cancel()
+        inFlightProcessDeriveTask = nil
+        commitGuard.markBundledDisplayCommitted(displayInputRevision: revision)
+        if derivedProcessDisplay != display {
+            derivedProcessDisplay = display
+        }
     }
 
     func rebuildProcessTree() {
@@ -705,12 +462,7 @@ extension AppState {
             self.processTreeRoots = computed.0.roots
             self.ancestorChainByPID = computed.0.ancestorChainByPID
             if self.commitGuard.canCommitBundledDisplay(displayInputRevision: token.displayInputRevision) {
-                self.inFlightProcessDeriveTask?.cancel()
-                self.inFlightProcessDeriveTask = nil
-                self.commitGuard.markBundledDisplayCommitted(displayInputRevision: token.displayInputRevision)
-                if self.derivedProcessDisplay != computed.1 {
-                    self.derivedProcessDisplay = computed.1
-                }
+                self.commitBundledProcessDisplay(computed.1, revision: token.displayInputRevision)
             } else {
                 // Search query, view mode, expand/inspect, language, or runaway threshold changed mid-sort:
                 // re-derive against the freshly sorted tree instead of committing stale pre-change rows.
@@ -737,22 +489,11 @@ extension AppState {
             inFlightProcessDeriveTask?.cancel()
             inFlightProcessDeriveTask = nil
             let currentRev = commitGuard.displayInputRevision
-            let next = ProcessDisplayDeriver.derive(
-                isTreeMode: true,
-                sortByCPU: processSortMode == .cpu,
-                query: "",
-                roots: processTreeRoots,
-                flatEntries: topProcesses,
-                ancestorChainByPID: ancestorChainByPID,
-                expandedPIDs: expandedProcessPIDs,
-                inspectedPID: inspectedProcessPID,
-                runawayThresholdSeconds: prefs.runawayThresholdSeconds,
-                language: language
+            let inputs = captureProcessDisplayInputs()
+            let next = Self.deriveProcessDisplay(
+                inputs: inputs, roots: processTreeRoots, flatEntries: topProcesses, ancestorChainByPID: ancestorChainByPID
             )
-            commitGuard.markBundledDisplayCommitted(displayInputRevision: currentRev)
-            if derivedProcessDisplay != next {
-                derivedProcessDisplay = next
-            }
+            commitBundledProcessDisplay(next, revision: currentRev)
         } else {
             scheduleProcessDisplayDerivation(debounceMs: 0)
         }
@@ -805,11 +546,8 @@ extension AppState {
         let snapshot = (roots: processTreeRoots, flat: topProcesses, chains: ancestorChainByPID)
         let request = ProcessDisplayDerivationRequest(
             token: token, deadline: ContinuousClock.now.advanced(by: .milliseconds(max(0, debounceMs))),
-            derive: { ProcessDisplayDeriver.derive(
-                isTreeMode: inputs.isTreeMode, sortByCPU: inputs.sortByCPU, query: inputs.query, roots: snapshot.roots,
-                flatEntries: snapshot.flat, ancestorChainByPID: snapshot.chains, expandedPIDs: inputs.expandedPIDs,
-                inspectedPID: inputs.inspectedPID, runawayThresholdSeconds: inputs.runawayThresholdSeconds,
-                language: inputs.language, hoverOrder: inputs.hoverOrder
+            derive: { Self.deriveProcessDisplay(
+                inputs: inputs, roots: snapshot.roots, flatEntries: snapshot.flat, ancestorChainByPID: snapshot.chains
             ) }
         )
         ProcessDisplayDerivationFlight.submit(request, for: self)
@@ -852,6 +590,5 @@ extension AppState {
         }
         return false
     }
-
 
 }

@@ -152,13 +152,10 @@ final class ScrollingCaptureHUDController {
     }
 
     private func presentHUD(for region: ScreenRecordingRegion, session: ScrollingCaptureSession) {
-        let container = makeDarkHUDContainer()
-        let rootStack = NSStackView()
-        rootStack.orientation = .horizontal
-        rootStack.alignment = .centerY
-        rootStack.spacing = 10
-        rootStack.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
-        rootStack.translatesAutoresizingMaskIntoConstraints = false
+        let container = ScreenshotHUDChrome.makeDarkHUDContainer()
+        let rootStack = ScreenshotHUDChrome.makeStack(
+            spacing: 10, edgeInsets: NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
+        )
         rootStack.addArrangedSubview(captureHUDDragGrip())
 
         let icon = NSImageView()
@@ -170,90 +167,79 @@ final class ScrollingCaptureHUDController {
         icon.contentTintColor = .controlAccentColor
         rootStack.addArrangedSubview(icon)
 
-        let textStack = NSStackView()
-        textStack.orientation = .vertical
-        textStack.alignment = .leading
-        textStack.spacing = 1
+        let textStack = ScreenshotHUDChrome.makeStack(
+            orientation: .vertical, alignment: .leading, spacing: 1
+        )
 
-        let metrics = NSTextField(labelWithString: L10n.string("screenshot.scroll.title", language: language))
-        metrics.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-        metrics.textColor = .white
+        let metrics = ScreenshotHUDChrome.makeLabel(
+            L10n.string("screenshot.scroll.title", language: language),
+            font: .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        )
         metricsLabel = metrics
         textStack.addArrangedSubview(metrics)
 
-        let hint = NSTextField(labelWithString: L10n.string("screenshot.scroll.hint.manual", language: language))
-        hint.font = NSFont.systemFont(ofSize: 11, weight: .regular)
-        hint.textColor = NSColor.white.withAlphaComponent(0.68)
+        let hint = ScreenshotHUDChrome.makeLabel(
+            L10n.string("screenshot.scroll.hint.manual", language: language),
+            font: .systemFont(ofSize: 11, weight: .regular),
+            color: .white.withAlphaComponent(0.68)
+        )
         hintLabel = hint
         textStack.addArrangedSubview(hint)
         rootStack.addArrangedSubview(textStack)
 
         if session.canAutoScroll {
-            let toggleBtn = makeIconButton(
-                symbol: "pause.fill",
-                tooltip: L10n.string("screenshot.scroll.auto_pause", language: language),
-                action: #selector(handleToggleAutoScroll)
+            let toggleBtn = ScreenshotHUDChrome.addIconButton(
+                to: rootStack, symbol: "pause.fill", titleKey: "screenshot.scroll.auto_pause",
+                language: language, target: self, action: #selector(handleToggleAutoScroll)
             )
             autoScrollButton = toggleBtn
-            rootStack.addArrangedSubview(toggleBtn)
         } else {
-            let unavailable = makeIconButton(
-                symbol: "hand.draw",
-                tooltip: L10n.string("screenshot.scroll.auto_unavailable", language: language),
-                action: #selector(handleUnavailableAutoScroll)
+            let unavailable = ScreenshotHUDChrome.addIconButton(
+                to: rootStack, symbol: "hand.draw", titleKey: "screenshot.scroll.auto_unavailable",
+                language: language, target: self, action: #selector(handleUnavailableAutoScroll)
             )
             unavailable.alphaValue = 0.42
-            rootStack.addArrangedSubview(unavailable)
         }
 
-        let saveBtn = makeIconButton(
-            symbol: "square.and.arrow.down",
-            tooltip: L10n.string("screenshot.scroll.save", language: language),
-            action: #selector(handleSave)
+        ScreenshotHUDChrome.addIconButton(
+            to: rootStack, symbol: "square.and.arrow.down", titleKey: "screenshot.scroll.save",
+            language: language, target: self, action: #selector(handleSave)
         )
-        rootStack.addArrangedSubview(saveBtn)
 
-        let doneBtn = makeDoneButton(title: L10n.string("screenshot.scroll.done", language: language))
+        let doneBtn = ScreenshotHUDChrome.makeDoneButton(
+            title: L10n.string("screenshot.scroll.done", language: language),
+            target: self,
+            action: #selector(handleDone)
+        )
         rootStack.addArrangedSubview(doneBtn)
 
-        let cancelBtn = makeIconButton(
-            symbol: "xmark",
-            tooltip: L10n.string("screenshot.scroll.cancel", language: language),
-            action: #selector(handleCancel)
+        ScreenshotHUDChrome.addIconButton(
+            to: rootStack, symbol: "xmark", titleKey: "screenshot.scroll.cancel",
+            language: language, target: self, action: #selector(handleCancel)
         )
-        rootStack.addArrangedSubview(cancelBtn)
-        let spinner = NSProgressIndicator()
-        spinner.style = .spinning
-        spinner.controlSize = .small
-        spinner.isDisplayedWhenStopped = false
-        spinner.isHidden = true
+        let spinner = ScreenshotHUDChrome.makeSpinner()
         busyIndicator = spinner
         rootStack.addArrangedSubview(spinner)
-        let busyLabel = NSTextField(labelWithString: "")
+        let busyLabel = ScreenshotHUDChrome.makeLabel(
+            "", font: .systemFont(ofSize: 10, weight: .medium), color: .white.withAlphaComponent(0.7)
+        )
         busyLabel.identifier = NSUserInterfaceItemIdentifier("scroll-busy-label")
-        busyLabel.font = .systemFont(ofSize: 10, weight: .medium)
-        busyLabel.textColor = NSColor.white.withAlphaComponent(0.7)
         busyLabel.isHidden = true
         rootStack.addArrangedSubview(busyLabel)
-        rootStack.addArrangedSubview(makeIconButton(
-            symbol: "rectangle.rightthird.inset.filled",
-            tooltip: L10n.string("screenshot.scroll.preview_toggle", language: language),
-            action: #selector(handleTogglePreview)
-        ))
+        ScreenshotHUDChrome.addIconButton(
+            to: rootStack, symbol: "rectangle.rightthird.inset.filled",
+            titleKey: "screenshot.scroll.preview_toggle", language: language,
+            target: self, action: #selector(handleTogglePreview)
+        )
 
         container.addSubview(rootStack)
-        NSLayoutConstraint.activate([
-            rootStack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            rootStack.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            rootStack.topAnchor.constraint(equalTo: container.topAnchor),
-            rootStack.bottomAnchor.constraint(equalTo: container.bottomAnchor)
-        ])
+        ScreenshotHUDChrome.pinToEdges(rootStack, of: container)
 
-        container.layoutSubtreeIfNeeded()
-        let panel = makeFloatingPanel(size: container.fittingSize, anchorRect: region.globalAppKitRect)
-        panel.contentView = container
-        panel.isMovableByWindowBackground = true
-        panel.orderFrontRegardless()
+        let panel = ScreenshotHUDChrome.presentFloatingPanel(
+            containing: container,
+            anchorRect: region.globalAppKitRect,
+            movableByWindowBackground: true
+        )
         hudPanel = panel
         presentPreviewPanel(anchorRect: region.globalAppKitRect)
     }
@@ -300,14 +286,9 @@ final class ScrollingCaptureHUDController {
                 autoOn ? "screenshot.scroll.auto_pause" : "screenshot.scroll.auto_resume",
                 language: language
             )
-            let autoImg = NSImage(
-                systemSymbolName: autoOn ? "pause.fill" : "play.fill",
-                accessibilityDescription: label
-            )?.withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
-            autoImg?.isTemplate = true
-            autoBtn.image = autoImg
-            autoBtn.toolTip = label
-            autoBtn.setAccessibilityLabel(label)
+            ScreenshotHUDChrome.updateIconButton(
+                autoBtn, symbol: autoOn ? "pause.fill" : "play.fill", tooltip: label
+            )
         }
 
         if let panel = hudPanel, let container = panel.contentView {
@@ -322,39 +303,24 @@ final class ScrollingCaptureHUDController {
     private func showToast(_ message: String) {
         dismissToast()
         let anchor = activeRegion?.globalAppKitRect ?? NSScreen.main?.visibleFrame ?? .zero
-        let container = makeDarkHUDContainer()
-        let label = NSTextField(labelWithString: message)
-        label.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        label.textColor = .white
-        label.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(label)
-        NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
-            label.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
-            label.topAnchor.constraint(equalTo: container.topAnchor, constant: 9),
-            label.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -9)
-        ])
-        container.layoutSubtreeIfNeeded()
-        let panel = makeFloatingPanel(size: container.fittingSize, anchorRect: anchor)
-        panel.contentView = container
-        panel.orderFrontRegardless()
-        toastPanel = panel
-
-        toastDismissTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(3))
-            guard !Task.isCancelled else { return }
+        let toast = ScreenshotHUDChrome.presentToast(
+            message: message,
+            font: .monospacedDigitSystemFont(ofSize: 12, weight: .medium),
+            anchorRect: anchor,
+            duration: .seconds(3)
+        ) { [weak self] in
             self?.dismissToast(notifyFinished: true)
         }
+        toastPanel = toast.panel
+        toastDismissTask = toast.dismissalTask
     }
 
     private func tearDownLiveUI() {
         latestProgress = nil
         regionFrame.close()
-        hudPanel?.orderOut(nil)
-        hudPanel?.close()
+        ScreenshotHUDChrome.closePanel(hudPanel)
         hudPanel = nil
-        previewPanel?.orderOut(nil)
-        previewPanel?.close()
+        ScreenshotHUDChrome.closePanel(previewPanel)
         previewPanel = nil
         previewImageView?.image = nil
         previewImageView = nil
@@ -368,8 +334,7 @@ final class ScrollingCaptureHUDController {
     private func dismissToast(notifyFinished: Bool = false) {
         toastDismissTask?.cancel()
         toastDismissTask = nil
-        toastPanel?.orderOut(nil)
-        toastPanel?.close()
+        ScreenshotHUDChrome.closePanel(toastPanel)
         toastPanel = nil
         if notifyFinished && !isActive {
             onFinished?()
@@ -377,9 +342,7 @@ final class ScrollingCaptureHUDController {
     }
 
     private func writePNGToPasteboard(_ pngData: Data) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setData(pngData, forType: .png)
+        ScreenshotHUDChrome.writeToPasteboard(pngData, type: .png)
     }
 
     @objc private func handleToggleAutoScroll() { session?.toggleAutoScroll() }
@@ -405,8 +368,7 @@ final class ScrollingCaptureHUDController {
 
     private func setFinishing() {
         isFinishing = true
-        previewPanel?.orderOut(nil)
-        previewPanel?.close()
+        ScreenshotHUDChrome.closePanel(previewPanel)
         previewPanel = nil
         previewImageView?.image = nil
         previewImageView = nil
@@ -424,14 +386,15 @@ final class ScrollingCaptureHUDController {
     private func presentPreviewPanel(anchorRect: NSRect) {
         let preview = NSImageView(frame: NSRect(x: 0, y: 0, width: 96, height: 180))
         preview.imageScaling = .scaleProportionallyUpOrDown
-        preview.wantsLayer = true
-        preview.layer?.cornerRadius = 8
-        preview.layer?.cornerCurve = .continuous
-        preview.layer?.masksToBounds = true
-        preview.layer?.borderWidth = 1
         let previewBorderAlpha: CGFloat = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 0.42 : 0.22
-        preview.layer?.borderColor = NSColor.black.withAlphaComponent(previewBorderAlpha).cgColor
-        let panel = makeFloatingPanel(size: NSSize(width: 104, height: 188), anchorRect: anchorRect)
+        ScreenshotHUDChrome.styleLayer(
+            preview,
+            cornerRadius: 8,
+            borderColor: .black.withAlphaComponent(previewBorderAlpha),
+            borderWidth: 1,
+            masksToBounds: true
+        )
+        let panel = ScreenshotHUDChrome.makeFloatingPanel(size: NSSize(width: 104, height: 188), anchorRect: anchorRect)
         panel.ignoresMouseEvents = true
         panel.contentView = preview
         let visible = NSScreen.screens.first(where: { $0.frame.intersects(anchorRect) })?.visibleFrame
@@ -445,102 +408,4 @@ final class ScrollingCaptureHUDController {
         previewPanel = panel
     }
 
-    private func makeDarkHUDContainer() -> NSVisualEffectView {
-        let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        let view = NSVisualEffectView(frame: .zero)
-        view.material = .hudWindow
-        view.blendingMode = .behindWindow
-        view.state = reduceTransparency ? .inactive : .active
-        view.appearance = NSAppearance(named: .darkAqua)
-        view.wantsLayer = true
-        view.layer?.cornerRadius = SaumRadius.card
-        view.layer?.cornerCurve = .continuous
-        if reduceTransparency {
-            view.layer?.backgroundColor = NSColor(calibratedWhite: 0.14, alpha: 1.0).cgColor
-        }
-        view.layer?.borderWidth = 1
-        view.layer?.borderColor = NSColor.white.withAlphaComponent(increaseContrast ? 0.36 : 0.16).cgColor
-        return view
-    }
-
-    private func makeFloatingPanel(size: NSSize, anchorRect: NSRect) -> NSPanel {
-        let origin = makePanelOrigin(size: size, anchorRect: anchorRect)
-        let panel = NSPanel(
-            contentRect: NSRect(origin: origin, size: size),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.isFloatingPanel = true
-        panel.level = .statusBar
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = true
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-        return panel
-    }
-
-    private func makePanelOrigin(size: NSSize, anchorRect: NSRect) -> CGPoint {
-        let screen = NSScreen.screens.first(where: { $0.frame.intersects(anchorRect) }) ?? NSScreen.main
-        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let x = min(max(visible.minX + 12, anchorRect.midX - size.width * 0.5), visible.maxX - size.width - 12)
-        let belowY = anchorRect.minY - size.height - 14
-        let aboveY = anchorRect.maxY + 14
-        let y: CGFloat
-        if belowY >= visible.minY + 12 {
-            y = belowY
-        } else if aboveY + size.height <= visible.maxY - 12 {
-            y = aboveY
-        } else {
-            y = visible.minY + 24
-        }
-        return CGPoint(x: x, y: y)
-    }
-
-    private func makeIconButton(symbol: String, tooltip: String, action: Selector) -> NSButton {
-        let button = NSButton(frame: .zero)
-        button.isBordered = false
-        button.bezelStyle = .regularSquare
-        button.setButtonType(.momentaryChange)
-        button.toolTip = tooltip
-        button.setAccessibilityLabel(tooltip)
-        button.target = self
-        button.action = action
-        button.wantsLayer = true
-        button.layer?.cornerRadius = 7
-        button.layer?.cornerCurve = .continuous
-        button.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.10).cgColor
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: tooltip)?
-            .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
-        image?.isTemplate = true
-        button.image = image
-        button.contentTintColor = .white
-        button.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            button.widthAnchor.constraint(equalToConstant: 26),
-            button.heightAnchor.constraint(equalToConstant: 24)
-        ])
-        return button
-    }
-
-    private func makeDoneButton(title: String) -> NSButton {
-        let button = ScreenshotPillButton(
-            title: title,
-            symbolName: "checkmark",
-            symbolPointSize: 11,
-            symbolWeight: .bold,
-            font: NSFont.systemFont(ofSize: 12, weight: .semibold),
-            backgroundColor: .controlAccentColor,
-            cornerRadius: 6,
-            horizontalPadding: 10,
-            fixedHeight: 24,
-            iconTitleSpacing: 5
-        )
-        button.target = self
-        button.action = #selector(handleDone)
-        return button
-    }
 }
