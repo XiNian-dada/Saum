@@ -320,30 +320,26 @@ struct FansTabView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text(state.t("fans.control.title"))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.readableSecondary)
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Color.readableSecondary)
                     Spacer()
                     if !showingManualEditor {
                         Text(state.t("fans.control.auto_badge"))
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(Color.readableSecondary)
+                            .font(.subheadline.weight(.medium)).foregroundStyle(Color.readableSecondary)
+                            .transition(reduceMotion ? .opacity : .appleControlSwap)
                     } else if state.fans.count > 1 {
-                        Toggle(
-                            state.t("fans.control.sync_all"),
-                            isOn: $syncAllFans
-                        )
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
+                        Toggle(state.t("fans.control.sync_all"), isOn: $syncAllFans)
+                        .toggleStyle(.switch).controlSize(.small)
                         .font(.callout)
+                        .transition(reduceMotion ? .opacity : .appleControlSwap)
                     }
                 }
 
                 if !showingManualEditor {
                     // State 1: System Auto — show calm entry points without any unapplied pending target or Apply CTA.
                     Text(state.t("fans.control.auto_hint"))
-                        .font(.subheadline)
-                        .foregroundStyle(Color.readableSecondary)
+                        .font(.subheadline).foregroundStyle(Color.readableSecondary)
                         .fixedSize(horizontal: false, vertical: true)
+                        .transition(reduceMotion ? .opacity : .appleControlSwap)
 
                     HStack(spacing: 6) {
                         ForEach([35, 60, 85, 100], id: \.self) { pct in
@@ -360,6 +356,7 @@ struct FansTabView: View {
                         .compactPillButton(.neutral, fullWidth: true)
                         .disabled(state.isApplyingFan)
                     }
+                    .transition(reduceMotion ? .opacity : .appleControlSwap)
                 } else {
                     // State 2 (Editing Draft) & State 3 (Manual Active)
                     HStack(spacing: 6) {
@@ -372,6 +369,7 @@ struct FansTabView: View {
                             .disabled(state.isApplyingFan)
                         }
                     }
+                    .transition(reduceMotion ? .opacity : .appleControlSwap)
 
                     if syncAllFans || state.fans.count == 1 {
                         let range = syncedRPMRange
@@ -386,9 +384,7 @@ struct FansTabView: View {
                                         ? state.f("fans.control.pending_rpm_fmt", rpm)
                                         : state.f("fans.control.active_rpm_fmt", rpm)
                                 )
-                                .font(.callout.weight(.semibold))
-                                .foregroundStyle(Color.primary)
-                                .monospacedDigit()
+                                .font(.callout.weight(.semibold)).foregroundStyle(Color.primary).monospacedDigit()
                                 Spacer()
                                 Text(isAtMin ? state.t("fans.control.min_manual") : String(format: "%.0f%%", pct))
                                     .font(.caption)
@@ -412,6 +408,7 @@ struct FansTabView: View {
                                 .monospacedDigit()
                                 .fixedSize(horizontal: false, vertical: true)
                         }
+                        .transition(reduceMotion ? .opacity : .appleControlSwap)
                     } else {
                         VStack(spacing: 8) {
                             ForEach(state.fans) { fan in
@@ -429,9 +426,7 @@ struct FansTabView: View {
                                                     ? state.f("fans.control.pending_rpm_fmt", currentDraft)
                                                     : state.f("fans.control.active_rpm_fmt", currentDraft)
                                             )
-                                            .font(.callout.weight(.semibold))
-                                            .foregroundStyle(Color.primary)
-                                            .monospacedDigit()
+                                            .font(.callout.weight(.semibold)).foregroundStyle(Color.primary).monospacedDigit()
                                             if isAtMin {
                                                 Text("(\(state.t("fans.control.min_manual")))")
                                                     .font(.caption)
@@ -453,6 +448,7 @@ struct FansTabView: View {
                                 }
                             }
                         }
+                        .transition(reduceMotion ? .opacity : .appleControlSwap)
                     }
 
                     HStack(spacing: 8) {
@@ -482,11 +478,11 @@ struct FansTabView: View {
 
                         if !state.isSMCHelperInstalled {
                             Text(state.t("fans.helper.note_prompt"))
-                                .font(.caption)
-                                .foregroundStyle(Color.readableSecondary)
+                                .font(.caption).foregroundStyle(Color.readableSecondary)
                                 .multilineTextAlignment(.trailing)
                         }
                     }
+                    .transition(reduceMotion ? .opacity : .appleControlSwap)
                 }
 
                 if state.helperIsReady {
@@ -520,7 +516,8 @@ struct FansTabView: View {
                 }
             }
         }
-        .modifier(SectionEntrance(selection: syncAllFans, reduceMotion: reduceMotion))
+        .clipShape(RoundedRectangle(cornerRadius: SaumRadius.card, style: .continuous))
+        .animation(reduceMotion ? nil : SaumMotion.snappy, value: syncAllFans)
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: showingManualEditor)
     }
 
@@ -667,7 +664,7 @@ struct FansTabView: View {
 }
 
 /// Pure GPU CoreAnimation fan rotor (`CABasicAnimation` on `transform.rotation.z`).
-/// Spins strictly proportional to live RPM ONLY while attached to an open popover window;
+/// Spins strictly proportional to live RPM ONLY while attached to an open popover window.
 /// detaching or disabling immediately strips the animation for 0% background CPU.
 private struct FanRotorGlyph: NSViewRepresentable {
     let rpm: Double

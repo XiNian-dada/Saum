@@ -99,7 +99,7 @@ struct MemoryReclaimView: View {
                         Text(error).font(.callout)
                     }
                     if let outcome = state.memoryReclaim.lastOutcome {
-                        Text(outcomeTitle(outcome)).font(.callout.weight(.semibold))
+                        Text(outcomeTitle(outcome)).font(.callout.weight(.semibold)).monospacedDigit()
                         Text(outcomeMetrics(outcome))
                             .font(.callout)
                             .monospacedDigit()
@@ -131,6 +131,7 @@ struct MemoryReclaimView: View {
                 HStack {
                     Text(state.t("memory.reclaim.breakdown.title"))
                         .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
                     Spacer(minLength: 4)
                     Text(state.f("memory.reclaim.free_fmt", SaumFormat.bytes(breakdown.freeBytes)))
                         .font(.subheadline)

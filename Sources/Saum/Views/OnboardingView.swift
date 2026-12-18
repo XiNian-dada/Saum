@@ -22,6 +22,7 @@ struct OnboardingView: View {
     @State private var permissionRefreshSpinNonce: Int = 0
     @State private var displayedStep: OnboardingStep?
     @State private var pageOpacity: Double = 1
+    @State private var lastIconAnchorStep: OnboardingStep = .welcome
 
     var steps: [OnboardingStep] { model.steps }
 
@@ -59,7 +60,7 @@ struct OnboardingView: View {
                 }
                 .overlayPreferenceValue(OnboardingIconBounds.self) { bounds in
                     GeometryReader { proxy in
-                        if let anchor = bounds[model.currentStep] ?? bounds[.welcome] {
+                        if let anchor = bounds[model.currentStep] ?? bounds[lastIconAnchorStep] ?? bounds[.welcome] {
                             sharedAppIcon(in: proxy[anchor])
                         }
                     }
@@ -77,6 +78,9 @@ struct OnboardingView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             displayedStep = model.currentStep
+            if model.currentStep == .welcome || model.currentStep == .ready {
+                lastIconAnchorStep = model.currentStep
+            }
             if reduceMotion {
                 revealStage = 3
                 setStepRevealStage(3, for: model.currentStep)
@@ -87,6 +91,12 @@ struct OnboardingView: View {
             }
         }
         .onChange(of: model.currentStep) { _, newStep in
+            if newStep == .welcome || newStep == .ready {
+                lastIconAnchorStep = newStep
+            }
+            if newStep != .ready {
+                model.readyBadgePopped = false
+            }
             triggerStepReveal(for: newStep)
         }
         .onDisappear {
@@ -98,13 +108,9 @@ struct OnboardingView: View {
     }
 
     var onboardingWindowSurface: some View {
-        let dark = (colorScheme == .dark)
-        return ZStack {
-            Color(nsColor: .windowBackgroundColor)
-                .opacity(reduceTransparency ? 1.0 : (dark ? 0.88 : 0.92))
-
-        }
-        .ignoresSafeArea()
+        Color(nsColor: .windowBackgroundColor)
+            .opacity(reduceTransparency ? 1.0 : (colorScheme == .dark ? 0.88 : 0.92))
+            .ignoresSafeArea()
     }
 
     func startKeynoteEntrance() {
@@ -229,12 +235,10 @@ struct OnboardingView: View {
             HStack {
                 Spacer()
                 if !isLastStep {
-                    Button(state.t("onboarding.action.skip")) {
-                        onSkip()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
+                    Button(state.t("onboarding.action.skip")) { onSkip() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
                 }
             }
             .animation(reduceMotion ? nil : SaumMotion.gentle, value: isLastStep)
@@ -246,38 +250,26 @@ struct OnboardingView: View {
 
     var bottomNavigationBar: some View {
         HStack(spacing: 12) {
-            if let prev = OnboardingStepPlanner.previousStep(before: model.currentStep, in: steps) {
-                Button(state.t("onboarding.action.back")) {
-                    go(to: prev, direction: -1)
+            ZStack(alignment: .leading) {
+                if let prev = OnboardingStepPlanner.previousStep(before: model.currentStep, in: steps) {
+                    Button(state.t("onboarding.action.back")) {
+                        go(to: prev, direction: -1)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .transition(bottomLeftTransition)
+                } else {
+                    Picker(state.t("settings.language"), selection: $state.language) {
+                        Text(state.t("settings.language.system")).tag(AppLanguage.system)
+                        Text(state.t("settings.language.zhHans")).tag(AppLanguage.zhHans)
+                        Text(state.t("settings.language.en")).tag(AppLanguage.en)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .controlSize(.regular)
+                    .fixedSize()
+                    .transition(bottomLeftTransition)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .transition(
-                    reduceMotion
-                        ? .opacity
-                        : .asymmetric(
-                            insertion: .opacity.combined(with: .offset(x: -6)),
-                            removal: .opacity.animation(.easeOut(duration: 0.12))
-                        )
-                )
-            } else {
-                Picker(state.t("settings.language"), selection: $state.language) {
-                    Text(state.t("settings.language.system")).tag(AppLanguage.system)
-                    Text(state.t("settings.language.zhHans")).tag(AppLanguage.zhHans)
-                    Text(state.t("settings.language.en")).tag(AppLanguage.en)
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .controlSize(.regular)
-                .fixedSize()
-                .transition(
-                    reduceMotion
-                        ? .opacity
-                        : .asymmetric(
-                            insertion: .opacity.combined(with: .offset(x: 6)),
-                            removal: .opacity.animation(.easeOut(duration: 0.12))
-                        )
-                )
             }
 
             Spacer()
@@ -310,6 +302,9 @@ struct OnboardingView: View {
                         .font(.caption.weight(.semibold))
                 }
                 .frame(width: 132)
+                .id(model.currentStep == .ready)
+                .transition(.identity)
+                .transaction { $0.animation = nil }
                 .contentTransition(.identity)
             }
             .buttonStyle(.borderedProminent)
@@ -321,8 +316,18 @@ struct OnboardingView: View {
         .padding(.vertical, 16)
     }
 
+    private var bottomLeftTransition: AnyTransition {
+        reduceMotion
+            ? .opacity
+            : .asymmetric(
+                insertion: .opacity.animation(.easeOut(duration: 0.14).delay(0.06)),
+                removal: .opacity.animation(.easeIn(duration: 0.07))
+            )
+    }
+
     func go(to step: OnboardingStep, direction: CGFloat) {
         model.slideDirection = direction
+        if step != .ready { model.readyBadgePopped = false }
         if reduceMotion {
             model.currentStep = step
         } else {
@@ -423,10 +428,7 @@ struct OnboardingView: View {
                 .foregroundStyle(accent)
                 .frame(width: 32, height: 32)
                 .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
-                        .strokeBorder(accent.opacity(0.20), lineWidth: 0.5)
-                )
+                .overlay(RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous).strokeBorder(accent.opacity(0.20), lineWidth: 0.5))
 
             Text(title)
                 .font(.headline)
@@ -448,6 +450,8 @@ struct OnboardingView: View {
 
     var permissionsStep: some View {
         VStack(alignment: .leading, spacing: 16) {
+            Spacer(minLength: 10)
+
             stepHeader(
                 title: state.t("onboarding.permissions.title"),
                 subtitle: state.t("onboarding.permissions.subtitle")
@@ -529,10 +533,9 @@ struct OnboardingView: View {
             .opacity(stepRevealStage(for: .permissions) >= 3 ? 1.0 : 0.0)
             .offset(y: stepRevealStage(for: .permissions) >= 3 ? 0 : 6)
 
-            Spacer(minLength: 0)
+            Spacer(minLength: 10)
         }
         .padding(.horizontal, 32)
-        .padding(.top, 8)
     }
 
     var accessibilityReason: String {
@@ -690,14 +693,8 @@ struct OnboardingView: View {
                 .padding(.vertical, 4)
                 .frame(maxWidth: .infinity)
                 .gridColumnAlignment(.center)
-                .background(
-                    RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous)
-                        .fill(Color.primary.opacity(0.075))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.5)
-                )
+                .background(RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous).fill(Color.primary.opacity(0.075)))
+                .overlay(RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous).strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.5))
             Text(detail)
                 .font(.callout)
                 .foregroundStyle(Color.readableSecondary)

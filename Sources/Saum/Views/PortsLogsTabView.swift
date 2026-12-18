@@ -250,7 +250,7 @@ struct PortsLogsTabView: View {
                 }
                 if ports.isEmpty, state.lastPortsAuditAt != nil, !state.portsAuditIncomplete {
                     ContentUnavailableView(state.t("ports.empty"), systemImage: "network.slash")
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, minHeight: 240)
                         .padding(.vertical, 4)
                 } else if !ports.isEmpty {
                     LazyVStack(spacing: 2) {
@@ -450,7 +450,7 @@ struct PortsLogsTabView: View {
                 }
                 if logs.isEmpty, state.lastLogsAuditAt != nil, !state.logsAuditIncomplete {
                     ContentUnavailableView(state.t(search.isEmpty ? "logs.empty" : "common.no_results"), systemImage: "doc.text.magnifyingglass")
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, minHeight: 240)
                         .padding(.vertical, 4)
                 } else if !logs.isEmpty {
                     LazyVStack(spacing: 2) {
@@ -535,7 +535,7 @@ struct PortsLogsTabView: View {
                         .foregroundStyle(Color.readableSecondary)
                 } else if caches.isEmpty {
                     ContentUnavailableView(state.t(search.isEmpty ? "caches.empty" : "common.no_results"), systemImage: "internaldrive")
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, minHeight: 240)
                         .padding(.vertical, 4)
                         .transition(reduceMotion ? .opacity : .appleReveal)
                 } else {

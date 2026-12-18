@@ -11,22 +11,17 @@ struct PopoverRootView: View {
     @State private var showingReport = false
 
     var body: some View {
-        let overlayTransition: AnyTransition = reduceMotion ? .opacity : .asymmetric(
+        let overlayTransition: AnyTransition = reduceMotion ? .identity : .asymmetric(
             insertion: .opacity
-                .combined(with: .offset(x: 34))
-                .combined(with: .scale(scale: 0.985, anchor: .trailing)),
+                .combined(with: .scale(scale: 0.985, anchor: .center)),
             removal: .opacity
-                .combined(with: .offset(x: 28))
-                .combined(with: .scale(scale: 0.985, anchor: .trailing))
+                .combined(with: .scale(scale: 0.985, anchor: .center))
                 .animation(SaumMotion.disclosure)
         )
         let mainTransition: AnyTransition = reduceMotion ? .opacity : .asymmetric(
             insertion: .opacity
-                .combined(with: .offset(x: -16))
-                .combined(with: .scale(scale: 0.965, anchor: .leading)),
+                .combined(with: .scale(scale: 0.985, anchor: .center)),
             removal: .opacity
-                .combined(with: .offset(x: -16))
-                .combined(with: .scale(scale: 0.965, anchor: .leading))
                 .animation(SaumMotion.disclosure)
         )
 
@@ -37,9 +32,13 @@ struct PopoverRootView: View {
                         showingReport = false
                     }
                 }
+                .background(Color(nsColor: .windowBackgroundColor))
+                .zIndex(1)
                 .transition(overlayTransition)
             } else if state.memoryReclaim.isPresented {
                 MemoryReclaimView(state: state)
+                    .background(Color(nsColor: .windowBackgroundColor))
+                    .zIndex(1)
                     .transition(overlayTransition)
             } else {
                 mainBody
@@ -428,17 +427,18 @@ struct PopoverBannersView: View {
             if let feedback = state.actionFeedback {
                 feedbackBanner(feedback, isError: state.actionFeedbackIsError)
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
+                    .padding(.bottom, 10)
                     .transition(reduceMotion ? .opacity : .appleReveal)
             }
 
             if state.showQuitFanGuard {
                 quitGuardBanner
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
+                    .padding(.bottom, 10)
                     .transition(reduceMotion ? .opacity : .appleReveal)
             }
         }
+        .clipped()
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.actionFeedback)
     }
 
@@ -541,6 +541,7 @@ struct PopoverTabBar: View {
                         Text(tabTitle(for: tab))
                             .font(.callout.weight(.medium))
                             .foregroundStyle(isSelected ? Color.primary : Color.readableSecondary)
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isSelected)
                             .lineLimit(1)
                             .minimumScaleFactor(0.82)
                         if let alertLevel {

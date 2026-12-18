@@ -22,9 +22,11 @@ struct SettingsNotchPreviewDisclosureStyle: DisclosureGroupStyle {
             .buttonStyle(.plain)
             .accessibilityAddTraits(configuration.isExpanded ? .isSelected : [])
 
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
                 configuration.content
             }
+            .padding(.top, 4)
+            .padding(.bottom, 6)
             .fixedSize(horizontal: false, vertical: true)
             .modifier(SettingsNotchPreviewReveal(progress: configuration.isExpanded ? 1 : 0))
             .disabled(!configuration.isExpanded)

@@ -16,7 +16,8 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
     private let appState: AppState
     private var panel: ClipboardFloatingPanel?
     private var previousApp: NSRunningApplication?
-    private var isSelecting = false
+    private var activeSelectionToken: UUID?
+    private var presentationGeneration: UInt64 = 0
 
     init(monitor: ClipboardMonitor, appState: AppState) {
         self.monitor = monitor
@@ -34,6 +35,8 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
     }
 
     func show() {
+        presentationGeneration &+= 1
+        activeSelectionToken = nil
         let frontmost = NSWorkspace.shared.frontmostApplication
         previousApp = frontmost
         if previousApp?.processIdentifier == ProcessInfo.processInfo.processIdentifier {
@@ -92,6 +95,8 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
     }
 
     func close() {
+        presentationGeneration &+= 1
+        activeSelectionToken = nil
         monitor.releasePanelPayloadCache()
         guard let panel, panel.isVisible || panel.contentViewController != nil else { return }
         panel.orderOut(nil)
@@ -112,14 +117,22 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
     }
 
     func selectItem(_ item: ClipboardItem, plainTextOnly: Bool, copyOnly: Bool = false) {
-        guard !isSelecting else { return }
-        isSelecting = true
+        guard activeSelectionToken == nil else { return }
+        let token = UUID()
+        activeSelectionToken = token
+        let generation = presentationGeneration
         let targetApp = previousApp
         Task { [weak self] in
             guard let self else { return }
-            defer { self.isSelecting = false }
+            defer {
+                if self.activeSelectionToken == token {
+                    self.activeSelectionToken = nil
+                }
+            }
             let copied = await monitor.copyItem(item, plainTextOnly: plainTextOnly)
+            guard generation == self.presentationGeneration else { return }
             close()
+            let postCloseGeneration = self.presentationGeneration
             guard copied,
                   !copyOnly,
                   appState.prefs.clipboardAutoPaste,
@@ -136,7 +149,11 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
             }
             // Wait for key-window focus restoration after orderOut and physical Return key release.
             try? await Task.sleep(for: .milliseconds(90))
-            guard !targetApp.isTerminated, targetApp.isActive else { return }
+            guard postCloseGeneration == self.presentationGeneration,
+                  !targetApp.isTerminated,
+                  targetApp.isActive else {
+                return
+            }
             await Self.postPasteKeystroke()
         }
     }
@@ -172,6 +189,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
             return
         }
         guard item.kind == .image, let filename = item.imageBlobFilename else { return }
+        let generation = presentationGeneration
         Task { [weak self] in
             guard let self, let data = await monitor.imageData(filename: filename) else { return }
             let exportedURL = await Task.detached(priority: .userInitiated) { () -> URL? in
@@ -220,7 +238,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
                     return nil
                 }
             }.value
-            guard let exportedURL else { return }
+            guard let exportedURL, generation == self.presentationGeneration else { return }
             self.onSendToDropShelf?([exportedURL])
             self.close()
         }

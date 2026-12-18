@@ -83,6 +83,7 @@ struct OverviewAnomaliesSection: View {
                     }
                 }
             }
+            .clipShape(RoundedRectangle(cornerRadius: SaumRadius.card, style: .continuous))
             .onAppear { state.motionBindings?.expandedAnomaly = $expandedAnomalyID }
             .processTerminationDialog($pendingTerminate, state: state)
             .confirmationDialog(
@@ -127,12 +128,14 @@ struct OverviewAnomaliesSection: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(anomaly.title)
                             .font(.callout.weight(.medium))
+                            .monospacedDigit()
                             .foregroundStyle(.primary)
                             .lineLimit(isExpanded ? nil : 1)
                             .truncationMode(.middle)
                             .fixedSize(horizontal: false, vertical: true)
                         Text(anomaly.detail)
                             .font(.subheadline)
+                            .monospacedDigit()
                             .foregroundStyle(Color.readableSecondary)
                             .lineLimit(isExpanded ? 2 : 1)
                             .truncationMode(.middle)
@@ -142,7 +145,7 @@ struct OverviewAnomaliesSection: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Color.readableSecondary)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .animation(reduceMotion ? nil : SaumMotion.disclosure, value: isExpanded)
+                        .animation(reduceMotion ? nil : SaumMotion.snappy, value: isExpanded)
                         .padding(.top, 3)
                 }
                 .padding(.vertical, 5)
@@ -519,6 +522,7 @@ struct SuppressedAnomaliesList: View {
                         Text(anomaly.title)
                             .font(.callout.weight(.medium))
                             .foregroundStyle(Color.readableSecondary)
+                            .monospacedDigit()
                             .lineLimit(1)
                         let appKey = AnomalyEngine.portAppMuteKey(forPortMuteKey: anomaly.muteKey)
                         let snoozeStatus = state.activeSnoozeStatus(for: anomaly.muteKey)

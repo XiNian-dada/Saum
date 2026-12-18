@@ -167,7 +167,7 @@ struct StartupTabView: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(Color.readableSecondary)
                             .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.82), value: isExpanded)
+                            .animation(reduceMotion ? nil : SaumMotion.snappy, value: isExpanded)
                             .frame(width: 20, height: 20)
 
                         VStack(alignment: .leading, spacing: 2) {
@@ -328,6 +328,7 @@ struct StartupTabView: View {
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 6)
+        .clipped()
         .interactiveRow(cornerRadius: SaumRadius.row)
         .contextMenu {
             Button(state.t("common.copy_path")) { SystemActions.copyToClipboard(item.plistPath) }

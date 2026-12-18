@@ -108,6 +108,9 @@ struct SearchableSettings<Content: View>: View {
             .frame(height: 26)
             .padding(.horizontal, 20)
             .padding(.top, 10)
+            .padding(.bottom, 8)
+
+            SaumHairlineDivider()
 
             ScrollViewReader { proxy in
                 content()

@@ -5,9 +5,11 @@ import SwiftUI
 struct ClipboardRecordingControl: View {
     let monitor: ClipboardMonitor
     let appState: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        if let pause = monitor.recording.manualPause {
+        Group {
+            if let pause = monitor.recording.manualPause {
             Button { monitor.updateRecording(.resume) } label: {
                 Label(status(pause), systemImage: "pause.circle.fill")
                     .font(.footnote.weight(.medium))
@@ -18,6 +20,7 @@ struct ClipboardRecordingControl: View {
             .buttonStyle(.plain)
             .help(appState.t("clipboard.recording.resume"))
             .accessibilityHint(appState.t("clipboard.recording.resume"))
+            .transition(.opacity)
         } else {
             Menu {
                 Button(appState.t("clipboard.recording.quarter_hour")) {
@@ -39,7 +42,10 @@ struct ClipboardRecordingControl: View {
             .fixedSize()
             .help(appState.t("clipboard.recording.pause"))
             .accessibilityLabel(appState.t("clipboard.recording.pause"))
+            .transition(.opacity)
         }
+        }
+        .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: monitor.recording.manualPause != nil)
     }
 
     private func status(_ pause: ClipboardRecordingState.Pause) -> String {

@@ -190,8 +190,10 @@ struct ClipboardPreviewActionsView: View {
                 } label: {
                     Label(L10n.string("clipboard.preview.transform", language: language), systemImage: "wand.and.stars")
                 }
-                .menuStyle(.borderlessButton)
+                .menuStyle(.button)
+                .buttonStyle(.bordered)
                 .controlSize(.small)
+                .fixedSize()
                 .disabled(isTransforming)
                 if isTransforming { ProgressView().controlSize(.mini) }
             }

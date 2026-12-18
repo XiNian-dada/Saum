@@ -94,6 +94,7 @@ struct OverflowShelfPanelView: View {
                     .scrollIndicators(.hidden)
                     .frame(width: min(590, items.reduce(CGFloat(1)) { $0 + min(max($1.snapshot.bounds.width, 28), 64) + 3 }),
                            height: 30)
+                    .animation(reduceMotion ? nil : SaumMotion.snappy, value: items.map(\.id))
                 }
 
                 Rectangle()
@@ -280,9 +281,10 @@ struct OverflowIconTile: View {
         }
         .accessibilityHidden(true)
         .frame(width: tileWidth, height: 28)
-        .interactiveRow(cornerRadius: 9)
+        .interactiveRow(cornerRadius: 12)
+        .scaleEffect(isPressed && !reduceMotion ? 0.92 : 1.0)
         .opacity(isPressed && !reduceMotion ? 0.82 : 1.0)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isPressed)
+        .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: isPressed)
         .overlay(
             OverflowClickCatcher(
                 title: item.displayTitle,

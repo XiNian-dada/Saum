@@ -376,6 +376,7 @@ struct BatteryTabView: View {
                 highEnergyAppsSection
             }
         }
+        .clipShape(RoundedRectangle(cornerRadius: SaumRadius.card, style: .continuous))
     }
 
     private var highEnergyAppsSection: some View {

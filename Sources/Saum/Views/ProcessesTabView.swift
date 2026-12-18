@@ -174,10 +174,12 @@ struct ProcessesTabView: View {
             VStack(alignment: .leading, spacing: 4) {
                 // Activity Monitor-style sortable column header: sole sort control for CPU / RAM.
                 HStack(spacing: 6) {
-                    Text(state.t("processes.col.name"))
+                    Label(state.t("processes.col.name"), systemImage: isTreeMode ? "list.bullet.indent" : "list.bullet")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Color.readableSecondary)
-                        .padding(.leading, 28)
+                        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isTreeMode)
+                        .padding(.leading, 8)
 
                     Spacer()
 
@@ -325,20 +327,26 @@ struct ProcessesTabView: View {
                             }
                         }
 
-                        if row.isInspected, let entry = display.inspectedEntry, entry.pid == row.id {
-                            ProcessInspectorDrawer(
-                                entry: entry,
-                                chain: state.ancestorChainByPID[entry.pid] ?? [entry],
-                                state: state,
-                                processPendingTermination: $processPendingTermination
-                            )
-                            .padding(.leading, isTreeMode ? CGFloat(min(row.depth, 5) * 14 + 26) : 0)
-                            .padding(.vertical, 2)
-                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            if row.isInspected, let entry = display.inspectedEntry, entry.pid == row.id {
+                                ProcessInspectorDrawer(
+                                    entry: entry,
+                                    chain: state.ancestorChainByPID[entry.pid] ?? [entry],
+                                    state: state,
+                                    processPendingTermination: $processPendingTermination
+                                )
+                                .padding(.leading, isTreeMode ? CGFloat(min(row.depth, 5) * 14 + 26) : 0)
+                                .padding(.vertical, 2)
+                                .transition(reduceMotion ? .opacity : .appleReveal)
+                            }
 
-                        if row.showDividerAfter {
-                            SaumHairlineDivider(leadingInset: 40)
+                            if row.showDividerAfter {
+                                SaumHairlineDivider(leadingInset: 40)
+                            }
                         }
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                        .clipped()
+                        .animation(reduceMotion ? nil : SaumMotion.disclosure, value: row.isInspected)
                     }
                 }
                 .contentShape(Rectangle())
@@ -443,6 +451,7 @@ private struct ProcessRowCell: View, Equatable {
                             if let hotBadge = row.hotBadge {
                                 Text(hotBadge)
                                     .font(.caption.weight(.semibold))
+                                    .monospacedDigit()
                                     .foregroundStyle(SaumPalette.warning)
                                     .lineLimit(1)
                                     .fixedSize()

@@ -3,10 +3,14 @@ import SaumCore
 
 struct OverviewTabView: View {
     @Bindable var state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 10) {
-            OverviewAnomaliesSection(state: state)
+            if !state.anomalies.isEmpty {
+                OverviewAnomaliesSection(state: state)
+                    .transition(reduceMotion ? .opacity : .appleReveal)
+            }
             OverviewPrimaryVitalsSection(state: state)
 
             if state.prefs.showOverviewNetFans {
@@ -115,7 +119,6 @@ private struct OverviewPrimaryVitalsSection: View {
                         Text(state.f("overview.soc_temp_fmt", PopoverTemperatureFormatter.format(temp)))
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(temp >= 95 ? SaumPalette.critical : (temp >= 75 ? SaumPalette.warning : Color.readableSecondary))
-                            .colorMultiply(statusContrast)
                             .monospacedDigit()
                     }
                 }
@@ -159,7 +162,6 @@ private struct OverviewPrimaryVitalsSection: View {
                         Text(v.memoryPressure.localizedLabel(language: state.language))
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(v.memoryPressure == .normal ? Color.readableSecondary : pressureColor(v.memoryPressure))
-                            .colorMultiply(statusContrast)
                     }
                 }
                 .frame(height: 18)

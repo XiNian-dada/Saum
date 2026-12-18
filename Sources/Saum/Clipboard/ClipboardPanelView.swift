@@ -146,7 +146,7 @@ struct ClipboardPanelView: View {
             let categories = ClipboardFilterCategory.allCases
             let index = categories.firstIndex(of: category) ?? 0
             let offset = press.key == .leftArrow ? -1 : 1
-            category = categories[(index + offset + categories.count) % categories.count]
+            withAnimation(reduceMotion ? nil : SaumMotion.snappy) { category = categories[(index + offset + categories.count) % categories.count] }
             return .handled
         }
         .onKeyPress(characters: .init(charactersIn: "cC"), phases: .down) { press in
@@ -384,7 +384,7 @@ struct ClipboardPanelView: View {
                 Circle()
                     .fill(swatchColor(fromHex: hex))
                     .overlay(Circle().stroke(.primary.opacity(0.2), lineWidth: 0.75))
-                    .frame(width: 18, height: 18)
+                    .frame(width: 18, height: 18).frame(width: 20, height: 20)
             } else {
                 Image(systemName: symbol(for: item))
                     .frame(width: 20)
@@ -439,7 +439,7 @@ struct ClipboardPanelView: View {
                 ClipboardPreviewActionsView(item: selected, monitor: monitor, language: appState.language)
                     .id(selected.id)
                 if selected.kind == .image {
-                    ClipboardThumbnail(monitor: monitor, item: selected, isLargePreview: true)
+                    ClipboardThumbnail(monitor: monitor, item: selected, isLargePreview: true).id(selected.id)
                         .modifier(ClipboardDragModifier(item: selected, monitor: monitor))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -539,42 +539,42 @@ struct ClipboardPanelView: View {
     }
 
     private var footer: some View {
-        HStack {
-            Text(appState.f("clipboard.count.items", filteredResults.count))
-                .monospacedDigit()
-            Spacer()
-            if !clearConfirmation {
-                ClipboardShortcutHints(appState: appState, kind: selected?.kind, searching: !query.isEmpty,
-                                       filtered: category != .all, autoPaste: willAutoPaste)
-            }
-            if willAutoPaste, let selected {
-                Button {
-                    onCopyOnly(selected)
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                        .frame(width: 22, height: 22)
-                        .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.chip))
-                        .contentShape(Rectangle())
+        VStack(spacing: 8) {
+            SaumHairlineDivider()
+            HStack {
+                Text(appState.f("clipboard.count.items", filteredResults.count)).monospacedDigit()
+                Spacer()
+                if !clearConfirmation {
+                    ClipboardShortcutHints(appState: appState, kind: selected?.kind, searching: !query.isEmpty,
+                                           filtered: category != .all, autoPaste: willAutoPaste)
                 }
-                .buttonStyle(.plain)
-                .help(L10n.string("clipboard.action.copy_only", language: appState.language))
-                .accessibilityLabel(L10n.string("clipboard.action.copy_only", language: appState.language))
-            }
-            if clearConfirmation {
-                Text(L10n.string("clipboard.clear.confirm_question", language: appState.language))
-                Button(L10n.string("clipboard.clear.cancel", language: appState.language)) {
-                    withAnimation(gentleAnimation) { clearConfirmation = false }
+                if willAutoPaste, let selected {
+                    Button { onCopyOnly(selected) } label: {
+                        Image(systemName: "doc.on.doc")
+                            .frame(width: 22, height: 22)
+                            .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.chip))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(L10n.string("clipboard.action.copy_only", language: appState.language))
+                    .accessibilityLabel(L10n.string("clipboard.action.copy_only", language: appState.language))
                 }
-                Button(L10n.string("clipboard.clear.confirm", language: appState.language), role: .destructive) {
-                    withAnimation(gentleAnimation) { clearConfirmation = false }
-                    monitor.clearUnpinned()
+                if clearConfirmation {
+                    Text(L10n.string("clipboard.clear.confirm_question", language: appState.language))
+                    Button(L10n.string("clipboard.clear.cancel", language: appState.language)) {
+                        withAnimation(gentleAnimation) { clearConfirmation = false }
+                    }
+                    Button(L10n.string("clipboard.clear.confirm", language: appState.language), role: .destructive) {
+                        withAnimation(gentleAnimation) { clearConfirmation = false }
+                        monitor.clearUnpinned()
+                    }
+                } else {
+                    Button(appState.t("clipboard.action.clear_unpinned")) {
+                        withAnimation(gentleAnimation) { clearConfirmation = true }
+                        clearConfirmationID = UUID()
+                    }
+                    .buttonStyle(.plain)
                 }
-            } else {
-                Button(appState.t("clipboard.action.clear_unpinned")) {
-                    withAnimation(gentleAnimation) { clearConfirmation = true }
-                    clearConfirmationID = UUID()
-                }
-                .buttonStyle(.plain)
             }
         }
         .font(.footnote)
@@ -737,7 +737,10 @@ private struct ClipboardThumbnail: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: isLargePreview ? SaumRadius.tile : SaumRadius.menuItem, style: .continuous))
         .task(id: "\(item.imageBlobFilename ?? "")-\(isLargePreview)") {
-            image = await monitor.thumbnail(for: item, maxPixelSize: isLargePreview ? 560 : 120)
+            image = nil
+            let loaded = await monitor.thumbnail(for: item, maxPixelSize: isLargePreview ? 560 : 120)
+            guard !Task.isCancelled else { return }
+            image = loaded
         }
     }
 }

@@ -29,6 +29,7 @@ final class TabSlidingPillNSView: NSView {
     var isDark: Bool = true
     var highContrast: Bool = false
     var hasLaidOutOnce = false
+    private var lastLayoutSize: CGSize = .zero
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -72,16 +73,22 @@ final class TabSlidingPillNSView: NSView {
         }
 
         if bounds.width > 1 && bounds.height > 1 {
-            applyGeometry(animated: animated && indexChanged && hasLaidOutOnce)
-            hasLaidOutOnce = true
+            let sizeChanged = lastLayoutSize != bounds.size
+            let shouldAnimate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            if indexChanged || sizeChanged || !hasLaidOutOnce || (!shouldAnimate && pillLayer.animation(forKey: "slidePill") != nil) {
+                applyGeometry(animated: shouldAnimate && indexChanged && hasLaidOutOnce && !sizeChanged)
+                hasLaidOutOnce = true
+                lastLayoutSize = bounds.size
+            }
         }
     }
 
     override func layout() {
         super.layout()
-        guard bounds.width > 1 && bounds.height > 1 else { return }
+        guard bounds.width > 1 && bounds.height > 1, lastLayoutSize != bounds.size else { return }
         applyGeometry(animated: false)
         hasLaidOutOnce = true
+        lastLayoutSize = bounds.size
     }
 
     func applyGeometry(animated: Bool) {
@@ -93,7 +100,8 @@ final class TabSlidingPillNSView: NSView {
         let radius = bounds.height * 0.5
 
         if !animated, pillLayer.position == CGPoint(x: targetX, y: targetY),
-           pillLayer.bounds.size == CGSize(width: itemWidth, height: bounds.height) {
+           pillLayer.bounds.size == CGSize(width: itemWidth, height: bounds.height),
+           pillLayer.animation(forKey: "slidePill") == nil {
             return
         }
         if animated {
@@ -106,11 +114,13 @@ final class TabSlidingPillNSView: NSView {
             pillLayer.position = CGPoint(x: targetX, y: targetY)
             CATransaction.commit()
 
-            let slide = CABasicAnimation(keyPath: "position.x")
+            let slide = CASpringAnimation(keyPath: "position.x")
             slide.fromValue = fromPos.x
             slide.toValue = targetX
+            slide.mass = 1
+            slide.stiffness = 1600
+            slide.damping = 72
             slide.duration = 0.22
-            slide.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.82, 0.24, 1)
             pillLayer.add(slide, forKey: "slidePill")
         } else {
             pillLayer.removeAnimation(forKey: "slidePill")

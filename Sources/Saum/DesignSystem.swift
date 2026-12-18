@@ -7,9 +7,9 @@ enum SaumMotion {
     /// Tactile spring for interactive disclosures, pills, and presets.
     static let snappy: Animation = .spring(duration: 0.28, bounce: 0.22)
     /// Fluid spring for layout expansion and card transitions.
-    static let smooth: Animation = .spring(duration: 0.34, bounce: 0.14)
+    static let smooth: Animation = .spring(duration: 0.28, bounce: 0.14)
     /// Crisp macOS navigation spring for switching primary surfaces (Main <-> Settings <-> Report).
-    static let panel: Animation = .spring(duration: 0.34, bounce: 0.08)
+    static let panel: Animation = .spring(duration: 0.28, bounce: 0.08)
     /// Continuous velocity-preserving spring for live CPU/RAM/Battery gauges.
     static let metric: Animation = .spring(duration: 0.36, bounce: 0.0)
     static let numericRoll: Animation = .snappy(duration: 0.28, extraBounce: 0.04)
@@ -41,6 +41,16 @@ extension AnyTransition {
                 .combined(with: .scale(scale: 0.985, anchor: .top))
                 .combined(with: .offset(y: -4))
                 .animation(.easeOut(duration: 0.14))
+        )
+    }
+
+    static var appleControlSwap: AnyTransition {
+        .asymmetric(
+            insertion: .opacity
+                .combined(with: .scale(scale: 0.98, anchor: .top))
+                .combined(with: .offset(y: -3))
+                .animation(.easeOut(duration: 0.18).delay(0.10)),
+            removal: .opacity.animation(.easeOut(duration: 0.10))
         )
     }
 }
@@ -78,22 +88,16 @@ struct ErrorShakeEffect: ViewModifier, Animatable {
     }
 }
 
-// Switch text and controls atomically. Animate only the incoming content's position.
-struct SectionEntrance<Value: Equatable & Sendable>: ViewModifier {
+struct SectionEntrance<Value: Hashable & Sendable>: ViewModifier {
     let selection: Value
     let reduceMotion: Bool
 
     func body(content: Content) -> some View {
-        content.transaction(value: selection) { transaction in
-            transaction.animation = nil
-            transaction.disablesAnimations = true
-        }
-        .keyframeAnimator(initialValue: CGFloat.zero, trigger: reduceMotion ? nil : selection) { content, offset in
-            content.offset(y: offset.isFinite ? offset : 0)
-        } keyframes: { _ in
-            CubicKeyframe(4, duration: 0.05)
-            CubicKeyframe(0, duration: 0.14)
-        }
+        content
+            .transaction { transaction in transaction.animation = nil }
+            .id(selection)
+            .transition(reduceMotion ? .opacity : .appleControlSwap)
+            .animation(reduceMotion ? nil : SaumMotion.disclosure, value: selection)
     }
 }
 
@@ -255,6 +259,8 @@ struct HealthPill: View {
                 .foregroundStyle(Color.readableSecondary)
                 .lineLimit(1)
                 .monospacedDigit()
+                .contentTransition(.opacity)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: statusText)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 4.5)
