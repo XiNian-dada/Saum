@@ -198,7 +198,7 @@ final class ScrollingCaptureHUDController {
             rootStack.addArrangedSubview(toggleBtn)
         } else {
             let unavailable = makeIconButton(
-                symbol: "scroll",
+                symbol: "hand.draw",
                 tooltip: L10n.string("screenshot.scroll.auto_unavailable", language: language),
                 action: #selector(handleUnavailableAutoScroll)
             )
@@ -300,10 +300,12 @@ final class ScrollingCaptureHUDController {
                 autoOn ? "screenshot.scroll.auto_pause" : "screenshot.scroll.auto_resume",
                 language: language
             )
-            autoBtn.image = NSImage(
+            let autoImg = NSImage(
                 systemSymbolName: autoOn ? "pause.fill" : "play.fill",
                 accessibilityDescription: label
             )?.withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
+            autoImg?.isTemplate = true
+            autoBtn.image = autoImg
             autoBtn.toolTip = label
             autoBtn.setAccessibilityLabel(label)
         }

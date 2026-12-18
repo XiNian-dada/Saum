@@ -44,7 +44,7 @@ struct BatteryTabView: View {
                 SurfaceCard(padding: 16) {
                     ContentUnavailableView(
                         state.t("battery.not_present"),
-                        systemImage: "battery.0"
+                        systemImage: "battery.0percent"
                     )
                     .frame(maxWidth: .infinity)
                 }
@@ -92,7 +92,7 @@ struct BatteryTabView: View {
     private var helperPromptCard: some View {
         SurfaceCard(padding: 14) {
             HStack(spacing: 10) {
-                Image(systemName: state.helperNeedsUpgrade ? "bolt.shield.fill" : "lock.shield")
+                Image(systemName: state.helperNeedsUpgrade ? "bolt.shield.fill" : "lock.shield.fill")
                     .foregroundStyle(SaumPalette.warning)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(state.helperNeedsUpgrade ? state.t("fans.helper.upgrade") : state.t("fans.helper.missing_title"))
@@ -478,7 +478,7 @@ struct BatteryTabView: View {
                                     .foregroundStyle(item.energyImpact >= 40 ? SaumPalette.warning : .primary)
 
                                 Image(systemName: "chevron.right")
-                                    .font(.caption2)
+                                    .font(.caption.weight(.semibold))
                                     .foregroundStyle(Color.readableSecondary)
                             }
                             .padding(.horizontal, 8)

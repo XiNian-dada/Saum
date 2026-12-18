@@ -74,7 +74,7 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         for (key, symbol, prominent, action) in [
             ("screenshot.ocr.copy_selected", "selection.pin.in.out", false, #selector(copySelected)),
             ("screenshot.ocr.copy_all", "doc.on.doc.fill", true, #selector(copyAll)),
-            ("screenshot.ocr.open_url", "arrow.up.right", false, #selector(openURL))
+            ("screenshot.ocr.open_url", "arrow.up.right.square", false, #selector(openURL))
         ] {
             let button = ScreenshotPillButton(
                 title: L10n.string(key, language: language),

@@ -71,7 +71,7 @@ struct StartupTabView: View {
                 SurfaceCard(padding: 16) {
                     ContentUnavailableView(
                         !search.isEmpty ? state.t("common.no_results") : state.t(state.showOnlyStartupIssues ? "startup.empty_issues" : "startup.empty_all"),
-                        systemImage: "checkmark.seal.fill"
+                        systemImage: !search.isEmpty ? "magnifyingglass" : "checkmark.seal.fill"
                     )
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)

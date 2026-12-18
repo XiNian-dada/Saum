@@ -144,7 +144,7 @@ struct PopoverHeaderBar: View {
                             .font(.callout.weight(.medium))
                             .foregroundStyle(
                                 state.keepAwakeState != nil
-                                    ? SaumPalette.info
+                                    ? SaumPalette.warning
                                     : Color.readableSecondary
                             )
                             .popoverTool()
@@ -283,7 +283,7 @@ struct PopoverKeepAwakeMenu: View {
             HStack(spacing: 6) {
                 Image(systemName: state.keepAwakeState != nil ? "cup.and.saucer.fill" : "cup.and.saucer")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(state.keepAwakeState != nil ? SaumPalette.info : Color.readableSecondary)
+                    .foregroundStyle(state.keepAwakeState != nil ? Self.warmGold : Color.readableSecondary)
                 Text(state.t("keep_awake.title"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Color.readableSecondary)
@@ -315,7 +315,7 @@ struct PopoverKeepAwakeMenu: View {
                     HStack(spacing: 8) {
                         Image(systemName: "stop.circle.fill")
                             .font(.callout)
-                            .foregroundStyle(SaumPalette.info)
+                            .foregroundStyle(Self.warmGold)
                             .frame(width: 18)
                         Text(state.t("keep_awake.stop"))
                             .font(.subheadline.weight(.medium))
@@ -447,7 +447,7 @@ struct PopoverBannersView: View {
 
         return SurfaceCard(padding: 10, tint: accentColor) {
             HStack(spacing: 8) {
-                Image(systemName: isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                Image(systemName: isError ? "exclamationmark.octagon.fill" : "checkmark.circle.fill")
                     .font(.subheadline)
                     .foregroundStyle(accentColor)
                 Text(text)

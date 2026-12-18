@@ -263,7 +263,7 @@ private struct OverviewPrimaryVitalsSection: View {
             state.selectedTab = .battery
         } label: {
             OverviewCapacityRow(
-                symbol: bat.isCharging ? "bolt.fill" : MenuBarReading.batterySymbol(percent: bat.chargePercent),
+                symbol: bat.isCharging ? "battery.100percent.bolt" : MenuBarReading.batterySymbol(percent: bat.chargePercent),
                 percent: Double(bat.chargePercent),
                 tint: tintColor,
                 title: state.t("overview.battery"),
@@ -434,7 +434,7 @@ private struct OverviewNetAndFansSection: View {
                         if state.prefs.showFansTab {
                             Spacer(minLength: 2)
                             Image(systemName: "chevron.right")
-                                .font(.caption2)
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(Color.readableSecondary)
                         }
                     }
@@ -566,7 +566,7 @@ private struct OverviewTopGroupsSection: View {
                     .frame(width: 60, alignment: .trailing)
 
                 Image(systemName: "chevron.right")
-                    .font(.caption2)
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(Color.readableSecondary)
             }
             .padding(.vertical, 6)

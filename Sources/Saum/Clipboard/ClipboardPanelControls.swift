@@ -12,7 +12,7 @@ struct ClipboardRecordingControl: View {
             if let pause = monitor.recording.manualPause {
             Button { monitor.updateRecording(.resume) } label: {
                 Label(status(pause), systemImage: "pause.circle.fill")
-                    .font(.footnote.weight(.medium))
+                    .font(.callout.weight(.medium))
                     .monospacedDigit()
                     .foregroundStyle(SaumPalette.warning)
                     .frame(minHeight: 24)
@@ -34,6 +34,7 @@ struct ClipboardRecordingControl: View {
                 }
             } label: {
                 Image(systemName: "pause.circle")
+                    .font(.callout.weight(.medium))
                     .frame(width: 24, height: 24)
                     .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.control))
             }

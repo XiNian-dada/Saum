@@ -107,8 +107,15 @@ enum MenuBarReading {
             let pct = min(100, max(0, percent))
             var symbol = Self.batterySymbol(percent: pct)
             switch state {
-            case .discharging:
-                overlay = "bolt.slash.circle.fill"
+            case .discharging, .onBattery:
+                if state == .discharging {
+                    overlay = "bolt.slash.circle.fill"
+                }
+                switch HealthLevel.battery(percent: pct, isCharging: false) {
+                case .critical: tone = .red
+                case .warning: tone = .orange
+                case .healthy: tone = .monochrome
+                }
             case .charging:
                 tone = .monochrome
                 if icon == .battery { symbol = "battery.100percent.bolt" } else { overlay = "bolt.fill" }
@@ -116,12 +123,6 @@ enum MenuBarReading {
                 overlay = "pause.circle.fill"
                 tone = .monochrome
             case .plugged: overlay = "powerplug.fill"
-            case .onBattery:
-                switch HealthLevel.battery(percent: pct, isCharging: false) {
-                case .critical: tone = .red
-                case .warning: tone = .orange
-                case .healthy: tone = .monochrome
-                }
             }
             mark = icon == .battery ? .symbol(symbol) : .artwork(icon, fraction: Double(pct) / 100)
             format = .percent

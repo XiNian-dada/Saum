@@ -92,7 +92,7 @@ struct MemoryReclaimView: View {
     private var outcomeBanner: some View {
         SurfaceCard(padding: 12, tint: state.memoryReclaim.lastErrorMessage == nil ? SaumPalette.info : SaumPalette.warning) {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: state.memoryReclaim.lastErrorMessage == nil ? "chart.bar.xaxis" : "exclamationmark.triangle")
+                Image(systemName: state.memoryReclaim.lastErrorMessage == nil ? "chart.bar.xaxis" : "exclamationmark.triangle.fill")
                     .foregroundStyle(state.memoryReclaim.lastErrorMessage == nil ? SaumPalette.info : SaumPalette.warning)
                 VStack(alignment: .leading, spacing: 5) {
                     if let error = state.memoryReclaim.lastErrorMessage {

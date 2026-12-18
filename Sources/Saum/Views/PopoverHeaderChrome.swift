@@ -24,7 +24,7 @@ struct PopoverRefreshButton: View {
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "arrow.clockwise")
-                    .font(.subheadline.weight(.medium))
+                    .font(.callout.weight(.medium))
                     .foregroundStyle(Color.readableSecondary)
                     .rotationEffect(.degrees(reduceMotion ? 0 : Double(turns) * 360))
                     .accessibilityLabel(state.t("header.refresh.help"))

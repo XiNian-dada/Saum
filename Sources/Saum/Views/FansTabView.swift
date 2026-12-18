@@ -132,7 +132,7 @@ struct FansTabView: View {
     private var helperStatusCard: some View {
         SurfaceCard(padding: 14) {
             HStack(spacing: 10) {
-                Image(systemName: state.helperNeedsUpgrade ? "bolt.shield.fill" : "lock.shield")
+                Image(systemName: state.helperNeedsUpgrade ? "bolt.shield.fill" : "lock.shield.fill")
                     .foregroundStyle(SaumPalette.warning)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(state.helperNeedsUpgrade ? state.t("fans.helper.upgrade") : state.t("fans.helper.missing_title"))

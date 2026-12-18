@@ -209,7 +209,7 @@ struct ClipboardPanelView: View {
 
     private func headerIconButton(_ symbol: String, labelKey: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol)
+            Image(systemName: symbol).font(.callout.weight(.medium))
                 .frame(width: 24, height: 24)
                 .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.control))
                 .contentShape(Rectangle())
@@ -221,14 +221,14 @@ struct ClipboardPanelView: View {
 
     private var searchField: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
+            Image(systemName: "magnifyingglass").font(.subheadline)
                 .foregroundStyle(.secondary)
             TextField(appState.t("clipboard.search.placeholder"), text: $query)
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
             if !query.isEmpty {
                 Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
+                    Image(systemName: "xmark.circle.fill").font(.subheadline)
                         .foregroundStyle(.secondary)
                         .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
@@ -488,14 +488,14 @@ struct ClipboardPanelView: View {
                 if item.hasRichFormatting {
                     action(
                         willAutoPaste ? "clipboard.action.paste_plain" : "clipboard.action.copy_plain",
-                        icon: "text.alignleft"
+                        icon: "doc.plaintext"
                     ) {
                         onSelect(item, true)
                     }
                 }
             }
             HStack(spacing: 6) {
-                action(item.isPinned ? "clipboard.action.unpin" : "clipboard.action.pin", icon: "pin") {
+                action(item.isPinned ? "clipboard.action.unpin" : "clipboard.action.pin", icon: item.isPinned ? "pin.slash" : "pin") {
                     monitor.togglePin(id: item.id)
                 }
                 if item.kind == .file || item.kind == .image {

@@ -449,7 +449,10 @@ struct PortsLogsTabView: View {
                     auditBanner(incomplete: state.logsAuditIncomplete)
                 }
                 if logs.isEmpty, state.lastLogsAuditAt != nil, !state.logsAuditIncomplete {
-                    ContentUnavailableView(state.t(search.isEmpty ? "logs.empty" : "common.no_results"), systemImage: "doc.text.magnifyingglass")
+                    ContentUnavailableView(
+                        state.t(search.isEmpty ? "logs.empty" : "common.no_results"),
+                        systemImage: search.isEmpty ? "doc.text.magnifyingglass" : "magnifyingglass"
+                    )
                         .frame(maxWidth: .infinity, minHeight: 240)
                         .padding(.vertical, 4)
                 } else if !logs.isEmpty {
@@ -534,7 +537,10 @@ struct PortsLogsTabView: View {
                         .font(.subheadline)
                         .foregroundStyle(Color.readableSecondary)
                 } else if caches.isEmpty {
-                    ContentUnavailableView(state.t(search.isEmpty ? "caches.empty" : "common.no_results"), systemImage: "internaldrive")
+                    ContentUnavailableView(
+                        state.t(search.isEmpty ? "caches.empty" : "common.no_results"),
+                        systemImage: search.isEmpty ? "internaldrive.fill" : "magnifyingglass"
+                    )
                         .frame(maxWidth: .infinity, minHeight: 240)
                         .padding(.vertical, 4)
                         .transition(reduceMotion ? .opacity : .appleReveal)

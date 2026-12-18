@@ -60,14 +60,15 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
         controls.layer?.cornerCurve = .continuous
         controls.edgeInsets = NSEdgeInsets(top: 3, left: 5, bottom: 3, right: 5)
         let specs = [
-            ("doc.on.doc", "screenshot.pin.copy", #selector(copyImage)),
-            ("circle.lefthalf.filled", "screenshot.pin.opacity_reset", #selector(resetOpacity)),
+            ("doc.on.doc.fill", "screenshot.pin.copy", #selector(copyImage)),
+            ("drop.halffull", "screenshot.pin.opacity_reset", #selector(resetOpacity)),
             ("xmark", "screenshot.pin.close", #selector(close))
         ]
         for (symbol, key, action) in specs {
             let title = L10n.string(key, language: language)
             let image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
-                .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))
+                .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
+            image?.isTemplate = true
             let button = NSButton(image: image ?? NSImage(), target: self, action: action)
             button.isBordered = false
             button.contentTintColor = .white

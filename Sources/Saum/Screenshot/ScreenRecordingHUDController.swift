@@ -477,10 +477,10 @@ final class ScreenRecordingHUDController {
             isPaused ? "screenshot.recording.resume" : "screenshot.recording.pause",
             language: language
         )
-        pauseButton?.image = NSImage(
-            systemSymbolName: isPaused ? "play.fill" : "pause.fill",
-            accessibilityDescription: pauseLabel
-        )?.withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
+        let pauseImg = NSImage(systemSymbolName: isPaused ? "play.fill" : "pause.fill", accessibilityDescription: pauseLabel)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
+        pauseImg?.isTemplate = true
+        pauseButton?.image = pauseImg
         pauseButton?.toolTip = pauseLabel
         pauseButton?.setAccessibilityLabel(pauseLabel)
     }

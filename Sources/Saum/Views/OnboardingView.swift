@@ -398,7 +398,7 @@ struct OnboardingView: View {
                 welcomeVerticalHairline
 
                 welcomeKeynoteColumn(
-                    symbol: "lock.shield",
+                    symbol: "lock.shield.fill",
                     accent: SaumPalette.normal,
                     title: state.t("onboarding.welcome.pillar.privacy.title"),
                     detail: state.t("onboarding.welcome.pillar.privacy.detail")
@@ -463,7 +463,7 @@ struct OnboardingView: View {
                 VStack(spacing: 13) {
                     if model.permissions.contains(.screenRecording) {
                         onboardingPermissionRow(
-                            symbol: "camera.viewfinder",
+                            symbol: "rectangle.dashed.badge.record",
                             title: state.t("settings.shelf.perm.screen"),
                             reason: state.t("onboarding.permissions.screen.reason"),
                             granted: state.hasScreenRecordingPermission,
@@ -473,7 +473,7 @@ struct OnboardingView: View {
                     }
                     if model.permissions.contains(.accessibility) {
                         onboardingPermissionRow(
-                            symbol: "hand.tap",
+                            symbol: "accessibility",
                             title: state.t("settings.shelf.perm.accessibility"),
                             reason: accessibilityReason,
                             granted: state.hasAccessibilityPermission,
@@ -493,7 +493,7 @@ struct OnboardingView: View {
                     }
                     if model.permissions.contains(.location) {
                         onboardingPermissionRow(
-                            symbol: "location",
+                            symbol: "location.fill",
                             title: state.t("settings.notch.weather.perm.title"),
                             reason: state.t("onboarding.permissions.location.reason"),
                             granted: state.weatherLocationAccessStatus == .authorized,
@@ -557,7 +557,7 @@ struct OnboardingView: View {
         action: @escaping () -> Void
     ) -> some View {
         HStack(alignment: .center, spacing: 12) {
-            Image(systemName: granted ? "checkmark.circle.fill" : symbol)
+            Image(systemName: symbol)
                 .font(.body.weight(.semibold))
                 .foregroundStyle(granted ? SaumPalette.normal : Color.accentColor)
                 .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))

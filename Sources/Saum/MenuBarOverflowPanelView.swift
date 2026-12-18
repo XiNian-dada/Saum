@@ -69,7 +69,7 @@ struct OverflowShelfPanelView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.body)
-                            .foregroundStyle(.green)
+                            .foregroundStyle(SaumPalette.normal)
                         Text(state.t("overflow.empty"))
                             .font(.callout.weight(.medium))
                             .foregroundStyle(Color.readableSecondary)
@@ -159,7 +159,7 @@ struct OverflowShelfPanelView: View {
 
                 HStack(alignment: .center, spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(SaumPalette.warning)
                         .accessibilityHidden(true)
                     Text(forwardingFeedback)
                         .lineLimit(2)
@@ -180,9 +180,9 @@ struct OverflowShelfPanelView: View {
                     .accessibilityHidden(true)
 
                 HStack(spacing: 8) {
-                    Image(systemName: "lock.shield")
+                    Image(systemName: "lock.shield.fill")
                         .font(.subheadline)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(SaumPalette.warning)
                     Text(permissionHintText)
                         .font(.subheadline)
                         .foregroundStyle(Color.readableSecondary)

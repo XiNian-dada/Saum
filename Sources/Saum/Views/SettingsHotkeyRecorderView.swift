@@ -16,8 +16,8 @@ struct SettingsHotkeyRecorderView: View {
         let language = state.language
         HStack(spacing: 5) {
             if conflict {
-                Image(systemName: "exclamationmark.circle.fill")
-                .foregroundStyle(SaumPalette.warning)
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(SaumPalette.warning)
                     .help(L10n.string("settings.hotkeys.conflict", language: language))
             }
             ShortcutRecorderControl(
@@ -45,6 +45,7 @@ struct SettingsHotkeyRecorderView: View {
                     sync()
                 } label: {
                     Image(systemName: "arrow.counterclockwise")
+                        .font(.caption.weight(.semibold))
                 }
                 .buttonStyle(.plain)
                 .help(L10n.string("settings.hotkeys.reset", language: language))

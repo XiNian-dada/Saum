@@ -67,14 +67,18 @@ struct PowerFlowView: View {
                 dualChargingCircuit
                     .transition(reduceMotion ? .opacity : .appleCardSwap)
             } else if isDischargingMode {
+                let batteryLevel = HealthLevel.battery(percent: telemetry.chargePercent, isCharging: false)
+                let dischargeColor: Color = batteryLevel == .healthy ? Color.readableSecondary : SaumPalette.color(for: batteryLevel)
+                let dischargePulseColor: Color = batteryLevel == .healthy ? SaumPalette.neutral : SaumPalette.color(for: batteryLevel)
+                let dischargeNSPulseColor: NSColor = batteryLevel == .critical ? .systemRed : (batteryLevel == .warning ? .systemOrange : .secondaryLabelColor)
                 singleCircuit(
-                    sourceIcon: "battery.75",
-                    sourceColor: Color.readableSecondary,
+                    sourceIcon: MenuBarReading.batterySymbol(percent: telemetry.chargePercent),
+                    sourceColor: dischargeColor,
                     sourceValue: "\(telemetry.chargePercent)%",
                     sourceNumericValue: Double(telemetry.chargePercent),
                     sourceCaption: batteryTitle,
-                    pulseColor: SaumPalette.neutral,
-                    nsPulseColor: .secondaryLabelColor,
+                    pulseColor: dischargePulseColor,
+                    nsPulseColor: dischargeNSPulseColor,
                     systemWatts: liveDischargeWatts
                 )
                 .transition(reduceMotion ? .opacity : .appleCardSwap)
@@ -149,7 +153,7 @@ struct PowerFlowView: View {
 
             VStack(spacing: 10) {
                 destinationSplitTile(
-                    icon: "battery.100.bolt",
+                    icon: "battery.100percent.bolt",
                     accentColor: chargeColor,
                     title: batteryTitle,
                     watts: chargeW,
@@ -157,7 +161,7 @@ struct PowerFlowView: View {
                 )
 
                 destinationSplitTile(
-                    icon: "laptopcomputer",
+                    icon: "macbook",
                     accentColor: systemColor,
                     title: systemTitle,
                     watts: systemW,
@@ -200,7 +204,7 @@ struct PowerFlowView: View {
             .frame(height: 66)
 
             singleDestinationTile(
-                icon: "laptopcomputer",
+                icon: "macbook",
                 accentColor: pulseColor,
                 title: systemTitle,
                 watts: systemWatts
@@ -219,7 +223,7 @@ struct PowerFlowView: View {
     ) -> some View {
         VStack(spacing: 3) {
             Image(systemName: icon)
-                .font(.headline.weight(.semibold))
+                .font(.callout.weight(.semibold)).symbolRenderingMode(.monochrome)
                 .foregroundStyle(iconColor)
                 .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
             if let numericValue {
@@ -261,7 +265,7 @@ struct PowerFlowView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
                 Image(systemName: icon)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.subheadline.weight(.semibold)).symbolRenderingMode(.monochrome)
                     .foregroundStyle(accentColor)
                 Text(title)
                     .font(.subheadline.weight(.medium))
@@ -308,7 +312,7 @@ struct PowerFlowView: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 5) {
                 Image(systemName: icon)
-                    .font(.callout.weight(.semibold))
+                    .font(.callout.weight(.semibold)).symbolRenderingMode(.monochrome)
                     .foregroundStyle(accentColor)
                 Text(title)
                     .font(.subheadline.weight(.medium))
