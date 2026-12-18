@@ -23,6 +23,7 @@ struct SettingsView: View {
             state.onSettingsSectionChanged?(state.selectedSettingsSection)
             AppDelegate.sharedDelegate.installMainMenu()
         }
+        .onAppear { state.motionBindings?.settingsPreview = $isNotchPreviewExpanded }
         .task { await state.refreshNotificationAuthorization() }
     }
 

@@ -157,6 +157,26 @@ final class ScreenRecordingHUDController {
         }
     }
 
+    func presentMotionBenchmark(region: ScreenRecordingRegion, language: AppLanguage) -> NSWindow? {
+        self.language = language
+        presentHUD(for: region)
+        for control in controls {
+            control.target = nil
+            control.action = nil
+        }
+        return hudPanel
+    }
+
+    func updateMotionBenchmark(status: ScreenRecordingStatus, elapsedSeconds: TimeInterval, audioMuted: Bool) {
+        timerLabel?.stringValue = ScreenRecordingConfiguration.formatElapsed(elapsedSeconds)
+        refreshHUDState(status)
+        refreshAudioButton(available: true, active: !audioMuted)
+    }
+
+    func closeMotionBenchmark() {
+        tearDownLiveUI()
+    }
+
     func stopRecording() {
         if session.status == .idle {
             cancelRecording()
@@ -518,9 +538,11 @@ final class ScreenRecordingHUDController {
     }
 
     private func refreshAudioButton() {
+        refreshAudioButton(available: session.isAudioAvailable, active: session.isAudioAvailable && !session.isAudioMuted)
+    }
+
+    private func refreshAudioButton(available: Bool, active: Bool) {
         guard let audioBtn = audioButton else { return }
-        let available = session.isAudioAvailable
-        let active = available && !session.isAudioMuted
         audioBtn.isEnabled = available
         audioBtn.alphaValue = available ? 1.0 : 0.45
         let symbol = active ? "speaker.wave.2.fill" : "speaker.slash.fill"

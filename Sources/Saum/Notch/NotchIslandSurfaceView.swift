@@ -5,7 +5,7 @@ import SaumCore
 // MARK: - Minimalist Notch Island SwiftUI Surface
 
 struct NotchIslandSurfaceView: View {
-    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.displayScale) var displayScale
     @Namespace var dayPillNamespace
     @Namespace var nowPlayingNamespace
@@ -14,6 +14,8 @@ struct NotchIslandSurfaceView: View {
     let previewMusic: Bool
     let appState: AppState
     let model: NotchIslandModel
+    var reduceMotionOverride: Bool? = nil
+    var reduceMotion: Bool { reduceMotionOverride ?? systemReduceMotion }
     var onTapNotch: () -> Void = {}
     var onOpenMainPopover: () -> Void = {}
     var onOpenSettings: () -> Void = {}

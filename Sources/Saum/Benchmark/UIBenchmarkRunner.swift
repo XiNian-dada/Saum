@@ -140,6 +140,7 @@ final class UIBenchmarkRunner {
             exit(2)
         }
         log("UI_BENCH_START pid=\(pid) filter=\(filter ?? "all")")
+        if filter == "motion_audit" { appState.motionBindings = MotionBindings() }
 
         // Open popover and let real async AppState samplers (vitals, 950+ processes, battery, fans) populate.
         try? await Task.sleep(for: .milliseconds(200))
@@ -156,6 +157,17 @@ final class UIBenchmarkRunner {
                 + "battery=\(appState.battery != nil)(\(batW)) fans=\(appState.fans.count) "
                 + "startup=\(appState.startupItems.count) ports=\(appState.listeningPorts.count)"
         )
+
+        if filter == "motion_audit" {
+            if #available(macOS 15.0, *) {
+                await runMotionAudit()
+                appState.motionBindings = nil
+            } else {
+                recordAssertionFailure("motion_audit requires macOS 15")
+            }
+            await beforeExit()
+            exit(exitStatus)
+        }
 
         if filter == "full_surface_audit" {
             await runFullSurfaceAudit()

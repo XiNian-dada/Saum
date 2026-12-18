@@ -9,11 +9,7 @@ final class ScreenRecordingCountdown {
     private var cancelRequested = false
     private var previousApp: NSRunningApplication?
 
-    func run(in region: NSRect, language: AppLanguage) async -> Bool {
-        let frontmost = NSWorkspace.shared.frontmostApplication
-        previousApp = frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : frontmost
-        skipRequested = false
-        cancelRequested = false
+    func makePanel(in region: NSRect, language: AppLanguage) -> (NSPanel, NSButton) {
         let hint = NSTextField(labelWithString: L10n.string("screenshot.recording.countdown.hint", language: language))
         hint.alignment = .center
         hint.font = .systemFont(ofSize: 10)
@@ -63,6 +59,15 @@ final class ScreenRecordingCountdown {
         hint.frame = NSRect(x: 14, y: 12, width: cardWidth - 28, height: 18)
         glass.addSubview(hint)
         panel.contentView = glass
+        return (panel, button)
+    }
+
+    func run(in region: NSRect, language: AppLanguage) async -> Bool {
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        previousApp = frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : frontmost
+        skipRequested = false
+        cancelRequested = false
+        let (panel, button) = makePanel(in: region, language: language)
         self.panel = panel
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }

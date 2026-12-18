@@ -8,6 +8,7 @@ final class BenchmarkGateTests: XCTestCase {
         XCTAssertTrue(BenchmarkGate.validFilter("all"))
         XCTAssertTrue(BenchmarkGate.validFilter("natural_reclaim"))
         XCTAssertTrue(BenchmarkGate.validFilter("usb_handoff"))
+        XCTAssertTrue(BenchmarkGate.validFilter("motion_audit"))
         XCTAssertFalse(BenchmarkGate.validFilter("unknown_scenario_typo"))
     }
 

@@ -11,7 +11,8 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
     private var globalMonitor: Any?
     private var language: AppLanguage = .system
 
-    func present(result: ScreenshotRecognitionResult, near anchor: NSRect, language: AppLanguage) {
+    @discardableResult
+    func present(result: ScreenshotRecognitionResult, near anchor: NSRect, language: AppLanguage, forBenchmark: Bool = false) -> NSTextView {
         self.language = language
         let screen = NSScreen.screens.first { $0.frame.intersects(anchor) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? anchor.insetBy(dx: -200, dy: -200)
@@ -96,6 +97,12 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         panel.contentView = glass
         self.panel = panel
         textView = text
+        if forBenchmark {
+            panel.ignoresMouseEvents = true
+            panel.orderFrontRegardless()
+            panel.makeFirstResponder(text)
+            return text
+        }
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
             MainActor.assumeIsolated {
                 if event.window !== self?.panel { self?.close() }
@@ -107,6 +114,7 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         }
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(text)
+        return text
     }
 
     func textDidChange(_ notification: Notification) {

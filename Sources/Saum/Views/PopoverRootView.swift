@@ -56,6 +56,7 @@ struct PopoverRootView: View {
             if visible { showingReport = false }
         }
         .popoverWindowBackdrop(colorScheme: colorScheme, reduceTransparency: reduceTransparency)
+        .onAppear { state.motionBindings?.report = $showingReport }
     }
 
     var mainBody: some View {

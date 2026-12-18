@@ -83,6 +83,7 @@ struct OverviewAnomaliesSection: View {
                     }
                 }
             }
+            .onAppear { state.motionBindings?.expandedAnomaly = $expandedAnomalyID }
             .processTerminationDialog($pendingTerminate, state: state)
             .confirmationDialog(
                 state.t("startup.confirm.disable_title"),

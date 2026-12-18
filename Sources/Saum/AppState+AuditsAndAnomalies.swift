@@ -64,6 +64,7 @@ extension AppState {
     }
 
     func refreshAuditsOnce() async {
+        guard motionBindings?.pausesAudits != true else { return }
         guard !isSamplingAudits else { return }
         isSamplingAudits = true
         defer { isSamplingAudits = false }

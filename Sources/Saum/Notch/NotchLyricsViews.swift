@@ -117,6 +117,7 @@ struct NotchAppleMusicLyricsStage: View {
     let onSeekToTime: (TimeInterval) -> Void
 
     @State private var syncNow = Date()
+    @State private var nextRailLineID: String?
 
     private var lyricHighlightColor: Color { Color(nsColor: NotchLyricHighlightColor.resolve(accentNSColor)) }
     private var railAnimation: Animation {
@@ -301,6 +302,10 @@ struct NotchAppleMusicLyricsStage: View {
 
     @ViewBuilder
     private func railStage(items: [LyricRailItem], stateKey: String) -> some View {
+        // The edge transition enters from below and exits above. Only a single forward
+        // step follows that path. Reversals and seeks would sweep rows through one another.
+        let isForwardStep = stateKey == nextRailLineID && externalScrubElapsed == nil
+        let upcomingLineID = items.first(where: { $0.slot == 1 })?.id
         let slotStride: CGFloat = isActiveItemMultiline(in: items) ? 33 : 26
         ZStack(alignment: .center) {
             ForEach(items) { item in
@@ -322,6 +327,14 @@ struct NotchAppleMusicLyricsStage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .animation(railAnimation, value: stateKey)
+        .transaction(value: stateKey) { transaction in
+            guard !isForwardStep else { return }
+            transaction.animation = nil
+            transaction.disablesAnimations = true
+        }
+        .onChange(of: upcomingLineID, initial: true) { _, nextID in
+            nextRailLineID = nextID
+        }
     }
 }
 

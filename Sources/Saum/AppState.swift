@@ -314,11 +314,9 @@ public final class AppState {
     @ObservationIgnored public var onRefreshNotchStatus: (() -> Void)?
     @ObservationIgnored public var onShowOnboarding: (() -> Void)?
     @ObservationIgnored var lastNotchAlertAt: [String: Date] = [:]
-
     let vitalsSampler = VitalsSampler()
     let processMonitor = ProcessMonitor(cpuThresholdPercent: 85.0)
     let smcClient = SMCClient()
-
     @ObservationIgnored var vitalsTask: Task<Void, Never>?
     @ObservationIgnored var processTask: Task<Void, Never>?
     @ObservationIgnored var auditTask: Task<Void, Never>?
@@ -339,6 +337,7 @@ public final class AppState {
     @ObservationIgnored var keepAwakeExpiryTask: Task<Void, Never>?
     @ObservationIgnored var keepAwakeProcessWatchToken: UUID?
     @ObservationIgnored public var suppressPreferencesPersistence = false
+    @ObservationIgnored var motionBindings: MotionBindings?
     @ObservationIgnored var hardwareControlEnabled = true
     @ObservationIgnored var keepOverridesOnTermination = false
     @ObservationIgnored var pendingPrefsSaveTask: Task<Void, Never>?

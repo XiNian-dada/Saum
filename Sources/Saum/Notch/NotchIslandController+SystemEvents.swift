@@ -689,7 +689,7 @@ extension NotchIslandController {
             model.activeTimer = nil
             clearCountdownHint(animated: false)
             syncPanelMousePassThrough()
-            if !isPreviewSurface {
+            if !isPreviewSurface && !appState.suppressPreferencesPersistence {
                 NSSound(named: NSSound.Name("Glass"))?.play()
             }
             receiveSystemEvent(.timerComplete(id: UUID(), duration: totalDuration, isBreak: isBreak), forceImmediate: true)

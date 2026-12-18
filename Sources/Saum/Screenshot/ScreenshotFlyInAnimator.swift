@@ -7,13 +7,22 @@ import QuartzCore
 final class ScreenshotFlyInAnimator {
     private static var activeAnimators: [ObjectIdentifier: ScreenshotFlyInAnimator] = [:]
 
-    private let window: FlyInOverlayWindow
+    private let window: FlyInOverlayWindow?
     private let onCompletion: @MainActor () -> Void
+    private let cursorLocation: @MainActor () -> CGPoint
+    private var containerLayer: CALayer?
     private var chaseTimer: DispatchSourceTimer?
     private var didFinish = false
 
-    private init(window: FlyInOverlayWindow, onCompletion: @escaping @MainActor () -> Void) {
+    private init(
+        window: FlyInOverlayWindow? = nil,
+        containerLayer: CALayer,
+        cursorLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation },
+        onCompletion: @escaping @MainActor () -> Void
+    ) {
         self.window = window
+        self.containerLayer = containerLayer
+        self.cursorLocation = cursorLocation
         self.onCompletion = onCompletion
     }
 
@@ -45,7 +54,7 @@ final class ScreenshotFlyInAnimator {
             backingScale: backingScale
         )
 
-        let animator = ScreenshotFlyInAnimator(window: window, onCompletion: onCompletion)
+        let animator = ScreenshotFlyInAnimator(window: window, containerLayer: containerLayer, onCompletion: onCompletion)
         activeAnimators[ObjectIdentifier(animator)] = animator
         window.orderFrontRegardless()
 
@@ -98,7 +107,7 @@ final class ScreenshotFlyInAnimator {
             y: targetRect.midY - canvasFrame.minY
         )
 
-        let animator = ScreenshotFlyInAnimator(window: window, onCompletion: onCompletion)
+        let animator = ScreenshotFlyInAnimator(window: window, containerLayer: containerLayer, onCompletion: onCompletion)
         activeAnimators[ObjectIdentifier(animator)] = animator
         window.orderFrontRegardless()
 
@@ -114,6 +123,48 @@ final class ScreenshotFlyInAnimator {
                 endSize: targetRect.size
             )
         }
+    }
+
+    /// Uses the production layers and motion in a controlled, unflipped host. All geometry is host-local.
+    /// A supplied pointer selects the chasing path without reading or moving the system cursor.
+    static func animateForBenchmark(
+        image: NSImage,
+        from sourceRect: NSRect,
+        to targetRect: NSRect,
+        in hostView: NSView,
+        cursorLocation: (@MainActor () -> CGPoint)? = nil,
+        reduceMotion: Bool,
+        onCompletion: @escaping @MainActor () -> Void
+    ) -> ScreenshotFlyInAnimator {
+        let (containerLayer, imageLayer) = attachLayers(
+            to: hostView, canvasFrame: hostView.bounds, sourceRect: sourceRect, image: image,
+            backingScale: hostView.window?.backingScaleFactor ?? 2
+        )
+        let animator = ScreenshotFlyInAnimator(
+            containerLayer: containerLayer, cursorLocation: cursorLocation ?? { .zero }, onCompletion: onCompletion
+        )
+        activeAnimators[ObjectIdentifier(animator)] = animator
+        if reduceMotion {
+            animator.runReducedMotionFade(containerLayer: containerLayer)
+        } else if cursorLocation != nil {
+            animator.runMouseChasingFlyIn(containerLayer: containerLayer, imageLayer: imageLayer, sourceRect: sourceRect)
+        } else {
+            animator.runArcFlyIn(
+                containerLayer: containerLayer, imageLayer: imageLayer,
+                startCenter: containerLayer.position,
+                endCenter: CGPoint(x: targetRect.midX - hostView.bounds.minX, y: targetRect.midY - hostView.bounds.minY),
+                startSize: sourceRect.size, endSize: targetRect.size
+            )
+        }
+        return animator
+    }
+
+    var isCleanedUpForBenchmark: Bool {
+        didFinish && chaseTimer == nil && containerLayer == nil && Self.activeAnimators[ObjectIdentifier(self)] == nil
+    }
+
+    func cancelForBenchmark() {
+        finish()
     }
 
     private static func makeOverlayWindow(frame canvasFrame: NSRect) -> FlyInOverlayWindow {
@@ -147,6 +198,17 @@ final class ScreenshotFlyInAnimator {
         hostView.layer?.backgroundColor = NSColor.clear.cgColor
         hostView.layer?.contentsScale = backingScale
         window.contentView = hostView
+        return attachLayers(to: hostView, canvasFrame: canvasFrame, sourceRect: sourceRect, image: image, backingScale: backingScale)
+    }
+
+    private static func attachLayers(
+        to hostView: NSView,
+        canvasFrame: NSRect,
+        sourceRect: NSRect,
+        image: NSImage,
+        backingScale: CGFloat
+    ) -> (container: CALayer, image: CALayer) {
+        hostView.wantsLayer = true
 
         let startCenter = CGPoint(
             x: sourceRect.midX - canvasFrame.minX,
@@ -207,12 +269,12 @@ final class ScreenshotFlyInAnimator {
             let dt = min(max(now - lastStepTime, 1.0 / 240.0), 1.0 / 30.0)
             lastStepTime = now
             let elapsed = now - startTime
-            let mouse = NSEvent.mouseLocation
+            let mouse = self.cursorLocation()
 
-            if !self.window.frame.contains(mouse),
+            if let window = self.window, !window.frame.contains(mouse),
                let nextScreen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) {
-                self.window.setFrame(nextScreen.frame, display: false)
-                self.window.contentView?.frame = NSRect(origin: .zero, size: nextScreen.frame.size)
+                window.setFrame(nextScreen.frame, display: false)
+                window.contentView?.frame = NSRect(origin: .zero, size: nextScreen.frame.size)
             }
 
             let ramp = min(elapsed / 0.34, 1.0)
@@ -257,8 +319,8 @@ final class ScreenshotFlyInAnimator {
             }
 
             let localPos = CGPoint(
-                x: position.x - self.window.frame.minX,
-                y: position.y - self.window.frame.minY
+                x: position.x - (self.window?.frame.minX ?? 0),
+                y: position.y - (self.window?.frame.minY ?? 0)
             )
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -381,9 +443,13 @@ final class ScreenshotFlyInAnimator {
         didFinish = true
         chaseTimer?.cancel()
         chaseTimer = nil
-        window.orderOut(nil)
-        window.contentView = nil
-        window.close()
+        containerLayer?.removeAllAnimations()
+        containerLayer?.sublayers?.forEach { $0.removeAllAnimations() }
+        containerLayer?.removeFromSuperlayer()
+        containerLayer = nil
+        window?.orderOut(nil)
+        window?.contentView = nil
+        window?.close()
         Self.activeAnimators.removeValue(forKey: ObjectIdentifier(self))
         onCompletion()
     }

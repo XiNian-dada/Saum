@@ -170,6 +170,7 @@ extension NotchIslandController {
 
     func installDismissMonitors() {
         removeDismissMonitors()
+        guard appState.motionBindings == nil else { return }
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.isAudioOutputMenuPresented else { return }

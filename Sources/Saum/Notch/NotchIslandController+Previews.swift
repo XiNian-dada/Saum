@@ -127,12 +127,13 @@ extension NotchIslandController {
 
     /// Creates the exact production `NotchIslandSurfaceView` for embedding inside the Onboarding stage
     /// (zero fake mockups, 100% identical glyphs, layout, typography, and springs to the physical notch).
-    func makeEmbeddedSurfaceView() -> AnyView {
+    func makeEmbeddedSurfaceView(reduceMotionOverride: Bool? = nil) -> AnyView {
         AnyView(
             NotchIslandSurfaceView(
                 previewMusic: true,
                 appState: appState,
                 model: model,
+                reduceMotionOverride: reduceMotionOverride,
                 onSelectDayOffset: { [weak self] offset in self?.model.selectedDayOffset = offset },
                 onToggleNowPlayingPlayPause: { [weak self] in self?.toggleNowPlayingPlayPause() },
                 onSeekNowPlaying: { [weak self] fraction in self?.seekNowPlaying(to: fraction) },
@@ -165,7 +166,7 @@ extension NotchIslandController {
         model.clockTick = Date()
         model.privacySensorSnapshot = PrivacySensorSnapshot()
         model.clearTransientPayloads([.allTransients, .expandedControls], resetAuxiliaryLayout: true, resetDayOffset: true)
-        model.reduceAudioPreviewMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        model.reduceAudioPreviewMotion = motionAccessibilityOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         model.activeTimer = nil
         model.clearDropShelfPresentation()
         model.clearNowPlayingPresentation(resetAccentColor: true)

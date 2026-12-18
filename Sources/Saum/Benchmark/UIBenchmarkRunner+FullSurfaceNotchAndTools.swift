@@ -367,10 +367,14 @@ extension UIBenchmarkRunner {
 
         let panel = ScreenshotOCRResultPanel()
         let result = ScreenshotRecognitionResult(text: "Saum UI Audit\nCPU usage 42%\nMemory pressure normal\nhttps://example.com/report", barcodes: [])
-        panel.present(result: result, near: NSRect(x: 300, y: 300, width: 20, height: 20), language: .en)
+        let text = panel.present(result: result, near: NSRect(x: 300, y: 300, width: 20, height: 20), language: .en, forBenchmark: true)
         try? await Task.sleep(for: .milliseconds(180))
-        if let window = NSApp.windows.first(where: { $0.level == .floating && $0.isVisible }) {
+        if let window = text.window, window.level == .floating, window.isVisible, window.firstResponder === text, text.string == result.combinedText {
             await captureWindowSnapshot(window, filename: "fs_07_ocr_panel.png")
+            text.setSelectedRange(NSRange(location: 0, length: 4))
+            await captureWindowSnapshot(window, filename: "fs_07_ocr_selected.png")
+        } else {
+            recordAssertionFailure("OCR result panel did not focus the recognized text")
         }
         panel.close()
         try? FileManager.default.removeItem(at: directory)

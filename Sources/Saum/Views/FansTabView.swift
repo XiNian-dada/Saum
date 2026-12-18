@@ -75,7 +75,12 @@ struct FansTabView: View {
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.isSMCHelperInstalled)
         .onAppear {
             syncDraftsFromHardware(force: !initializedDrafts)
+            state.motionBindings?.fanDraft = MotionFanDraft(
+                custom: enterCustomEditing, preset: stagePresetPercent, cancel: cancelDraftEditing,
+                synced: $syncAllFans, shared: $sharedTargetRPM, individual: $draftRPMByIndex, editing: $isEditingManual
+            )
         }
+        .onDisappear { state.motionBindings?.fanDraft = nil }
         .onChange(of: state.fans.count) { _, _ in
             syncDraftsFromHardware(force: true)
         }
@@ -112,9 +117,7 @@ struct FansTabView: View {
 
     private var hasPendingManualChanges: Bool {
         guard !state.fans.isEmpty else { return false }
-        if !state.hasManualFans {
-            return isEditingManual
-        }
+        guard state.hasManualFans else { return isEditingManual }
         if syncAllFans || state.fans.count == 1 {
             let range = syncedRPMRange
             let pendingRPM = SMCClient.clampRPM(sharedTargetRPM, min: range.lowerBound, max: range.upperBound)
@@ -593,16 +596,14 @@ struct FansTabView: View {
     }
 
     private func syncDraftsFromHardware(force: Bool) {
-        guard force, !state.fans.isEmpty else { return }
+        guard force, let first = state.fans.first else { return }
         initializedDrafts = true
         for fan in state.fans {
             draftRPMByIndex[fan.index] = SMCClient.clampRPM(fan.targetRPM, min: fan.minRPM, max: fan.maxRPM)
         }
         let range = syncedRPMRange
-        if let first = state.fans.first {
-            let referenceRPM = state.hasManualFans ? first.targetRPM : max(first.actualRPM, range.lowerBound)
-            sharedTargetRPM = SMCClient.clampRPM(referenceRPM, min: range.lowerBound, max: range.upperBound)
-        }
+        let referenceRPM = state.hasManualFans ? first.targetRPM : max(first.actualRPM, range.lowerBound)
+        sharedTargetRPM = SMCClient.clampRPM(referenceRPM, min: range.lowerBound, max: range.upperBound)
     }
 
     private func stagePresetPercent(_ pct: Double) {

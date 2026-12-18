@@ -7,6 +7,7 @@ extension NotchIslandController {
 
     func installPointerMonitors() {
         removePointerMonitors()
+        guard appState.motionBindings == nil else { return }
         dragPasteboardChangeCountAtMouseDown = NSPasteboard(name: .drag).changeCount
         // NSEvent global monitors always invoke on the main thread; assumeIsolated avoids 120Hz Task heap churn.
         globalMouseMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] event in
@@ -404,7 +405,7 @@ extension NotchIslandController {
         }
     }
 
-    func handlePointerExitedIsland() {
+    func handlePointerExitedIsland(isControlledBenchmarkEvent: Bool = false) {
         hoverEnterTask?.cancel()
         hoverEnterTask = nil
         hoverAutoExpandTask?.cancel()
@@ -435,7 +436,7 @@ extension NotchIslandController {
         case .notificationStack:
             resumeNotificationExpirationAfterHover()
         case .expanded, .dropShelf, .nowPlaying:
-            if appState.suppressPreferencesPersistence || isAudioOutputMenuPresented { return }
+            if (appState.suppressPreferencesPersistence && !isControlledBenchmarkEvent) || isAudioOutputMenuPresented { return }
             if model.phase == .dropShelf && model.isDropTargeted { return }
             let targetPhase = model.phase
             hoverLeaveTask?.cancel()

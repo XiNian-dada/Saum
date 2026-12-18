@@ -19,8 +19,13 @@ final class NotchIslandController {
     static let hudSpring: Animation = SaumMotion.Notch.hud
     static let morphSpring: Animation = SaumMotion.Notch.morph
 
+    var motionAccessibilityOverride: Bool?
+
     func notchAnimation(_ animation: Animation) -> Animation {
-        SaumMotion.Notch.adaptive(animation, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        SaumMotion.Notch.adaptive(
+            animation,
+            reduceMotion: motionAccessibilityOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        )
     }
 
     let appState: AppState

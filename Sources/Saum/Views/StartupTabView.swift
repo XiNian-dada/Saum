@@ -91,7 +91,9 @@ struct StartupTabView: View {
         }
         .onAppear {
             consumeFocusedItemIfNeeded()
+            state.motionBindings?.startup = (toggleStartupExpansion, $expandedItemIDs)
         }
+        .onDisappear { state.motionBindings?.startup = nil }
         .onChange(of: state.focusedStartupItemID) { _, _ in
             consumeFocusedItemIfNeeded()
         }
@@ -157,13 +159,7 @@ struct StartupTabView: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
                 Button {
-                    withAnimation(SaumMotion.adaptive(SaumMotion.snappy, reduceMotion: reduceMotion)) {
-                        if isExpanded {
-                            expandedItemIDs.remove(item.id)
-                        } else {
-                            expandedItemIDs.insert(item.id)
-                        }
-                    }
+                    toggleStartupExpansion(item.id)
                 } label: {
                     HStack(alignment: .center, spacing: 6) {
                         Image(systemName: "chevron.right")
@@ -348,6 +344,16 @@ struct StartupTabView: View {
                         itemPendingToggle = item
                     }
                 }
+            }
+        }
+    }
+
+    private func toggleStartupExpansion(_ id: String) {
+        withAnimation(SaumMotion.adaptive(SaumMotion.snappy, reduceMotion: reduceMotion)) {
+            if expandedItemIDs.contains(id) {
+                expandedItemIDs.remove(id)
+            } else {
+                expandedItemIDs.insert(id)
             }
         }
     }

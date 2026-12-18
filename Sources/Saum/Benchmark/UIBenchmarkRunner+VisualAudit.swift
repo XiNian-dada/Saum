@@ -628,19 +628,6 @@ extension UIBenchmarkRunner {
         return try? await SCScreenshotManager.captureImage(contentFilter: capture.filter, configuration: capture.configuration)
     }
 
-    func windowCapture(for window: NSWindow?) async -> (filter: SCContentFilter, configuration: SCStreamConfiguration)? {
-        guard let window, CGPreflightScreenCaptureAccess(), window.windowNumber > 0,
-              let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true),
-              let target = content.windows.first(where: { $0.windowID == UInt32(window.windowNumber) }) else { return nil }
-        let configuration = SCStreamConfiguration()
-        configuration.width = max(1, Int((target.frame.width * window.backingScaleFactor).rounded()))
-        configuration.height = max(1, Int((target.frame.height * window.backingScaleFactor).rounded()))
-        configuration.scalesToFit = true
-        configuration.showsCursor = false
-        configuration.ignoreShadowsSingleWindow = true
-        return (SCContentFilter(desktopIndependentWindow: target), configuration)
-    }
-
     func captureCompositedSnapshot(
         _ view: NSView,
         filename: String,
