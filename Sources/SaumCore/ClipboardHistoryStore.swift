@@ -80,10 +80,10 @@ public actor ClipboardHistoryStore: ClipboardHistoryStoring {
                 """)
             try execute("CREATE INDEX IF NOT EXISTS items_content_hash ON items(content_hash)")
             for column in ["rtf_data", "html_data", "summary_payload"] {
-                let statement = try prepare("SELECT name FROM pragma_table_info('items') WHERE name = ?")
-                try bind([.text(column)], to: statement)
-                let exists = sqlite3_step(statement) == SQLITE_ROW
-                sqlite3_finalize(statement)
+                let exists = try withStatement(
+                    "SELECT name FROM pragma_table_info('items') WHERE name = ?",
+                    values: [.text(column)]
+                ) { sqlite3_step($0) == SQLITE_ROW }
                 if !exists { try execute("ALTER TABLE items ADD COLUMN \(column) BLOB") }
             }
             try execute("CREATE INDEX IF NOT EXISTS items_last_used_at ON items(last_used_at DESC)")
@@ -309,29 +309,16 @@ public actor ClipboardHistoryStore: ClipboardHistoryStoring {
         maxUnpinnedCount: Int, maxImageDiskBytes: Int, forceImageCheck: Bool
     ) throws -> (scanned: [URL: Int64]?, evictedBlobs: Bool) {
         let maximumCount = Int64(max(0, maxUnpinnedCount))
-        let countStatement = try prepare("SELECT COUNT(*) FROM items WHERE pinned = 0")
-        guard sqlite3_step(countStatement) == SQLITE_ROW else {
-            sqlite3_finalize(countStatement)
-            throw failure()
-        }
-        let unpinnedCount = sqlite3_column_int64(countStatement, 0)
-        sqlite3_finalize(countStatement)
+        guard let unpinnedCount = try queryRows("SELECT COUNT(*) FROM items WHERE pinned = 0", map: {
+            sqlite3_column_int64($0, 0)
+        }).first else { throw failure() }
         let excessCount = max(0, unpinnedCount - maximumCount)
         var evictedBlobs = false
         if excessCount > 0 {
-            var ids: [String] = []
-            do {
-                let sql = "SELECT id, blob_filename FROM items WHERE pinned = 0 ORDER BY last_used_at ASC, id ASC LIMIT ?"
-                let statement = try prepare(sql)
-                defer { sqlite3_finalize(statement) }
-                try bind([.int(excessCount)], to: statement)
-                while true {
-                    let result = sqlite3_step(statement)
-                    if result == SQLITE_DONE { break }
-                    guard result == SQLITE_ROW, let value = sqlite3_column_text(statement, 0) else { throw failure() }
-                    if sqlite3_column_type(statement, 1) != SQLITE_NULL { evictedBlobs = true }
-                    ids.append(String(cString: value))
-                }
+            let sql = "SELECT id, blob_filename FROM items WHERE pinned = 0 ORDER BY last_used_at ASC, id ASC LIMIT ?"
+            let ids = try queryRows(sql, values: [.int(excessCount)]) { statement in
+                evictedBlobs = sqlite3_column_type(statement, 1) != SQLITE_NULL || evictedBlobs
+                return try stringColumn(0, from: statement)
             }
             for id in ids { try execute("DELETE FROM items WHERE id = ?", values: [.text(id)]) }
         }
@@ -341,19 +328,13 @@ public actor ClipboardHistoryStore: ClipboardHistoryStoring {
             || (cachedDiskUsageBytes ?? 0) > maximumImageBytes
         guard shouldCheckImages else { return (nil, evictedBlobs) }
 
-        var imageItems: [(id: String, isPinned: Bool, filename: String)] = []
-        do {
-            let sql = "SELECT id, pinned, blob_filename FROM items WHERE blob_filename IS NOT NULL ORDER BY last_used_at ASC, id ASC"
-            let imageStatement = try prepare(sql)
-            defer { sqlite3_finalize(imageStatement) }
-            while true {
-                let result = sqlite3_step(imageStatement)
-                if result == SQLITE_DONE { break }
-                guard result == SQLITE_ROW,
-                      let idValue = sqlite3_column_text(imageStatement, 0),
-                      let filenameValue = sqlite3_column_text(imageStatement, 2) else { throw failure() }
-                imageItems.append((String(cString: idValue), sqlite3_column_int(imageStatement, 1) != 0, String(cString: filenameValue)))
-            }
+        let sql = "SELECT id, pinned, blob_filename FROM items WHERE blob_filename IS NOT NULL ORDER BY last_used_at ASC, id ASC"
+        let imageItems = try queryRows(sql) { statement in
+            (
+                id: try stringColumn(0, from: statement),
+                isPinned: sqlite3_column_int(statement, 1) != 0,
+                filename: try stringColumn(2, from: statement)
+            )
         }
 
         let scanned = scanBlobSizes()
@@ -390,17 +371,9 @@ public actor ClipboardHistoryStore: ClipboardHistoryStoring {
             cachedDiskUsageBytes = 0
             return
         }
-        var references: Set<String> = []
-        do {
-            let statement = try prepare("SELECT DISTINCT blob_filename FROM items WHERE blob_filename IS NOT NULL")
-            defer { sqlite3_finalize(statement) }
-            while true {
-                let result = sqlite3_step(statement)
-                if result == SQLITE_DONE { break }
-                guard result == SQLITE_ROW, let value = sqlite3_column_text(statement, 0) else { throw failure() }
-                references.insert(String(cString: value))
-            }
-        }
+        let references = Set(try queryRows(
+            "SELECT DISTINCT blob_filename FROM items WHERE blob_filename IS NOT NULL"
+        ) { try stringColumn(0, from: $0) })
         var remainingBytes: Int64 = 0
         for (url, size) in files {
             if references.contains(url.lastPathComponent) {
@@ -418,40 +391,77 @@ public actor ClipboardHistoryStore: ClipboardHistoryStoring {
         summariesOnly: Bool = false,
         booleanRichFlags: Bool = false
     ) throws -> [ClipboardItem] {
-        let statement = try prepare(sql)
-        defer { sqlite3_finalize(statement) }
-        try bind(values, to: statement)
-        var items: [ClipboardItem] = []
-        while true {
-            let result = sqlite3_step(statement)
-            if result == SQLITE_DONE { return items }
-            guard result == SQLITE_ROW, let pointer = sqlite3_column_blob(statement, 0) else { throw failure() }
-            let data = Data(bytes: pointer, count: Int(sqlite3_column_bytes(statement, 0)))
-            func representation(_ index: Int32) -> Data? {
-                let count = Int(sqlite3_column_bytes(statement, index))
-                guard count > 0, count <= ClipboardCaptureLimits.maxRichRepresentationBytes,
-                      let pointer = sqlite3_column_blob(statement, index) else { return nil }
-                return Data(bytes: pointer, count: count)
-            }
+        try queryRows(sql, values: values) { statement in
+            guard let data = dataColumn(0, from: statement) else { throw failure() }
             let decoded = try decoder.decode(ClipboardItem.self, from: data)
             let item: ClipboardItem
             if summariesOnly || booleanRichFlags {
                 let hasRich = sqlite3_column_int(statement, 1) != 0 || sqlite3_column_int(statement, 2) != 0
                 item = decoded.withStoredRichFormatting(decoded.hasRichFormatting || hasRich)
             } else {
-                item = decoded.withRichFormatting(rtfData: representation(1), htmlData: representation(2))
+                let rtfData = dataColumn(
+                    1, from: statement, maximumBytes: ClipboardCaptureLimits.maxRichRepresentationBytes
+                )
+                let htmlData = dataColumn(
+                    2, from: statement, maximumBytes: ClipboardCaptureLimits.maxRichRepresentationBytes
+                )
+                item = decoded.withRichFormatting(rtfData: rtfData, htmlData: htmlData)
             }
-            items.append(summariesOnly ? item.lightweightSummary() : item)
+            return summariesOnly ? item.lightweightSummary() : item
         }
     }
 
     private func execute(_ sql: String, values: [SQLValue] = []) throws {
+        try withStatement(sql, values: values) { statement in
+            var result = sqlite3_step(statement)
+            while result == SQLITE_ROW { result = sqlite3_step(statement) }
+            guard result == SQLITE_DONE else { throw failure() }
+        }
+    }
+
+    /// Maps one prepared statement so row order and the single-query fetch path stay intact.
+    private func queryRows<Value>(
+        _ sql: String,
+        values: [SQLValue] = [],
+        map: (OpaquePointer) throws -> Value
+    ) throws -> [Value] {
+        try withStatement(sql, values: values) { statement in
+            var rows: [Value] = []
+            while true {
+                switch sqlite3_step(statement) {
+                case SQLITE_ROW: rows.append(try map(statement))
+                case SQLITE_DONE: return rows
+                default: throw failure()
+                }
+            }
+        }
+    }
+
+    private func withStatement<Value>(
+        _ sql: String,
+        values: [SQLValue] = [],
+        perform: (OpaquePointer) throws -> Value
+    ) throws -> Value {
         let statement = try prepare(sql)
         defer { sqlite3_finalize(statement) }
         try bind(values, to: statement)
-        var result = sqlite3_step(statement)
-        while result == SQLITE_ROW { result = sqlite3_step(statement) }
-        guard result == SQLITE_DONE else { throw failure() }
+        return try perform(statement)
+    }
+
+    private func stringColumn(_ index: Int32, from statement: OpaquePointer) throws -> String {
+        guard let value = sqlite3_column_text(statement, index) else { throw failure() }
+        return String(cString: value)
+    }
+
+    private func dataColumn(
+        _ index: Int32,
+        from statement: OpaquePointer,
+        maximumBytes: Int? = nil
+    ) -> Data? {
+        let count = Int(sqlite3_column_bytes(statement, index))
+        guard count > 0, maximumBytes.map({ count <= $0 }) ?? true,
+              let value = sqlite3_column_blob(statement, index) else { return nil }
+        return Data(bytes: value, count: count)
     }
 
     private func prepare(_ sql: String) throws -> OpaquePointer {

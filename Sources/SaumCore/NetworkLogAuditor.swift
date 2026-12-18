@@ -409,6 +409,7 @@ public enum NetworkLogAuditor {
         }
     }
 
+    /// Classifies numeric IPv4/IPv6 literals only; hostnames and malformed zone IDs remain unknown.
     static func bindingScope(for address: String) -> TCPListenerBindingScope {
         if address == "*" { return .wildcard }
 

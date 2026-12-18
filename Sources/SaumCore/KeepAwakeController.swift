@@ -1,5 +1,6 @@
 import Foundation
 import IOKit.pwr_mgt
+import os
 
 /// Concrete macOS IOKit power assertion types owned by `KeepAwakeAssertionManager`.
 public enum PowerAssertionType: Equatable, Sendable {
@@ -172,11 +173,14 @@ public struct SystemIOPMAssertionBacking: PowerAssertionBacking {
 }
 
 /// Thread-safe manager owning active `IOPMAssertionID` entries and switching modes gaplessly.
-public final class KeepAwakeAssertionManager: @unchecked Sendable {
-    private let lock = NSLock()
+public final class KeepAwakeAssertionManager: Sendable {
+    private struct State {
+        var activeAssertionIDs: [UInt32] = []
+        var activeKind: KeepAwakeAssertionKind?
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
     private let backing: any PowerAssertionBacking
-    private var activeAssertionIDs: [UInt32] = []
-    private var activeKind: KeepAwakeAssertionKind?
 
     public init(backing: any PowerAssertionBacking = SystemIOPMAssertionBacking()) {
         self.backing = backing
@@ -187,9 +191,7 @@ public final class KeepAwakeAssertionManager: @unchecked Sendable {
     }
 
     public var currentAssertionIDsForTesting: [UInt32] {
-        lock.lock()
-        defer { lock.unlock() }
-        return activeAssertionIDs
+        state.withLock { $0.activeAssertionIDs }
     }
 
     public var currentAssertionIDForTesting: UInt32? {
@@ -207,41 +209,37 @@ public final class KeepAwakeAssertionManager: @unchecked Sendable {
 
     @discardableResult
     public func activate(kind: KeepAwakeAssertionKind, reason: String) -> Bool {
-        lock.lock()
-        if !activeAssertionIDs.isEmpty && activeKind == kind {
-            lock.unlock()
-            return true
-        }
-        let types = Self.requiredTypes(for: kind)
-        var nextIDs: [UInt32] = []
-        nextIDs.reserveCapacity(types.count)
-        for type in types {
-            guard let id = backing.acquire(type: type, reason: reason) else {
-                lock.unlock()
-                for acquiredID in nextIDs {
-                    backing.release(id: acquiredID)
-                }
-                return false
+        let transition = state.withLock { state -> (activated: Bool, releasedIDs: [UInt32]) in
+            if !state.activeAssertionIDs.isEmpty && state.activeKind == kind {
+                return (true, [])
             }
-            nextIDs.append(id)
+            let types = Self.requiredTypes(for: kind)
+            var nextIDs: [UInt32] = []
+            nextIDs.reserveCapacity(types.count)
+            for type in types {
+                guard let id = backing.acquire(type: type, reason: reason) else {
+                    return (false, nextIDs)
+                }
+                nextIDs.append(id)
+            }
+            let previousIDs = state.activeAssertionIDs
+            state.activeAssertionIDs = nextIDs
+            state.activeKind = kind
+            return (true, previousIDs)
         }
-        let previousIDs = activeAssertionIDs
-        activeAssertionIDs = nextIDs
-        activeKind = kind
-        lock.unlock()
-
-        for previousID in previousIDs {
-            backing.release(id: previousID)
+        for assertionID in transition.releasedIDs {
+            backing.release(id: assertionID)
         }
-        return true
+        return transition.activated
     }
 
     public func deactivate() {
-        lock.lock()
-        let previousIDs = activeAssertionIDs
-        activeAssertionIDs = []
-        activeKind = nil
-        lock.unlock()
+        let previousIDs = state.withLock { state in
+            let previousIDs = state.activeAssertionIDs
+            state.activeAssertionIDs = []
+            state.activeKind = nil
+            return previousIDs
+        }
 
         for previousID in previousIDs {
             backing.release(id: previousID)

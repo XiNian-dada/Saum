@@ -52,58 +52,54 @@ public enum SystemActions {
 
     @MainActor
     public static func openStorageSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.settings.Storage") {
-            NSWorkspace.shared.open(url)
-        }
+        openURL("x-apple.systempreferences:com.apple.settings.Storage")
     }
 
     @MainActor
     public static func openScreenRecordingSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-            NSWorkspace.shared.open(url)
-        }
+        openURL("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
     }
 
     @MainActor
     public static func openAccessibilitySettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
-        }
+        openURL("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
     }
 
     @MainActor
     public static func openCalendarPrivacySettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
-            NSWorkspace.shared.open(url)
-        }
+        openURL("x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars")
     }
 
     @MainActor
     public static func openLocationPrivacySettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices") {
-            NSWorkspace.shared.open(url)
-        }
+        openURL("x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices")
     }
 
     @MainActor
     public static func openFullDiskAccessSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
-            NSWorkspace.shared.open(url)
-        }
+        openURL("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
     }
 
     @MainActor
     public static func openCalendarApp() {
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iCal") {
-            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-        }
+        openApplication(bundleIdentifier: "com.apple.iCal")
     }
 
     @MainActor
     public static func openURLString(_ raw: String) {
-        if let url = URL(string: raw) {
-            NSWorkspace.shared.open(url)
-        }
+        openURL(raw)
+    }
+
+    @MainActor
+    private static func openURL(_ raw: String) {
+        guard let url = URL(string: raw) else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    @MainActor
+    private static func openApplication(bundleIdentifier: String) {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) else { return }
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
     }
 
     public struct ProcessTerminationTarget: Sendable, Equatable, Hashable {
@@ -499,7 +495,7 @@ public enum SystemActions {
         return error
     }
 
-    /// Formats a clean Markdown diagnostic snapshot for clipboard sharing.
+    /// Formats a Markdown snapshot; redacted mode returns counts before rendering identifying sections.
     public static func buildDiagnosticReport(
         vitals: SystemVitals?,
         healthLevel: HealthLevel,
@@ -561,20 +557,17 @@ public enum SystemActions {
             ))
         }
 
-        if !fans.isEmpty {
-            lines.append("\n" + L10n.string("report.section.fans", language: language))
-            for fan in fans {
-                lines.append(L10n.format(
-                    "report.fan_fmt",
-                    language: language,
-                    fan.localizedName(totalFans: fans.count, language: language),
-                    fan.actualRPM,
-                    fan.targetRPM,
-                    fan.minRPM,
-                    fan.maxRPM,
-                    fan.mode.localizedLabel(language: language)
-                ))
-            }
+        appendReportSection("report.section.fans", items: fans, language: language, to: &lines) { fan in
+            L10n.format(
+                "report.fan_fmt",
+                language: language,
+                fan.localizedName(totalFans: fans.count, language: language),
+                fan.actualRPM,
+                fan.targetRPM,
+                fan.minRPM,
+                fan.maxRPM,
+                fan.mode.localizedLabel(language: language)
+            )
         }
 
         if redacted {
@@ -591,57 +584,57 @@ public enum SystemActions {
             return lines.joined(separator: "\n")
         }
 
-        if !anomalies.isEmpty {
-            lines.append("\n" + L10n.string("report.section.anomalies", language: language))
-            for a in anomalies {
-                lines.append("- [\(a.severity.localizedLabel(language: language))] \(a.title) — \(a.detail)")
-            }
+        appendReportSection("report.section.anomalies", items: anomalies, language: language, to: &lines) { anomaly in
+            "- [\(anomaly.severity.localizedLabel(language: language))] \(anomaly.title) — \(anomaly.detail)"
         }
 
-        if !topProcesses.isEmpty {
-            lines.append("\n" + L10n.string("report.section.processes", language: language))
-            for p in topProcesses.sorted(by: { $0.cpuPercent > $1.cpuPercent }).prefix(8) {
-                let context = p.contextDetail.map { " [\($0)]" } ?? ""
-                lines.append(L10n.format(
-                    "report.proc_fmt",
-                    language: language,
-                    p.name + context,
-                    p.pid,
-                    p.cpuPercent,
-                    SaumFormat.bytes(p.rssBytes)
-                ))
-            }
+        let processRows = Array(topProcesses.sorted { $0.cpuPercent > $1.cpuPercent }.prefix(8))
+        appendReportSection("report.section.processes", items: processRows, language: language, to: &lines) { process in
+            let context = process.contextDetail.map { " [\($0)]" } ?? ""
+            return L10n.format(
+                "report.proc_fmt",
+                language: language,
+                process.name + context,
+                process.pid,
+                process.cpuPercent,
+                SaumFormat.bytes(process.rssBytes)
+            )
         }
 
         let issueItems = startupItems.filter { $0.issue.hasProblem || $0.runtimeState == .unknown || $0.enablement == .unknown }
-        if !issueItems.isEmpty {
-            lines.append("\n" + L10n.string("report.section.startup", language: language))
-            for item in issueItems {
-                let runtime = item.runtimeState.localizedLabel(language: language)
-                let scope = item.scope.localizedDisplayName(language: language)
-                let policy = item.enablement.localizedLabel(language: language)
-                let status = [scope, runtime, policy].compactMap { $0 }.joined(separator: " · ")
-                lines.append("- \(item.label) [\(status)]: \(item.plistPath)")
-            }
+        appendReportSection("report.section.startup", items: issueItems, language: language, to: &lines) { item in
+            let runtime = item.runtimeState.localizedLabel(language: language)
+            let scope = item.scope.localizedDisplayName(language: language)
+            let policy = item.enablement.localizedLabel(language: language)
+            let status = [scope, runtime, policy].compactMap { $0 }.joined(separator: " · ")
+            return "- \(item.label) [\(status)]: \(item.plistPath)"
         }
 
         let exposedPorts = listeningPorts.filter { $0.isExposedToNetwork || $0.bindingScope == .unknown }
-        if !exposedPorts.isEmpty {
-            lines.append("\n" + L10n.string("report.section.ports", language: language))
-            for port in exposedPorts {
-                let endpoint = SaumFormat.endpoint(address: port.address, port: port.port)
-                let binding = port.bindingScope.localizedLabel(language: language)
-                lines.append("- \(port.displayName(language: language)) (PID \(port.pid)) -> \(endpoint) [\(port.protocolVersion) · \(binding)]")
-            }
+        appendReportSection("report.section.ports", items: exposedPorts, language: language, to: &lines) { port in
+            let endpoint = SaumFormat.endpoint(address: port.address, port: port.port)
+            let binding = port.bindingScope.localizedLabel(language: language)
+            return "- \(port.displayName(language: language)) (PID \(port.pid)) -> \(endpoint) [\(port.protocolVersion) · \(binding)]"
         }
 
-        if !largeLogs.isEmpty {
-            lines.append("\n" + L10n.string("report.section.logs", language: language))
-            for log in largeLogs {
-                lines.append("- \(SaumFormat.bytes(log.sizeBytes)): \(log.path)")
-            }
+        appendReportSection("report.section.logs", items: largeLogs, language: language, to: &lines) { log in
+            "- \(SaumFormat.bytes(log.sizeBytes)): \(log.path)"
         }
 
         return lines.joined(separator: "\n")
+    }
+
+    private static func appendReportSection<Item>(
+        _ titleKey: String,
+        items: [Item],
+        language: AppLanguage,
+        to lines: inout [String],
+        render: (Item) -> String
+    ) {
+        guard !items.isEmpty else { return }
+        lines.append("\n" + L10n.string(titleKey, language: language))
+        for item in items {
+            lines.append(render(item))
+        }
     }
 }

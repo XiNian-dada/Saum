@@ -103,7 +103,13 @@ public struct ScrollingScreenshotStitcher: Sendable {
             return .heightLimitReached(totalWidth: totalPixelWidth, totalHeight: totalPixelHeight)
         }
 
-        if meanDifference(previousSignature, signature, rows: interiorRows(height: signature.height)) < 1.8 {
+        if meanDifference(
+            previousSignature,
+            signature,
+            matchingPreviousRows: interiorRows(height: signature.height),
+            shift: 0,
+            requireEqualHeight: true
+        ) < 1.8 {
             consecutiveUnchangedCount += 1
             return .unchanged(consecutiveUnchanged: consecutiveUnchangedCount)
         }
@@ -285,6 +291,7 @@ public struct ScrollingScreenshotStitcher: Sendable {
         return max(stickyTopInset(forHeight: height) + 16, height - bottomGuard)
     }
 
+    /// Matches only the content band between sticky UI guards, using row projections before pixel comparison.
     private func findDownwardShift(_ previous: FrameSignature, _ current: FrameSignature) -> Int? {
         let height = previous.height
         let stickyTop = Self.stickyTopInset(forHeight: height)
@@ -372,29 +379,17 @@ public struct ScrollingScreenshotStitcher: Sendable {
         return samples == 0 ? 0 : Double(difference) / Double(samples)
     }
 
-    private func meanDifference(_ lhs: FrameSignature, _ rhs: FrameSignature, rows: Range<Int>) -> Double {
-        guard lhs.columns == rhs.columns, lhs.height == rhs.height, !rows.isEmpty else { return .infinity }
-        var difference = 0.0
-        var samples = 0
-        for row in rows {
-            for column in 0..<lhs.columns {
-                let index = row * lhs.columns + column
-                difference += abs(Double(lhs.luma[index]) - Double(rhs.luma[index]))
-                samples += 1
-            }
-        }
-        return samples == 0 ? .infinity : difference / Double(samples)
-    }
-
     private func meanDifference(
         _ lhs: FrameSignature,
         _ rhs: FrameSignature,
         matchingPreviousRows rows: Range<Int>,
-        shift: Int,
+        shift: Int = 0,
         rowStep: Int = 1,
-        columnStep: Int = 1
+        columnStep: Int = 1,
+        requireEqualHeight: Bool = false
     ) -> Double {
-        guard lhs.columns == rhs.columns, !rows.isEmpty else { return .infinity }
+        guard lhs.columns == rhs.columns, !rows.isEmpty,
+              !requireEqualHeight || lhs.height == rhs.height else { return .infinity }
         var difference = 0.0
         var samples = 0
         for row in stride(from: rows.lowerBound, to: rows.upperBound, by: max(rowStep, 1)) {

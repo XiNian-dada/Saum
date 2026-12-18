@@ -473,6 +473,7 @@ public enum AppUpdateEvaluator {
         return nil
     }
 
+    /// Accepts GitHub timestamps with fractional seconds or the older whole-second form.
     private static func parseISO8601Date(_ raw: String?) -> Date? {
         guard let raw, !raw.isEmpty else { return nil }
         let formatter = ISO8601DateFormatter()

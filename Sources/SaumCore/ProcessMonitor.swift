@@ -22,8 +22,16 @@ public enum FullProcessSampleBackend: String, Sendable, Equatable {
     case degradedLightweight
 }
 
-/// Process sampler supporting lightweight native `libproc` polling, zero-fork `KERN_PROC_ALL` + `KERN_PROCARGS2`
-/// warm full snapshots, and `/bin/ps` seed/fallback snapshots with hierarchy & Energy Impact.
+/// Actor-isolated process sampler supporting lightweight top-N menubar telemetry and full process-tree snapshots.
+///
+/// Pipeline & Companion Types:
+/// - Hot path (`nativeHotPath`): Enumerates PIDs via `sysctl` (`KERN_PROC_ALL`), computes CPU/wakeups/footprint via
+///   zero-fork `proc_pid_rusage`, and reuses `CachedIdentity` keyed by `(pid, startTimeSec, startTimeUsec)` to guard
+///   against PID wrap-around reuse.
+/// - Fallback / Seed (`ProcessPSParser`): Runs `/bin/ps` via `CommandRunner` on cold start, periodic root/system
+///   refresh, or when new user processes need full command-line arguments (`ProcessIdentityResolver`).
+/// - Downstream UI derivation (`ProcessTreeBuilder`, `ProcessDisplayDeriver`, `ProcessSnapshotCommitGuard`): Pure
+///   value-type stages executed off the main actor before atomic commit to `AppState`.
 public actor ProcessMonitor {
     struct RusageSample {
         let cpuTicks: UInt64
@@ -78,6 +86,15 @@ public actor ProcessMonitor {
         let startAbstime: UInt64
     }
 
+    struct CompactPSRow {
+        let pid: Int32
+        let ppid: Int32
+        let uid: UInt32
+        let cpuPercent: Double
+        let rssBytes: UInt64
+        let elapsedText: String
+    }
+
     var tracker: RunawayCPUTracker
     var previousRusage: [Int32: RusageSample] = [:]
     var cachedPathsByPID: [Int32: String] = [:]
@@ -121,122 +138,6 @@ public actor ProcessMonitor {
         cachedIdentityByPID.count
     }
 
-    /// Lightweight zero-fork native sampler for background runaway-CPU & Energy Impact tracking (user-owned processes).
-    public func sampleLightweightUserProcesses(now: Date = Date()) -> [ProcessEntry] {
-        let pids = Self.collectUserPIDs(uid: currentUID)
-        let hotThreshold = min(20.0, tracker.cpuThresholdPercent)
-        var nextRusage: [Int32: RusageSample] = [:]
-        nextRusage.reserveCapacity(pids.count)
-        var candidates: [LightweightCandidate] = []
-        candidates.reserveCapacity(min(pids.count, 8))
-        var trackerInputs: [RunawayCPUTracker.SampleInput] = []
-        trackerInputs.reserveCapacity(min(pids.count, 8))
-
-        for pid in pids where pid > 0 {
-            var ri = rusage_info_v6()
-            let ok = withUnsafeMutablePointer(to: &ri) { ptr in
-                proc_pid_rusage(
-                    pid,
-                    RUSAGE_INFO_V6,
-                    UnsafeMutableRawPointer(ptr).assumingMemoryBound(to: rusage_info_t?.self)
-                )
-            }
-            guard ok == 0 else { continue }
-            let totalTicks = ri.ri_user_time &+ ri.ri_system_time
-            let idleWkups = ri.ri_pkg_idle_wkups
-            let startAbstime = ri.ri_proc_start_abstime
-            let prevSample = previousRusage[pid]
-            let isReusedPID = prevSample.map {
-                $0.startAbstime != 0 && startAbstime != 0 && $0.startAbstime != startAbstime
-            } ?? false
-            let (cpuPercent, energyImpact): (Double, Double)
-            if isReusedPID {
-                (cpuPercent, energyImpact) = (0, 0)
-            } else {
-                (cpuPercent, energyImpact) = computeDeltaMetrics(
-                    pid: pid,
-                    totalTicks: totalTicks,
-                    idleWakeups: idleWkups,
-                    startAbstime: startAbstime,
-                    now: now
-                )
-            }
-            nextRusage[pid] = RusageSample(
-                cpuTicks: totalTicks,
-                idleWakeups: idleWkups,
-                startAbstime: startAbstime,
-                timestamp: now,
-                lastCPUPercent: cpuPercent,
-                lastEnergyImpact: energyImpact
-            )
-            guard cpuPercent >= hotThreshold else { continue }
-
-            let path: String
-            let cpuRegressed = prevSample.map { totalTicks < $0.cpuTicks } ?? false
-            let probe = ProcessPathProbeState(
-                path: cachedPathsByPID[pid] ?? "",
-                probedAt: pathProbeDatesByPID[pid]
-            ).shouldProbe(now: now, reused: isReusedPID, cpuRegressed: cpuRegressed)
-            let livePath = probe ? Self.readProcessPath(pid: pid) : ""
-            path = probe ? livePath : (cachedPathsByPID[pid] ?? "")
-            if probe { pathProbeDatesByPID[pid] = now }
-            if !path.isEmpty { cachedPathsByPID[pid] = path }
-            let identity = resolveLightweightIdentity(
-                pid: pid, startAbstime: startAbstime, path: path, reused: isReusedPID
-            )
-            cachedIdentityByPID[pid] = identity
-
-            trackerInputs.append(RunawayCPUTracker.SampleInput(pid: pid, name: identity.name, cpuPercent: cpuPercent))
-            let footprintBytes = ri.ri_phys_footprint > 0 ? ri.ri_phys_footprint : ri.ri_resident_size
-            candidates.append(
-                LightweightCandidate(
-                    pid: pid,
-                    cpuPercent: cpuPercent,
-                    energyImpact: energyImpact,
-                    footprintBytes: footprintBytes
-                )
-            )
-        }
-        previousRusage = nextRusage
-        if !pathProbeDatesByPID.isEmpty {
-            pathProbeDatesByPID = pathProbeDatesByPID.filter { nextRusage[$0.key] != nil }
-        }
-        if !cachedPathsByPID.isEmpty {
-            cachedPathsByPID = cachedPathsByPID.filter { nextRusage[$0.key] != nil }
-        }
-        if !cachedIdentityByPID.isEmpty {
-            cachedIdentityByPID = cachedIdentityByPID.filter { nextRusage[$0.key] != nil }
-        }
-        let sustainedMap = tracker.update(samples: trackerInputs, at: now)
-
-        // Closed background anomaly check only constructs ProcessEntry structs for active or sustained-CPU processes.
-        var activeEntries: [ProcessEntry] = []
-        for cand in candidates {
-            let sustained = sustainedMap[cand.pid] ?? 0
-            guard cand.cpuPercent >= 20.0 || sustained > 0,
-                  let identity = cachedIdentityByPID[cand.pid] else { continue }
-            activeEntries.append(
-                ProcessEntry(
-                    pid: cand.pid,
-                    ppid: 0,
-                    uid: currentUID,
-                    cpuPercent: cand.cpuPercent,
-                    energyImpact: cand.energyImpact,
-                    rssBytes: cand.footprintBytes,
-                    elapsedText: "",
-                    name: identity.name,
-                    executablePath: identity.executablePath,
-                    commandLine: identity.commandLine,
-                    appGroupName: identity.appGroupName,
-                    contextDetail: identity.contextDetail,
-                    isOwnedByCurrentUser: true,
-                    sustainedHighCPUSeconds: sustained
-                )
-            )
-        }
-        return activeEntries
-    }
-
     /// Full process snapshot using incremental `/bin/ps` (`etime=` without `args=` after seed — 2× faster, 5× smaller stdout)
     /// fetching `args=` ONLY for newly spawned PIDs, merged with zero-fork `proc_pid_rusage` Mach-timebase deltas.
     public func sampleFullProcesses(now: Date = Date()) async -> [ProcessEntry] {
@@ -264,7 +165,7 @@ public actor ProcessMonitor {
         )
     }
 
-    private struct FullNativeMetricsBuffer {
+    struct FullNativeMetricsBuffer {
         var nextPaths: [Int32: String] = [:]
         var nextRusage: [Int32: RusageSample] = [:]
         var startAbstimeByPID: [Int32: UInt64] = [:]
@@ -405,151 +306,6 @@ public actor ProcessMonitor {
         return .complete(finalizeFullProcessEntries(prelim: prelim, metrics: metrics, now: now))
     }
 
-    private func collectFullNativeMetrics(
-        nativeOverrides: [Int32: NativeRusageOverride]?,
-        fetchedKInfo: [NativeKInfoProc]?,
-        now: Date,
-        pathProvider: (@Sendable (Int32) -> String)?,
-        rusageProvider: (@Sendable (Int32) -> (ok: Int32, err: Int32, info: rusage_info_v6))?
-    ) -> FullNativeMetricsBuffer {
-        var buffer = FullNativeMetricsBuffer()
-        if let nativeOverrides {
-            for (pid, ov) in nativeOverrides {
-                if let cpu = ov.cpuPercent { buffer.rusageCPUByPID[pid] = cpu }
-                if let impact = ov.energyImpact { buffer.rusageEnergyByPID[pid] = impact }
-                if let fp = ov.footprintBytes { buffer.rusageFootprintByPID[pid] = fp }
-                if ov.startAbstime != 0 { buffer.startAbstimeByPID[pid] = ov.startAbstime }
-            }
-            return buffer
-        }
-
-        let resolvePath = pathProvider ?? { Self.readProcessPath(pid: $0) }
-        if let kinfoList = fetchedKInfo, !kinfoList.isEmpty {
-            let cap = kinfoList.count
-            buffer.nextPaths.reserveCapacity(cap)
-            buffer.nextRusage.reserveCapacity(cap)
-            buffer.startAbstimeByPID.reserveCapacity(cap)
-            buffer.startTimeByPID.reserveCapacity(cap)
-            buffer.rusageFootprintByPID.reserveCapacity(cap)
-
-            for kp in kinfoList {
-                let pid = kp.pid
-                buffer.startTimeByPID[pid] = (kp.startTimeSec, kp.startTimeUsec)
-                var isReusedPID = false
-                if let cachedId = cachedIdentityByPID[pid],
-                   cachedId.startTimeSec != 0,
-                   (cachedId.startTimeSec != kp.startTimeSec || cachedId.startTimeUsec != kp.startTimeUsec) {
-                    isReusedPID = true
-                }
-                // Only invoke `proc_pid_rusage` for current-user processes. Other UIDs return EPERM unprivileged.
-                if kp.uid == currentUID {
-                    recordRusageSample(pid: pid, isReusedPID: &isReusedPID, now: now, rusageProvider: rusageProvider, into: &buffer)
-                }
-                cacheResolvedPath(pid: pid, isReusedPID: isReusedPID, now: now, resolvePath: resolvePath, into: &buffer.nextPaths)
-            }
-        } else {
-            let livePIDs = Self.listAllPIDs()
-            let cap = livePIDs.count
-            buffer.nextPaths.reserveCapacity(cap)
-            buffer.nextRusage.reserveCapacity(cap)
-            buffer.startAbstimeByPID.reserveCapacity(cap)
-            buffer.rusageFootprintByPID.reserveCapacity(cap)
-
-            for pid in livePIDs where pid > 0 {
-                var isReusedPID = false
-                recordRusageSample(pid: pid, isReusedPID: &isReusedPID, now: now, rusageProvider: rusageProvider, into: &buffer)
-                cacheResolvedPath(pid: pid, isReusedPID: isReusedPID, now: now, resolvePath: resolvePath, into: &buffer.nextPaths)
-            }
-        }
-        return buffer
-    }
-
-    private func recordRusageSample(
-        pid: Int32,
-        isReusedPID: inout Bool,
-        now: Date,
-        rusageProvider: (@Sendable (Int32) -> (ok: Int32, err: Int32, info: rusage_info_v6))?,
-        into buffer: inout FullNativeMetricsBuffer
-    ) {
-        let rusageRes: (ok: Int32, err: Int32, info: rusage_info_v6)
-        if let rusageProvider {
-            rusageRes = rusageProvider(pid)
-        } else {
-            var rawRI = rusage_info_v6()
-            errno = 0
-            let rawOK = withUnsafeMutablePointer(to: &rawRI) { ptr in
-                proc_pid_rusage(
-                    pid,
-                    RUSAGE_INFO_V6,
-                    UnsafeMutableRawPointer(ptr).assumingMemoryBound(to: rusage_info_t?.self)
-                )
-            }
-            rusageRes = (rawOK, errno, rawRI)
-        }
-        guard rusageRes.ok == 0 else { return }
-
-        let ri = rusageRes.info
-        let startAbstime = ri.ri_proc_start_abstime
-        if startAbstime != 0 {
-            buffer.startAbstimeByPID[pid] = startAbstime
-        }
-        if let prev = previousRusage[pid],
-           prev.startAbstime != 0 && startAbstime != 0 && prev.startAbstime != startAbstime {
-            isReusedPID = true
-        }
-        if ri.ri_phys_footprint > 0 {
-            buffer.rusageFootprintByPID[pid] = ri.ri_phys_footprint
-        }
-
-        let totalTicks = ri.ri_user_time &+ ri.ri_system_time
-        let idleWkups = ri.ri_pkg_idle_wkups
-        var measuredCPU = 0.0
-        var measuredImpact = 0.0
-        if !isReusedPID, let prev = previousRusage[pid] {
-            let dt = now.timeIntervalSince(prev.timestamp)
-            if dt > 0.05 {
-                let metrics = computeDeltaMetrics(
-                    pid: pid,
-                    totalTicks: totalTicks,
-                    idleWakeups: idleWkups,
-                    startAbstime: startAbstime,
-                    now: now
-                )
-                measuredCPU = metrics.cpuPercent
-                measuredImpact = metrics.energyImpact
-                buffer.rusageEnergyByPID[pid] = metrics.energyImpact
-                // Use exact Mach-timebase CPU % (same counter as Activity Monitor) over 1.2s..15s windows.
-                if dt >= 1.2 && dt <= 15.0 {
-                    buffer.rusageCPUByPID[pid] = metrics.cpuPercent
-                }
-            } else {
-                measuredCPU = prev.lastCPUPercent
-                measuredImpact = prev.lastEnergyImpact
-            }
-        }
-        buffer.nextRusage[pid] = RusageSample(
-            cpuTicks: totalTicks,
-            idleWakeups: idleWkups,
-            startAbstime: startAbstime,
-            timestamp: now,
-            lastCPUPercent: measuredCPU,
-            lastEnergyImpact: measuredImpact
-        )
-    }
-
-    private func cacheResolvedPath(pid: Int32, isReusedPID: Bool, now: Date, resolvePath: (Int32) -> String, into nextPaths: inout [Int32: String]) {
-        let cached = cachedPathsByPID[pid] ?? ""
-        let shouldProbe = ProcessPathProbeState(path: cached, probedAt: pathProbeDatesByPID[pid])
-            .shouldProbe(now: now, reused: isReusedPID, cpuRegressed: false)
-        let livePath = shouldProbe ? resolvePath(pid) : ""
-        guard shouldProbe else {
-            nextPaths[pid] = cached
-            return
-        }
-        pathProbeDatesByPID[pid] = now
-        if !livePath.isEmpty { nextPaths[pid] = livePath } else if !isReusedPID, !cached.isEmpty { nextPaths[pid] = cached }
-    }
-
     private func resolveCompactPSRows(
         stdout: String,
         ownPID: Int32,
@@ -613,17 +369,11 @@ public actor ProcessMonitor {
                           knownPath: knownPath
                       ) {
                 if hit.startTimeSec == 0 && st.sec != 0 {
-                    let upgraded = CachedIdentity(
-                        uid: hit.uid,
-                        startAbstime: hit.startAbstime != 0 ? hit.startAbstime : startAbstime,
+                    let upgraded = ProcessIdentityResolver.enriched(
+                        hit,
+                        startAbstime: startAbstime,
                         startTimeSec: st.sec,
-                        startTimeUsec: st.usec,
-                        hasFullArgs: hit.hasFullArgs,
-                        commandLine: hit.commandLine,
-                        name: hit.name,
-                        executablePath: hit.executablePath,
-                        appGroupName: hit.appGroupName,
-                        contextDetail: hit.contextDetail
+                        startTimeUsec: st.usec
                     )
                     nextIdentityCache[row.pid] = upgraded
                     resolved = upgraded
@@ -633,36 +383,28 @@ public actor ProcessMonitor {
                 }
             } else {
                 let fallbackPath = knownPath ?? ""
-                let parsed = Self.extractIdentity(fromCommandLine: fallbackPath, knownExecutablePath: fallbackPath)
-                let fallback = CachedIdentity(
+                let fallback = ProcessIdentityResolver.makeCachedIdentity(
                     uid: row.uid,
                     startAbstime: startAbstime,
                     startTimeSec: st.sec,
                     startTimeUsec: st.usec,
                     hasFullArgs: false,
                     commandLine: fallbackPath,
-                    name: parsed.name,
-                    executablePath: parsed.executablePath,
-                    appGroupName: parsed.appGroupName,
-                    contextDetail: parsed.contextDetail
+                    knownExecutablePath: fallbackPath
                 )
                 nextIdentityCache[row.pid] = fallback
                 resolved = fallback
             }
 
             built.append(
-                ProcessEntry(
+                ProcessEntryBuilder.make(
                     pid: row.pid,
                     ppid: row.ppid,
                     uid: row.uid,
+                    identity: resolved,
                     cpuPercent: row.cpuPercent,
                     rssBytes: row.rssBytes,
                     elapsedText: row.elapsedText,
-                    name: resolved.name,
-                    executablePath: resolved.executablePath,
-                    commandLine: resolved.commandLine,
-                    appGroupName: resolved.appGroupName,
-                    contextDetail: resolved.contextDetail,
                     isOwnedByCurrentUser: row.uid == currentUID,
                     sustainedHighCPUSeconds: 0
                 )
@@ -722,20 +464,11 @@ public actor ProcessMonitor {
             let entry = prelim[idx]
             let m = effectiveMetrics[idx]
             finalized.append(
-                ProcessEntry(
-                    pid: entry.pid,
-                    ppid: entry.ppid,
-                    uid: entry.uid,
+                ProcessEntryBuilder.make(
+                    entry: entry,
                     cpuPercent: m.cpu,
                     energyImpact: m.impact,
                     rssBytes: m.memory,
-                    elapsedText: entry.elapsedText,
-                    name: entry.name,
-                    executablePath: entry.executablePath,
-                    commandLine: entry.commandLine,
-                    appGroupName: entry.appGroupName,
-                    contextDetail: entry.contextDetail,
-                    isOwnedByCurrentUser: entry.isOwnedByCurrentUser,
                     sustainedHighCPUSeconds: sustainedMap[entry.pid] ?? 0
                 )
             )

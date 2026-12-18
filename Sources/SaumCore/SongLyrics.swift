@@ -97,14 +97,7 @@ public struct SongLyrics: Sendable, Equatable {
             guard text.count == displayed.count,
                   let source = text.applyingTransform(script, reverse: false),
                   let target = displayed.applyingTransform(script, reverse: false), source == target else { return [] }
-            var remaining = displayed[...]
-            var result: [Word] = []
-            for word in words {
-                guard let end = remaining.index(remaining.startIndex, offsetBy: word.text.count, limitedBy: remaining.endIndex) else { return [] }
-                result.append(Word(text: String(remaining[..<end]), start: word.start, end: word.end))
-                remaining = remaining[end...]
-            }
-            return remaining.isEmpty ? result : []
+            return SongLyrics.remapWords(words, to: displayed) ?? []
         }
     }
 
@@ -116,6 +109,20 @@ public struct SongLyrics: Sendable, Equatable {
         self.plain = plain
     }
 
+    private static func remapWords(_ words: [Word], to text: String) -> [Word]? {
+        var remaining = text[...]
+        var remapped: [Word] = []
+        remapped.reserveCapacity(words.count)
+        for word in words {
+            guard let end = remaining.index(remaining.startIndex, offsetBy: word.text.count, limitedBy: remaining.endIndex) else {
+                return nil
+            }
+            remapped.append(Word(text: String(remaining[..<end]), start: word.start, end: word.end))
+            remaining = remaining[end...]
+        }
+        return remaining.isEmpty ? remapped : nil
+    }
+
     /// Converts Simplified Chinese lyrics to Traditional Chinese using full-line ICU phrase context
     /// while preserving exact per-word millisecond timing boundaries.
     public func convertingToTraditionalChinese() -> SongLyrics {
@@ -125,22 +132,8 @@ public struct SongLyrics: Sendable, Equatable {
             guard !line.words.isEmpty else {
                 return Line(time: line.time, text: tradText)
             }
-            if tradText.count == line.text.count {
-                var remaining = tradText[...]
-                var convertedWords: [Word] = []
-                convertedWords.reserveCapacity(line.words.count)
-                var aligned = true
-                for word in line.words {
-                    guard let end = remaining.index(remaining.startIndex, offsetBy: word.text.count, limitedBy: remaining.endIndex) else {
-                        aligned = false
-                        break
-                    }
-                    convertedWords.append(Word(text: String(remaining[..<end]), start: word.start, end: word.end))
-                    remaining = remaining[end...]
-                }
-                if aligned && remaining.isEmpty {
-                    return Line(time: line.time, text: tradText, words: convertedWords)
-                }
+            if let convertedWords = Self.remapWords(line.words, to: tradText) {
+                return Line(time: line.time, text: tradText, words: convertedWords)
             }
             let fallbackWords = line.words.map { w in
                 Word(text: w.text.applyingTransform(toTrad, reverse: false) ?? w.text, start: w.start, end: w.end)
@@ -229,7 +222,10 @@ public struct SongLyrics: Sendable, Equatable {
                     continue
                 }
                 let onset = Double(ms) / 1000
-                guard ms >= start, onset >= (words.last?.start ?? 0) else { words.removeAll(); break }
+                guard ms >= start, onset >= (words.last?.start ?? 0) else {
+                    words.removeAll()
+                    break
+                }
                 words.append(Word(text: pendingSpace + token, start: onset, end: Double(ms + length) / 1000))
                 pendingSpace = ""
             }
@@ -270,8 +266,10 @@ public struct SongLyrics: Sendable, Equatable {
                 guard let onset = Int(match.1), let length = Int(match.2), onset >= ms, onset + length <= 86_400_000,
                       Double(onset) / 1000 >= (words.last?.start ?? 0) else { break }
                 let token = String(content[cursor..<match.range.lowerBound])
-                    .replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">")
-                    .replacingOccurrences(of: "&quot;", with: "\"").replacingOccurrences(of: "&apos;", with: "'")
+                    .replacingOccurrences(of: "&lt;", with: "<")
+                    .replacingOccurrences(of: "&gt;", with: ">")
+                    .replacingOccurrences(of: "&quot;", with: "\"")
+                    .replacingOccurrences(of: "&apos;", with: "'")
                     .replacingOccurrences(of: "&amp;", with: "&")
                 if !token.isEmpty {
                     words.append(Word(text: token, start: Double(onset) / 1000, end: Double(onset + length) / 1000))
@@ -314,13 +312,53 @@ public struct SongLyrics: Sendable, Equatable {
         }
     }
 
-    public func line(at elapsed: TimeInterval) -> String? {
-        var lower = 0, upper = lines.count
+    private func upperBound(at time: TimeInterval) -> Int {
+        var lower = 0
+        var upper = lines.count
         while lower < upper {
             let middle = lower + (upper - lower) / 2
-            if lines[middle].time <= elapsed { lower = middle + 1 } else { upper = middle }
+            if lines[middle].time <= time { lower = middle + 1 } else { upper = middle }
         }
-        return lower > 0 ? lines[lower - 1].text : nil
+        return lower
+    }
+
+    public func line(at elapsed: TimeInterval) -> String? {
+        let index = upperBound(at: elapsed) - 1
+        return index >= 0 ? lines[index].text : nil
+    }
+
+    private func timelineFrame(
+        previous: (index: Int, text: String?)?,
+        active: (index: Int, text: String?)?,
+        next: (index: Int, line: Line)?,
+        start: TimeInterval,
+        end: TimeInterval,
+        progress: Double,
+        nextWakeTime: TimeInterval?
+    ) -> Frame {
+        Frame(
+            previousIndex: previous?.index,
+            activeIndex: active?.index,
+            nextIndex: next?.index,
+            previousText: previous?.text,
+            activeText: active?.text,
+            nextText: next?.line.text,
+            nextTime: next?.line.time,
+            lineStart: start,
+            lineEnd: end,
+            isInterlude: active.map { _ in false } ?? true,
+            activeProgress: progress,
+            nextWakeTime: nextWakeTime
+        )
+    }
+
+    private func nonEmptyLine(startingAt index: Int, step: Int) -> (index: Int, line: Line)? {
+        var cursor = index
+        while lines.indices.contains(cursor) {
+            if !lines[cursor].text.isEmpty { return (cursor, lines[cursor]) }
+            cursor += step
+        }
+        return nil
     }
 
     /// Computes the rich Apple Music lyric stage frame (active line, depth-of-field neighbor previews,
@@ -329,70 +367,28 @@ public struct SongLyrics: Sendable, Equatable {
         guard !lines.isEmpty else { return nil }
         let safeElapsed = elapsed.isFinite ? max(0, elapsed) : 0
 
-        var lower = 0, upper = lines.count
-        while lower < upper {
-            let middle = lower + (upper - lower) / 2
-            if lines[middle].time <= safeElapsed { lower = middle + 1 } else { upper = middle }
-        }
-        let rawIndex = lower - 1
-
-        func nextNonEmpty(after idx: Int) -> (index: Int, line: Line)? {
-            var i = max(0, idx + 1)
-            while i < lines.count {
-                if !lines[i].text.isEmpty { return (i, lines[i]) }
-                i += 1
-            }
-            return nil
-        }
-
-        func prevNonEmpty(before idx: Int) -> (index: Int, line: Line)? {
-            var i = min(lines.count - 1, idx - 1)
-            while i >= 0 {
-                if !lines[i].text.isEmpty { return (i, lines[i]) }
-                i -= 1
-            }
-            return nil
-        }
+        let rawIndex = upperBound(at: safeElapsed) - 1
 
         // Before the first timed line: instrumental intro
         if rawIndex < 0 {
-            let upcoming = nextNonEmpty(after: -1)
+            let upcoming = nonEmptyLine(startingAt: 0, step: 1)
             let wake = upcoming?.line.time ?? lines.first?.time
-            return Frame(
-                previousIndex: nil,
-                activeIndex: nil,
-                nextIndex: upcoming?.index,
-                previousText: nil,
-                activeText: nil,
-                nextText: upcoming?.line.text,
-                nextTime: upcoming?.line.time,
-                lineStart: 0,
-                lineEnd: wake ?? 0,
-                isInterlude: true,
-                activeProgress: 0,
-                nextWakeTime: wake
+            return timelineFrame(
+                previous: nil, active: nil, next: upcoming, start: 0, end: wake ?? 0,
+                progress: 0, nextWakeTime: wake
             )
         }
 
         let current = lines[rawIndex]
-        let previous = prevNonEmpty(before: rawIndex)
-        let upcoming = nextNonEmpty(after: rawIndex)
+        let previous = nonEmptyLine(startingAt: rawIndex - 1, step: -1)
+        let upcoming = nonEmptyLine(startingAt: rawIndex + 1, step: 1)
 
         // Explicit blank timestamp marker in LRC indicates an instrumental interlude
         if current.text.isEmpty {
-            return Frame(
-                previousIndex: previous?.index,
-                activeIndex: nil,
-                nextIndex: upcoming?.index,
-                previousText: previous?.line.text,
-                activeText: nil,
-                nextText: upcoming?.line.text,
-                nextTime: upcoming?.line.time,
-                lineStart: current.time,
-                lineEnd: upcoming?.line.time ?? current.time,
-                isInterlude: true,
-                activeProgress: 0,
-                nextWakeTime: upcoming?.line.time
+            let prior = previous.map { (index: $0.index, text: Optional($0.line.text)) }
+            return timelineFrame(
+                previous: prior, active: nil, next: upcoming, start: current.time,
+                end: upcoming?.line.time ?? current.time, progress: 0, nextWakeTime: upcoming?.line.time
             )
         }
 
@@ -417,19 +413,9 @@ public struct SongLyrics: Sendable, Equatable {
         }
 
         if let cutoff = interludeAt, safeElapsed >= cutoff {
-            return Frame(
-                previousIndex: rawIndex,
-                activeIndex: nil,
-                nextIndex: upcoming?.index,
-                previousText: current.text,
-                activeText: nil,
-                nextText: upcoming?.line.text,
-                nextTime: upcoming?.line.time,
-                lineStart: cutoff,
-                lineEnd: upcoming?.line.time ?? cutoff,
-                isInterlude: true,
-                activeProgress: 0,
-                nextWakeTime: upcoming?.line.time
+            return timelineFrame(
+                previous: (index: rawIndex, text: current.text), active: nil, next: upcoming,
+                start: cutoff, end: upcoming?.line.time ?? cutoff, progress: 0, nextWakeTime: upcoming?.line.time
             )
         }
 
@@ -440,18 +426,13 @@ public struct SongLyrics: Sendable, Equatable {
             return nextRawTime
         }()
 
-        return Frame(
-            previousIndex: previous?.index,
-            activeIndex: rawIndex,
-            nextIndex: upcoming?.index,
-            previousText: previous?.line.text,
-            activeText: current.text,
-            nextText: upcoming?.line.text,
-            nextTime: upcoming?.line.time,
-            lineStart: current.time,
-            lineEnd: lineEnd,
-            isInterlude: false,
-            activeProgress: progress,
+        return timelineFrame(
+            previous: previous.map { (index: $0.index, text: Optional($0.line.text)) },
+            active: (index: rawIndex, text: current.text),
+            next: upcoming,
+            start: current.time,
+            end: lineEnd,
+            progress: progress,
             nextWakeTime: wake
         )
     }

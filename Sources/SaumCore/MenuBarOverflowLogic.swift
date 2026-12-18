@@ -1,7 +1,8 @@
 import CoreGraphics
 import Foundation
 
-/// Metadata snapshot for a single macOS menu bar status item window (`kCGStatusWindowLevel == 25`).
+/// Metadata snapshot for a menu bar window. WindowServer reports status items at layer 25;
+/// macOS 26 may report third-party proxies hosted by Control Center rather than their owning app.
 public struct StatusBarWindowSnapshot: Sendable, Equatable, Identifiable {
     public var id: UInt32 { windowID }
     public let windowID: UInt32
@@ -45,7 +46,8 @@ public struct StatusBarWindowSnapshot: Sendable, Equatable, Identifiable {
 
 /// Pure geometric planner for menu bar overflow selection, barrier safety, and right-edge safe zone sizing.
 public enum MenuBarOverflowPlanner {
-    /// Expected macOS status bar window layer (`CGWindowLevelForKey(.statusWindow)`).
+    /// WindowServer's status-item geometry layer (`CGWindowLevelForKey(.statusWindow)`).
+    /// On macOS 26, Control Center can own proxy windows for both built-in items and third-party apps.
     public static let statusWindowLayer = 25
 
     /// Matches Saum's hide-barrier status item title (plus legacy titles retained for compatibility).
@@ -56,14 +58,12 @@ public enum MenuBarOverflowPlanner {
             || title == "SysPulse.HideBarrier"
     }
 
-    /// Ensures the hide barrier is strictly to the left of the primary Saum status item before expanding it to
-    /// hide left-side icons, preventing Saum from accidentally pushing itself off-screen.
+    /// Ensures the hide barrier is left of Saum's primary item before it expands and pushes Saum off-screen.
     public static func canSafelyCollapseBarrier(barrierMinX: CGFloat, mainItemMinX: CGFloat) -> Bool {
         barrierMinX.isFinite && mainItemMinX.isFinite && (barrierMinX + 1.0 < mainItemMinX)
     }
 
-    /// Ensures the hide barrier and primary Saum status item currently sit on the same display's menu bar strip
-    /// before comparing horizontal X coordinates across displays during multi-monitor focus transitions.
+    /// Confirms both items share a display strip before comparing X coordinates during multi-monitor focus changes.
     public static func areOnSameMenuBarStrip(barrierFrame: CGRect, mainFrame: CGRect) -> Bool {
         barrierFrame.minY.isFinite && mainFrame.minY.isFinite && abs(barrierFrame.minY - mainFrame.minY) <= 8.0
     }
@@ -80,8 +80,7 @@ public enum MenuBarOverflowPlanner {
         return interfaceClosed && mouseDownCountChanged && !pointerInsideShelf
     }
 
-    /// Recommends a default right-side safe zone width that stays clear of both the hardware notch and third-party
-    /// notch overlays (such as Atoll).
+    /// Recommends a right-side safe zone clear of the hardware notch and third-party overlays such as Atoll.
     public static func recommendedRightZoneWidth(
         screenMaxX: CGFloat,
         auxiliaryTopRightMinX: CGFloat?,
@@ -97,19 +96,36 @@ public enum MenuBarOverflowPlanner {
         return (Double(clamped) / 10.0).rounded() * 10.0
     }
 
-    /// Maximum plausible `NSStatusItem Preferred Position` value when scanning system suites.
-    /// A `5,000–10,000pt` hide barrier can temporarily push system items to `5,300–11,000pt`,
-    /// so we must not silently discard values `> 900` or previously displaced icons get trapped forever.
+    /// Maximum plausible system preference position; hide barriers can temporarily shift items above `10,000pt`.
+    /// Lower limits strand previously displaced icons.
     public static let maxPlausiblePreferredPosition: Double = 25_000.0
 
-    /// Default offset past a system item's right-edge `Preferred Position` when its live window width is unknown.
-    /// `24pt` clears the midpoint of standard `28–46pt` system icons (Spotlight, Sound, Wi-Fi, Input Source)
-    /// while staying strictly to the right of the adjacent third-party item's right edge.
+    /// Default offset past a system icon's right edge when its live width is unknown; keeps the primary clear of typical icons.
     public static let defaultSystemItemPrimaryOffset: Double = 24.0
 
-    /// Computes an offset from a status item's right-edge `Preferred Position` that lands strictly past its
-    /// horizontal midpoint (`width / 2`) while keeping both `primary` and `barrier` (`+2pt`) strictly before
-    /// the next item's right edge (`width`).
+    private static func isStatusItemGeometry(_ bounds: CGRect) -> Bool {
+        (14.0...48.0).contains(bounds.height) && (6.0...420.0).contains(bounds.width)
+    }
+
+    private static func isInMenuBarStrip(_ bounds: CGRect, displayBounds: CGRect) -> Bool {
+        bounds.minY >= displayBounds.minY - 6.0 && bounds.minY <= displayBounds.minY + 12.0
+    }
+
+    private static func visiblePreferredPositions(in values: [String: Any]) -> [(name: String, position: Double)] {
+        let prefix = "NSStatusItem Preferred Position "
+        return values.compactMap { key, rawValue in
+            guard key.hasPrefix(prefix) else { return nil }
+            let name = String(key.dropFirst(prefix.count))
+            for key in ["NSStatusItem VisibleCC \(name)", "NSStatusItem Visible \(name)"] {
+                if let visible = values[key] as? NSNumber, visible.intValue == 0 { return nil }
+            }
+            guard let position = (rawValue as? NSNumber)?.doubleValue, position.isFinite,
+                  position > 20.0, position <= maxPlausiblePreferredPosition else { return nil }
+            return (name, position)
+        }
+    }
+
+    /// Places primary past the icon midpoint while keeping primary and barrier before the next item's right edge.
     public static func systemItemPrimaryOffset(forWidth width: Double?) -> Double {
         guard let width, width.isFinite, width >= 12.0, width <= 240.0 else {
             return defaultSystemItemPrimaryOffset
@@ -149,9 +165,7 @@ public enum MenuBarOverflowPlanner {
         "audiovideomodule"
     ]
 
-    /// Returns whether a status bar window represents a built-in macOS system icon (Clock, Control Center,
-    /// Wi-Fi, Input Source, Battery, Sound, Bluetooth, Focus, Spotlight, Siri, etc.) that Clean Bar mode
-    /// must keep visible on the top menu bar rather than tucking behind the hide barrier.
+    /// Identifies built-in system icons that Clean Bar must keep visible rather than tucking behind its barrier.
     public static func isBuiltInSystemStatusItem(
         _ snapshot: StatusBarWindowSnapshot,
         resolvedBundleID: String? = nil
@@ -193,17 +207,14 @@ public enum MenuBarOverflowPlanner {
         }
     }
 
-    /// Resolves owning bundle identifiers for generic `"Item-0"` status windows on the primary display by matching
-    /// their horizontal offset relative to each display's rightmost status window (`Clock`) against secondary displays
-    /// (where macOS 26 Control Center labels each proxy window with its bundle identifier).
+    /// Resolves generic primary-display `Item-*` windows by matching offsets to named Control Center proxies on other displays.
     public static func peerBundleIdentifiersByWindowID(
         in windows: [StatusBarWindowSnapshot],
         primaryDisplayBounds: CGRect
     ) -> [UInt32: String] {
         let stripWindows = windows.filter { win in
             win.layer == statusWindowLayer
-                && win.bounds.height >= 14.0 && win.bounds.height <= 48.0
-                && win.bounds.width >= 6.0 && win.bounds.width <= 420.0
+                && isStatusItemGeometry(win.bounds)
         }
         let primaryMinY = primaryDisplayBounds.minY - 6.0
         let primaryMaxY = primaryDisplayBounds.minY + 12.0
@@ -256,40 +267,21 @@ public enum MenuBarOverflowPlanner {
         return resolved
     }
 
-    /// Computes the leftmost `NSStatusItem Preferred Position` among visible macOS system menu bar suites
-    /// (Control Center, TextInputMenuAgent, SystemUIServer, Spotlight, Siri) so Clean Minimal mode can anchor
-    /// Saum and its hide barrier directly to the left of all system icons with zero synthetic dragging.
+    /// Finds the rightmost visible system preference position for anchoring Saum and its barrier in Clean Minimal mode.
     public static func systemLeftBoundaryPreferredPosition(
         fromSuites suites: [[String: Any]],
         fallback: Double = 360.0
     ) -> Double {
-        let prefix = "NSStatusItem Preferred Position "
         var maxPos: Double = 0
         for dict in suites {
-            for (key, rawValue) in dict where key.hasPrefix(prefix) {
-                let itemName = String(key.dropFirst(prefix.count))
-                // Respect Control Center's explicit visibility flags when present (`VisibleCC <item> == 0` -> hidden).
-                if let visibleFlag = dict["NSStatusItem VisibleCC \(itemName)"] as? NSNumber,
-                   visibleFlag.intValue == 0 {
-                    continue
-                }
-                if let visibleFlag = dict["NSStatusItem Visible \(itemName)"] as? NSNumber,
-                   visibleFlag.intValue == 0 {
-                    continue
-                }
-                let pos: Double? = (rawValue as? NSNumber)?.doubleValue
-                if let pos, pos.isFinite, pos > 20, pos <= maxPlausiblePreferredPosition {
-                    maxPos = max(maxPos, pos)
-                }
+            for item in visiblePreferredPositions(in: dict) {
+                maxPos = max(maxPos, item.position)
             }
         }
         return maxPos > 0 ? maxPos : fallback
     }
 
-    /// Computes tightly paired `NSStatusItem Preferred Position` values for Clean Minimal mode:
-    /// `primary` clears the leftmost macOS system icon's midpoint (preventing Control Center from snapping
-    /// Saum to the right of Wi-Fi or Input Source), and `barrier` snaps `2pt` left of `primary` so no
-    /// third-party icon can wedge between them.
+    /// Places primary beyond the leftmost system icon's midpoint and the barrier `2pt` after primary.
     public static func cleanMinimalAnchorPositions(
         systemLeftBoundary: Double,
         leftmostSystemItemWidth: Double? = nil
@@ -303,10 +295,7 @@ public enum MenuBarOverflowPlanner {
         return (primary: primary, barrier: primary + 2.0)
     }
 
-    /// Computes Clean Minimal anchor positions combining BOTH macOS system preference suites (which preserve
-    /// sort-key order even when an icon was previously shifted past `5,000pt` by a hide barrier) AND live
-    /// onscreen built-in system windows (which catch freshly-enabled system icons such as Wi-Fi or Battery
-    /// that do not yet have a persisted `NSStatusItem Preferred Position` key).
+    /// Combines saved system sort keys with live built-in windows, including newly enabled items without saved positions.
     public static func cleanMinimalAnchorPositions(
         fromSuites suites: [(domain: String, values: [String: Any])],
         liveWindows: [StatusBarWindowSnapshot],
@@ -317,36 +306,19 @@ public enum MenuBarOverflowPlanner {
             in: liveWindows,
             primaryDisplayBounds: primaryDisplayBounds
         )
-        let primaryMinY = primaryDisplayBounds.minY - 6.0
-        let primaryMaxY = primaryDisplayBounds.minY + 12.0
         let primaryStrip = liveWindows.filter { win in
             win.layer == statusWindowLayer
-                && win.bounds.height >= 14.0 && win.bounds.height <= 48.0
-                && win.bounds.width >= 6.0 && win.bounds.width <= 420.0
-                && win.bounds.minY >= primaryMinY && win.bounds.minY <= primaryMaxY
+                && isStatusItemGeometry(win.bounds)
+                && isInMenuBarStrip(win.bounds, displayBounds: primaryDisplayBounds)
         }
 
-        let prefix = "NSStatusItem Preferred Position "
         var bestPrimary: Double = 0
 
         // Source A: System suite `NSStatusItem Preferred Position` entries (matched to live width when available).
         for suite in suites {
             let lowerDomain = suite.domain.lowercased()
-            for (key, rawValue) in suite.values where key.hasPrefix(prefix) {
-                let itemName = String(key.dropFirst(prefix.count))
-                if let visibleFlag = suite.values["NSStatusItem VisibleCC \(itemName)"] as? NSNumber,
-                   visibleFlag.intValue == 0 {
-                    continue
-                }
-                if let visibleFlag = suite.values["NSStatusItem Visible \(itemName)"] as? NSNumber,
-                   visibleFlag.intValue == 0 {
-                    continue
-                }
-                guard let pos = (rawValue as? NSNumber)?.doubleValue,
-                      pos.isFinite, pos > 20.0, pos <= maxPlausiblePreferredPosition else {
-                    continue
-                }
-
+            for item in visiblePreferredPositions(in: suite.values) {
+                let itemName = item.name
                 let matchedWin = primaryStrip.first { win in
                     if !itemName.hasPrefix("Item-"),
                        win.windowTitle.caseInsensitiveCompare(itemName) == .orderedSame {
@@ -371,7 +343,7 @@ public enum MenuBarOverflowPlanner {
                     return false
                 }
                 let matchedWidth = matchedWin.map { Double($0.bounds.width) }
-                let candidate = pos + systemItemPrimaryOffset(forWidth: matchedWidth)
+                let candidate = item.position + systemItemPrimaryOffset(forWidth: matchedWidth)
                 bestPrimary = max(bestPrimary, candidate)
             }
         }
@@ -399,10 +371,7 @@ public enum MenuBarOverflowPlanner {
         return (primary: clampedPrimary, barrier: clampedPrimary + 2.0)
     }
 
-    /// Computes the barrier's `Preferred Position` right after Control Center has placed `Saum.Primary`.
-    /// Only follows Control Center's normalized `Primary` coordinate when the macOS system suites themselves
-    /// are no longer at higher barrier-shifted sort keys (preventing the barrier from jumping right of Wi-Fi
-    /// if Control Center updated `Primary` before normalizing `com.apple.controlcenter`).
+    /// Follows Control Center's normalized primary only after system suites drop any higher barrier-shifted positions.
     public static func barrierPreferredPositionAfterPrimaryPlaced(
         seededPrimary: Double,
         currentPrimaryPreferredPosition: Double?,
@@ -421,8 +390,7 @@ public enum MenuBarOverflowPlanner {
         return max(seededPrimary, minAllowed) + 2.0
     }
 
-    /// Returns any built-in macOS system icons on the primary menu bar that ended up to the left of
-    /// `Saum.Primary` (including icons pushed offscreen behind the hide barrier).
+    /// Returns built-in primary-strip icons left of Saum.Primary, including icons hidden behind the barrier.
     public static func hiddenBuiltInSystemItems(
         in windows: [StatusBarWindowSnapshot],
         displayBounds: CGRect,
@@ -431,8 +399,6 @@ public enum MenuBarOverflowPlanner {
     ) -> [StatusBarWindowSnapshot] {
         guard !primaryBounds.isEmpty else { return [] }
         let peerBundleIDs = peerBundleIdentifiersByWindowID(in: windows, primaryDisplayBounds: displayBounds)
-        let menuBarTopMinY = displayBounds.minY - 6.0
-        let menuBarTopMaxY = displayBounds.minY + 12.0
 
         var excluded = [primaryBounds]
         if let barrierBounds, !barrierBounds.isEmpty {
@@ -442,9 +408,8 @@ public enum MenuBarOverflowPlanner {
         return windows.filter { win in
             guard win.layer == statusWindowLayer else { return false }
             let rect = win.bounds
-            guard rect.height >= 14.0 && rect.height <= 48.0 else { return false }
-            guard rect.width >= 6.0 && rect.width <= 420.0 else { return false }
-            guard rect.minY >= menuBarTopMinY && rect.minY <= menuBarTopMaxY else { return false }
+            guard isStatusItemGeometry(rect) else { return false }
+            guard isInMenuBarStrip(rect, displayBounds: displayBounds) else { return false }
             if excluded.contains(where: { rectsRoughlyMatch($0, rect) }) { return false }
             let title = win.windowTitle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             // macOS dynamically inserts transient AudioVideoModule privacy/capture indicators left of
@@ -460,14 +425,8 @@ public enum MenuBarOverflowPlanner {
         }
     }
 
-    /// Selects status bar item windows that should be collected into the Bartender-style overflow shelf:
-    /// - Filters strictly to top menu bar strip items (`layer == 25`, status bar height & y band).
-    /// - Excludes Saum's own primary item and hide-barrier item (works on both macOS 14/15 direct ownership
-    ///   and macOS 26 ControlCenter-hosted proxy windows via geometric frame matching).
-    /// - Excludes built-in macOS system components (Control Center, Clock, Wi-Fi, Focus, Input Source, etc.)
-    ///   so system controls are never tucked into the overflow shelf.
-    /// - Includes any remaining third-party item that is off-screen (`!isOnscreen`, e.g. pushed behind the notch
-    ///   or a `10_000pt` barrier) OR whose left edge extends further from the right edge than `rightSafeZoneWidth`.
+    /// Selects third-party status windows outside the right safe zone or off-screen for the overflow shelf.
+    /// Preserves built-in controls and excludes Saum's items across direct and Control Center proxy ownership.
     public static func selectOverflowWindows(
         from candidates: [StatusBarWindowSnapshot],
         displayBounds: CGRect,
@@ -475,8 +434,6 @@ public enum MenuBarOverflowPlanner {
         ownPID: Int32,
         excludedRects: [CGRect]
     ) -> [StatusBarWindowSnapshot] {
-        let menuBarTopMinY = displayBounds.minY - 6.0
-        let menuBarTopMaxY = displayBounds.minY + 12.0
         let safeThreshold = max(120.0, CGFloat(rightSafeZoneWidth))
         let peerBundleIDs = peerBundleIdentifiersByWindowID(in: candidates, primaryDisplayBounds: displayBounds)
 
@@ -489,9 +446,8 @@ public enum MenuBarOverflowPlanner {
 
             let rect = win.bounds
             // Filter out popovers, menus, or ultra-wide barrier windows (> 420pt).
-            guard rect.height >= 14.0 && rect.height <= 48.0 else { continue }
-            guard rect.width >= 6.0 && rect.width <= 420.0 else { continue }
-            guard rect.minY >= menuBarTopMinY && rect.minY <= menuBarTopMaxY else { continue }
+            guard isStatusItemGeometry(rect) else { continue }
+            guard isInMenuBarStrip(rect, displayBounds: displayBounds) else { continue }
             // Allow far-left offscreen coordinates (`x ≈ -10_000`) created when the `10_000pt` hide barrier is active.
             guard rect.maxX >= displayBounds.minX - 24_000.0 && rect.minX <= displayBounds.maxX + 4.0 else { continue }
 
@@ -520,9 +476,7 @@ public enum MenuBarOverflowPlanner {
         }
     }
 
-    /// Identifies dead/orphaned macOS 26 Control Center proxy windows (`windowTitle` empty or `"Item-*"`)
-    /// left behind when a menu bar app terminated abruptly: transparent backing store (no captured pixels)
-    /// and no live external owning process resolved via Accessibility or peer-display matching.
+    /// Identifies stale Control Center `Item-*` proxies with no pixels and no resolved external owner.
     public static func isOrphanedControlCenterProxy(
         _ snapshot: StatusBarWindowSnapshot,
         isControlCenterHost: Bool,
@@ -538,18 +492,14 @@ public enum MenuBarOverflowPlanner {
         return canCaptureImages || canResolveOwners
     }
 
-    /// Returns the off-screen overflow items that a temporary yield must bring back onto this display.
-    /// Only snapshots currently reported off-screen are tracked, so intentionally collected items in the
-    /// right safe zone do not make a yield appear to fail.
+    /// Returns off-screen overflow items to reveal, excluding intentionally collected visible items.
     public static func offscreenOverflowItemsToReveal(
         _ snapshots: [StatusBarWindowSnapshot]
     ) -> [StatusBarWindowSnapshot] {
         snapshots.filter { !$0.isOnscreen && $0.layer == statusWindowLayer }
     }
 
-    /// Returns tracked items that have not actually reappeared in the visible display bounds.
-    /// The WindowServer `isOnscreen` bit alone is insufficient because notch/edge-clipped windows can
-    /// still be reported on-screen.
+    /// Finds items still outside visible bounds; WindowServer may mark notch-clipped windows onscreen.
     public static func unrevealedStatusItemIDs(
         expected: [StatusBarWindowSnapshot],
         current: [StatusBarWindowSnapshot],
@@ -573,8 +523,7 @@ public enum MenuBarOverflowPlanner {
             && abs(axFrame.width - windowFrame.width) <= 16
     }
 
-    /// Control Center draws a separate copy on each display. Only match an item whose offset
-    /// from Saum's corresponding anchor and whose width both agree.
+    /// Matches Control Center's per-display copies by offset from Saum's anchor and item width.
     public static func menuBarCopies(
         of item: StatusBarWindowSnapshot,
         relativeTo anchor: StatusBarWindowSnapshot,

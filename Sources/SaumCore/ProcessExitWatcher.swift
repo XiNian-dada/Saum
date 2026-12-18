@@ -94,6 +94,9 @@ public struct ProcessExitNotice: Identifiable, Equatable, Sendable {
 
 /// Zero-polling kernel `kqueue` (`EVFILT_PROC` + `NOTE_EXIT`) watcher supporting shared multi-consumer tokens per PID.
 /// Creates the `kqueue` fd lazily on the first watch and closes it completely as soon as no watches remain.
+/// All mutable state and kernel registrations are confined to `queue`, including DispatchSource delivery.
+/// Public operations synchronize with that queue, while exit callbacks run outside it to permit reentrant calls.
+/// Cancellation detaches the fd immediately and its source's cancel handler closes the captured fd exactly once.
 public final class ProcessExitWatcher: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.leeinx.saum.process-exit-watcher")
     private var kqFD: Int32 = -1
@@ -157,52 +160,30 @@ public final class ProcessExitWatcher: @unchecked Sendable {
 
             let isFirstWatcherForPID = (callbacksByPID[pid] == nil)
             if isFirstWatcherForPID {
-                var kev = Darwin.kevent(
-                    ident: UInt(pid),
-                    filter: Int16(EVFILT_PROC),
+                let error = registerKevent(
+                    kq: kqFD,
+                    pid: pid,
                     flags: UInt16(EV_ADD | EV_ENABLE | EV_ONESHOT),
-                    fflags: UInt32(NOTE_EXIT),
-                    data: 0,
-                    udata: nil
+                    fflags: UInt32(NOTE_EXIT)
                 )
-                var zero = timespec(tv_sec: 0, tv_nsec: 0)
-                let res = withUnsafePointer(to: &kev) { ptr in
-                    withUnsafePointer(to: &zero) { timePtr in
-                        kevent(kqFD, ptr, 1, nil, 0, timePtr)
-                    }
-                }
-                if res < 0 {
-                    let err = errno
+                if let error {
                     if callbacksByPID.isEmpty {
                         teardownKQueueLocked()
                     }
-                    switch err {
+                    switch error {
                     case ESRCH:
                         return .alreadyExited
                     case EPERM, EACCES:
                         return .permissionDenied
                     default:
-                        return .failed(errno: err)
+                        return .failed(errno: error)
                     }
                 }
             }
 
             guard Self.readProcessIdentity(pid: pid) == identity else {
                 if isFirstWatcherForPID && kqFD >= 0 {
-                    var del = Darwin.kevent(
-                        ident: UInt(pid),
-                        filter: Int16(EVFILT_PROC),
-                        flags: UInt16(EV_DELETE),
-                        fflags: 0,
-                        data: 0,
-                        udata: nil
-                    )
-                    var zero = timespec(tv_sec: 0, tv_nsec: 0)
-                    _ = withUnsafePointer(to: &del) { ptr in
-                        withUnsafePointer(to: &zero) { timePtr in
-                            kevent(kqFD, ptr, 1, nil, 0, timePtr)
-                        }
-                    }
+                    _ = registerKevent(kq: kqFD, pid: pid, flags: UInt16(EV_DELETE), fflags: 0)
                 }
                 if callbacksByPID.isEmpty {
                     teardownKQueueLocked()
@@ -227,20 +208,7 @@ public final class ProcessExitWatcher: @unchecked Sendable {
             if map.isEmpty {
                 callbacksByPID.removeValue(forKey: pid)
                 if kqFD >= 0 {
-                    var kev = Darwin.kevent(
-                        ident: UInt(pid),
-                        filter: Int16(EVFILT_PROC),
-                        flags: UInt16(EV_DELETE),
-                        fflags: 0,
-                        data: 0,
-                        udata: nil
-                    )
-                    var zero = timespec(tv_sec: 0, tv_nsec: 0)
-                    _ = withUnsafePointer(to: &kev) { ptr in
-                        withUnsafePointer(to: &zero) { timePtr in
-                            kevent(kqFD, ptr, 1, nil, 0, timePtr)
-                        }
-                    }
+                    _ = registerKevent(kq: kqFD, pid: pid, flags: UInt16(EV_DELETE), fflags: 0)
                 }
             } else {
                 callbacksByPID[pid] = map
@@ -260,6 +228,18 @@ public final class ProcessExitWatcher: @unchecked Sendable {
         }
     }
 
+    private func registerKevent(kq: Int32, pid: Int32, flags: UInt16, fflags: UInt32) -> Int32? {
+        var event = Darwin.kevent(ident: UInt(pid), filter: Int16(EVFILT_PROC), flags: flags, fflags: fflags, data: 0, udata: nil)
+        var timeout = timespec(tv_sec: 0, tv_nsec: 0)
+        return withUnsafePointer(to: &event) { eventPointer in
+            withUnsafePointer(to: &timeout) { timeoutPointer in
+                let result = kevent(kq, eventPointer, 1, nil, 0, timeoutPointer)
+                return result < 0 ? errno : nil
+            }
+        }
+    }
+
+    /// Opens only while watched PIDs exist. The cancel handler owns closing even if a new fd is opened meanwhile.
     private func ensureKQueueLocked() -> Bool {
         if kqFD >= 0, readSource != nil {
             return true

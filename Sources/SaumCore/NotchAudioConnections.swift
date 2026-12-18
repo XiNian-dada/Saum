@@ -142,8 +142,7 @@ public enum AirPodsModel: String, Sendable, Equatable, Hashable, CaseIterable {
         }
     }
 
-    /// Infers the AirPods / Beats generation from CoreAudio `modelName`, `modelUID`, or `deviceName`
-    /// when a Bluetooth Product ID has not yet been read.
+    /// Infers the hardware generation from CoreAudio model names when Bluetooth Product ID is unavailable.
     public static func infer(from names: [String?]) -> AirPodsModel? {
         for raw in names {
             guard let name = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { continue }
@@ -209,7 +208,10 @@ package struct NotchAudioNotice: Sendable, Equatable {
                 default: nil
                 }
             }
-            guard halStates.count == 2, primarySide == 1 || primarySide == 2 else { self.init(); return }
+            guard halStates.count == 2, primarySide == 1 || primarySide == 2 else {
+                self.init()
+                return
+            }
             let leftIndex = primarySide == 1 ? 0 : 1
             self.init(left: outside(halStates[leftIndex]), right: outside(halStates[1 - leftIndex]))
         }
@@ -238,19 +240,7 @@ package struct NotchAudioNotice: Sendable, Equatable {
 
     package func adoptingHALNotice(_ incoming: Self) -> Self {
         let mergedPlacement = incoming.placement.supplementing(placement)
-        let mergedBattery: Battery? = if incoming.battery != nil || battery != nil {
-            {
-                let b = Battery(
-                    leftPercent: incoming.battery?.leftPercent ?? battery?.leftPercent,
-                    rightPercent: incoming.battery?.rightPercent ?? battery?.rightPercent,
-                    casePercent: incoming.battery?.casePercent ?? battery?.casePercent,
-                    mainPercent: incoming.battery?.mainPercent ?? battery?.mainPercent
-                )
-                return (b.hasEarReadings || b.casePercent != nil || b.mainPercent != nil) ? b : nil
-            }()
-        } else {
-            nil
-        }
+        let mergedBattery = incoming.battery?.supplementing(battery) ?? battery?.supplementing(incoming.battery)
         return Self(
             id: incoming.id,
             kind: incoming.kind,
@@ -290,6 +280,16 @@ package struct NotchAudioNotice: Sendable, Equatable {
             self.mainPercent = Self.validPercent(mainPercent)
         }
 
+        package func supplementing(_ previous: Self?) -> Self? {
+            let combined = Self(
+                leftPercent: leftPercent ?? previous?.leftPercent,
+                rightPercent: rightPercent ?? previous?.rightPercent,
+                casePercent: casePercent ?? previous?.casePercent,
+                mainPercent: mainPercent ?? previous?.mainPercent
+            )
+            return combined.hasEarReadings || combined.casePercent != nil || combined.mainPercent != nil ? combined : nil
+        }
+
         private static func validPercent(_ value: Int?) -> Int? {
             guard let value, (0...100).contains(value) else { return nil }
             return value
@@ -316,8 +316,7 @@ package struct NotchAudioNotice: Sendable, Equatable {
     }
 
     package init(id: String, kind: Kind, model: AirPodsModel? = nil, productID: UInt16? = nil,
-                 displayName: String? = nil, battery: Battery? = nil,
-                 placement: Placement = .init(), previousPlacement: Placement? = nil) {
+                 displayName: String? = nil, battery: Battery? = nil, placement: Placement = .init(), previousPlacement: Placement? = nil) {
         self.id = id
         self.kind = kind
         self.model = model
@@ -337,13 +336,8 @@ public enum AirPodsListeningMode: Int, Sendable, Equatable, CaseIterable {
     case adaptive = 4
 
     public init?(halValue: UInt32) {
-        switch halValue {
-        case 1: self = .off
-        case 2: self = .noiseCancellation
-        case 3: self = .transparency
-        case 4: self = .adaptive
-        default: return nil
-        }
+        guard let mode = Self(rawValue: Int(halValue)) else { return nil }
+        self = mode
     }
 
     public var titleKey: String {
@@ -364,13 +358,8 @@ public struct AirPodsListeningModeNotice: Sendable, Equatable {
     public let mode: AirPodsListeningMode
     public let previousMode: AirPodsListeningMode?
 
-    public init(
-        id: UUID = UUID(),
-        deviceKey: String,
-        deviceName: String,
-        mode: AirPodsListeningMode,
-        previousMode: AirPodsListeningMode? = nil
-    ) {
+    public init(id: UUID = UUID(), deviceKey: String, deviceName: String, mode: AirPodsListeningMode,
+                previousMode: AirPodsListeningMode? = nil) {
         self.id = id
         self.deviceKey = deviceKey
         self.deviceName = deviceName
@@ -423,8 +412,8 @@ package enum NotchAudioOutput {
         package let displayName: String?
         package let battery: NotchAudioNotice.Battery?
 
-        package init(isAirPods: Bool, model: AirPodsModel? = nil, productID: UInt16? = nil,
-                     displayName: String? = nil, battery: NotchAudioNotice.Battery? = nil) {
+        package init(isAirPods: Bool, model: AirPodsModel? = nil, productID: UInt16? = nil, displayName: String? = nil,
+                     battery: NotchAudioNotice.Battery? = nil) {
             self.isAirPods = isAirPods
             self.model = model
             self.productID = productID
@@ -433,32 +422,15 @@ package enum NotchAudioOutput {
         }
 
         package func supplementing(_ prior: Self?) -> Self {
-            let battery: NotchAudioNotice.Battery?
-            if let latest = self.battery, let previous = prior?.battery {
-                battery = NotchAudioNotice.Battery(leftPercent: latest.leftPercent ?? previous.leftPercent,
-                                                   rightPercent: latest.rightPercent ?? previous.rightPercent,
-                                                   casePercent: latest.casePercent ?? previous.casePercent,
-                                                   mainPercent: latest.mainPercent ?? previous.mainPercent)
-            } else {
-                battery = self.battery ?? prior?.battery
-            }
-            return Self(isAirPods: isAirPods || prior?.isAirPods == true,
-                        model: model ?? prior?.model,
-                        productID: productID ?? prior?.productID,
-                        displayName: displayName ?? prior?.displayName, battery: battery)
+            let battery = self.battery?.supplementing(prior?.battery) ?? prior?.battery
+            return Self(isAirPods: isAirPods || prior?.isAirPods == true, model: model ?? prior?.model,
+                        productID: productID ?? prior?.productID, displayName: displayName ?? prior?.displayName, battery: battery)
         }
     }
 
-    package static func kind(
-        transport: Transport,
-        headphoneTerminal: Bool,
-        jackConnected: Bool? = nil,
-        builtInHeadphoneRoute: Bool = false,
-        manufacturer: String? = nil,
-        modelName: String? = nil,
-        modelUID: String? = nil,
-        deviceName: String? = nil
-    ) -> NotchAudioNotice.Kind? {
+    package static func kind(transport: Transport, headphoneTerminal: Bool, jackConnected: Bool? = nil,
+                             builtInHeadphoneRoute: Bool = false, manufacturer: String? = nil, modelName: String? = nil,
+                             modelUID: String? = nil, deviceName: String? = nil) -> NotchAudioNotice.Kind? {
         switch transport {
         case .builtIn:
             return jackConnected != false && (headphoneTerminal || builtInHeadphoneRoute) ? .headphones : nil
@@ -566,15 +538,16 @@ package enum NotchAudioOutput {
     }
 
     private static func unambiguousBattery(_ readings: [NotchAudioNotice.Battery]) -> NotchAudioNotice.Battery? {
-        func percent(_ component: KeyPath<NotchAudioNotice.Battery, Int?>) -> Int? {
-            let values = Set(readings.compactMap { $0[keyPath: component] })
+        let percent: (KeyPath<NotchAudioNotice.Battery, Int?>) -> Int? = { keyPath in
+            let values = Set(readings.compactMap { $0[keyPath: keyPath] })
             return values.count == 1 ? values.first : nil
         }
-
-        let level = NotchAudioNotice.Battery(leftPercent: percent(\.leftPercent),
-                                           rightPercent: percent(\.rightPercent),
-                                           casePercent: percent(\.casePercent),
-                                           mainPercent: percent(\.mainPercent))
+        let level = NotchAudioNotice.Battery(
+            leftPercent: percent(\.leftPercent),
+            rightPercent: percent(\.rightPercent),
+            casePercent: percent(\.casePercent),
+            mainPercent: percent(\.mainPercent)
+        )
         return level.hasEarReadings || level.mainPercent != nil || level.casePercent != nil ? level : nil
     }
 
@@ -647,10 +620,12 @@ package struct NotchAudioConnections {
         return endpoint.announced ? next : nil
     }
 
-    package mutating func update(_ outputs: [String: NotchAudioNotice.Kind], pendingBluetooth: Set<String> = [],
-                                 models: [String: AirPodsModel] = [:], productIDs: [String: UInt16] = [:],
-                                 displayNames: [String: String] = [:], batteries: [String: NotchAudioNotice.Battery] = [:],
-                                 placements: [String: NotchAudioNotice.Placement] = [:]) -> Changes {
+    package mutating func update(
+        _ outputs: [String: NotchAudioNotice.Kind], pendingBluetooth: Set<String> = [],
+        models: [String: AirPodsModel] = [:], productIDs: [String: UInt16] = [:],
+        displayNames: [String: String] = [:], batteries: [String: NotchAudioNotice.Battery] = [:],
+        placements: [String: NotchAudioNotice.Placement] = [:]
+    ) -> Changes {
         let availableOutputs = Set(outputs.keys).union(pendingBluetooth)
         // An existing Bluetooth output may learn its AirPods identity just after monitoring starts.
         let baseline = baselineOutputs?.intersection(availableOutputs) ?? availableOutputs

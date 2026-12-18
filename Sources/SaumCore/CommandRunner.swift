@@ -69,22 +69,41 @@ public enum CommandRunner {
     }
 }
 
+private struct BoundedOutputBuffer {
+    var data = Data()
+    var discardedBytes = 0
+    var done = false
+
+    mutating func append(bytes: UnsafePointer<UInt8>, count: Int, maxBytes: Int, hardDiscardLimit: Int) -> Bool {
+        let taken = min(count, max(0, maxBytes - data.count))
+        if taken > 0 {
+            data.append(bytes, count: taken)
+        }
+        discardedBytes += count - taken
+        return discardedBytes >= hardDiscardLimit
+    }
+
+    mutating func markEOF() {
+        done = true
+    }
+}
+
+/// Safety: OSAllocatedUnfairLock<State> protects all mutable execution state, including global deadline callbacks.
+/// Pipe reads, DispatchSource delivery, spawn and reaper callbacks share the serial ioQueue. Temporary read pointers
+/// never escape their allocation or the synchronous withLockUnchecked closure, so draining needs no pointer boxing.
 private final class ProcessExecution: @unchecked Sendable {
+    private typealias Completion = (continuation: CheckedContinuation<CommandResult, Never>, result: CommandResult)
+
     private struct State {
         var continuation: CheckedContinuation<CommandResult, Never>?
         var started = false
         var launching = false
         var finished = false
         var processExited = false
-        var stdoutDone = false
-        var stderrDone = false
+        var stdout = BoundedOutputBuffer()
+        var stderr = BoundedOutputBuffer()
         var timedOut = false
         var cancelled = false
-        var truncated = false
-        var stdoutData = Data()
-        var stderrData = Data()
-        var stdoutDiscardedBytes = 0
-        var stderrDiscardedBytes = 0
         var processID: pid_t?
         var terminationStatus: Int32 = -1
         var terminationPending = false
@@ -95,6 +114,43 @@ private final class ProcessExecution: @unchecked Sendable {
         var stderrSource: DispatchSourceRead?
         var deadlineTimer: DispatchSourceTimer?
         var drainGraceTimer: DispatchSourceTimer?
+
+        mutating func markEOF(isStdout: Bool) {
+            if isStdout {
+                stdout.markEOF()
+                stdoutSource = nil
+            } else {
+                stderr.markEOF()
+                stderrSource = nil
+            }
+        }
+
+        mutating func finish(errorMessage: String? = nil) -> Completion? {
+            guard !finished else { return nil }
+            finished = true
+            deadlineTimer?.cancel()
+            deadlineTimer = nil
+            drainGraceTimer?.cancel()
+            drainGraceTimer = nil
+            stdoutSource?.cancel()
+            stdoutSource = nil
+            stderrSource?.cancel()
+            stderrSource = nil
+            let result = CommandResult(
+                exitCode: processExited ? terminationStatus : -1,
+                stdout: String(decoding: stdout.data, as: UTF8.self),
+                stderr: errorMessage ?? String(decoding: stderr.data, as: UTF8.self),
+                timedOut: timedOut,
+                truncated: stdout.discardedBytes > 0 || stderr.discardedBytes > 0,
+                cancelled: cancelled
+            )
+            stdoutPipe = nil
+            stderrPipe = nil
+            processID = nil
+            guard let continuation else { return nil }
+            self.continuation = nil
+            return (continuation, result)
+        }
     }
 
     private static let sharedUtilityQueue = DispatchQueue(label: "com.leeinx.saum.cmd.utility", qos: .utility)
@@ -155,46 +211,27 @@ private final class ProcessExecution: @unchecked Sendable {
             return t
         }
 
-        enum ImmediateOutcome {
-            case run
-            case cancelled
-            case timedOut
-        }
-
-        let immediate = state.withLock { st -> ImmediateOutcome in
+        let immediate = state.withLock { st -> Completion? in
             st.continuation = continuation
             st.started = true
             if st.cancelled {
-                st.finished = true
-                return .cancelled
+                return st.finish()
             }
             if let deadline, deadline.isExpired() {
                 st.timedOut = true
-                st.finished = true
-                return .timedOut
+                return st.finish()
             }
             st.deadlineTimer = timer
-            return .run
+            return nil
         }
 
-        switch immediate {
-        case .cancelled:
+        if let immediate {
             timer?.cancel()
             timer?.resume()
-            continuation.resume(
-                returning: CommandResult(exitCode: -1, stdout: "", stderr: "", timedOut: false, truncated: false, cancelled: true)
-            )
+            immediate.continuation.resume(returning: immediate.result)
             return
-        case .timedOut:
-            timer?.cancel()
-            timer?.resume()
-            continuation.resume(
-                returning: CommandResult(exitCode: -1, stdout: "", stderr: "", timedOut: true, truncated: false, cancelled: false)
-            )
-            return
-        case .run:
-            timer?.resume()
         }
+        timer?.resume()
 
         ioQueue.async { [self] in
             launchOnIOQueue()
@@ -202,7 +239,7 @@ private final class ProcessExecution: @unchecked Sendable {
     }
 
     func cancelFromTask() {
-        let immediateCont = state.withLock { st -> CheckedContinuation<CommandResult, Never>? in
+        let immediate = state.withLock { st -> Completion? in
             if st.finished { return nil }
             st.cancelled = true
             if !st.started {
@@ -210,20 +247,13 @@ private final class ProcessExecution: @unchecked Sendable {
             }
             if st.processID == nil && !st.launching {
                 // Not launched yet on ioQueue; complete immediately and cancel shared deadline timer.
-                st.finished = true
-                st.deadlineTimer?.cancel()
-                st.deadlineTimer = nil
-                let c = st.continuation
-                st.continuation = nil
-                return c
+                return st.finish()
             }
             return nil
         }
 
-        if let immediateCont {
-            immediateCont.resume(
-                returning: CommandResult(exitCode: -1, stdout: "", stderr: "", timedOut: false, truncated: false, cancelled: true)
-            )
+        if let immediate {
+            immediate.continuation.resume(returning: immediate.result)
             return
         }
 
@@ -233,25 +263,18 @@ private final class ProcessExecution: @unchecked Sendable {
     }
 
     private func handleDeadlineExpired() {
-        let outcome = state.withLock { st -> (pid: pid_t?, immediateCont: CheckedContinuation<CommandResult, Never>?) in
+        let outcome = state.withLock { st -> (pid: pid_t?, immediate: Completion?) in
             guard !st.finished else { return (nil, nil) }
             st.timedOut = true
             if st.processID == nil && !st.launching {
                 // Still queued on ioQueue or before spawn: complete caller immediately.
-                st.finished = true
-                st.deadlineTimer?.cancel()
-                st.deadlineTimer = nil
-                let c = st.continuation
-                st.continuation = nil
-                return (nil, c)
+                return (nil, st.finish())
             }
             return (st.processID, nil)
         }
 
-        if let immediateCont = outcome.immediateCont {
-            immediateCont.resume(
-                returning: CommandResult(exitCode: -1, stdout: "", stderr: "", timedOut: true, truncated: false, cancelled: false)
-            )
+        if let immediate = outcome.immediate {
+            immediate.continuation.resume(returning: immediate.result)
             return
         }
 
@@ -307,7 +330,7 @@ private final class ProcessExecution: @unchecked Sendable {
             st.stderrPipe = stderrPipe
             st.stdoutSource = outSource
             st.stderrSource = errSource
-            st.stderrDone = errSource == nil
+            if errSource == nil { st.stderr.markEOF() }
             return false
         }
 
@@ -448,24 +471,13 @@ private final class ProcessExecution: @unchecked Sendable {
     }
 
     private func completeSpawnFailure(_ message: String) {
-        let completion = state.withLock { st -> (CheckedContinuation<CommandResult, Never>?, Bool, Bool) in
+        let completion = state.withLock { st in
             st.launching = false
-            guard !st.finished else { return (nil, st.timedOut, st.cancelled) }
-            st.finished = true
-            st.deadlineTimer?.cancel()
-            st.deadlineTimer = nil
-            let continuation = st.continuation
-            st.continuation = nil
-            return (continuation, st.timedOut, st.cancelled)
+            return st.finish(errorMessage: message)
         }
-        completion.0?.resume(returning: CommandResult(
-            exitCode: -1,
-            stdout: "",
-            stderr: message,
-            timedOut: completion.1,
-            truncated: false,
-            cancelled: completion.2
-        ))
+        if let completion {
+            completion.continuation.resume(returning: completion.result)
+        }
     }
 
     private func makeReadSource(pipe: Pipe, isStdout: Bool) -> DispatchSourceRead {
@@ -493,41 +505,15 @@ private final class ProcessExecution: @unchecked Sendable {
                 reachedEOF = true
                 return
             }
-            nonisolated(unsafe) let readPtr = baseAddress
-
             while true {
-                let n = Darwin.read(fd, readPtr, buffer.count)
+                let n = Darwin.read(fd, baseAddress, buffer.count)
                 if n > 0 {
-                    let shouldAbort = state.withLock { st -> Bool in
+                    let shouldAbort = state.withLockUnchecked { st -> Bool in
                         guard !st.finished else { return false }
                         if isStdout {
-                            let remaining = max(0, maxOutputBytes - st.stdoutData.count)
-                            if remaining > 0 {
-                                let take = min(n, remaining)
-                                st.stdoutData.append(readPtr, count: take)
-                                if take < n {
-                                    st.truncated = true
-                                    st.stdoutDiscardedBytes += (n - take)
-                                }
-                            } else {
-                                st.truncated = true
-                                st.stdoutDiscardedBytes += n
-                            }
-                            return st.stdoutDiscardedBytes >= hardDiscardLimit
+                            return st.stdout.append(bytes: baseAddress, count: n, maxBytes: maxOutputBytes, hardDiscardLimit: hardDiscardLimit)
                         } else {
-                            let remaining = max(0, maxOutputBytes - st.stderrData.count)
-                            if remaining > 0 {
-                                let take = min(n, remaining)
-                                st.stderrData.append(readPtr, count: take)
-                                if take < n {
-                                    st.truncated = true
-                                    st.stderrDiscardedBytes += (n - take)
-                                }
-                            } else {
-                                st.truncated = true
-                                st.stderrDiscardedBytes += n
-                            }
-                            return st.stderrDiscardedBytes >= hardDiscardLimit
+                            return st.stderr.append(bytes: baseAddress, count: n, maxBytes: maxOutputBytes, hardDiscardLimit: hardDiscardLimit)
                         }
                     }
                     if shouldAbort {
@@ -551,38 +537,14 @@ private final class ProcessExecution: @unchecked Sendable {
             }
         }
 
-        if exceededHardLimit {
-            // Child is flooding far beyond cap: terminate process and complete cleanly with truncated output.
+        if reachedEOF || exceededHardLimit {
             source.cancel()
-            let pid = state.withLock { st -> pid_t? in
-                if isStdout {
-                    st.stdoutDone = true
-                    st.stdoutSource = nil
-                } else {
-                    st.stderrDone = true
-                    st.stderrSource = nil
-                }
+            let pid = state.withLock { st in
+                st.markEOF(isStdout: isStdout)
                 return st.processID
             }
-            if let pid {
-                terminateProcess(pid)
-            }
-            finishIfReady(force: true)
-            return
-        }
-
-        if reachedEOF {
-            source.cancel()
-            state.withLock { st in
-                if isStdout {
-                    st.stdoutDone = true
-                    st.stdoutSource = nil
-                } else {
-                    st.stderrDone = true
-                    st.stderrSource = nil
-                }
-            }
-            finishIfReady(force: false)
+            if exceededHardLimit, let pid { terminateProcess(pid) }
+            finishIfReady(force: exceededHardLimit)
         }
     }
 
@@ -594,7 +556,7 @@ private final class ProcessExecution: @unchecked Sendable {
                     ? ((waitStatus >> 8) & 0xff)
                     : (waitStatus & 0x7f)
             }
-            return !st.finished && !(st.stdoutDone && st.stderrDone)
+            return !st.finished && !(st.stdout.done && st.stderr.done)
         }
 
         let terminationPending = state.withLock { $0.terminationPending }
@@ -679,42 +641,15 @@ private final class ProcessExecution: @unchecked Sendable {
     }
 
     private func finishIfReady(force: Bool, reapWaitExpired: Bool = false) {
-        let completion: (CheckedContinuation<CommandResult, Never>, CommandResult)? = state.withLock { st in
+        let completion = state.withLock { st -> Completion? in
             guard !st.finished else { return nil }
-            if !force && !(st.processExited && st.stdoutDone && st.stderrDone) {
+            if !force && !(st.processExited && st.stdout.done && st.stderr.done) {
                 return nil
             }
             if st.terminationPending && !reapWaitExpired && (!st.processExited || !st.terminationGraceElapsed) {
                 return nil
             }
-            st.finished = true
-            st.deadlineTimer?.cancel()
-            st.deadlineTimer = nil
-            st.drainGraceTimer?.cancel()
-            st.drainGraceTimer = nil
-            st.stdoutSource?.cancel()
-            st.stdoutSource = nil
-            st.stderrSource?.cancel()
-            st.stderrSource = nil
-
-            let exitCode = st.processExited ? st.terminationStatus : -1
-
-            let result = CommandResult(
-                exitCode: exitCode,
-                stdout: String(decoding: st.stdoutData, as: UTF8.self),
-                stderr: String(decoding: st.stderrData, as: UTF8.self),
-                timedOut: st.timedOut,
-                truncated: st.truncated,
-                cancelled: st.cancelled
-            )
-
-            st.stdoutPipe = nil
-            st.stderrPipe = nil
-            st.processID = nil
-
-            guard let cont = st.continuation else { return nil }
-            st.continuation = nil
-            return (cont, result)
+            return st.finish()
         }
 
         if let (cont, result) = completion {

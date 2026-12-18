@@ -266,6 +266,14 @@ public enum BatteryMonitor {
         preloadedThermalPower: SMCThermalPowerSnapshot? = nil,
         preloadedControlState: SMCBatteryControlState? = nil
     ) -> BatteryReadResult {
+        func integerValue(_ key: String, fallback: Int = 0) -> Int {
+            dict[key] as? Int ?? fallback
+        }
+
+        func booleanValue(_ key: String) -> Bool {
+            (dict[key] as? Bool) ?? ((dict[key] as? Int ?? 0) != 0)
+        }
+
         let installed: Bool
         if let boolVal = dict["BatteryInstalled"] as? Bool {
             installed = boolVal
@@ -281,18 +289,18 @@ public enum BatteryMonitor {
         guard let rawCapacity = dict["CurrentCapacity"], let number = rawCapacity as? NSNumber,
               CFGetTypeID(number) != CFBooleanGetTypeID(), !CFNumberIsFloatType(number),
               let chargePercent = rawCapacity as? Int, (0...100).contains(chargePercent) else { return .transientError }
-        let externalConnected = (dict["ExternalConnected"] as? Bool) ?? ((dict["ExternalConnected"] as? Int ?? 0) != 0)
-        let isCharging = (dict["IsCharging"] as? Bool) ?? ((dict["IsCharging"] as? Int ?? 0) != 0)
-        let fullyCharged = (dict["FullyCharged"] as? Bool) ?? ((dict["FullyCharged"] as? Int ?? 0) != 0)
+        let externalConnected = booleanValue("ExternalConnected")
+        let isCharging = booleanValue("IsCharging")
+        let fullyCharged = booleanValue("FullyCharged")
 
-        let rawTime = dict["TimeRemaining"] as? Int ?? 65535
+        let rawTime = integerValue("TimeRemaining", fallback: 65535)
         let timeRemainingMinutes: Int? = (rawTime > 0 && rawTime < 65535) ? rawTime : nil
 
-        let designMah = dict["DesignCapacity"] as? Int ?? 0
-        let rawMaxMah = dict["AppleRawMaxCapacity"] as? Int ?? (dict["MaxCapacity"] as? Int ?? 0)
-        let nominalMah = dict["NominalChargeCapacity"] as? Int ?? rawMaxMah
-        let rawCurrentMah = dict["AppleRawCurrentCapacity"] as? Int ?? 0
-        let cycleCount = dict["CycleCount"] as? Int ?? 0
+        let designMah = integerValue("DesignCapacity")
+        let rawMaxMah = integerValue("AppleRawMaxCapacity", fallback: integerValue("MaxCapacity"))
+        let nominalMah = integerValue("NominalChargeCapacity", fallback: rawMaxMah)
+        let rawCurrentMah = integerValue("AppleRawCurrentCapacity")
+        let cycleCount = integerValue("CycleCount")
 
         let rawTemp = dict["Temperature"] as? Int
         let fallbackTempC = rawTemp.map { Double($0) / 100.0 }
@@ -300,7 +308,7 @@ public enum BatteryMonitor {
         let amperageMa = (dict["InstantAmperage"] as? NSNumber)?.intValue
             ?? (dict["Amperage"] as? NSNumber)?.intValue
             ?? 0
-        let voltageMv = dict["Voltage"] as? Int ?? 0
+        let voltageMv = integerValue("Voltage")
         let batterySerial = dict["Serial"] as? String
 
         let adapter = dict["AdapterDetails"] as? [String: Any]

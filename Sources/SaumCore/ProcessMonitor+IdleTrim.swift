@@ -1,39 +1,114 @@
 import Foundation
 
 extension ProcessMonitor {
-    static func listUserPIDs(uid: UInt32) -> [Int32] {
-        collectUserPIDs(uid: uid)
-    }
+    /// Samples current-UID processes with Darwin `proc_pid_rusage` for low-cost anomaly detection.
+    public func sampleLightweightUserProcesses(now: Date = Date()) -> [ProcessEntry] {
+        let pids = Self.collectUserPIDs(uid: currentUID)
+        let hotThreshold = min(20.0, tracker.cpuThresholdPercent)
+        var nextRusage: [Int32: RusageSample] = [:]
+        nextRusage.reserveCapacity(pids.count)
+        var candidates: [LightweightCandidate] = []
+        candidates.reserveCapacity(min(pids.count, 8))
+        var trackerInputs: [RunawayCPUTracker.SampleInput] = []
+        trackerInputs.reserveCapacity(min(pids.count, 8))
 
-    func resolveLightweightIdentity(
-        pid: Int32, startAbstime: UInt64, path: String, reused: Bool
-    ) -> CachedIdentity {
-        if !reused,
-           let cached = cachedIdentityByPID[pid],
-           Self.isSameProcessInstance(
-               cached, uid: currentUID, startAbstime: startAbstime,
-               startTimeSec: 0, startTimeUsec: 0, knownPath: path
-           ) {
-            guard cached.startAbstime == 0 && startAbstime != 0 else { return cached }
-            return CachedIdentity(
-                uid: cached.uid, startAbstime: startAbstime,
-                startTimeSec: cached.startTimeSec, startTimeUsec: cached.startTimeUsec,
-                hasFullArgs: cached.hasFullArgs, commandLine: cached.commandLine,
-                name: cached.name, executablePath: cached.executablePath,
-                appGroupName: cached.appGroupName, contextDetail: cached.contextDetail
+        for pid in pids where pid > 0 {
+            let rusage = Self.readProcessRusage(pid: pid)
+            guard rusage.ok == 0 else { continue }
+            let ri = rusage.info
+            let totalTicks = ri.ri_user_time &+ ri.ri_system_time
+            let idleWkups = ri.ri_pkg_idle_wkups
+            let startAbstime = ri.ri_proc_start_abstime
+            let prevSample = previousRusage[pid]
+            let isReusedPID = prevSample.map {
+                $0.startAbstime != 0 && startAbstime != 0 && $0.startAbstime != startAbstime
+            } ?? false
+            let (cpuPercent, energyImpact): (Double, Double)
+            if isReusedPID {
+                (cpuPercent, energyImpact) = (0, 0)
+            } else {
+                (cpuPercent, energyImpact) = computeDeltaMetrics(
+                    pid: pid,
+                    totalTicks: totalTicks,
+                    idleWakeups: idleWkups,
+                    startAbstime: startAbstime,
+                    now: now
+                )
+            }
+            nextRusage[pid] = RusageSample(
+                cpuTicks: totalTicks,
+                idleWakeups: idleWkups,
+                startAbstime: startAbstime,
+                timestamp: now,
+                lastCPUPercent: cpuPercent,
+                lastEnergyImpact: energyImpact
+            )
+            guard cpuPercent >= hotThreshold else { continue }
+
+            let path: String
+            let cpuRegressed = prevSample.map { totalTicks < $0.cpuTicks } ?? false
+            let probe = ProcessPathProbeState(
+                path: cachedPathsByPID[pid] ?? "",
+                probedAt: pathProbeDatesByPID[pid]
+            ).shouldProbe(now: now, reused: isReusedPID, cpuRegressed: cpuRegressed)
+            let livePath = probe ? Self.readProcessPath(pid: pid) : ""
+            path = probe ? livePath : (cachedPathsByPID[pid] ?? "")
+            if probe { pathProbeDatesByPID[pid] = now }
+            if !path.isEmpty { cachedPathsByPID[pid] = path }
+            let identity = resolveLightweightIdentity(
+                pid: pid, startAbstime: startAbstime, path: path, reused: isReusedPID
+            )
+            cachedIdentityByPID[pid] = identity
+
+            trackerInputs.append(RunawayCPUTracker.SampleInput(pid: pid, name: identity.name, cpuPercent: cpuPercent))
+            let footprintBytes = ri.ri_phys_footprint > 0 ? ri.ri_phys_footprint : ri.ri_resident_size
+            candidates.append(
+                LightweightCandidate(
+                    pid: pid,
+                    cpuPercent: cpuPercent,
+                    energyImpact: energyImpact,
+                    footprintBytes: footprintBytes
+                )
             )
         }
-        let parsed = Self.extractIdentity(fromCommandLine: path, knownExecutablePath: path)
-        return CachedIdentity(
-            uid: currentUID, startAbstime: startAbstime, startTimeSec: 0, startTimeUsec: 0,
-            hasFullArgs: false, commandLine: path, name: parsed.name,
-            executablePath: parsed.executablePath, appGroupName: parsed.appGroupName,
-            contextDetail: parsed.contextDetail
-        )
+        previousRusage = nextRusage
+        if !pathProbeDatesByPID.isEmpty {
+            pathProbeDatesByPID = pathProbeDatesByPID.filter { nextRusage[$0.key] != nil }
+        }
+        if !cachedPathsByPID.isEmpty {
+            cachedPathsByPID = cachedPathsByPID.filter { nextRusage[$0.key] != nil }
+        }
+        if !cachedIdentityByPID.isEmpty {
+            cachedIdentityByPID = cachedIdentityByPID.filter { nextRusage[$0.key] != nil }
+        }
+        let sustainedMap = tracker.update(samples: trackerInputs, at: now)
+
+        // Closed background anomaly check only constructs ProcessEntry structs for active or sustained-CPU processes.
+        var activeEntries: [ProcessEntry] = []
+        for cand in candidates {
+            let sustained = sustainedMap[cand.pid] ?? 0
+            guard cand.cpuPercent >= 20.0 || sustained > 0,
+                  let identity = cachedIdentityByPID[cand.pid] else { continue }
+            activeEntries.append(
+                ProcessEntryBuilder.make(
+                    pid: cand.pid,
+                    ppid: 0,
+                    uid: currentUID,
+                    identity: identity,
+                    cpuPercent: cand.cpuPercent,
+                    energyImpact: cand.energyImpact,
+                    rssBytes: cand.footprintBytes,
+                    elapsedText: "",
+                    isOwnedByCurrentUser: true,
+                    sustainedHighCPUSeconds: sustained
+                )
+            )
+        }
+        return activeEntries
     }
 
-    /// Releases full-snapshot command-line buffers and system-process metric caches while
-    /// preserving `previousRusage` and `cachedPathsByPID` for zero-gap background CPU tracking.
+    /// Drops full argv strings and system metric caches while retaining hot-path baselines.
+    /// Compact identities reuse immutable strings through Swift copy-on-write storage.
     public func trimIdleCaches() {
         cachedSystemMetricsByPID.removeAll(keepingCapacity: false)
         lastSystemPSRefreshAt = nil
@@ -46,23 +121,7 @@ extension ProcessMonitor {
         var compacted: [Int32: CachedIdentity] = [:]
         compacted.reserveCapacity(cachedIdentityByPID.count)
         for (pid, identity) in cachedIdentityByPID {
-            let minimalCommand = identity.executablePath.isEmpty ? identity.name : identity.executablePath
-            if !minimalCommand.isEmpty && identity.commandLine.utf8.count > minimalCommand.utf8.count {
-                compacted[pid] = CachedIdentity(
-                    uid: identity.uid,
-                    startAbstime: identity.startAbstime,
-                    startTimeSec: identity.startTimeSec,
-                    startTimeUsec: identity.startTimeUsec,
-                    hasFullArgs: false,
-                    commandLine: minimalCommand,
-                    name: identity.name,
-                    executablePath: identity.executablePath,
-                    appGroupName: identity.appGroupName,
-                    contextDetail: identity.contextDetail
-                )
-            } else {
-                compacted[pid] = identity
-            }
+            compacted[pid] = ProcessIdentityResolver.trimmed(identity)
         }
         cachedIdentityByPID = compacted
     }

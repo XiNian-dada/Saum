@@ -255,16 +255,10 @@ public enum ClipboardSearchEngine {
     public static func filter(_ items: [ClipboardItem], query: String, category: ClipboardFilterCategory) -> [ClipboardItem] {
         let words = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         if words.isEmpty {
-            return items.filter { item in
-                category == .all || (category == .pinned ? item.isPinned : category.rawValue == item.kind.rawValue)
-            }.sorted { left, right in
-                if left.isPinned != right.isPinned { return left.isPinned }
-                if left.lastUsedAt != right.lastUsedAt { return left.lastUsedAt > right.lastUsedAt }
-                return uuidPrecedes(left.id, right.id)
-            }
+            return items.filter { matches($0, category: category) }.sorted { precedes($0, $1) }
         }
         return items.compactMap { item -> (ClipboardItem, Int)? in
-            guard category == .all || (category == .pinned ? item.isPinned : category.rawValue == item.kind.rawValue) else { return nil }
+            guard matches(item, category: category) else { return nil }
             var score = 0
             let searchText = item.normalizedSearchText
             for word in words {
@@ -273,11 +267,24 @@ public enum ClipboardSearchEngine {
             }
             return (item, score)
         }.sorted { left, right in
-            if left.0.isPinned != right.0.isPinned { return left.0.isPinned }
-            if left.1 != right.1 { return left.1 > right.1 }
-            if left.0.lastUsedAt != right.0.lastUsedAt { return left.0.lastUsedAt > right.0.lastUsedAt }
-            return uuidPrecedes(left.0.id, right.0.id)
+            precedes(left.0, right.0, leftScore: left.1, rightScore: right.1)
         }.map(\.0)
+    }
+
+    private static func matches(_ item: ClipboardItem, category: ClipboardFilterCategory) -> Bool {
+        category == .all || (category == .pinned ? item.isPinned : category.rawValue == item.kind.rawValue)
+    }
+
+    private static func precedes(
+        _ left: ClipboardItem,
+        _ right: ClipboardItem,
+        leftScore: Int? = nil,
+        rightScore: Int? = nil
+    ) -> Bool {
+        if left.isPinned != right.isPinned { return left.isPinned }
+        if let leftScore, let rightScore, leftScore != rightScore { return leftScore > rightScore }
+        if left.lastUsedAt != right.lastUsedAt { return left.lastUsedAt > right.lastUsedAt }
+        return uuidPrecedes(left.id, right.id)
     }
 
     private static func uuidPrecedes(_ lhs: UUID, _ rhs: UUID) -> Bool {

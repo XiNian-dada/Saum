@@ -62,10 +62,7 @@ public enum WeatherGreetingSlot: String, Codable, CaseIterable, Sendable {
     case midday
     case evening
 
-    /// Returns the active greeting slot for `date`, or `nil` outside the three natural windows.
-    /// - Morning: `06:00 ..< 11:30`
-    /// - Midday: `11:30 ..< 15:00`
-    /// - Afternoon / Evening: `15:00 ..< 23:00`
+    /// Returns the active morning (`06:00–11:30`), midday (`11:30–15:00`), or evening (`15:00–23:00`) slot.
     public static func activeSlot(for date: Date, calendar: Calendar = .current) -> WeatherGreetingSlot? {
         let comps = calendar.dateComponents([.hour, .minute], from: date)
         let mins = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
@@ -91,8 +88,7 @@ public enum WeatherGreetingSlot: String, Codable, CaseIterable, Sendable {
                 return candidate
             }
         }
-        let tomorrow = calendar.date(byAdding: .day, value: 1, to: startOfDay) ?? date.addingTimeInterval(24 * 3600)
-        return calendar.date(bySettingHour: 6, minute: 0, second: 0, of: tomorrow) ?? tomorrow.addingTimeInterval(6 * 3600)
+        return nextMorning(after: date, calendar: calendar)
     }
 
     /// Stable calendar-day + slot deduplication key (e.g. `"2026-11-28:morning"`).
@@ -131,7 +127,11 @@ public enum WeatherGreetingSlot: String, Codable, CaseIterable, Sendable {
                 return candidate
             }
         }
-        let tomorrow = calendar.date(byAdding: .day, value: 1, to: startOfDay) ?? date.addingTimeInterval(24 * 3600)
+        return nextMorning(after: date, calendar: calendar)
+    }
+
+    private static func nextMorning(after date: Date, calendar: Calendar) -> Date {
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: date)) ?? date.addingTimeInterval(24 * 3600)
         return calendar.date(bySettingHour: 6, minute: 0, second: 0, of: tomorrow)
             ?? tomorrow.addingTimeInterval(6 * 3600)
     }
@@ -155,8 +155,7 @@ public enum WeatherGreetingSlot: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// Pure user-presence snapshot preventing unattended weather fetches or slot consumption
-/// while the display is asleep, the screen is locked, or nobody is actively using the Mac.
+/// Prevents unattended weather fetches while the display sleeps, the screen locks, or the user is idle.
 public struct WeatherPresenceContext: Sendable, Equatable {
     public static let defaultMaxIdleSeconds: TimeInterval = 120
 
@@ -184,49 +183,6 @@ public struct WeatherPresenceContext: Sendable, Equatable {
             && userIdleSeconds.isFinite
             && userIdleSeconds >= 0
             && userIdleSeconds <= Self.defaultMaxIdleSeconds
-    }
-}
-
-/// Standard meteorological buckets mapped from Open-Meteo WMO weather interpretation codes.
-public enum WeatherCondition: String, Codable, Sendable, Equatable {
-    case clear
-    case partlyCloudy
-    case cloudy
-    case fog
-    case drizzle
-    case rain
-    case snow
-    case thunderstorm
-
-    public static func fromWMOCode(_ code: Int) -> WeatherCondition {
-        switch code {
-        case 0: return .clear
-        case 1, 2: return .partlyCloudy
-        case 3: return .cloudy
-        case 45, 48: return .fog
-        case 51, 53, 55, 56, 57: return .drizzle
-        case 61, 63, 65, 66, 67, 80, 81, 82: return .rain
-        case 71, 73, 75, 77, 85, 86: return .snow
-        case 95, 96, 99: return .thunderstorm
-        default: return .cloudy
-        }
-    }
-
-    public func symbolName(isDay: Bool) -> String {
-        switch self {
-        case .clear: return isDay ? "sun.max.fill" : "moon.stars.fill"
-        case .partlyCloudy: return isDay ? "cloud.sun.fill" : "cloud.moon.fill"
-        case .cloudy: return "cloud.fill"
-        case .fog: return "cloud.fog.fill"
-        case .drizzle: return "cloud.drizzle.fill"
-        case .rain: return "cloud.rain.fill"
-        case .snow: return "cloud.snow.fill"
-        case .thunderstorm: return "cloud.bolt.rain.fill"
-        }
-    }
-
-    public var isWet: Bool {
-        self == .drizzle || self == .rain || self == .thunderstorm
     }
 }
 
@@ -300,7 +256,7 @@ public enum WeatherChangeAlert: Sendable, Equatable {
     }
 }
 
-/// Pure detector comparing a previous baseline observation against the latest forecast snapshot.
+/// Detects abrupt weather changes by comparing the previous baseline with the latest forecast.
 public enum WeatherChangeDetector {
     /// Returns an actionable sudden-change alert only when a meaningful meteorological shift occurs.
     /// Steady sunny/cloudy weather and minor temperature drift always return `nil`.
@@ -417,14 +373,8 @@ public enum WeatherGreetingComposer {
         language: AppLanguage
     ) -> WeatherGreetingNotice {
         let hour = calendar.component(.hour, from: date)
-        let greetingKey: String = switch slot {
-        case .morning:
-            "notch.weather.greet.morning"
-        case .midday:
-            "notch.weather.greet.midday"
-        case .evening:
-            hour < 18 ? "notch.weather.greet.afternoon" : "notch.weather.greet.evening"
-        }
+        let greetingSlot = slot == .evening && hour < 18 ? "afternoon" : slot.rawValue
+        let greetingKey = "notch.weather.greet.\(greetingSlot)"
 
         let effectiveCondition: WeatherCondition = {
             if snapshot.condition == .thunderstorm || snapshot.dailyCondition == .thunderstorm { return .thunderstorm }
@@ -459,17 +409,9 @@ public enum WeatherGreetingComposer {
                 return ("notch.weather.tip.fog", .calm)
             }
             if snapshot.condition == .clear || snapshot.condition == .partlyCloudy {
-                switch slot {
-                case .morning: return ("notch.weather.tip.pleasant_morning", .pleasant)
-                case .midday: return ("notch.weather.tip.pleasant_midday", .pleasant)
-                case .evening: return ("notch.weather.tip.pleasant_evening", .pleasant)
-                }
+                return ("notch.weather.tip.pleasant_\(slot.rawValue)", .pleasant)
             }
-            switch slot {
-            case .morning: return ("notch.weather.tip.cloudy_morning", .calm)
-            case .midday: return ("notch.weather.tip.cloudy_midday", .calm)
-            case .evening: return ("notch.weather.tip.cloudy_evening", .calm)
-            }
+            return ("notch.weather.tip.cloudy_\(slot.rawValue)", .calm)
         }()
 
         return WeatherGreetingNotice(
@@ -513,302 +455,25 @@ public enum WeatherGreetingComposer {
         slot: WeatherGreetingSlot,
         language: AppLanguage
     ) -> WeatherGreetingNotice {
-        let (headline, advice, tone): (String, String, WeatherGreetingTone) = switch alert {
+        let (headlineKey, adviceKey, tone, argument): (String, String, WeatherGreetingTone, Int?) = switch alert {
         case .stormApproaching:
-            (
-                L10n.string("notch.weather.alert.storm_title", language: language),
-                L10n.string("notch.weather.alert.storm_tip", language: language),
-                .rain
-            )
+            ("notch.weather.alert.storm_title", "notch.weather.alert.storm_tip", .rain, nil)
         case .rainApproaching:
-            (
-                L10n.string("notch.weather.alert.shift_title", language: language),
-                L10n.string("notch.weather.alert.rain_tip", language: language),
-                .rain
-            )
+            ("notch.weather.alert.shift_title", "notch.weather.alert.rain_tip", .rain, nil)
         case .snowApproaching:
-            (
-                L10n.string("notch.weather.alert.shift_title", language: language),
-                L10n.string("notch.weather.alert.snow_tip", language: language),
-                .cold
-            )
+            ("notch.weather.alert.shift_title", "notch.weather.alert.snow_tip", .cold, nil)
         case .sharpTempDrop(let degrees):
-            (
-                L10n.string("notch.weather.alert.drop_title", language: language),
-                L10n.format("notch.weather.alert.drop_tip_fmt", language: language, degrees),
-                .cold
-            )
+            ("notch.weather.alert.drop_title", "notch.weather.alert.drop_tip_fmt", .cold, degrees)
         case .extremeHeat:
-            (
-                L10n.string("notch.weather.alert.heat_title", language: language),
-                L10n.format("notch.weather.alert.heat_tip_fmt", language: language, snapshot.roundedTemperatureC),
-                .hot
-            )
+            ("notch.weather.alert.heat_title", "notch.weather.alert.heat_tip_fmt", .hot, snapshot.roundedTemperatureC)
         }
 
         return WeatherGreetingNotice(
             slot: slot,
             snapshot: snapshot,
-            greeting: headline,
-            advice: advice,
+            greeting: L10n.string(headlineKey, language: language),
+            advice: argument.map { L10n.format(adviceKey, language: language, $0) } ?? L10n.string(adviceKey, language: language),
             tone: tone
         )
-    }
-}
-
-/// City-level privacy shared by automatic location intake and every forecast request.
-public enum WeatherCoordinatePrivacy {
-    /// Clamps to geographic bounds, rounds to a fixed 0.05° grid (~5.5 km latitude), and normalizes signed zero.
-    public static func quantizeToCityGrid(latitude: Double, longitude: Double) -> (latitude: Double, longitude: Double) {
-        func quantize(_ value: Double, limit: Double) -> Double {
-            let clamped = min(max(value, -limit), limit)
-            let rounded = (clamped * 20).rounded() / 20
-            return rounded == 0 ? 0 : rounded
-        }
-        return (quantize(latitude, limit: 90), quantize(longitude, limit: 180))
-    }
-}
-
-/// Pure URL builders and strict JSON parsers for Open-Meteo (zero API key, HTTPS-only).
-public enum OpenMeteoParser {
-    public static func buildForecastURL(latitude: Double, longitude: Double) -> URL? {
-        guard latitude.isFinite, longitude.isFinite,
-              (-90.0...90.0).contains(latitude), (-180.0...180.0).contains(longitude) else {
-            return nil
-        }
-        let coordinates = WeatherCoordinatePrivacy.quantizeToCityGrid(latitude: latitude, longitude: longitude)
-        var components = URLComponents()
-        components.scheme = "https"
-        components.host = "api.open-meteo.com"
-        components.path = "/v1/forecast"
-        components.queryItems = [
-            URLQueryItem(name: "latitude", value: String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), coordinates.latitude)),
-            URLQueryItem(name: "longitude", value: String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), coordinates.longitude)),
-            URLQueryItem(name: "current", value: "temperature_2m,apparent_temperature,weather_code,is_day"),
-            URLQueryItem(name: "hourly", value: "precipitation_probability,weather_code"),
-            URLQueryItem(name: "daily", value: "temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code"),
-            URLQueryItem(name: "timezone", value: "auto"),
-            URLQueryItem(name: "forecast_days", value: "1")
-        ]
-        return components.url
-    }
-
-    public static func buildGeocodingURL(query: String, language: AppLanguage) -> URL? {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let langCode = AppLanguage.resolveCode(for: language) == "zh-Hans" ? "zh" : "en"
-        var components = URLComponents()
-        components.scheme = "https"
-        components.host = "geocoding-api.open-meteo.com"
-        components.path = "/v1/search"
-        components.queryItems = [
-            URLQueryItem(name: "name", value: String(trimmed.prefix(80))),
-            URLQueryItem(name: "count", value: "6"),
-            URLQueryItem(name: "language", value: langCode),
-            URLQueryItem(name: "format", value: "json")
-        ]
-        return components.url
-    }
-
-    public static func parseForecast(_ data: Data, cityName: String, fetchedAt: Date = Date()) -> WeatherSnapshot? {
-        struct Response: Decodable {
-            struct Current: Decodable {
-                let time: String?
-                let temperature_2m: Double
-                let apparent_temperature: Double?
-                let weather_code: Int
-                let is_day: Int?
-            }
-            struct Hourly: Decodable {
-                let time: [String]?
-                let precipitation_probability: [Int?]?
-                let weather_code: [Int?]?
-            }
-            struct Daily: Decodable {
-                let temperature_2m_max: [Double]?
-                let temperature_2m_min: [Double]?
-                let precipitation_probability_max: [Int?]?
-                let weather_code: [Int]?
-            }
-            let current: Current
-            let hourly: Hourly?
-            let daily: Daily?
-        }
-
-        guard let decoded = try? JSONDecoder().decode(Response.self, from: data) else {
-            return nil
-        }
-        let temp = decoded.current.temperature_2m
-        guard temp.isFinite, (-90.0...65.0).contains(temp) else { return nil }
-        let apparent = decoded.current.apparent_temperature.flatMap { $0.isFinite ? $0 : nil } ?? temp
-        let high = decoded.daily?.temperature_2m_max?.first.flatMap { $0.isFinite ? $0 : nil } ?? temp
-        let low = decoded.daily?.temperature_2m_min?.first.flatMap { $0.isFinite ? $0 : nil } ?? temp
-        let precip = decoded.daily?.precipitation_probability_max?.first.flatMap { $0 } ?? 0
-        let currentCond = WeatherCondition.fromWMOCode(decoded.current.weather_code)
-        let dailyCond = decoded.daily?.weather_code?.first.map(WeatherCondition.fromWMOCode) ?? currentCond
-        let isDay = (decoded.current.is_day ?? 1) != 0
-
-        var upcomingPrecip: Int?
-        var upcomingCond: WeatherCondition?
-        if let currentTime = decoded.current.time, currentTime.count >= 13,
-           let hourlyTimes = decoded.hourly?.time, !hourlyTimes.isEmpty {
-            let hourPrefix = String(currentTime.prefix(13))
-            if let baseIdx = hourlyTimes.firstIndex(where: { $0.hasPrefix(hourPrefix) }) {
-                let nextRange = (baseIdx + 1)..<min(hourlyTimes.count, baseIdx + 3)
-                if !nextRange.isEmpty {
-                    if let probs = decoded.hourly?.precipitation_probability {
-                        var maxProb: Int?
-                        for idx in nextRange where idx < probs.count {
-                            if let p = probs[idx] {
-                                maxProb = max(maxProb ?? p, p)
-                            }
-                        }
-                        upcomingPrecip = maxProb
-                    }
-                    if let codes = decoded.hourly?.weather_code {
-                        var worst: WeatherCondition?
-                        for idx in nextRange where idx < codes.count {
-                            if let code = codes[idx] {
-                                let cond = WeatherCondition.fromWMOCode(code)
-                                worst = moreSevereCondition(worst, cond)
-                            }
-                        }
-                        upcomingCond = worst
-                    }
-                }
-            }
-        }
-
-        return WeatherSnapshot(
-            cityName: cityName.trimmingCharacters(in: .whitespacesAndNewlines),
-            temperatureC: temp,
-            apparentTemperatureC: apparent,
-            dailyHighC: high,
-            dailyLowC: low,
-            precipitationProbability: precip,
-            condition: currentCond,
-            dailyCondition: dailyCond,
-            isDay: isDay,
-            fetchedAt: fetchedAt,
-            upcomingPrecipitationProbability: upcomingPrecip,
-            upcomingCondition: upcomingCond
-        )
-    }
-
-    private static func moreSevereCondition(_ lhs: WeatherCondition?, _ rhs: WeatherCondition) -> WeatherCondition {
-        guard let lhs else { return rhs }
-        func rank(_ c: WeatherCondition) -> Int {
-            switch c {
-            case .thunderstorm: return 7
-            case .snow: return 6
-            case .rain: return 5
-            case .drizzle: return 4
-            case .fog: return 3
-            case .cloudy: return 2
-            case .partlyCloudy: return 1
-            case .clear: return 0
-            }
-        }
-        return rank(rhs) > rank(lhs) ? rhs : lhs
-    }
-
-    public static func parseGeocodingResults(_ data: Data) -> [SavedWeatherCity] {
-        struct Response: Decodable {
-            struct Entry: Decodable {
-                let id: Int?
-                let name: String
-                let admin1: String?
-                let country: String?
-                let latitude: Double
-                let longitude: Double
-            }
-            let results: [Entry]?
-        }
-
-        guard let decoded = try? JSONDecoder().decode(Response.self, from: data),
-              let results = decoded.results else {
-            return []
-        }
-
-        var seen: Set<String> = []
-        var cities: [SavedWeatherCity] = []
-        cities.reserveCapacity(results.count)
-        for entry in results {
-            let cleanName = entry.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !cleanName.isEmpty,
-                  entry.latitude.isFinite, entry.longitude.isFinite,
-                  (-90.0...90.0).contains(entry.latitude), (-180.0...180.0).contains(entry.longitude) else {
-                continue
-            }
-            let coordKey = String(format: "%.2f,%.2f", entry.latitude, entry.longitude)
-            guard seen.insert(coordKey).inserted else { continue }
-            cities.append(
-                SavedWeatherCity(
-                    id: entry.id.map(String.init) ?? coordKey,
-                    name: cleanName,
-                    admin1: entry.admin1?.trimmingCharacters(in: .whitespacesAndNewlines),
-                    country: entry.country?.trimmingCharacters(in: .whitespacesAndNewlines),
-                    latitude: entry.latitude,
-                    longitude: entry.longitude
-                )
-            )
-        }
-        return cities
-    }
-}
-
-/// Guarantees at most one greeting per (day, slot/hour) and bounds persisted delivery history.
-public struct WeatherGreetingTracker: Sendable, Equatable {
-    private static let maxStoredKeys = 24
-    public private(set) var deliveredKeys: [String]
-
-    public init(deliveredKeys: [String] = []) {
-        self.deliveredKeys = Array(deliveredKeys.suffix(Self.maxStoredKeys))
-    }
-
-    public func shouldDeliver(for date: Date, calendar: Calendar = .current) -> WeatherGreetingSlot? {
-        guard let slot = WeatherGreetingSlot.activeSlot(for: date, calendar: calendar) else {
-            return nil
-        }
-        let key = WeatherGreetingSlot.deliveryKey(for: date, slot: slot, calendar: calendar)
-        return deliveredKeys.contains(key) ? nil : slot
-    }
-
-    /// Returns the due `(slot, deduplicationKey)` for the active greeting cadence, or `nil` if already delivered or in quiet hours.
-    public func pendingDelivery(
-        for date: Date,
-        cadence: WeatherGreetingCadence,
-        calendar: Calendar = .current
-    ) -> (slot: WeatherGreetingSlot, key: String)? {
-        guard let slot = WeatherGreetingSlot.activeSlot(for: date, calendar: calendar) else {
-            return nil
-        }
-        let key: String
-        switch cadence {
-        case .threeTimesDaily:
-            key = WeatherGreetingSlot.deliveryKey(for: date, slot: slot, calendar: calendar)
-        case .hourly:
-            guard let hourlyKey = WeatherGreetingSlot.hourlyDeliveryKey(for: date, calendar: calendar) else {
-                return nil
-            }
-            key = hourlyKey
-        }
-        return deliveredKeys.contains(key) ? nil : (slot, key)
-    }
-
-    @discardableResult
-    public mutating func markDelivered(slot: WeatherGreetingSlot, at date: Date, calendar: Calendar = .current) -> String {
-        let key = WeatherGreetingSlot.deliveryKey(for: date, slot: slot, calendar: calendar)
-        markDelivered(key: key)
-        return key
-    }
-
-    public mutating func markDelivered(key: String) {
-        if !deliveredKeys.contains(key) {
-            deliveredKeys.append(key)
-            if deliveredKeys.count > Self.maxStoredKeys {
-                deliveredKeys.removeFirst(deliveredKeys.count - Self.maxStoredKeys)
-            }
-        }
     }
 }

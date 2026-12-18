@@ -301,6 +301,16 @@ public enum NotchSchedulePlanner {
     /// Default 7-day recent agenda window: yesterday (-1), today (0), and the next 5 days (+1...+5).
     public static let defaultDayOffsetRange: ClosedRange<Int> = -1...5
 
+    private static func eventPrecedes(
+        _ lhs: CalendarEventSummary,
+        _ rhs: CalendarEventSummary,
+        allDayFirst: Bool
+    ) -> Bool {
+        if lhs.isAllDay != rhs.isAllDay { return lhs.isAllDay == allDayFirst }
+        if lhs.startDate != rhs.startDate { return lhs.startDate < rhs.startDate }
+        return lhs.title < rhs.title
+    }
+
     /// Groups all events across a recent multi-day window (default `-1...5`: yesterday through +5 days).
     /// - For today (`dayOffset == 0`), active/upcoming events appear first in `primaryEvents` so the current
     ///   or next event is immediately visible, while earlier finished events remain scrollable in `completedEvents`.
@@ -315,42 +325,25 @@ public enum NotchSchedulePlanner {
         let todayStart = calendar.startOfDay(for: now)
 
         return dayRange.map { offset in
+            // Calendar-day arithmetic preserves DST boundaries; fixed seconds are only a fallback.
             let dayStart = calendar.date(byAdding: .day, value: offset, to: todayStart)
                 ?? todayStart.addingTimeInterval(TimeInterval(offset) * 86_400)
             let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart)
                 ?? dayStart.addingTimeInterval(86_400)
 
             let overlapping = events.filter { ev in
-                if ev.isAllDay {
-                    // EventKit all-day events span startOfDay .. 23:59:59 (or next 00:00:00).
-                    let effectiveEnd = max(ev.endDate, ev.startDate.addingTimeInterval(60))
-                    return ev.startDate < dayEnd && effectiveEnd > dayStart
-                }
-                return ev.startDate < dayEnd && ev.endDate > dayStart
+                // EventKit all-day end dates can be empty; retain a minimum overlap interval.
+                let effectiveEnd = ev.isAllDay ? max(ev.endDate, ev.startDate.addingTimeInterval(60)) : ev.endDate
+                return ev.startDate < dayEnd && effectiveEnd > dayStart
             }
 
             if offset == 0 {
                 let activeOrUpcoming = overlapping
                     .filter { $0.isAllDay || $0.endDate > now }
-                    .sorted { lhs, rhs in
-                        // Keep timed in-progress/upcoming events ahead of all-day banners on Today
-                        // so the hero countdown row sits immediately at the top.
-                        if lhs.isAllDay != rhs.isAllDay {
-                            return !lhs.isAllDay
-                        }
-                        if lhs.startDate != rhs.startDate {
-                            return lhs.startDate < rhs.startDate
-                        }
-                        return lhs.title < rhs.title
-                    }
+                    .sorted { Self.eventPrecedes($0, $1, allDayFirst: false) }
                 let completed = overlapping
                     .filter { !$0.isAllDay && $0.endDate <= now }
-                    .sorted { lhs, rhs in
-                        if lhs.startDate != rhs.startDate {
-                            return lhs.startDate < rhs.startDate
-                        }
-                        return lhs.title < rhs.title
-                    }
+                    .sorted { Self.eventPrecedes($0, $1, allDayFirst: false) }
                 return NotchDayAgenda(
                     dayOffset: offset,
                     date: dayStart,
@@ -358,15 +351,7 @@ public enum NotchSchedulePlanner {
                     completedEvents: completed
                 )
             } else {
-                let chronological = overlapping.sorted { lhs, rhs in
-                    if lhs.isAllDay != rhs.isAllDay {
-                        return lhs.isAllDay
-                    }
-                    if lhs.startDate != rhs.startDate {
-                        return lhs.startDate < rhs.startDate
-                    }
-                    return lhs.title < rhs.title
-                }
+                let chronological = overlapping.sorted { Self.eventPrecedes($0, $1, allDayFirst: true) }
                 return NotchDayAgenda(
                     dayOffset: offset,
                     date: dayStart,
@@ -392,15 +377,7 @@ public enum NotchSchedulePlanner {
     ) -> NotchScheduleDigest {
         let activeOrFuture = events
             .filter { $0.endDate > now }
-            .sorted { lhs, rhs in
-                if lhs.isAllDay != rhs.isAllDay {
-                    return !lhs.isAllDay // Timed events always outrank all-day banners
-                }
-                if lhs.startDate != rhs.startDate {
-                    return lhs.startDate < rhs.startDate
-                }
-                return lhs.title < rhs.title
-            }
+            .sorted { Self.eventPrecedes($0, $1, allDayFirst: false) }
 
         let timed = activeOrFuture.filter { !$0.isAllDay }
         let urgent = timed.first { event in

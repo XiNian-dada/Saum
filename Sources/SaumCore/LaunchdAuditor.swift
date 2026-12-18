@@ -350,6 +350,7 @@ public enum LaunchdAuditor {
         return entries
     }
 
+    /// Requires a closed section at its original indentation to reject truncated launchctl output.
     private static func sectionRows(named section: String, in output: String) -> [Substring]? {
         var rows: [Substring] = []
         var indentation: Substring?
@@ -370,8 +371,7 @@ public enum LaunchdAuditor {
     /// Parses `launchctl list` tabular output.
     public static func parseLaunchctlList(_ output: String) -> [String: LaunchctlListEntry] {
         var result: [String: LaunchctlListEntry] = [:]
-        for rawLine in output.split(whereSeparator: \.isNewline) {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
+        for line in trimmedLines(in: output) {
             guard !line.isEmpty else { continue }
 
             let cols = line.split(maxSplits: 2, omittingEmptySubsequences: true, whereSeparator: { $0 == "\t" || $0 == " " })
@@ -392,8 +392,7 @@ public enum LaunchdAuditor {
     /// Parses `launchctl print-disabled` output (`"label" => disabled|enabled`).
     public static func parseDisabledServices(_ output: String) -> [String: Bool] {
         var result: [String: Bool] = [:]
-        for rawLine in output.split(whereSeparator: \.isNewline) {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
+        for line in trimmedLines(in: output) {
             guard line.hasPrefix("\""), let arrowRange = line.range(of: "\" => ") else { continue }
             let label = String(line[line.index(after: line.startIndex)..<arrowRange.lowerBound])
             let value = line[arrowRange.upperBound...].trimmingCharacters(in: .whitespaces)
@@ -412,8 +411,7 @@ public enum LaunchdAuditor {
         var runs: Int?
         var lastExitCode: Int?
 
-        for rawLine in output.split(whereSeparator: \.isNewline) {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
+        for line in trimmedLines(in: output) {
             if state == nil, line.hasPrefix("state = ") {
                 state = String(line.dropFirst("state = ".count))
             } else if runs == nil, line.hasPrefix("runs = ") {
@@ -424,6 +422,12 @@ public enum LaunchdAuditor {
             }
         }
         return LaunchctlPrintSummary(state: state, runs: runs, lastExitCode: lastExitCode)
+    }
+
+    private static func trimmedLines(in output: String) -> some Sequence<String> {
+        output.split(whereSeparator: \.isNewline).lazy.map {
+            $0.trimmingCharacters(in: .whitespaces)
+        }
     }
 
     private static let maximumPlistBytes = 1024 * 1024
