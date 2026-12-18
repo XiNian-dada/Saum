@@ -116,9 +116,10 @@ private struct OverviewPrimaryVitalsSection: View {
                         .font(.body.weight(.semibold))
                     Spacer()
                     if let temp = state.vitals?.socPeakTempC {
+                        let tier = ThermalSeverityTier.evaluate(celsius: temp)
                         Text(state.f("overview.soc_temp_fmt", PopoverTemperatureFormatter.format(temp)))
                             .font(.subheadline.weight(.medium))
-                            .foregroundStyle(temp >= 95 ? SaumPalette.critical : (temp >= 75 ? SaumPalette.warning : Color.readableSecondary))
+                            .foregroundStyle(tier == .critical ? SaumPalette.critical : (tier == .warning ? SaumPalette.warning : Color.readableSecondary))
                             .monospacedDigit()
                     }
                 }

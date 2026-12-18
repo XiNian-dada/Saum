@@ -3,6 +3,15 @@ import QuartzCore
 import SwiftUI
 import SaumCore
 
+extension Notification.Name {
+    static let saumFocusProcessSearch = Notification.Name("Saum.focusProcessSearch")
+}
+
+@MainActor
+enum ProcessSearchFocusRequest {
+    static var pendingForState: ObjectIdentifier?
+}
+
 struct PopoverRootView: View {
     @Bindable var state: AppState
     @Environment(\.colorScheme) private var colorScheme
@@ -10,27 +19,33 @@ struct PopoverRootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingReport = false
 
+    private var isNonSearchTabSelected: Bool {
+        switch state.selectedTab {
+        case .overview, .battery, .fans: return true
+        case .processes, .startup, .ports: return false
+        }
+    }
+
+    private var canClosePopoverOnEscape: Bool {
+        state.isPopoverOpen && isNonSearchTabSelected && !showingReport
+            && !state.memoryReclaim.isPresented && !state.showQuitFanGuard
+    }
+
     var body: some View {
+        let modalAnimation: Animation? = reduceMotion ? nil : SaumMotion.panel
         let overlayTransition: AnyTransition = reduceMotion ? .identity : .asymmetric(
-            insertion: .opacity
-                .combined(with: .scale(scale: 0.985, anchor: .center)),
-            removal: .opacity
-                .combined(with: .scale(scale: 0.985, anchor: .center))
-                .animation(SaumMotion.disclosure)
+            insertion: .opacity.combined(with: .scale(scale: 0.988, anchor: .center)),
+            removal: .opacity.combined(with: .scale(scale: 0.988, anchor: .center)).animation(.easeOut(duration: 0.10))
         )
         let mainTransition: AnyTransition = reduceMotion ? .opacity : .asymmetric(
-            insertion: .opacity
-                .combined(with: .scale(scale: 0.985, anchor: .center)),
-            removal: .opacity
-                .animation(SaumMotion.disclosure)
+            insertion: .opacity.combined(with: .scale(scale: 0.988, anchor: .center)),
+            removal: .opacity.animation(.easeOut(duration: 0.10))
         )
 
         ZStack {
             if showingReport {
                 DiagnosticReportView(state: state) {
-                    withAnimation(reduceMotion ? nil : SaumMotion.panel) {
-                        showingReport = false
-                    }
+                    withAnimation(modalAnimation) { showingReport = false }
                 }
                 .background(Color(nsColor: .windowBackgroundColor))
                 .zIndex(1)
@@ -41,19 +56,14 @@ struct PopoverRootView: View {
                     .zIndex(1)
                     .transition(overlayTransition)
             } else {
-                mainBody
-                    .transition(mainTransition)
+                mainBody.transition(mainTransition)
             }
         }
         .clipped()
-        .animation(reduceMotion ? nil : SaumMotion.panel, value: showingReport)
-        .animation(reduceMotion ? nil : SaumMotion.panel, value: state.memoryReclaim.isPresented)
-        .onChange(of: showingReport) { _, visible in
-            if visible { state.closeMemoryReclaim() }
-        }
-        .onChange(of: state.memoryReclaim.isPresented) { _, visible in
-            if visible { showingReport = false }
-        }
+        .animation(modalAnimation, value: showingReport)
+        .animation(modalAnimation, value: state.memoryReclaim.isPresented)
+        .onChange(of: showingReport) { _, visible in if visible { state.closeMemoryReclaim() } }
+        .onChange(of: state.memoryReclaim.isPresented) { _, visible in if visible { showingReport = false } }
         .popoverWindowBackdrop(colorScheme: colorScheme, reduceTransparency: reduceTransparency)
         .onAppear { state.motionBindings?.report = $showingReport }
     }
@@ -74,12 +84,36 @@ struct PopoverRootView: View {
             SaumHairlineDivider(prominent: true)
 
             PopoverFooterBar(state: state) {
-                withAnimation(reduceMotion ? nil : SaumMotion.panel) {
-                    showingReport = true
-                }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { showingReport = true }
             }
         }
+        .background {
+            if state.isPopoverOpen, isNonSearchTabSelected, state.visibleTabs.contains(.processes) {
+                Button(state.t("processes.search_placeholder"), action: focusProcessSearchFromGlobalShortcut)
+                    .keyboardShortcut("f", modifiers: .command).hidden()
+            }
+            if canClosePopoverOnEscape {
+                Button(state.t("feedback.dismiss"), action: handleNonSearchEscape)
+                    .keyboardShortcut(.cancelAction).hidden()
+            }
+        }
+        .onExitCommand(perform: handleNonSearchEscape)
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.showQuitFanGuard)
+    }
+
+    private func focusProcessSearchFromGlobalShortcut() {
+        guard state.isPopoverOpen, !showingReport, !state.memoryReclaim.isPresented,
+              state.visibleTabs.contains(.processes) else { return }
+        ProcessSearchFocusRequest.pendingForState = ObjectIdentifier(state)
+        state.selectedTab = .processes
+        NotificationCenter.default.post(name: .saumFocusProcessSearch, object: state)
+    }
+
+    private func handleNonSearchEscape() {
+        guard canClosePopoverOnEscape else { return }
+        let window = AppDelegate.sharedDelegate.popover?.contentViewController?.view.window
+        guard window?.attachedSheet == nil, NSApp.modalWindow == nil else { return }
+        AppDelegate.sharedDelegate.popover?.performClose(nil)
     }
 }
 
@@ -593,18 +627,12 @@ struct PopoverTabBar: View {
 
     func tabTitle(for tab: AppState.Tab) -> String {
         switch tab {
-        case .overview:
-            return state.t("tab.overview")
-        case .processes:
-            return state.t("tab.processes")
-        case .battery:
-            return state.t("tab.battery")
-        case .fans:
-            return state.t("tab.fans")
-        case .startup:
-            return state.t("tab.startup")
-        case .ports:
-            return state.t("tab.ports")
+        case .overview: return state.t("tab.overview")
+        case .processes: return state.t("tab.processes")
+        case .battery: return state.t("tab.battery")
+        case .fans: return state.t("tab.fans")
+        case .startup: return state.t("tab.startup")
+        case .ports: return state.t("tab.ports")
         }
     }
 
@@ -614,12 +642,9 @@ struct PopoverTabBar: View {
         case .overview, .battery, .fans:
             // Reserve tab warning/critical indicators strictly for real anomalies, not user-chosen modes like manual fans or charge limits.
             level = nil
-        case .processes:
-            level = state.processesAlertLevel
-        case .startup:
-            level = state.startupAlertLevel
-        case .ports:
-            level = state.portsLogsAlertLevel
+        case .processes: level = state.processesAlertLevel
+        case .startup: level = state.startupAlertLevel
+        case .ports: level = state.portsLogsAlertLevel
         }
         switch level {
         case .critical, .warning: return level
@@ -653,18 +678,12 @@ struct PopoverFooterBar: View {
                     .controlSize(.regular)
 
                     Menu {
-                        Button(state.t("settings.title")) {
-                            state.openSettings()
-                        }
-                        Button(state.t("menu.check_for_updates")) {
-                            state.openSettingsForUpdateCheck()
-                        }
+                        Button(state.t("settings.title")) { state.openSettings() }
+                        Button(state.t("menu.check_for_updates")) { state.openSettingsForUpdateCheck() }
                         Button(state.t("memory.reclaim.menu_item")) { state.openMemoryReclaim() }
                         Button(state.t("cleaning.title")) { AppDelegate.sharedDelegate.toggleCleaningMode() }
                         Divider()
-                        Button(state.t("footer.quit"), role: .destructive) {
-                            state.requestQuit()
-                        }
+                        Button(state.t("footer.quit"), role: .destructive) { state.requestQuit() }
                     } label: {
                         Image(systemName: "ellipsis")
                             .font(.callout.weight(.medium))

@@ -23,12 +23,11 @@ struct StartupTabView: View {
     @State private var issueCount: Int
     @FocusState private var searchFocused: Bool
 
+    private var isActive: Bool { state.isPopoverOpen && state.selectedTab == .startup }
+
     init(state: AppState) {
         self.state = state
-        let entries = Self.makeSearchEntries(
-            from: state.filteredStartupItems,
-            language: state.language
-        )
+        let entries = Self.makeSearchEntries(from: state.filteredStartupItems, language: state.language)
         let visible = Self.filter(entries, query: "")
         _indexedItems = State(initialValue: entries)
         _visibleItems = State(initialValue: visible.items)
@@ -95,34 +94,29 @@ struct StartupTabView: View {
             state.motionBindings?.startup = (toggleStartupExpansion, $expandedItemIDs)
         }
         .onDisappear { state.motionBindings?.startup = nil }
-        .onChange(of: state.focusedStartupItemID) { _, _ in
-            consumeFocusedItemIfNeeded()
-        }
-        .onChange(of: search) { _, query in
-            updateVisibleItems(query: query)
-        }
-        .onChange(of: state.startupItems) { _, _ in
-            refreshSearchIndex()
-        }
-        .onChange(of: state.showOnlyStartupIssues) { _, _ in
-            refreshSearchIndex()
-        }
-        .onChange(of: state.language) { _, _ in
-            refreshSearchIndex()
-        }
+        .onChange(of: state.focusedStartupItemID) { _, _ in consumeFocusedItemIfNeeded() }
+        .onChange(of: search) { _, query in updateVisibleItems(query: query) }
+        .onChange(of: state.startupItems) { _, _ in refreshSearchIndex() }
+        .onChange(of: state.showOnlyStartupIssues) { _, _ in refreshSearchIndex() }
+        .onChange(of: state.language) { _, _ in refreshSearchIndex() }
         .background {
-            Button(state.t("common.filter")) { searchFocused = true }
-                .keyboardShortcut("f", modifiers: .command).hidden()
+            if isActive {
+                Button(state.t("common.filter")) { searchFocused = true }
+                    .keyboardShortcut("f", modifiers: .command).hidden()
+            }
         }
         .onExitCommand {
-            if !search.isEmpty { search = "" } else { AppDelegate.sharedDelegate.popover?.performClose(nil) }
+            guard isActive, itemPendingToggle == nil else { return }
+            if !search.isEmpty {
+                search = ""
+                searchFocused = true
+            } else {
+                AppDelegate.sharedDelegate.popover?.performClose(nil)
+            }
         }
         .confirmationDialog(
             itemPendingToggle?.isDisabled == true ? state.t("startup.confirm.enable_title") : state.t("startup.confirm.disable_title"),
-            isPresented: Binding(
-                get: { itemPendingToggle != nil },
-                set: { if !$0 { itemPendingToggle = nil } }
-            ),
+            isPresented: Binding(get: { itemPendingToggle != nil }, set: { if !$0 { itemPendingToggle = nil } }),
             presenting: itemPendingToggle
         ) { item in
             let enabling = item.isDisabled
@@ -133,15 +127,9 @@ struct StartupTabView: View {
                 state.toggleStartupItem(item)
                 itemPendingToggle = nil
             }
-            Button(state.t("common.cancel"), role: .cancel) {
-                itemPendingToggle = nil
-            }
+            Button(state.t("common.cancel"), role: .cancel) { itemPendingToggle = nil }
         } message: { item in
-            if item.isDisabled {
-                Text(state.f("startup.confirm.enable_msg", item.label))
-            } else {
-                Text(state.f("startup.confirm.disable_msg", item.label))
-            }
+            Text(state.f(item.isDisabled ? "startup.confirm.enable_msg" : "startup.confirm.disable_msg", item.label))
         }
     }
 
@@ -198,19 +186,13 @@ struct StartupTabView: View {
                 Menu {
                     if item.canToggleInUserDomain {
                         if item.isDisabled {
-                            Button(state.t("startup.enable")) {
-                                itemPendingToggle = item
-                            }
+                            Button(state.t("startup.enable")) { itemPendingToggle = item }
                         } else {
-                            Button(state.t("startup.disable_with_ellipsis"), role: .destructive) {
-                                itemPendingToggle = item
-                            }
+                            Button(state.t("startup.disable_with_ellipsis"), role: .destructive) { itemPendingToggle = item }
                         }
                         Divider()
                     }
-                    Button(state.t("startup.reveal_plist")) {
-                        SystemActions.revealInFinder(path: item.plistPath)
-                    }
+                    Button(state.t("startup.reveal_plist")) { SystemActions.revealInFinder(path: item.plistPath) }
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.callout.weight(.medium))
@@ -278,23 +260,17 @@ struct StartupTabView: View {
                     }
 
                     HStack(spacing: 8) {
-                        Button(state.t("startup.reveal_plist")) {
-                            SystemActions.revealInFinder(path: item.plistPath)
-                        }
-                        .compactPillButton(.neutral)
+                        Button(state.t("startup.reveal_plist")) { SystemActions.revealInFinder(path: item.plistPath) }
+                            .compactPillButton(.neutral)
 
                         if item.issue.hasProblem {
                             let muteKey = AnomalyEngine.startupMuteKey(label: item.label)
                             if state.isMuteKeySuppressed(muteKey) {
-                                Button(state.t("alerts.restore")) {
-                                    state.unmuteAnomalyKey(muteKey)
-                                }
-                                .compactPillButton(.neutral)
+                                Button(state.t("alerts.restore")) { state.unmuteAnomalyKey(muteKey) }
+                                    .compactPillButton(.neutral)
                             } else {
-                                Button(state.t("alerts.action.ignore")) {
-                                    state.muteAnomalyKey(muteKey, displayName: item.label)
-                                }
-                                .compactPillButton(.neutral)
+                                Button(state.t("alerts.action.ignore")) { state.muteAnomalyKey(muteKey, displayName: item.label) }
+                                    .compactPillButton(.neutral)
                             }
                         }
 
@@ -302,15 +278,11 @@ struct StartupTabView: View {
 
                         if item.canToggleInUserDomain {
                             if item.isDisabled {
-                                Button(state.t("startup.enable")) {
-                                    itemPendingToggle = item
-                                }
-                                .compactPillButton(.neutral)
+                                Button(state.t("startup.enable")) { itemPendingToggle = item }
+                                    .compactPillButton(.neutral)
                             } else {
-                                Button("\(state.t("startup.disable"))…", role: .destructive) {
-                                    itemPendingToggle = item
-                                }
-                                .compactPillButton(.destructive)
+                                Button("\(state.t("startup.disable"))…", role: .destructive) { itemPendingToggle = item }
+                                    .compactPillButton(.destructive)
                             }
                         }
                     }
@@ -331,20 +303,18 @@ struct StartupTabView: View {
         .clipped()
         .interactiveRow(cornerRadius: SaumRadius.row)
         .contextMenu {
-            Button(state.t("common.copy_path")) { SystemActions.copyToClipboard(item.plistPath) }
-            Button(state.t("startup.reveal_plist")) {
-                SystemActions.revealInFinder(path: item.plistPath)
+            Button(state.t("common.copy_path")) {
+                SystemActions.copyToClipboard(item.plistPath)
+                let copiedName = URL(fileURLWithPath: item.plistPath).lastPathComponent
+                state.setActionFeedback(state.f("ports.copied_fmt", copiedName.isEmpty ? item.plistPath : copiedName), isError: false)
             }
+            Button(state.t("startup.reveal_plist")) { SystemActions.revealInFinder(path: item.plistPath) }
             if item.canToggleInUserDomain {
                 Divider()
                 if item.isDisabled {
-                    Button(state.t("startup.enable")) {
-                        itemPendingToggle = item
-                    }
+                    Button(state.t("startup.enable")) { itemPendingToggle = item }
                 } else {
-                    Button("\(state.t("startup.disable"))…", role: .destructive) {
-                        itemPendingToggle = item
-                    }
+                    Button("\(state.t("startup.disable"))…", role: .destructive) { itemPendingToggle = item }
                 }
             }
         }
@@ -352,27 +322,17 @@ struct StartupTabView: View {
 
     private func toggleStartupExpansion(_ id: String) {
         withAnimation(SaumMotion.adaptive(SaumMotion.snappy, reduceMotion: reduceMotion)) {
-            if expandedItemIDs.contains(id) {
-                expandedItemIDs.remove(id)
-            } else {
-                expandedItemIDs.insert(id)
-            }
+            if expandedItemIDs.contains(id) { expandedItemIDs.remove(id) } else { expandedItemIDs.insert(id) }
         }
     }
 
     private func refreshSearchIndex() {
-        let entries = Self.makeSearchEntries(
-            from: state.filteredStartupItems,
-            language: state.language
-        )
+        let entries = Self.makeSearchEntries(from: state.filteredStartupItems, language: state.language)
         indexedItems = entries
         updateVisibleItems(query: search, entries: entries)
     }
 
-    private func updateVisibleItems(
-        query: String,
-        entries: [StartupSearchEntry]? = nil
-    ) {
+    private func updateVisibleItems(query: String, entries: [StartupSearchEntry]? = nil) {
         let result = Self.filter(entries ?? indexedItems, query: query)
         visibleItems = result.items
         issueCount = result.issueCount

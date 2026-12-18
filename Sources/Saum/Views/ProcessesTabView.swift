@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import SaumCore
 
@@ -10,9 +11,14 @@ struct ProcessesTabView: View {
     @FocusState private var listFocused: Bool
     @State private var keyboardPID: Int32?
     @State private var listHovered = false
+    @State private var isMenuTracking = false
+    @State private var pendingSearchFocus = false
     @State private var processPendingTermination: PendingProcessTermination?
 
     private var isActive: Bool { state.isPopoverOpen && state.selectedTab == .processes }
+    private var shouldFreezeOrder: Bool {
+        isActive && (listHovered || keyboardPID != nil || processPendingTermination != nil || isMenuTracking)
+    }
 
     var body: some View {
         let display = state.derivedProcessDisplay
@@ -32,18 +38,40 @@ struct ProcessesTabView: View {
         }
         .onAppear {
             state.consumeFocusedProcessPID()
+            consumePendingSearchFocusIfNeeded()
         }
-        .onChange(of: state.focusedProcessPID) { _, _ in
-            state.consumeFocusedProcessPID()
+        .onChange(of: state.focusedProcessPID) { _, _ in state.consumeFocusedProcessPID() }
+        .onChange(of: isActive) { _, active in
+            if active { consumePendingSearchFocusIfNeeded() } else { endNavigation() }
         }
-        .onChange(of: isActive) { _, active in if !active { endNavigation() } }
         .onDisappear { endNavigation() }
         .onChange(of: listFocused) { _, focused in
             if !focused { keyboardPID = nil }
-            state.setProcessListHovered(isActive && (listHovered || keyboardPID != nil))
+            state.setProcessListHovered(shouldFreezeOrder)
+        }
+        .onChange(of: processPendingTermination != nil) { _, _ in
+            state.setProcessListHovered(shouldFreezeOrder)
         }
         .onChange(of: keyboardPID.map { pid in display.rows.contains { $0.id == pid } }) { _, present in
             if present == false { focusSearch() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .saumFocusProcessSearch)) { note in
+            guard (note.object as? AppState).map({ $0 === state }) ?? true else { return }
+            pendingSearchFocus = true
+            consumePendingSearchFocusIfNeeded()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
+            guard isActive else { return }
+            isMenuTracking = true
+            state.setProcessListHovered(shouldFreezeOrder)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
+            guard isMenuTracking else { return }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(40))
+                isMenuTracking = false
+                state.setProcessListHovered(shouldFreezeOrder)
+            }
         }
         .processTerminationDialog($processPendingTermination, state: state)
         .background {
@@ -71,8 +99,28 @@ struct ProcessesTabView: View {
         searchFocused = false
         listFocused = false
         listHovered = false
+        isMenuTracking = false
+        pendingSearchFocus = false
         keyboardPID = nil
+        if ProcessSearchFocusRequest.pendingForState == ObjectIdentifier(state) {
+            ProcessSearchFocusRequest.pendingForState = nil
+        }
+        state.clearProcessHoverOrder()
         state.setProcessListHovered(false)
+    }
+
+    private func consumePendingSearchFocusIfNeeded() {
+        if ProcessSearchFocusRequest.pendingForState == ObjectIdentifier(state) {
+            ProcessSearchFocusRequest.pendingForState = nil
+            pendingSearchFocus = true
+        }
+        guard pendingSearchFocus, isActive else { return }
+        focusSearch()
+        Task { @MainActor in
+            guard pendingSearchFocus, isActive else { return }
+            pendingSearchFocus = false
+            focusSearch()
+        }
     }
 
     private func focusSearch() {
@@ -184,9 +232,7 @@ struct ProcessesTabView: View {
                     Spacer()
 
                     Button {
-                        withAnimation(reduceMotion ? nil : SaumMotion.snappy) {
-                            state.processSortMode = .cpu
-                        }
+                        withAnimation(reduceMotion ? nil : SaumMotion.snappy) { state.processSortMode = .cpu }
                     } label: {
                         HStack(spacing: 2) {
                             Text(state.t("processes.sort.cpu"))
@@ -206,9 +252,7 @@ struct ProcessesTabView: View {
                     .accessibilityAddTraits(state.processSortMode == .cpu ? .isSelected : [])
 
                     Button {
-                        withAnimation(reduceMotion ? nil : SaumMotion.snappy) {
-                            state.processSortMode = .ram
-                        }
+                        withAnimation(reduceMotion ? nil : SaumMotion.snappy) { state.processSortMode = .ram }
                     } label: {
                         HStack(spacing: 2) {
                             Text(state.t("processes.sort.ram"))
@@ -278,11 +322,10 @@ struct ProcessesTabView: View {
                         .contextMenu {
                             Button(state.t("processes.copy_pid")) {
                                 SystemActions.copyToClipboard(String(row.id))
+                                state.setActionFeedback(state.f("ports.copied_fmt", "PID \(row.id)"), isError: false)
                             }
                             if !row.executablePath.isEmpty && row.executablePath.hasPrefix("/") {
-                                Button(state.t("processes.reveal_finder")) {
-                                    SystemActions.revealInFinder(path: row.executablePath)
-                                }
+                                Button(state.t("processes.reveal_finder")) { SystemActions.revealInFinder(path: row.executablePath) }
                             }
                             if let entry = state.ancestorChainByPID[row.id]?.last {
                                 Button(state.t("processes.copy_cmd")) {
@@ -300,11 +343,8 @@ struct ProcessesTabView: View {
                                         )
                                     }
                                     Button {
-                                        if isKeepingAwake {
-                                            state.stopKeepAwake(reason: .manual)
-                                        } else {
-                                            state.startKeepAwakeUntilProcessExits(pid: entry.pid, name: entry.name)
-                                        }
+                                        if isKeepingAwake { state.stopKeepAwake(reason: .manual) }
+                                        else { state.startKeepAwakeUntilProcessExits(pid: entry.pid, name: entry.name) }
                                     } label: {
                                         Label(
                                             state.t(isKeepingAwake ? "keep_awake.stop_for_process" : "keep_awake.until_process_exits"),
@@ -313,9 +353,7 @@ struct ProcessesTabView: View {
                                     }
                                     Divider()
                                     if let forceTarget {
-                                        Button(state.t("processes.force_quit"), role: .destructive) {
-                                            processPendingTermination = .forceKill(forceTarget)
-                                        }
+                                        Button(state.t("processes.force_quit"), role: .destructive) { processPendingTermination = .forceKill(forceTarget) }
                                     } else {
                                         Button(state.t("processes.terminate"), role: .destructive) {
                                             if let target = state.prepareProcessTermination(pid: entry.pid, name: entry.name) {
@@ -353,7 +391,7 @@ struct ProcessesTabView: View {
                 .onHover { hovering in
                     guard isActive else { return }
                     listHovered = hovering
-                    state.setProcessListHovered(hovering || keyboardPID != nil)
+                    state.setProcessListHovered(shouldFreezeOrder)
                 }
             }
         }
@@ -361,11 +399,8 @@ struct ProcessesTabView: View {
 
     private var emptyStateCard: some View {
         SurfaceCard(padding: 14) {
-            ContentUnavailableView(
-                state.t("processes.empty"),
-                systemImage: "magnifyingglass"
-            )
-            .frame(maxWidth: .infinity)
+            ContentUnavailableView(state.t("processes.empty"), systemImage: "magnifyingglass")
+                .frame(maxWidth: .infinity)
         }
     }
 }
@@ -393,21 +428,13 @@ private struct ProcessRowCell: View, Equatable {
     let onRequestForceKill: () -> Void
 
     nonisolated static func == (lhs: ProcessRowCell, rhs: ProcessRowCell) -> Bool {
-        lhs.row == rhs.row
-            && lhs.isSelected == rhs.isSelected
-            && lhs.isSpotlighted == rhs.isSpotlighted
-            && lhs.isTerminating == rhs.isTerminating
-            && lhs.canForceKill == rhs.canForceKill
-            && lhs.isWatchingExit == rhs.isWatchingExit
-            && lhs.isKeepingAwake == rhs.isKeepingAwake
-            && lhs.inspectTooltip == rhs.inspectTooltip
-            && lhs.expandedLabel == rhs.expandedLabel
-            && lhs.collapsedLabel == rhs.collapsedLabel
-            && lhs.expandChildrenFormat == rhs.expandChildrenFormat
-            && lhs.inspectDetailFormat == rhs.inspectDetailFormat
-            && lhs.quittingLabel == rhs.quittingLabel
-            && lhs.forceKillShortLabel == rhs.forceKillShortLabel
-            && lhs.watchingBadgeTooltip == rhs.watchingBadgeTooltip
+        lhs.row == rhs.row && lhs.isSelected == rhs.isSelected && lhs.isSpotlighted == rhs.isSpotlighted
+            && lhs.isTerminating == rhs.isTerminating && lhs.canForceKill == rhs.canForceKill
+            && lhs.isWatchingExit == rhs.isWatchingExit && lhs.isKeepingAwake == rhs.isKeepingAwake
+            && lhs.inspectTooltip == rhs.inspectTooltip && lhs.expandedLabel == rhs.expandedLabel
+            && lhs.collapsedLabel == rhs.collapsedLabel && lhs.expandChildrenFormat == rhs.expandChildrenFormat
+            && lhs.inspectDetailFormat == rhs.inspectDetailFormat && lhs.quittingLabel == rhs.quittingLabel
+            && lhs.forceKillShortLabel == rhs.forceKillShortLabel && lhs.watchingBadgeTooltip == rhs.watchingBadgeTooltip
             && lhs.keepAwakeBadgeTooltip == rhs.keepAwakeBadgeTooltip
     }
 
@@ -577,10 +604,8 @@ private struct ProcessInspectorDrawer: View {
                     .compactPillButton(.neutral)
 
                     if !entry.executablePath.isEmpty && entry.executablePath.hasPrefix("/") {
-                        Button(state.t("processes.reveal_finder")) {
-                            SystemActions.revealInFinder(path: entry.executablePath)
-                        }
-                        .compactPillButton(.neutral)
+                        Button(state.t("processes.reveal_finder")) { SystemActions.revealInFinder(path: entry.executablePath) }
+                            .compactPillButton(.neutral)
                     }
 
                     Spacer(minLength: 0)
@@ -600,6 +625,8 @@ private struct ProcessInspectorDrawer: View {
                         .labelsHidden()
                         .toggleStyle(.button)
                         .tint(isWatching ? Color.accentColor : Color.secondary)
+                        .frame(minWidth: 28, minHeight: 28)
+                        .contentShape(Rectangle())
                         .help(state.t(isWatching ? "processes.unwatch_exit" : "processes.watch_exit"))
                         .accessibilityLabel(state.t(isWatching ? "processes.unwatch_exit" : "processes.watch_exit"))
 
@@ -607,11 +634,8 @@ private struct ProcessInspectorDrawer: View {
                         Toggle(isOn: Binding(
                             get: { isAwake },
                             set: { enabled in
-                                if enabled && !isAwake {
-                                    state.startKeepAwakeUntilProcessExits(pid: entry.pid, name: entry.name)
-                                } else if !enabled && isAwake {
-                                    state.stopKeepAwake()
-                                }
+                                if enabled && !isAwake { state.startKeepAwakeUntilProcessExits(pid: entry.pid, name: entry.name) }
+                                else if !enabled && isAwake { state.stopKeepAwake() }
                             }
                         )) {
                             Image(systemName: isAwake ? "cup.and.saucer.fill" : "cup.and.saucer")
@@ -619,16 +643,16 @@ private struct ProcessInspectorDrawer: View {
                         .labelsHidden()
                         .toggleStyle(.button)
                         .tint(isAwake ? Color.accentColor : Color.secondary)
+                        .frame(minWidth: 28, minHeight: 28)
+                        .contentShape(Rectangle())
                         .help(state.t(isAwake ? "keep_awake.stop_for_process" : "keep_awake.until_process_exits"))
                         .accessibilityLabel(state.t(isAwake ? "keep_awake.stop_for_process" : "keep_awake.until_process_exits"))
 
                         Spacer(minLength: 0)
 
                         if let forceTarget = state.forceKillEligibleTargetsByPID[entry.pid] {
-                            Button(state.t("processes.force_quit"), role: .destructive) {
-                                processPendingTermination = .forceKill(forceTarget)
-                            }
-                            .compactPillButton(.destructive)
+                            Button(state.t("processes.force_quit"), role: .destructive) { processPendingTermination = .forceKill(forceTarget) }
+                                .compactPillButton(.destructive)
                         } else {
                             Button(state.t("processes.terminate"), role: .destructive) {
                                 if let target = state.prepareProcessTermination(pid: entry.pid, name: entry.name) {
@@ -665,10 +689,8 @@ enum PendingProcessTermination: Identifiable {
     @MainActor
     func title(state: AppState) -> String {
         switch self {
-        case .graceful(let target):
-            return state.t(target.isGUIApplication ? "processes.confirm_quit_app.title" : "processes.confirm_term.title")
-        case .forceKill:
-            return state.t("processes.confirm_sigkill.title")
+        case .graceful(let target): return state.t(target.isGUIApplication ? "processes.confirm_quit_app.title" : "processes.confirm_term.title")
+        case .forceKill: return state.t("processes.confirm_sigkill.title")
         }
     }
 
@@ -676,8 +698,7 @@ enum PendingProcessTermination: Identifiable {
     func actionLabel(state: AppState) -> String {
         switch self {
         case .graceful(let target):
-            let key = target.isGUIApplication ? "processes.confirm_quit_app.action" : "processes.confirm_term.action"
-            return state.f(key, target.name, target.pid)
+            return state.f(target.isGUIApplication ? "processes.confirm_quit_app.action" : "processes.confirm_term.action", target.name, target.pid)
         case .forceKill(let target):
             return state.f("processes.confirm_sigkill.action", target.name, target.pid)
         }
@@ -687,8 +708,7 @@ enum PendingProcessTermination: Identifiable {
     func message(state: AppState) -> String {
         switch self {
         case .graceful(let target):
-            let key = target.isGUIApplication ? "processes.confirm_quit_app.message" : "processes.confirm_term.message"
-            return state.f(key, target.name, target.pid)
+            return state.f(target.isGUIApplication ? "processes.confirm_quit_app.message" : "processes.confirm_term.message", target.name, target.pid)
         case .forceKill(let target):
             return state.f("processes.confirm_sigkill.message", target.name, target.pid)
         }
@@ -696,30 +716,20 @@ enum PendingProcessTermination: Identifiable {
 }
 
 extension View {
-    func processTerminationDialog(
-        _ pending: Binding<PendingProcessTermination?>,
-        state: AppState
-    ) -> some View {
+    func processTerminationDialog(_ pending: Binding<PendingProcessTermination?>, state: AppState) -> some View {
         confirmationDialog(
             pending.wrappedValue?.title(state: state) ?? state.t("processes.confirm_term.title"),
-            isPresented: Binding(
-                get: { pending.wrappedValue != nil },
-                set: { if !$0 { pending.wrappedValue = nil } }
-            ),
+            isPresented: Binding(get: { pending.wrappedValue != nil }, set: { if !$0 { pending.wrappedValue = nil } }),
             presenting: pending.wrappedValue
         ) { item in
             Button(item.actionLabel(state: state), role: .destructive) {
                 switch item {
-                case .graceful(let target):
-                    state.terminateProcess(target)
-                case .forceKill(let target):
-                    state.forceTerminateProcess(target)
+                case .graceful(let target): state.terminateProcess(target)
+                case .forceKill(let target): state.forceTerminateProcess(target)
                 }
                 pending.wrappedValue = nil
             }
-            Button(state.t("common.cancel"), role: .cancel) {
-                pending.wrappedValue = nil
-            }
+            Button(state.t("common.cancel"), role: .cancel) { pending.wrappedValue = nil }
         } message: { item in
             Text(item.message(state: state))
         }

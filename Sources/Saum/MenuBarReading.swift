@@ -140,12 +140,20 @@ enum MenuBarReading {
             text = String(format: "%.0fW", Self.sanitizedRounded(w))
         case let .temperature(degrees):
             let deg = Self.sanitizedRounded(degrees)
+            let tier = ThermalSeverityTier.evaluate(celsius: deg)
             switch icon {
             case .graduated: mark = .artwork(icon, fraction: (deg - 25) / 75)
-            case .sun: mark = .symbol(deg >= 75 ? "thermometer.sun.fill" : "thermometer.sun")
-            default: mark = .symbol(deg >= 78 ? "thermometer.high" : (deg >= 60 ? "thermometer.medium" : "thermometer.low"))
+            case .sun: mark = .symbol(tier >= .warning ? "thermometer.sun.fill" : "thermometer.sun")
+            default:
+                let high = ThermalSeverityTier.highSymbolCelsius
+                let medium = ThermalSeverityTier.mediumSymbolCelsius
+                mark = .symbol(deg >= high ? "thermometer.high" : (deg >= medium ? "thermometer.medium" : "thermometer.low"))
             }
-            tone = deg >= 88 ? .red : (deg >= 75 ? .orange : .monochrome)
+            switch tier {
+            case .critical: tone = .red
+            case .warning: tone = .orange
+            case .normal: tone = .monochrome
+            }
             format = .degrees
             text = String(format: "%.0f°", deg)
         case let .fan(rpm, maximum, manual):

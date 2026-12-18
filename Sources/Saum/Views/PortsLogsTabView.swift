@@ -117,6 +117,8 @@ struct PortsLogsTabView: View {
     @State private var searchSnapshot: PortsSearchSnapshot
     @FocusState private var searchFocused: Bool
 
+    private var isActive: Bool { state.isPopoverOpen && state.selectedTab == .ports }
+
     init(state: AppState) {
         self.state = state
         _searchSnapshot = State(initialValue: PortsSearchSnapshot(
@@ -197,11 +199,19 @@ struct PortsLogsTabView: View {
             refreshSearchSnapshot()
         }
         .background {
-            Button(state.t("common.filter")) { searchFocused = true }
-                .keyboardShortcut("f", modifiers: .command).hidden()
+            if isActive {
+                Button(state.t("common.filter")) { searchFocused = true }
+                    .keyboardShortcut("f", modifiers: .command).hidden()
+            }
         }
         .onExitCommand {
-            if !search.isEmpty { search = "" } else { AppDelegate.sharedDelegate.popover?.performClose(nil) }
+            guard isActive, portPendingTermination == nil else { return }
+            if !search.isEmpty {
+                search = ""
+                searchFocused = true
+            } else {
+                AppDelegate.sharedDelegate.popover?.performClose(nil)
+            }
         }
     }
 
@@ -486,7 +496,10 @@ struct PortsLogsTabView: View {
                             .padding(.horizontal, 6)
                             .interactiveRow(cornerRadius: SaumRadius.row)
                             .contextMenu {
-                                Button(state.t("common.copy_path")) { SystemActions.copyToClipboard(log.path) }
+                                Button(state.t("common.copy_path")) {
+                                    SystemActions.copyToClipboard(log.path)
+                                    state.setActionFeedback(state.f("ports.copied_fmt", log.name), isError: false)
+                                }
                                 Button(state.t("logs.reveal")) {
                                     SystemActions.revealInFinder(path: log.path)
                                 }
@@ -572,7 +585,10 @@ struct PortsLogsTabView: View {
                             .padding(.horizontal, 6)
                             .interactiveRow(cornerRadius: SaumRadius.row)
                             .contextMenu {
-                                Button(state.t("common.copy_path")) { SystemActions.copyToClipboard(item.path) }
+                                Button(state.t("common.copy_path")) {
+                                    SystemActions.copyToClipboard(item.path)
+                                    state.setActionFeedback(state.f("ports.copied_fmt", item.name), isError: false)
+                                }
                                 Button(state.t("caches.reveal")) {
                                     SystemActions.revealInFinder(path: item.path)
                                 }

@@ -526,15 +526,17 @@ struct SettingsView: View {
 
     func metricIcon(_ metric: MenuBarMetric) -> Image {
         let item = MenuBarReading.example(for: metric).item(icon: state.prefs.menuBarIcons[metric])
-        return Image(nsImage: MenuBarRenderer.specimen(item, scale: displayScale)).renderingMode(.template).resizable()
+        return Image(nsImage: MenuBarRenderer.specimen(item, scale: displayScale))
+            .renderingMode(.template)
+            .interpolation(.high)
     }
 
     func alignedColumnToggle(_ title: String, icon: Image? = nil, isOn: Binding<Bool>) -> some View {
         Toggle(isOn: isOn) {
             HStack(spacing: 6) {
                 if let icon {
-                    icon.scaledToFit()
-                        .frame(width: 18, height: 18)
+                    icon.fixedSize()
+                        .frame(width: 28, height: 18, alignment: .center)
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                 }
