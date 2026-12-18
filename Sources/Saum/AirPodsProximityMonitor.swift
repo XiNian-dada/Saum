@@ -20,23 +20,31 @@ final class AirPodsProximityMonitor {
     var onHandoffToConnected: ((ShowcaseUpdate) -> Void)?
     var onDismissShowcase: (() -> Void)?
 
+    private static let candidateTrackingWindow: TimeInterval = 6.0
+
     private var isRunning = false
     private var isDisplayAsleep = false
     private var stateMachine = AirPodsProximityStateMachine()
     private var scanner: BLEScannerBridge?
+    private var scannerAllowsDuplicates = false
+    private var openCandidate: (model: AirPodsModel, until: Date)?
+    private var lastSuppressedCandidate: (model: AirPodsModel, counter: UInt8, until: Date)?
+    private var isPairedRefreshInFlight = false
     private var tickTask: Task<Void, Never>?
     private var sleepObservers: [NSObjectProtocol] = []
     private var pairedModels: Set<AirPodsModel> = []
     private var pairedNameByModel: [AirPodsModel: String] = [:]
     private var lastPairedRefresh: Date = .distantPast
 
-    static var bluetoothAuthorization: CBManagerAuthorization {
-        CBManager.authorization
-    }
+    static var bluetoothAuthorization: CBManagerAuthorization { CBManager.authorization }
 
     func start() {
         guard !isRunning else { return }
         isRunning = true
+        isDisplayAsleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
+        scannerAllowsDuplicates = false
+        openCandidate = nil
+        lastSuppressedCandidate = nil
         refreshPairedCatalog(force: true)
         installSleepObservers()
 
@@ -47,21 +55,20 @@ final class AirPodsProximityMonitor {
             }
         }
         scanner = bridge
-        if !isDisplayAsleep {
-            bridge.start()
-        }
+        if !isDisplayAsleep { bridge.start() }
     }
 
     func stop() {
         guard isRunning else { return }
         isRunning = false
-        tickTask?.cancel()
-        tickTask = nil
+        isDisplayAsleep = false
+        scannerAllowsDuplicates = false
+        openCandidate = nil
+        lastSuppressedCandidate = nil
+        stopHousekeepingTicker()
         scanner?.stop()
         scanner = nil
-        for obs in sleepObservers {
-            NSWorkspace.shared.notificationCenter.removeObserver(obs)
-        }
+        for obs in sleepObservers { NSWorkspace.shared.notificationCenter.removeObserver(obs) }
         sleepObservers.removeAll()
         stateMachine.reset()
     }
@@ -70,13 +77,17 @@ final class AirPodsProximityMonitor {
     /// case-open showcase smoothly hands off to the connected wing card without flashing or overlapping.
     func noteAudioConnected(model: AirPodsModel?) {
         guard isRunning else { return }
-        let action = stateMachine.handleAudioConnected(model: model, at: Date())
-        apply(action)
+        let now = Date()
+        let prev = stateMachine.active?.packet
+        let action = stateMachine.handleAudioConnected(model: model, at: now)
+        apply(action, previousActivePacket: prev, at: now)
     }
 
     func dismissManually() {
-        let action = stateMachine.dismissManually(at: Date())
-        apply(action)
+        let now = Date()
+        let prev = stateMachine.active?.packet
+        let action = stateMachine.dismissManually(at: now)
+        apply(action, previousActivePacket: prev, at: now)
     }
 
     /// Initiates a classic Bluetooth connection to the paired AirPods matching `model`.
@@ -96,37 +107,68 @@ final class AirPodsProximityMonitor {
 
     private func handlePacket(_ packet: AirPodsProximityPacket) {
         guard isRunning, !isDisplayAsleep else { return }
+        let now = Date()
         if pairedModels.isEmpty || !pairedModels.contains(packet.model) {
             refreshPairedCatalog(force: false)
         }
-        let action = stateMachine.ingest(packet, pairedModels: pairedModels, at: Date())
-        apply(action)
+        let prev = stateMachine.active?.packet
+        let action = stateMachine.ingest(packet, pairedModels: pairedModels, at: now)
+        apply(action, previousActivePacket: prev, at: now)
+        if stateMachine.active == nil, shouldTrackOpenCandidate(packet, at: now) {
+            openCandidate = (packet.model, now.addingTimeInterval(Self.candidateTrackingWindow))
+            startHousekeepingTicker()
+        }
+        syncScannerDuplicateMode(at: now)
     }
 
-    private func apply(_ action: AirPodsProximityStateMachine.Action) {
+    private func apply(_ action: AirPodsProximityStateMachine.Action, previousActivePacket: AirPodsProximityPacket?, at now: Date) {
         switch action {
-        case .none:
-            return
+        case .none: return
         case .presentShowcase(let packet):
+            openCandidate = nil
+            syncScannerDuplicateMode(at: now)
             startHousekeepingTicker()
             onPresentShowcase?(makeUpdate(for: packet))
         case .updateShowcase(let packet):
+            syncScannerDuplicateMode(at: now)
             onUpdateShowcase?(makeUpdate(for: packet))
         case .handoffToConnected(let packet):
+            recordSuppressedCandidate(packet, at: now)
+            openCandidate = nil
             stopHousekeepingTicker()
+            syncScannerDuplicateMode(at: now)
             onHandoffToConnected?(makeUpdate(for: packet))
         case .dismissShowcase:
+            if let prev = previousActivePacket { recordSuppressedCandidate(prev, at: now) }
+            openCandidate = nil
             stopHousekeepingTicker()
+            syncScannerDuplicateMode(at: now)
             onDismissShowcase?()
         }
     }
 
-    private func makeUpdate(for packet: AirPodsProximityPacket) -> ShowcaseUpdate {
-        ShowcaseUpdate(
-            packet: packet,
-            displayName: pairedNameByModel[packet.model],
-            isPairedToThisMac: pairedModels.contains(packet.model)
-        )
+    private func shouldTrackOpenCandidate(_ packet: AirPodsProximityPacket, at now: Date) -> Bool {
+        guard packet.model.hasChargingCase, packet.isLidOpen, !packet.anyInEar else { return false }
+        if let s = lastSuppressedCandidate, s.model == packet.model, s.counter == packet.lidOpenCounter, now < s.until {
+            return false
+        }
+        return pairedModels.isEmpty || pairedModels.contains(packet.model) || isPairedRefreshInFlight
+    }
+
+    private func recordSuppressedCandidate(_ packet: AirPodsProximityPacket, at now: Date) {
+        lastSuppressedCandidate = (packet.model, packet.lidOpenCounter, now.addingTimeInterval(stateMachine.suppressionCooldown))
+    }
+
+    private func syncScannerDuplicateMode(at now: Date = Date()) {
+        let hasActiveCandidate = openCandidate.map { now < $0.until } ?? false
+        let allow = isRunning && !isDisplayAsleep && (stateMachine.active != nil || hasActiveCandidate)
+        guard scannerAllowsDuplicates != allow else { return }
+        scannerAllowsDuplicates = allow
+        scanner?.setAllowDuplicates(allow)
+    }
+
+    private func makeUpdate(for p: AirPodsProximityPacket) -> ShowcaseUpdate {
+        ShowcaseUpdate(packet: p, displayName: pairedNameByModel[p.model], isPairedToThisMac: pairedModels.contains(p.model))
     }
 
     private func startHousekeepingTicker() {
@@ -135,9 +177,13 @@ final class AirPodsProximityMonitor {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled, let self, self.isRunning else { return }
-                let action = self.stateMachine.tick(at: Date())
-                self.apply(action)
-                if self.stateMachine.active == nil {
+                let now = Date()
+                if let candidate = self.openCandidate, now >= candidate.until { self.openCandidate = nil }
+                let prev = self.stateMachine.active?.packet
+                let action = self.stateMachine.tick(at: now)
+                self.apply(action, previousActivePacket: prev, at: now)
+                self.syncScannerDuplicateMode(at: now)
+                if self.stateMachine.active == nil, self.openCandidate == nil {
                     self.tickTask = nil
                     return
                 }
@@ -153,39 +199,32 @@ final class AirPodsProximityMonitor {
     private func installSleepObservers() {
         guard sleepObservers.isEmpty else { return }
         let nc = NSWorkspace.shared.notificationCenter
-        sleepObservers.append(
-            nc.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+        for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.willSleepNotification] {
+            sleepObservers.append(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.setDisplayAsleep(true) }
-            }
-        )
-        sleepObservers.append(
-            nc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.setDisplayAsleep(true) }
-            }
-        )
-        sleepObservers.append(
-            nc.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            })
+        }
+        for name in [NSWorkspace.screensDidWakeNotification, NSWorkspace.didWakeNotification] {
+            sleepObservers.append(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.setDisplayAsleep(false) }
-            }
-        )
-        sleepObservers.append(
-            nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.setDisplayAsleep(false) }
-            }
-        )
+            })
+        }
     }
 
     private func setDisplayAsleep(_ asleep: Bool) {
         guard isDisplayAsleep != asleep else { return }
         isDisplayAsleep = asleep
         if asleep {
+            openCandidate = nil
+            scannerAllowsDuplicates = false
             scanner?.pause()
             if stateMachine.active != nil {
                 stateMachine.reset()
-                stopHousekeepingTicker()
                 onDismissShowcase?()
             }
+            stopHousekeepingTicker()
         } else if isRunning {
+            syncScannerDuplicateMode()
             scanner?.resume()
         }
     }
@@ -194,6 +233,7 @@ final class AirPodsProximityMonitor {
         let now = Date()
         guard force || now.timeIntervalSince(lastPairedRefresh) >= 30 else { return }
         lastPairedRefresh = now
+        isPairedRefreshInFlight = true
         DispatchQueue.global(qos: .utility).async { [weak self] in
             var models = Set<AirPodsModel>()
             var names: [AirPodsModel: String] = [:]
@@ -209,8 +249,14 @@ final class AirPodsProximityMonitor {
             let capturedModels = models
             let capturedNames = names
             Task { @MainActor [weak self] in
-                self?.pairedModels = capturedModels
-                self?.pairedNameByModel = capturedNames
+                guard let self else { return }
+                self.isPairedRefreshInFlight = false
+                self.pairedModels = capturedModels
+                self.pairedNameByModel = capturedNames
+                if let candidate = self.openCandidate, !capturedModels.isEmpty, !capturedModels.contains(candidate.model) {
+                    self.openCandidate = nil
+                    self.syncScannerDuplicateMode()
+                }
             }
         }
     }
@@ -230,63 +276,50 @@ final class AirPodsProximityMonitor {
 private final class BLEScannerBridge: NSObject, CBCentralManagerDelegate, @unchecked Sendable {
     private struct CoreState: Equatable {
         let model: AirPodsModel
-        let leftPercent: Int?
-        let rightPercent: Int?
-        let casePercent: Int?
-        let leftCharging: Bool
-        let rightCharging: Bool
-        let caseCharging: Bool
-        let leftInEar: Bool
-        let rightInEar: Bool
-        let leftInCase: Bool
-        let rightInCase: Bool
-        let isLidOpen: Bool
-        let lidOpenCounter: UInt8
+        let leftPercent: Int?, rightPercent: Int?, casePercent: Int?
+        let leftCharging: Bool, rightCharging: Bool, caseCharging: Bool
+        let leftInEar: Bool, rightInEar: Bool, leftInCase: Bool, rightInCase: Bool
+        let isLidOpen: Bool, lidOpenCounter: UInt8
 
-        init(_ packet: AirPodsProximityPacket) {
-            model = packet.model
-            leftPercent = packet.leftPercent
-            rightPercent = packet.rightPercent
-            casePercent = packet.casePercent
-            leftCharging = packet.leftCharging
-            rightCharging = packet.rightCharging
-            caseCharging = packet.caseCharging
-            leftInEar = packet.leftInEar
-            rightInEar = packet.rightInEar
-            leftInCase = packet.leftInCase
-            rightInCase = packet.rightInCase
-            isLidOpen = packet.isLidOpen
-            lidOpenCounter = packet.lidOpenCounter
+        init(_ p: AirPodsProximityPacket) {
+            model = p.model
+            leftPercent = p.leftPercent
+            rightPercent = p.rightPercent
+            casePercent = p.casePercent
+            leftCharging = p.leftCharging
+            rightCharging = p.rightCharging
+            caseCharging = p.caseCharging
+            leftInEar = p.leftInEar
+            rightInEar = p.rightInEar
+            leftInCase = p.leftInCase
+            rightInCase = p.rightInCase
+            isLidOpen = p.isLidOpen
+            lidOpenCounter = p.lidOpenCounter
         }
     }
 
     private struct EdgeState: Equatable {
-        let model: AirPodsModel
-        let isLidOpen: Bool
-        let lidOpenCounter: UInt8
-        let leftInEar: Bool
-        let rightInEar: Bool
-        let leftInCase: Bool
-        let rightInCase: Bool
+        let model: AirPodsModel, isLidOpen: Bool, lidOpenCounter: UInt8
+        let leftInEar: Bool, rightInEar: Bool, leftInCase: Bool, rightInCase: Bool
 
-        init(_ packet: AirPodsProximityPacket) {
-            model = packet.model
-            isLidOpen = packet.isLidOpen
-            lidOpenCounter = packet.lidOpenCounter
-            leftInEar = packet.leftInEar
-            rightInEar = packet.rightInEar
-            leftInCase = packet.leftInCase
-            rightInCase = packet.rightInCase
+        init(_ p: AirPodsProximityPacket) {
+            model = p.model
+            isLidOpen = p.isLidOpen
+            lidOpenCounter = p.lidOpenCounter
+            leftInEar = p.leftInEar
+            rightInEar = p.rightInEar
+            leftInCase = p.leftInCase
+            rightInCase = p.rightInCase
         }
 
-        init(_ state: CoreState) {
-            model = state.model
-            isLidOpen = state.isLidOpen
-            lidOpenCounter = state.lidOpenCounter
-            leftInEar = state.leftInEar
-            rightInEar = state.rightInEar
-            leftInCase = state.leftInCase
-            rightInCase = state.rightInCase
+        init(_ s: CoreState) {
+            model = s.model
+            isLidOpen = s.isLidOpen
+            lidOpenCounter = s.lidOpenCounter
+            leftInEar = s.leftInEar
+            rightInEar = s.rightInEar
+            leftInCase = s.leftInCase
+            rightInCase = s.rightInCase
         }
     }
 
@@ -296,6 +329,8 @@ private final class BLEScannerBridge: NSObject, CBCentralManagerDelegate, @unche
     private let onPacket: @Sendable (AirPodsProximityPacket, @escaping @Sendable () -> Void) -> Void
     private var central: CBCentralManager?
     private var wantsScan = false
+    private var allowDuplicates = false
+    private var activeScanAllowsDuplicates: Bool?
     private var pendingTransitions: [AirPodsProximityPacket] = []
     private var pendingTelemetry: AirPodsProximityPacket?
     private var lastDeliveredState: CoreState?
@@ -317,9 +352,21 @@ private final class BLEScannerBridge: NSObject, CBCentralManagerDelegate, @unche
                 self.central = CBCentralManager(delegate: self, queue: self.queue, options: [
                     CBCentralManagerOptionShowPowerAlertKey: false
                 ])
-            } else if self.central?.state == .poweredOn {
-                self.beginScanning()
+            } else {
+                self.configureScanning()
             }
+        }
+    }
+
+    func setAllowDuplicates(_ allow: Bool) {
+        queue.async { [weak self] in
+            guard let self, self.allowDuplicates != allow else { return }
+            self.allowDuplicates = allow
+            if !allow {
+                self.lastDeliveredState = nil
+                self.lastDeliveryTime = nil
+            }
+            self.configureScanning()
         }
     }
 
@@ -327,10 +374,9 @@ private final class BLEScannerBridge: NSObject, CBCentralManagerDelegate, @unche
         queue.async { [weak self] in
             guard let self else { return }
             self.wantsScan = false
+            self.allowDuplicates = false
             self.clearPendingDelivery()
-            if self.central?.isScanning == true {
-                self.central?.stopScan()
-            }
+            self.stopScanningIfNeeded()
         }
     }
 
@@ -338,9 +384,7 @@ private final class BLEScannerBridge: NSObject, CBCentralManagerDelegate, @unche
         queue.async { [weak self] in
             guard let self else { return }
             self.wantsScan = true
-            if self.central?.state == .poweredOn {
-                self.beginScanning()
-            }
+            self.configureScanning()
         }
     }
 
@@ -348,40 +392,45 @@ private final class BLEScannerBridge: NSObject, CBCentralManagerDelegate, @unche
         queue.async { [weak self] in
             guard let self else { return }
             self.wantsScan = false
+            self.allowDuplicates = false
             self.clearPendingDelivery()
-            if self.central?.isScanning == true {
-                self.central?.stopScan()
-            }
+            self.stopScanningIfNeeded()
             self.central?.delegate = nil
             self.central = nil
         }
     }
 
-    private func beginScanning() {
-        guard wantsScan, let central, central.state == .poweredOn, !central.isScanning else { return }
-        central.scanForPeripherals(withServices: nil, options: [
-            CBCentralManagerScanOptionAllowDuplicatesKey: true
-        ])
+    private func configureScanning() {
+        guard wantsScan, let central, central.state == .poweredOn,
+              !central.isScanning || activeScanAllowsDuplicates != allowDuplicates else { return }
+        central.scanForPeripherals(
+            withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: allowDuplicates]
+        )
+        activeScanAllowsDuplicates = allowDuplicates
+    }
+
+    private func stopScanningIfNeeded() {
+        activeScanAllowsDuplicates = nil
+        if central?.isScanning == true { central?.stopScan() }
     }
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         if central.state == .poweredOn, wantsScan {
-            beginScanning()
-        } else if central.isScanning {
-            central.stopScan()
+            activeScanAllowsDuplicates = nil
+            configureScanning()
+        } else {
+            stopScanningIfNeeded()
         }
     }
 
     func centralManager(
-        _ central: CBCentralManager,
-        didDiscover peripheral: CBPeripheral,
-        advertisementData: [String: Any],
-        rssi RSSI: NSNumber
+        _ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
+        advertisementData: [String: Any], rssi RSSI: NSNumber
     ) {
         guard let data = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data else { return }
         let rssiValue = RSSI.intValue
-        guard rssiValue < 0, rssiValue >= -78 else { return }
-        guard let packet = AirPodsProximityPacket.parse(manufacturerData: data, rssi: rssiValue) else { return }
+        guard (rssiValue < 0 && rssiValue >= -78) || (!allowDuplicates && rssiValue == 127),
+              let packet = AirPodsProximityPacket.parse(manufacturerData: data, rssi: rssiValue) else { return }
         enqueueForDelivery(packet)
     }
 

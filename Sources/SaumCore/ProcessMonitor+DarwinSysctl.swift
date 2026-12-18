@@ -91,12 +91,21 @@ extension ProcessMonitor {
         var nameBuf = [CChar](repeating: 0, count: Int(MAXPATHLEN) + 1)
         var scratch: [UInt8] = []
         var result: [String] = []
+        let utf8Targets: [[UInt8]] = names.map { Array($0.utf8) }
         for pid in pids where pid > 0 {
             nameBuf[0] = 0
-            let len = proc_name(pid, &nameBuf, UInt32(nameBuf.count))
-            guard len > 0 else { continue }
-            let name = String(decoding: nameBuf.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) }, as: UTF8.self)
-            guard names.contains(name) else { continue }
+            let rawLen = proc_name(pid, &nameBuf, UInt32(nameBuf.count))
+            guard rawLen > 0 else { continue }
+            let matched = nameBuf.withUnsafeBufferPointer { buf -> Bool in
+                guard let base = buf.baseAddress else { return false }
+                let byteCount = strnlen(base, min(Int(rawLen), buf.count))
+                return base.withMemoryRebound(to: UInt8.self, capacity: byteCount) { u8Base in
+                    utf8Targets.contains { target in
+                        target.count == byteCount && memcmp(u8Base, target, byteCount) == 0
+                    }
+                }
+            }
+            guard matched else { continue }
             if let cmd = readProcessCommandLine(pid: pid, scratchBuffer: &scratch) {
                 result.append(cmd)
             }
