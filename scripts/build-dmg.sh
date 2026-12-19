@@ -252,63 +252,9 @@ if [ -f "$MOUNT_DIR/.VolumeIcon.icns" ] && command -v SetFile >/dev/null 2>&1; t
 fi
 chflags hidden "$MOUNT_DIR/.background" "$MOUNT_DIR/.VolumeIcon.icns" 2>/dev/null || true
 
-# Apply Finder drag-to-Applications window geometry & background when running inside a GUI session.
-if [ "${SAUM_DMG_HEADLESS:-0}" != "1" ] && pgrep -qx Finder; then
-    osascript - "$MOUNT_DIR" "$(basename "$MOUNT_DIR")" <<'APPLESCRIPT'
-on run argv
-    set mountPath to POSIX file (item 1 of argv) as alias
-    tell application "Finder"
-        set targetVolume to disk (item 2 of argv)
-        if (POSIX path of (targetVolume as alias)) is not (POSIX path of mountPath) then error "Ambiguous DMG mount"
-        tell targetVolume
-            open
-            set current view of container window to icon view
-            set toolbar visible of container window to false
-            set statusbar visible of container window to false
-            set the bounds of container window to {220, 160, 880, 608}
-            set viewOptions to the icon view options of container window
-            set arrangement of viewOptions to not arranged
-            set icon size of viewOptions to 112
-            set text size of viewOptions to 13
-            set background picture of viewOptions to file ".background:background.tiff"
-            set position of item "Saum.app" of container window to {182, 184}
-            set position of item "Applications" of container window to {478, 184}
-            try
-                set position of item ".background" of container window to {182, 620}
-            end try
-            try
-                set position of item ".fseventsd" of container window to {330, 620}
-            end try
-            try
-                set position of item ".VolumeIcon.icns" of container window to {478, 620}
-            end try
-            try
-                set position of item ".DS_Store" of container window to {600, 620}
-            end try
-            close
-            open
-            update without registering applications
-            delay 1.2
-            close
-        end tell
-    end tell
-end run
-APPLESCRIPT
-
-    # Wait for Finder to flush .DS_Store cleanly before detaching; fail loudly if missing.
-    DS_OK=0
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
-        if [ -f "$MOUNT_DIR/.DS_Store" ] && [ "$(stat -f%z "$MOUNT_DIR/.DS_Store")" -gt 512 ]; then
-            DS_OK=1
-            break
-        fi
-        sleep 0.4
-    done
-    if [ "$DS_OK" != "1" ]; then
-        echo "Error: Finder did not flush .DS_Store into $MOUNT_DIR" >&2
-        exit 1
-    fi
-fi
+# Identical Finder metadata for local and headless release builds. No Finder automation permission needed.
+python3 "$ROOT_DIR/scripts/dmg-layout.py" "$MOUNT_DIR" "$VOL_NAME"
+test -s "$MOUNT_DIR/.DS_Store"
 
 sync
 hdiutil detach "$ATTACHED_DEVICE" -quiet || hdiutil detach "$ATTACHED_DEVICE" -force -quiet
