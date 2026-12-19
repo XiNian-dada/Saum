@@ -121,26 +121,20 @@ extension UIBenchmarkRunner {
     func captureWindowSnapshot(
         _ window: NSWindow, filename: String, fallbackBackground: NSColor? = nil, grayscaleFilename: String? = nil
     ) async {
-        guard let dir = captureDirectory, let view = window.contentView else { return }
+        guard captureDirectory != nil, let view = window.contentView else { return }
         prepareBenchmarkCapture(view)
         if let image = await captureWindowServerImage(window) {
-            let rep = NSBitmapImageRep(cgImage: image)
-            if let png = rep.representation(using: .png, properties: [:]) {
-                do {
-                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                    let path = dir.appendingPathComponent(filename)
-                    try png.write(to: path)
-                    log("CAPTURE_SAVED_WINDOW_SERVER \(path.path) size=\(image.width)x\(image.height)")
-                    if let grayscaleFilename,
-                       let gray = rep.converting(to: .genericGray, renderingIntent: .perceptual),
-                       let grayPNG = gray.representation(using: .png, properties: [:]) {
-                        try grayPNG.write(to: dir.appendingPathComponent(grayscaleFilename))
-                    }
-                    return
-                } catch {
-                    log("CAPTURE_WRITE_FAILED \(filename)")
+            // Bound temporary TIFF/PNG data to this frame, even in a long capture sequence.
+            let saved = autoreleasepool {
+                let rep = NSBitmapImageRep(cgImage: image)
+                let size = NSSize(width: image.width, height: image.height)
+                guard saveBitmap(rep, name: filename, event: "CAPTURE_SAVED_WINDOW_SERVER", size: size, failureName: filename) else { return false }
+                if let grayscaleFilename, let gray = rep.converting(to: .genericGray, renderingIntent: .perceptual) {
+                    return saveBitmap(gray, name: grayscaleFilename, event: "CAPTURE_SAVED_GRAY", failureName: grayscaleFilename)
                 }
+                return true
             }
+            if saved { return }
         }
         log("CAPTURE_APPKIT_FALLBACK \(filename)")
         captureCompositedSnapshot(view, filename: filename, background: fallbackBackground, grayscaleFilename: grayscaleFilename)
