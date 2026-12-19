@@ -232,6 +232,7 @@ extension NotchIslandController {
     }
 
     func toggleNowPlayingLyrics() {
+        guard !presentationPolicy.redact else { return }
         guard isSurfaceActive else { return }
         let previousPhase = model.phase
         let previousWidth = model.currentWidth
@@ -257,6 +258,7 @@ extension NotchIslandController {
     }
 
     func toggleCollapsedLyrics() {
+        guard !presentationPolicy.redact, !presentationPolicy.quiet else { return }
         guard isSurfaceActive, appState.prefs.notchIslandEnabled, appState.prefs.notchShowNowPlaying else { return }
         let next = !appState.prefs.notchShowCollapsedLyrics
         appState.prefs.notchShowCollapsedLyrics = next

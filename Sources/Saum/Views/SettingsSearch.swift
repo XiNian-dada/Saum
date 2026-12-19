@@ -66,6 +66,7 @@ private struct SettingsMatch: Identifiable {
         .init(.appearance, "settings.appearance.preview", "顶栏", labels: ["settings.appearance.icons"]),
         .init(.appearance, "settings.appearance.reset"),
         .init(.notch, "settings.notch.section.core", "刘海 日历 日程 文件 暂存 计时 calendar timer drop shelf", labels: ["settings.notch.enable", "settings.notch.hover_expand"]),
+        .init(.notch, "scene.title", "静默 全屏 专注 隐私 共享 会议 外接 quiet fullscreen focus privacy meeting sharing external"),
         .init(.notch, "settings.notch.pinned_tools", "工具栏 toolbar"),
         .init(.notch, "settings.notch.group.peripherals", "耳机 蓝牙 显示器 键盘 鼠标 airpods bluetooth usb headphones display"),
         .init(.notch, "settings.notch.group.system_hud", "下载 音量 亮度 专注 充电 电池 隐私 网络 download volume brightness focus charge battery privacy network"),

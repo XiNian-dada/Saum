@@ -102,7 +102,7 @@ extension NotchIslandController {
         lastObservedCapsLock = initialCaps
         model.isCapsLockActive = initialCaps
         model.hideNotificationPreview = appState.prefs.notchNotificationHidePreview
-        model.notificationPrivacyMode = appState.prefs.notchNotificationPrivacyMode
+        model.notificationPrivacyMode = appState.prefs.notchNotificationPrivacyMode || presentationPolicy.redact
         syncNotificationMonitor()
         syncKeepAwakeState(appState.keepAwakeState)
         positionPanel(on: screen)
@@ -112,6 +112,8 @@ extension NotchIslandController {
 
     func deactivateSurface() {
         isSurfaceActive = false
+        presentationObservation = nil
+        appliedPolicy = nil
         syncDownloadMonitorState()
         isPointerInsideIsland = false
         cachedOtherScreenFrames = []

@@ -19,6 +19,7 @@ struct StatusBarFeatureSyncKey: Equatable {
             prefs.notchShowUSBConnections, prefs.notchShowDisplayConnections, prefs.notchShowAudioConnections,
             prefs.notchAirPodsCaseOpenPopup, prefs.notchShowWeatherGreeting, prefs.notchShowBatteryMilestones,
             prefs.notchShowBluetoothPeripherals, prefs.notchShowVolumeHUD, prefs.notchShowBrightnessHUD,
+            prefs.notchQuietFullScreen, prefs.notchQuietFocus, prefs.notchPrivateDuringCapture, prefs.notchExternalFeedback, prefs.notchShowDownloads,
             prefs.notchShowPrivacyIndicators, prefs.notchDropShelfEnabled, prefs.notchOnlineArtwork,
             prefs.notchShowLyrics, prefs.notchShowCollapsedLyrics, prefs.notchShowNowPlaying, prefs.notchShowNetworkStatus,
             prefs.notchWeatherChangeAlerts, prefs.notchShowCalendar, prefs.notchShowCountdownHints, prefs.notchShowSystemPulse,

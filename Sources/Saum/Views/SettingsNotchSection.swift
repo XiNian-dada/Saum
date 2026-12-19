@@ -82,6 +82,15 @@ extension SettingsView {
                 Toggle(state.t("settings.notch.hover_expand"), isOn: $state.prefs.notchHoverToExpand)
                 Toggle(state.t("settings.notch.drop_shelf"), isOn: $state.prefs.notchDropShelfEnabled)
                 Toggle(state.t("settings.notch.system_pulse"), isOn: $state.prefs.notchShowSystemPulse)
+                DisclosureGroup(state.t("scene.title"), isExpanded: $state.scenePreferencesExpanded) {
+                    Toggle(state.t("scene.fullscreen"), isOn: $state.prefs.notchQuietFullScreen)
+                    Toggle(state.t("scene.focus"), isOn: $state.prefs.notchQuietFocus)
+                    Toggle(state.t("scene.capture"), isOn: $state.prefs.notchPrivateDuringCapture)
+                        .disabled(!state.prefs.notchShowPrivacyIndicators)
+                    Text(state.t("scene.hint")).font(.caption).foregroundStyle(.secondary)
+                    Toggle(state.t("scene.external"), isOn: $state.prefs.notchExternalFeedback)
+                }
+                .settingsAnchor("scene.title")
                 SettingsNotchToolsView(state: state)
                     .settingsAnchor("settings.notch.pinned_tools")
                 Toggle(state.t("settings.notch.calendar"), isOn: $state.prefs.notchShowCalendar)

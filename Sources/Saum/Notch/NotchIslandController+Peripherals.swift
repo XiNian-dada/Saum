@@ -58,6 +58,7 @@ extension NotchIslandController {
     }
 
     func receiveAudioEvent(_ notice: NotchAudioNotice) {
+        guard !presentationPolicy.quiet else { return }
         guard isSurfaceActive, isPreviewSurface || appState.prefs.notchShowAudioConnections,
               model.audioNotice?.id != notice.id else { return }
         if isEmbeddedShowcase {
@@ -239,6 +240,7 @@ extension NotchIslandController {
     // MARK: - AirPods Case-Open Proximity Showcase & Seamless Shrink-to-Wing Handoff
 
     func presentAirPodsShowcase(_ update: AirPodsProximityMonitor.ShowcaseUpdate, forceImmediate: Bool = false) {
+        guard !presentationPolicy.quiet else { return }
         guard isSurfaceActive, isPreviewSurface || forceImmediate || appState.prefs.notchAirPodsCaseOpenPopup else { return }
         guard forceImmediate || model.phase == .collapsed || model.phase == .hoverPeek || model.phase == .airPodsShowcase else { return }
         cancelHoverAndDismissTasks()
@@ -412,6 +414,7 @@ extension NotchIslandController {
 
     @discardableResult
     func showNextPendingPeripheral() -> Bool {
+        guard !presentationPolicy.quiet else { return false }
         if showNextPendingUSB() { return true }
         guard let pendingAudio else { return false }
         self.pendingAudio = nil
@@ -448,6 +451,7 @@ extension NotchIslandController {
     }
 
     func presentUSBConnection(_ notice: USBConnectionNotice) {
+        guard !presentationPolicy.quiet else { return }
         let enabled = notice.kind.isDisplay ? appState.prefs.notchShowDisplayConnections : appState.prefs.notchShowUSBConnections
         guard isSurfaceActive, isPreviewSurface || enabled else { return }
         if !notice.kind.isDeparture {

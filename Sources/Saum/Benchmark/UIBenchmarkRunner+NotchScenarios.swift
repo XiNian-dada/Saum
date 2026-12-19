@@ -570,7 +570,21 @@ extension UIBenchmarkRunner {
                         title: "sharingd 正在监听端口 8770", detail: "绑定 *:8770 (所有接口)",
                         advice: "", category: .network
                     )
+                    appState.prefs.notchPrivateDuringCapture = true
+                    appState.prefs.notchShowPrivacyIndicators = true
+                    hooks.syncNotchState()
+                    notchCtrl.handlePrivacySensorUpdate(snapshot: .init(screenRecordingActive: true), notices: [])
                     notchCtrl.presentSaumAlert(portAnomaly)
+                    checkBenchmark(notchCtrl.model.notificationPrivacyMode && !notchCtrl.model.showLyrics
+                        && !notchCtrl.model.showCollapsedLyrics, "recording must obscure incoming alerts and lyrics")
+                    if captureDirectory != nil, let view = hooks.notchPanelViewProvider() {
+                        try? await Task.sleep(for: .milliseconds(310))
+                        captureViewSnapshot(view, filename: "05c_notch_recording_privacy.png")
+                    }
+                    notchCtrl.handlePrivacySensorUpdate(snapshot: .init(), notices: [])
+                    checkBenchmark(notchCtrl.model.notificationPrivacyMode == appState.prefs.notchNotificationPrivacyMode,
+                                   "recording end should restore configured privacy")
+                    appState.prefs.notchPrivateDuringCapture = false
                     let axDuplicate = NotchNotificationItem(
                         id: "bench-ax-dup", source: .accessibilityBanner, bundleIdentifier: nil,
                         appName: "Saum", title: portAnomaly.title, body: portAnomaly.detail

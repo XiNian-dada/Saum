@@ -133,6 +133,13 @@ extension AppDelegate {
             let unit = metric == .fan ? " \(state.t("overview.fans_rpm_suffix"))" : ""
             readouts.append("\(state.t(metric.titleKey)) \(item.text)\(unit)")
         }
+        let externalFeedback = state.prefs.notchExternalFeedback && state.prefs.notchIslandEnabled && !state.hasHardwareNotchScreen
+        if externalFeedback && (!state.prefs.showMenuBarBattery || state.prefs.menuBarDotOnly),
+           let battery = state.battery, battery.chargePercent <= 20, !battery.isExternalConnected {
+            append(.battery(battery.chargePercent, MenuBarReading.batteryState(
+                for: battery, isDischargeActive: state.isDischargeActive, chargeLimitEnabled: state.prefs.chargeLimitEnabled
+            )))
+        }
         if !state.prefs.menuBarDotOnly {
             let v = state.vitals
             if let v {

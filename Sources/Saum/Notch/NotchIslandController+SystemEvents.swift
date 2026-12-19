@@ -19,7 +19,7 @@ extension NotchIslandController {
     @discardableResult
     func receiveWeatherGreeting(_ notice: WeatherGreetingNotice, forceImmediate: Bool = false) -> Bool {
         guard isSurfaceActive, isPreviewSurface || forceImmediate || appState.prefs.notchShowWeatherGreeting else { return false }
-        if forceImmediate || (settingsPreview == nil && (model.phase == .collapsed || model.phase == .hoverPeek)) {
+        if forceImmediate || (!presentationPolicy.quiet && settingsPreview == nil && (model.phase == .collapsed || model.phase == .hoverPeek)) {
             showWeatherGreeting(notice)
         } else {
             pendingWeather = (notice, .now)
@@ -29,7 +29,7 @@ extension NotchIslandController {
 
     @discardableResult
     func showNextPendingWeather() -> Bool {
-        guard let pendingWeather else { return false }
+        guard !presentationPolicy.quiet, let pendingWeather else { return false }
         self.pendingWeather = nil
         guard isPreviewSurface || appState.prefs.notchShowWeatherGreeting,
               NotchTransientQueuePolicy.isFresh(
@@ -104,20 +104,8 @@ extension NotchIslandController {
     // MARK: - Zero-Polling System Monitors (Volume HUD, Bluetooth HID, Network, Battery Milestones, Focus Timer)
 
     func syncSystemEventMonitors() {
-        let lyricsToggled = model.showLyrics != appState.prefs.notchShowLyrics
-        model.showLyrics = appState.prefs.notchShowLyrics
-        let nextCollapsedLyrics = appState.prefs.notchShowCollapsedLyrics
-        if model.showCollapsedLyrics != nextCollapsedLyrics {
-            withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
-                model.showCollapsedLyrics = nextCollapsedLyrics
-                if !nextCollapsedLyrics { model.holdCollapsedLyricChin = false }
-            }
-            syncNowPlayingLyricsIfNeeded()
-            syncNowPlayingTick()
-            syncPanelMousePassThrough()
-        } else if lyricsToggled {
-            syncNowPlayingLyricsIfNeeded()
-        }
+        syncSceneObservation()
+        syncLyricVisibility()
 
         let nextCountdownHints = appState.prefs.notchShowCountdownHints
         if model.showCountdownHints != nextCountdownHints {
@@ -162,6 +150,7 @@ extension NotchIslandController {
                 model.privacySensorSnapshot = PrivacySensorSnapshot()
                 syncPanelMousePassThrough()
             }
+            applyScenePolicy()
             if !appState.prefs.notchShowPrivacyIndicators {
                 removePendingSystemEvent(.privacy)
                 if model.phase == .systemEvent, case .privacy = model.systemEvent { collapse() }
@@ -192,6 +181,7 @@ extension NotchIslandController {
             batteryMilestoneTracker.reset()
             removePendingSystemEvent(.battery)
             removePendingSystemEvent(.lowBattery)
+            removePendingSystemEvent(.criticalBattery)
             if model.phase == .systemEvent, case .battery = model.systemEvent { collapse() }
         }
 
@@ -229,7 +219,7 @@ extension NotchIslandController {
         case .volume: isPreviewSurface || appState.prefs.notchShowVolumeHUD
         case .displayBrightness, .keyboardBacklight: isPreviewSurface || appState.prefs.notchShowBrightnessHUD
         }
-        guard isSurfaceActive, allowed else { return }
+        guard isSurfaceActive, !presentationPolicy.quiet, allowed else { return }
         guard [.collapsed, .hoverPeek, .focusHUD, .weatherGreeting, .volumeHUD].contains(model.phase) else { return }
         hudDismissTask?.cancel()
 
@@ -291,6 +281,7 @@ extension NotchIslandController {
             model.privacySensorSnapshot = snapshot
         }
         syncPanelMousePassThrough()
+        applyScenePolicy()
         if let primary = notices.first(where: { $0.kind == .screenRecording })
             ?? notices.first(where: { $0.kind == .camera && !shouldSuppressCameraPrivacyNotice() })
             ?? notices.first(where: { $0.kind != .camera || !shouldSuppressCameraPrivacyNotice() }) {

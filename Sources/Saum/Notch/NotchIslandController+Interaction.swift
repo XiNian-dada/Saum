@@ -499,7 +499,7 @@ extension NotchIslandController {
         pointerApproach = IslandPointerApproach()
         downloadDismissTask?.cancel()
         if userInitiated {
-            pendingCompletedDownload = nil
+            discardTransientBacklog()
             if model.downloadSelection.recentCompletion != nil {
                 model.downloadSelection.dismissRecentCompletion()
             }
@@ -516,13 +516,14 @@ extension NotchIslandController {
             notificationIcons.removeValue(forKey: id)
             axBannerByNotificationID.removeValue(forKey: id)
         }
-        // Deliver notifications accepted during the peripheral card's minimum reading time.
-        if showingPeripheralNotice, !notificationQueue.isEmpty {
-            revealNotificationStack()
-            return
-        }
-        if [.expanded, .nowPlaying, .dropShelf, .mirror, .airPodsShowcase].contains(previousPhase),
-           !notificationQueue.isEmpty {
+        let canReveal = showingPeripheralNotice || [.expanded, .nowPlaying, .dropShelf, .mirror, .airPodsShowcase].contains(previousPhase)
+        let order = presentationPolicy.handoff(
+            userInitiated: userInitiated, previewing: settingsPreview != nil,
+            notificationWaiting: canReveal && !notificationQueue.isEmpty,
+            urgentSystem: pendingSystemEvents[.timer] != nil || pendingSystemEvents[.criticalBattery] != nil,
+            restoreCountdown: !isPreviewSurface && allowCountdownRestore && previousPhase != .schedulePeek && appState.prefs.notchShowCalendar
+        )
+        if order.first == .notification {
             revealNotificationStack()
             return
         }
@@ -540,46 +541,32 @@ extension NotchIslandController {
         let rm = (motionAccessibilityOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
             || (previousPhase == .audioConnection && model.reduceAudioPreviewMotion)
         notificationIcons.removeAll(keepingCapacity: false)
-        if settingsPreview == nil, showNextPendingPeripheral() {
-            withAnimation(rm ? SaumMotion.Notch.reducedFade : SaumMotion.Notch.morph) {
-                model.clearTransientPayloads(
-                    [.allTransients, .expandedControls],
-                    preserving: [.usb, .audio, .airPodsShowcase],
-                    resetDayOffset: true
-                )
+        for next in order {
+            switch next {
+            case .notification, .download: continue
+            case .peripheral:
+                guard showNextPendingPeripheral() else { continue }
+                withAnimation(rm ? SaumMotion.Notch.reducedFade : SaumMotion.Notch.morph) {
+                    model.clearTransientPayloads(
+                        [.allTransients, .expandedControls], preserving: [.usb, .audio, .airPodsShowcase], resetDayOffset: true
+                    )
+                }
+            case .countdown:
+                guard let countdown = model.scheduleDigest.continuousCountdownEvent,
+                      !dismissedCountdownEventIDs.contains(countdown.id), countdown.startDate > Date() else { continue }
+                withAnimation(rm ? SaumMotion.Notch.reducedFade : SaumMotion.Notch.morph) {
+                    model.clearTransientPayloads([.allTransients, .expandedControls], preserving: [.focusHUD, .schedulePeek], resetDayOffset: true)
+                }
+                presentSchedulePeek(for: countdown, now: Date(), persistent: true)
+            case .system:
+                guard showNextPendingSystemEvent() else { continue }
+            case .weather:
+                guard showNextPendingWeather() else { continue }
             }
             if model.activeTimer != nil { scheduleNextTimerTick() }
             return
-        } else if !isPreviewSurface,
-                  allowCountdownRestore,
-                  !userInitiated,
-                  previousPhase != .schedulePeek,
-                  appState.prefs.notchShowCalendar,
-                  let countdown = model.scheduleDigest.continuousCountdownEvent,
-                  !dismissedCountdownEventIDs.contains(countdown.id),
-                  countdown.startDate > Date() {
-            // Morph directly back into the active final-3-minute countdown strip without snapping to collapsed first.
-            withAnimation(rm ? SaumMotion.Notch.reducedFade : SaumMotion.Notch.morph) {
-                model.clearTransientPayloads(
-                    [.allTransients, .expandedControls],
-                    preserving: [.focusHUD, .schedulePeek],
-                    resetDayOffset: true
-                )
-            }
-            presentSchedulePeek(for: countdown, now: Date(), persistent: true)
-            if model.activeTimer != nil { scheduleNextTimerTick() }
-            return
-        } else if settingsPreview == nil,
-                  NotchTransientQueuePolicy.shouldDeliverPending(from: .systemEvent, userInitiated: userInitiated),
-                  showNextPendingSystemEvent() {
-            if model.activeTimer != nil { scheduleNextTimerTick() }
-            return
-        } else if settingsPreview == nil,
-                  NotchTransientQueuePolicy.shouldDeliverPending(from: .weatherGreeting, userInitiated: userInitiated),
-                  showNextPendingWeather() {
-            if model.activeTimer != nil { scheduleNextTimerTick() }
-            return
-        } else {
+        }
+        do {
             // Keep all payload clears inside the single collapse transaction so SwiftUI drives smooth
             // exit transitions instead of stripping the outgoing view to blank black on frame 0.
             dropUntargetTask?.cancel()
@@ -592,7 +579,7 @@ extension NotchIslandController {
                     nowPlayingMonitor.armPauseTuckIfPaused()
                 }
             }
-            let download = takePendingDownload()
+            let download = order.contains(.download) ? takePendingDownload() : nil
             // A second key press can arrive around 100 ms into dismissal. Keep
             // enough wing width for the outgoing HUD through that first beat.
             let closingHUD = previousPhase == .volumeHUD || model.powerLayout != nil

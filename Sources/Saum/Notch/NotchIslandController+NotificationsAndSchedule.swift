@@ -32,7 +32,7 @@ extension NotchIslandController {
     }
 
     func presentSchedulePeek(for event: CalendarEventSummary, now: Date, persistent: Bool) {
-        guard isSurfaceActive, model.phase != .expanded, model.phase != .nowPlaying else { return }
+        guard isSurfaceActive, !presentationPolicy.quiet, model.phase != .expanded, model.phase != .nowPlaying else { return }
 
         // If the exact same persistent 3-minute countdown strip is already visible, update silently without re-animating.
         if persistent && model.phase == .schedulePeek && model.isPersistentSchedulePeek && model.previewEvent?.id == event.id {
@@ -268,6 +268,7 @@ extension NotchIslandController {
         bypassMuteAndMode: Bool = false
     ) {
         guard isSurfaceActive else { return }
+        guard !isSuppressedForCleaningMode, !presentationPolicy.quiet || item.severity == .critical else { return }
         if !bypassMuteAndMode {
             guard appState.prefs.notchNotificationMode != .off else { return }
             if appState.prefs.notchNotificationMuteInFocus && model.focusState.isActive {
@@ -335,6 +336,7 @@ extension NotchIslandController {
 
     func revealNotificationStack() {
         delayedNotificationTask?.cancel()
+        guard !isSuppressedForCleaningMode else { return }
         let expiredIDs = notificationQueue.pruneExpired(now: Date())
         for id in expiredIDs {
             notificationIcons.removeValue(forKey: id)
@@ -346,7 +348,7 @@ extension NotchIslandController {
         restingClearanceRefreshTask?.cancel()
         restingClearanceRefreshTask = nil
         model.hideNotificationPreview = appState.prefs.notchNotificationHidePreview
-        model.notificationPrivacyMode = appState.prefs.notchNotificationPrivacyMode
+        model.notificationPrivacyMode = appState.prefs.notchNotificationPrivacyMode || presentationPolicy.redact
 
         withAnimation(notchAnimation(SaumMotion.Notch.hud)) {
             model.clearTransientPayloads(.allTransients, preserving: [.notifications, .airPodsShowcase])

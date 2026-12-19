@@ -41,7 +41,7 @@ extension AppState {
             hasManualFans: hasManualFans,
             hasActiveBatteryOverride: hasActiveBatteryOverride,
             isKeepAwakeActive: keepAwakeState != nil,
-            needsBackgroundBatteryHints: (prefs.notchIslandEnabled && hasHardwareNotchScreen)
+            needsBackgroundBatteryHints: (prefs.notchIslandEnabled && (hasHardwareNotchScreen || prefs.notchExternalFeedback))
                 || !prefs.snoozedAnomalyUntilAC.isEmpty
         )
     }

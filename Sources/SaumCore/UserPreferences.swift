@@ -152,6 +152,10 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var notchShowBluetoothPeripherals: Bool = true
     public var notchShowVolumeHUD: Bool = true
     public var notchShowBrightnessHUD: Bool = true
+    public var notchQuietFullScreen = false
+    public var notchQuietFocus = false
+    public var notchPrivateDuringCapture = false
+    public var notchExternalFeedback = false
     public var notchShowPrivacyIndicators: Bool = true
     public var notchDropShelfEnabled: Bool = true
     public var notchPinnedTools = NotchRailTool.defaults
@@ -300,6 +304,10 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         c.decodeLossy(&notchShowBluetoothPeripherals, forKey: .notchShowBluetoothPeripherals, diagnostics: diagnostics)
         c.decodeLossy(&notchShowVolumeHUD, forKey: .notchShowVolumeHUD, diagnostics: diagnostics)
         c.decodeLossy(&notchShowBrightnessHUD, forKey: .notchShowBrightnessHUD, diagnostics: diagnostics)
+        c.decodeLossy(&notchQuietFullScreen, forKey: .notchQuietFullScreen, diagnostics: diagnostics)
+        c.decodeLossy(&notchQuietFocus, forKey: .notchQuietFocus, diagnostics: diagnostics)
+        c.decodeLossy(&notchPrivateDuringCapture, forKey: .notchPrivateDuringCapture, diagnostics: diagnostics)
+        c.decodeLossy(&notchExternalFeedback, forKey: .notchExternalFeedback, diagnostics: diagnostics)
         c.decodeLossy(&notchShowPrivacyIndicators, forKey: .notchShowPrivacyIndicators, diagnostics: diagnostics)
         c.decodeLossy(&notchDropShelfEnabled, forKey: .notchDropShelfEnabled, diagnostics: diagnostics)
         c.decodeLossy(&notchPinnedTools, forKey: .notchPinnedTools, diagnostics: diagnostics)

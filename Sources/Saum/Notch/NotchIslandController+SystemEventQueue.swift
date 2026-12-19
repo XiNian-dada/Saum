@@ -8,7 +8,7 @@ import SaumCore
 
 extension NotchIslandController {
     func receiveSystemEvent(_ payload: NotchSystemEventPayload, forceImmediate: Bool = false) {
-        guard isSurfaceActive else { return }
+        guard isSurfaceActive, presentationPolicy.permits(eventKind(payload)) else { return }
         let canInterruptImmediately: Bool = {
             if forceImmediate { return true }
             if case .timerComplete = payload { return model.phase != .expanded }
@@ -27,6 +27,7 @@ extension NotchIslandController {
     @discardableResult
     func showNextPendingSystemEvent() -> Bool {
         while let kind = systemEventQueue.popNext(), let pending = pendingSystemEvents.removeValue(forKey: kind) {
+            guard presentationPolicy.permits(kind) else { continue }
             let maxAge: Duration = {
                 if case .timerComplete = pending.payload { return NotchTransientQueuePolicy.timerCompleteMaxAge }
                 return NotchTransientQueuePolicy.systemEventMaxAge
@@ -47,44 +48,38 @@ extension NotchIslandController {
         pendingSystemEvents.removeValue(forKey: kind)
         systemEventQueue.remove(kind)
     }
-    private func enqueuePendingSystemEvent(_ payload: NotchSystemEventPayload) {
+    private func eventKind(_ payload: NotchSystemEventPayload) -> NotchSystemEventQueue.Kind {
         let kind: NotchSystemEventQueue.Kind
-        let priority: Int
         switch payload {
         case .battery(let notice):
             if notice.kind == .critical10 {
                 kind = .criticalBattery
-                priority = 110
             } else if notice.kind == .low20 {
                 kind = .lowBattery
-                priority = 100
             } else {
                 kind = .battery
-                priority = 70
             }
         case .timerComplete:
             kind = .timer
-            priority = 120
         case .processExited:
             kind = .processExit
-            priority = 90
         case .keepAwakeReleased:
             kind = .keepAwake
-            priority = 80
         case .privacy:
             kind = .privacy
-            priority = 60
         case .network:
             kind = .network
-            priority = 50
         case .bluetooth:
             kind = .bluetooth
-            priority = 40
         case .listeningMode:
             kind = .listeningMode
-            priority = 30
         }
+        return kind
+    }
+
+    private func enqueuePendingSystemEvent(_ payload: NotchSystemEventPayload) {
+        let kind = eventKind(payload)
         pendingSystemEvents[kind] = (payload, .now)
-        systemEventQueue.enqueue(kind, priority: priority)
+        systemEventQueue.enqueue(kind, priority: kind.priority)
     }
 }

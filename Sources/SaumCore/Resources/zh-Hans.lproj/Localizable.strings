@@ -1566,3 +1566,9 @@
 "welcome.subtitle" = "选好菜单栏里的常用信息，随时可以在设置中调整。";
 "welcome.preview" = "点击上方按钮即可预览，预览无需授权。";
 "welcome.tools.note" = "剪贴板历史需单独开启，截图时才会请求录屏权限。";
+"scene.title" = "自动静默与隐私";
+"scene.fullscreen" = "全屏时减少半岛提示";
+"scene.focus" = "专注期间减少半岛提示";
+"scene.capture" = "通话或录屏时隐藏通知内容、歌词和下载";
+"scene.hint" = "依赖隐私指示器。检测到相机、麦克风或屏幕录制活动时生效，仅作用于半岛。";
+"scene.external" = "无刘海屏幕上，低电量时在菜单栏显示电量";

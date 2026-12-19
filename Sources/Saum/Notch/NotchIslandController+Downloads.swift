@@ -5,7 +5,7 @@ import SaumCore
 extension NotchIslandController {
     func syncDownloadMonitorState() {
         guard isSurfaceActive, !isPreviewSurface, !appState.suppressPreferencesPersistence,
-              appState.prefs.notchShowDownloads else {
+              !presentationPolicy.hideDownloads, appState.prefs.notchShowDownloads else {
             downloadMonitor.stop()
             downloadDismissTask?.cancel()
             downloadDismissTask = nil
@@ -49,7 +49,7 @@ extension NotchIslandController {
     }
 
     func takePendingDownload() -> DownloadProgressItem? {
-        guard isSurfaceActive, !isSuppressedForCleaningMode, settingsPreview == nil,
+        guard isSurfaceActive, !presentationPolicy.hideDownloads, settingsPreview == nil,
               !model.hasActiveCountdownHint, model.activeTimer == nil,
               let item = pendingCompletedDownload else { return nil }
         pendingCompletedDownload = nil
@@ -65,7 +65,7 @@ extension NotchIslandController {
     }
 
     func recallDownloadOnHover() -> Bool {
-        guard model.downloadSelection.recentCompletion != nil, pendingCompletedDownload == nil,
+        guard !presentationPolicy.hideDownloads, model.downloadSelection.recentCompletion != nil, pendingCompletedDownload == nil,
               appState.prefs.notchShowDownloads, !appState.prefs.notchHoverToExpand,
               !isPreviewSurface, !appState.suppressPreferencesPersistence, settingsPreview == nil,
               !isSuppressedForCleaningMode, NSEvent.pressedMouseButtons == 0,
@@ -79,6 +79,7 @@ extension NotchIslandController {
     }
 
     func showDownload(_ item: DownloadProgressItem) {
+        guard !presentationPolicy.hideDownloads else { return }
         downloadDismissTask?.cancel()
         withAnimation(notchAnimation(Self.morphSpring)) {
             model.clearTransientPayloads(.allTransients, preserving: .download)

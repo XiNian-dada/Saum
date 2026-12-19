@@ -139,6 +139,8 @@ final class NotchIslandController {
     var lastSyncedNotificationMode: NotchNotificationMode?
 
     var panel: NSPanel?
+    var appliedPolicy: NotchPresentationPolicy?
+    var presentationObservation: NSKeyValueObservation?
     var screenObserver: NSObjectProtocol?
     var globalMouseMoveMonitor: Any?
     var localMouseMoveMonitor: Any?
@@ -336,6 +338,7 @@ final class NotchIslandController {
                 self.model.focusState = newState
             }
             self.syncPanelMousePassThrough()
+            self.applyScenePolicy()
             if isTransition && self.appState.prefs.notchShowFocusPrompts {
                 self.presentFocusHUD(for: newState)
             }
@@ -387,9 +390,7 @@ final class NotchIslandController {
             if model.hideNotificationPreview != appState.prefs.notchNotificationHidePreview {
                 model.hideNotificationPreview = appState.prefs.notchNotificationHidePreview
             }
-            if model.notificationPrivacyMode != appState.prefs.notchNotificationPrivacyMode {
-                model.notificationPrivacyMode = appState.prefs.notchNotificationPrivacyMode
-            }
+            model.notificationPrivacyMode = appState.prefs.notchNotificationPrivacyMode || presentationPolicy.redact
             if !isStarted {
                 lastSyncedShowCalendar = showCal
                 lastSyncedLanguage = lang
@@ -593,6 +594,8 @@ final class NotchIslandController {
     func setSuppressedForCleaningMode(_ suppressed: Bool) {
         guard isSuppressedForCleaningMode != suppressed else { return }
         isSuppressedForCleaningMode = suppressed
+        if suppressed { discardTransientBacklog() }
+        applyScenePolicy()
         if suppressed && model.phase != .collapsed {
             collapse(userInitiated: true, allowCountdownRestore: false)
         }
@@ -664,7 +667,7 @@ final class NotchIslandController {
     }
 
     func presentFocusStyleHUD(_ hud: NotchFocusHUD, duration: Duration) {
-        guard isSurfaceActive, model.phase != .audioConnection, model.phase != .usbConnection,
+        guard isSurfaceActive, !presentationPolicy.quiet, model.phase != .audioConnection, model.phase != .usbConnection,
               model.phase != .dropShelf, model.phase != .airPodsShowcase, model.phase != .expanded,
               model.phase != .nowPlaying, model.phase != .mirror,
               model.phase != .notificationStack, !model.isPersistentSchedulePeek else { return }

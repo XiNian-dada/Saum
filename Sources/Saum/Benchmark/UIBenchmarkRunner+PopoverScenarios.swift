@@ -55,6 +55,12 @@ extension UIBenchmarkRunner {
 
                 let savedSection = appState.selectedSettingsSection
                 appState.selectedSettingsSection = .notch
+                if captureDirectory != nil, let settingsWindow {
+                    appState.scenePreferencesExpanded = true
+                    try? await Task.sleep(for: .milliseconds(450))
+                    await captureWindowSnapshot(settingsWindow, filename: "02_settings_scenes.png")
+                    appState.scenePreferencesExpanded = false
+                }
                 if appState.hasHardwareNotchScreen, let hooks = featureHooks {
                     appState.prefs.notchShowLyrics = true
                     for effect in NotchPreviewEffect.allCases {

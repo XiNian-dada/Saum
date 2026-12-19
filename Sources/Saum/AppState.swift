@@ -102,6 +102,7 @@ public final class AppState {
     public var vitals: SystemVitals?
     public var battery: BatteryTelemetry?
     @ObservationIgnored var recentActivity = RecentActivity()
+    var scenePreferencesExpanded = false
     var activityExpanded = false
     public var cpuHistory: [TrendSample] = []
     public var memoryHistory: [TrendSample] = []
