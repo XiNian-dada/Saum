@@ -192,6 +192,8 @@ extension AppState {
         )
 
         applyAnomalySnapshot(filtered)
+        // Keep live readings visible in the benchmark, but only inject controlled alerts into its panels.
+        guard !suppressPreferencesPersistence else { return }
         if prefs.notificationsEnabled {
             NotificationManager.shared.notifyIfNeeded(anomalies: filtered.active)
         }

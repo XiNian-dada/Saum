@@ -246,6 +246,18 @@ extension UIBenchmarkRunner {
         try? await Task.sleep(for: .milliseconds(100))
         hooks.setShelfBenchPointer(inside)
         try? await Task.sleep(for: .milliseconds(900))
+        // Measure the stationary panel separately from scanning, dismissal and reopening.
+        // The enclosing measurement still covers the whole cycle, including both scans.
+        await measure("9d_shelf_idle_pointer") {
+            for _ in 0..<6 {
+                guard hooks.overflowPanelViewProvider()?.window === window, window.frame == anchoredFrame else {
+                    recordAssertionFailure("shelf moved or closed with pointer inside")
+                    return "stationary=false"
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+            return "stationary=true"
+        }
         guard hooks.overflowPanelViewProvider()?.window === window, window.frame == anchoredFrame else { return (false, "closed or moved under stationary pointer") }
         hooks.setShelfBenchPointer(outside)
         try? await Task.sleep(for: .milliseconds(150))

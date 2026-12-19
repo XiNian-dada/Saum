@@ -146,7 +146,9 @@ extension NotchIslandController {
             privacySensorMonitor.start()
         } else {
             privacySensorMonitor.stop()
-            if model.privacySensorSnapshot != PrivacySensorSnapshot() {
+            // In an isolated benchmark the fixture owns the snapshot until the next
+            // simulated event. Preference synchronization must not end a recording.
+            if !appState.prefs.notchShowPrivacyIndicators, model.privacySensorSnapshot != PrivacySensorSnapshot() {
                 model.privacySensorSnapshot = PrivacySensorSnapshot()
                 syncPanelMousePassThrough()
             }

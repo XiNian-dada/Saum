@@ -577,8 +577,11 @@ extension UIBenchmarkRunner {
                     notchCtrl.presentSaumAlert(portAnomaly)
                     checkBenchmark(notchCtrl.model.notificationPrivacyMode && !notchCtrl.model.showLyrics
                         && !notchCtrl.model.showCollapsedLyrics, "recording must obscure incoming alerts and lyrics")
+                    hooks.syncNotchState()
+                    try? await Task.sleep(for: .milliseconds(450))
+                    checkBenchmark(notchCtrl.model.notificationPrivacyMode && notchCtrl.model.visibleNotifications.count == 1
+                        && notchCtrl.model.privacySensorSnapshot.screenRecordingActive, "recording privacy lost after status refresh")
                     if captureDirectory != nil, let view = hooks.notchPanelViewProvider() {
-                        try? await Task.sleep(for: .milliseconds(310))
                         captureViewSnapshot(view, filename: "05c_notch_recording_privacy.png")
                     }
                     notchCtrl.handlePrivacySensorUpdate(snapshot: .init(), notices: [])
