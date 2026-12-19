@@ -209,6 +209,7 @@ extension AppDelegate {
         lastRenderedImage = image
         lastRenderedImageWidth = image.size.width
         button.image = image
+        onboardingController?.model.updateStatus(from: button)
         if widthChanged {
             notchIslandController?.scheduleRestingSideClearanceRefresh(delayMs: 140)
         }

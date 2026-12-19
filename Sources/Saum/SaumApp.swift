@@ -321,6 +321,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             controller = existing
         } else {
             let created = OnboardingWindowController(appState: state)
+            created.model.openPanel = { [weak self] in
+                guard let self else { return }
+                self.openPopoverProgrammatically(activateApp: !self.isBenchMode)
+            }
             created.onFinished = { [weak self] completedNormally in
                 guard let self else { return }
                 self.onboardingController = nil
@@ -339,6 +343,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             onboardingController = created
             controller = created
         }
+        controller.model.updateStatus(from: statusItem?.button)
         controller.show(initialStep: initialStep, activateApp: activateApp)
     }
 

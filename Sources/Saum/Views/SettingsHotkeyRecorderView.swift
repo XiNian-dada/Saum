@@ -2,6 +2,22 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+struct SettingsHotkeyRow: View {
+    let state: AppState
+    let action: GlobalHotkeyAction
+    @Binding var isOn: Bool
+
+    var body: some View {
+        LabeledContent(state.t(action.titleKey)) {
+            HStack(spacing: 8) {
+                SettingsHotkeyRecorderView(state: state, action: action)
+                Toggle(state.t(action.titleKey), isOn: $isOn)
+                    .labelsHidden()
+            }
+        }
+    }
+}
+
 /// Architecture: Bridges a native key recorder into SwiftUI while keeping capture state in AppKit.
 /// Performance: Key events are filtered before a binding update reaches settings.
 /// Troubleshooting: Check responder focus, modifier validation, and event-monitor teardown when recording stops.
@@ -64,6 +80,7 @@ struct SettingsHotkeyRecorderView: View {
 }
 
 private struct ShortcutRecorderControl: NSViewRepresentable {
+    @Environment(\.isEnabled) private var isEnabled
     let badge: String
     let prompt: String
     let accessibilityTitle: String
@@ -79,6 +96,8 @@ private struct ShortcutRecorderControl: NSViewRepresentable {
     }
 
     func updateNSView(_ button: ShortcutRecorderButton, context: Context) {
+        button.isEnabled = isEnabled
+        if !isEnabled { button.recording = false }
         button.badge = badge
         button.prompt = prompt
         button.onBinding = onBinding
@@ -115,7 +134,7 @@ final class ShortcutRecorderButton: NSButton {
     }
 
     private func beginRecording() {
-        guard window?.makeFirstResponder(self) == true else { return }
+        guard isEnabled, window?.makeFirstResponder(self) == true else { return }
         recording = true
         title = prompt
     }

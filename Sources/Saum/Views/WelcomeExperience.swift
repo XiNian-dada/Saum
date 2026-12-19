@@ -17,7 +17,6 @@ struct WelcomeExperienceView: View {
     @Bindable var state: AppState
     @Bindable var model: OnboardingModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(spacing: 18) {
@@ -31,147 +30,157 @@ struct WelcomeExperienceView: View {
             .controlSize(.large)
             .frame(width: 412)
 
-            VStack(spacing: 18) {
-                ZStack(alignment: .top) {
-                    backdrop
-                    HStack(spacing: 10) {
-                        Image(systemName: "apple.logo")
-                        Text(state.t("app.title")).fontWeight(.semibold)
-                        Spacer()
-                        Image(systemName: "wifi")
-                        Image(systemName: "battery.75percent")
-                    }
-                    .font(.callout)
-                    .padding(.horizontal, 18)
-                    .frame(height: 32)
-                    .background(.ultraThinMaterial)
-                    Color.black.frame(width: 128, height: 32)
-                        .clipShape(NotchPeninsulaShape(topEarRadius: 8, bottomCornerRadius: 12))
-                    preview
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .padding(.top, 28)
-                        .id(model.experience)
-                        .transition(.opacity)
+            Group {
+                switch model.experience {
+                case .monitor: monitor
+                case .island: island
+                case .tools: shortcuts
                 }
-                .frame(height: 158)
-                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.primary.opacity(0.09), lineWidth: 0.5))
-                .animation(reduceMotion ? nil : SaumMotion.smooth, value: model.experience)
-                controls.frame(height: 60)
             }
+            .frame(width: 544, height: 228)
+            .transition(.opacity)
+            .animation(reduceMotion ? nil : SaumMotion.smooth, value: model.experience)
         }
-        .padding(.horizontal, 54)
+        .toggleStyle(.switch)
+        .controlSize(.small)
         .onChange(of: state.prefs.notchIslandEnabled) { _, _ in model.refreshStatus(state) }
     }
 
-    private var backdrop: some View {
-        ZStack {
-            LinearGradient(colors: scheme == .dark
-                           ? [Color(red: 0.07, green: 0.14, blue: 0.27), Color(red: 0.25, green: 0.43, blue: 0.68)]
-                           : [Color(red: 0.64, green: 0.77, blue: 0.96), Color(red: 0.86, green: 0.91, blue: 1)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            Canvas { context, size in
-                for layer in 0..<5 {
-                    let y = CGFloat(layer) * 16
-                    var curve = Path()
-                    curve.move(to: CGPoint(x: 0, y: 40 + y))
-                    curve.addCurve(to: CGPoint(x: size.width, y: 72 + y),
-                                   control1: CGPoint(x: 160, y: 250 - y),
-                                   control2: CGPoint(x: size.width - 90, y: 40 + y))
-                    curve.addLine(to: CGPoint(x: size.width, y: size.height))
-                    curve.addLine(to: CGPoint(x: 0, y: size.height))
-                    context.fill(curve, with: .color(.white.opacity(scheme == .dark ? 0.09 : 0.22)))
+    private var monitor: some View {
+        VStack(spacing: 19) {
+            VStack(spacing: 12) {
+                Text(state.t("welcome.current")).font(.headline)
+                if let image = model.statusImage {
+                    ScrollView(.horizontal) {
+                        WelcomeStatusButton(image: image, label: state.t("welcome.open")) { model.openPanel?() }
+                            .frame(width: max(44, image.size.width + 24), height: max(36, image.size.height + 12))
+                            .background(.background, in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.14), lineWidth: 1))
+                            .environment(\.colorScheme, model.statusIsDark ? .dark : .light)
+                            .frame(minWidth: 544)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .fixedSize(horizontal: false, vertical: true)
+                    note("welcome.open")
+                } else {
+                    Text(state.t("welcome.wait")).foregroundStyle(.secondary)
+                }
+            }
+            SurfaceCard(padding: 16) {
+                HStack {
+                    if state.prefs.menuBarDotOnly {
+                        switchRow("settings.menubar.dot_only", isOn: $state.prefs.menuBarDotOnly)
+                    } else {
+                        Toggle(state.t("settings.menubar.cpu"), isOn: $state.prefs.showMenuBarCPU)
+                        Spacer()
+                        Toggle(state.t("settings.menubar.memory"), isOn: $state.prefs.showMenuBarMemory)
+                        Spacer()
+                        Toggle(state.t("settings.menubar.network"), isOn: $state.prefs.showMenuBarNetwork)
+                    }
                 }
             }
         }
     }
 
-    @ViewBuilder private var preview: some View {
-        switch model.experience {
-        case .monitor:
-            HStack(spacing: 30) {
-                let prefs = state.prefs
-                if prefs.menuBarDotOnly || !(prefs.showMenuBarCPU || prefs.showMenuBarMemory || prefs.showMenuBarNetwork) {
-                    Label(state.t("app.title"), systemImage: "waveform.path.ecg").font(.headline)
-                } else {
-                    if prefs.showMenuBarCPU {
-                        metric("cpu", "overview.cpu", state.vitals?.cpuTotalPercent)
-                    }
-                    if prefs.showMenuBarMemory {
-                        if prefs.showMenuBarCPU { Divider().frame(height: 36) }
-                        metric("memorychip", "overview.memory", state.vitals?.memoryUsedPercent)
-                    }
-                    if prefs.showMenuBarNetwork {
-                        if prefs.showMenuBarCPU || prefs.showMenuBarMemory { Divider().frame(height: 36) }
-                        VStack(alignment: .leading, spacing: 5) {
-                            Label(state.vitals.map { SaumFormat.rate($0.netRxBytesPerSec) } ?? "—", systemImage: "arrow.down")
-                            Label(state.vitals.map { SaumFormat.rate($0.netTxBytesPerSec) } ?? "—", systemImage: "arrow.up")
-                        }
-                        .font(.headline).monospacedDigit().lineLimit(1)
-                    }
-                }
-            }
-            .padding(.horizontal, 26).padding(.vertical, 14)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
-        case .island:
-            HStack(spacing: 10) {
-                ForEach([NotchPreviewEffect.nowPlaying, .airPodsConnect, .downloadComplete], id: \.rawValue) { effect in
-                    Button {
-                        state.onPreviewNotchEffect?(effect)
-                    } label: {
-                        Label(state.t(effect.titleKey), systemImage: effect == .nowPlaying ? "music.note" : effect == .airPodsConnect ? "airpodspro" : "arrow.down.circle")
+    @ViewBuilder private var island: some View {
+        if state.hasHardwareNotchScreen {
+            VStack(spacing: 19) {
+                VStack(spacing: 12) {
+                    Text(state.t("welcome.island.try")).font(.headline)
+                    HStack(spacing: 10) {
+                        sample(.nowPlaying, icon: "music.note")
+                        sample(.airPodsConnect, icon: "airpodspro")
+                        sample(.downloadComplete, icon: "arrow.down.circle")
                     }
                     .controlSize(.large)
-                    .disabled(!state.hasHardwareNotchScreen)
+                    note("welcome.preview")
+                }
+                SurfaceCard(padding: 16) {
+                    switchRow("settings.notch.enable", isOn: $state.prefs.notchIslandEnabled)
                 }
             }
-        case .tools:
-            VStack(spacing: 7) {
-                ForEach([GlobalHotkeyAction.togglePopover, .captureScreenshot, .toggleClipboardHistory]) { item in
-                    HStack {
-                        Text(state.t(item.titleKey))
-                        Spacer()
-                        Text(state.prefs.effectiveHotkeyBinding(for: item).shortcutBadge)
-                            .fontWeight(.medium).monospacedDigit()
+        } else {
+            note("settings.notch.no_hardware_notch")
+        }
+    }
+
+    private func sample(_ effect: NotchPreviewEffect, icon: String) -> some View {
+        Button { state.onPreviewNotchEffect?(effect) } label: {
+            Label(state.t(effect.titleKey), systemImage: icon)
+        }
+    }
+
+    private var shortcuts: some View {
+        VStack(spacing: 10) {
+            SurfaceCard(padding: 16) {
+                VStack(spacing: 10) {
+                    switchRow("settings.hotkeys.enable", isOn: $state.prefs.globalHotkeysEnabled)
+                        .font(.headline)
+                    SaumHairlineDivider()
+                    Group {
+                        SettingsHotkeyRow(state: state, action: .togglePopover, isOn: $state.prefs.hotkeyTogglePopover)
+                        SettingsHotkeyRow(state: state, action: .captureScreenshot, isOn: $state.prefs.hotkeyCaptureScreenshot)
+                        SettingsHotkeyRow(state: state, action: .toggleClipboardHistory, isOn: $state.prefs.hotkeyToggleClipboard)
                     }
+                    .labeledContentStyle(WelcomeRowStyle())
+                    .foregroundStyle(state.prefs.globalHotkeysEnabled ? .primary : .secondary)
+                    .disabled(!state.prefs.globalHotkeysEnabled)
                 }
             }
-            .frame(width: 300)
-            .padding(.horizontal, 20).padding(.vertical, 11)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            note("welcome.tools.note")
         }
     }
 
-    private func metric(_ icon: String, _ key: String, _ value: Double?) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label(state.t(key), systemImage: icon).font(.callout)
-            Text(value.map { String(format: "%.1f%%", $0) } ?? "—")
-                .font(.system(size: 25, weight: .medium, design: .rounded)).monospacedDigit()
+    private func switchRow(_ key: String, isOn: Binding<Bool>) -> some View {
+        LabeledContent(state.t(key)) {
+            Toggle(state.t(key), isOn: isOn).labelsHidden()
+        }
+        .labeledContentStyle(WelcomeRowStyle())
+    }
+
+    private struct WelcomeRowStyle: LabeledContentStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            HStack {
+                configuration.label
+                Spacer()
+                configuration.content
+            }
         }
     }
 
-    @ViewBuilder private var controls: some View {
-        switch model.experience {
-        case .monitor:
-            HStack(spacing: 22) {
-                Toggle(state.t("settings.menubar.cpu"), isOn: $state.prefs.showMenuBarCPU)
-                Toggle(state.t("settings.menubar.memory"), isOn: $state.prefs.showMenuBarMemory)
-                Toggle(state.t("settings.menubar.network"), isOn: $state.prefs.showMenuBarNetwork)
-            }.toggleStyle(.switch).controlSize(.small).disabled(state.prefs.menuBarDotOnly)
-        case .island:
-            if state.hasHardwareNotchScreen {
-                VStack(spacing: 6) {
-                    Toggle(state.t("settings.notch.enable"), isOn: $state.prefs.notchIslandEnabled).toggleStyle(.switch)
-                    Text(state.t("welcome.preview")).foregroundStyle(.secondary).font(.callout)
-                }
-            } else {
-                Text(state.t("settings.notch.no_hardware_notch")).foregroundStyle(.secondary)
-            }
-        case .tools:
-            VStack(spacing: 6) {
-                Toggle(state.t("settings.hotkeys.enable"), isOn: $state.prefs.globalHotkeysEnabled).toggleStyle(.switch)
-                Text(state.t("welcome.tools.note")).foregroundStyle(.secondary).font(.callout)
-            }
-        }
+    private func note(_ key: String) -> some View {
+        Text(state.t(key))
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Keep the exact status item image, including its template flag, semantic colors and point size.
+private struct WelcomeStatusButton: NSViewRepresentable {
+    let image: NSImage
+    let label: String
+    let open: () -> Void
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(image: image, target: context.coordinator, action: #selector(Coordinator.openPanel))
+        button.identifier = NSUserInterfaceItemIdentifier("SaumWelcomeStatus")
+        button.isBordered = false
+        button.imageScaling = .scaleNone
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        context.coordinator.open = open
+        button.setAccessibilityLabel(label)
+        button.image = image
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    @MainActor final class Coordinator {
+        var open: (() -> Void)?
+        @objc func openPanel() { open?() }
     }
 }

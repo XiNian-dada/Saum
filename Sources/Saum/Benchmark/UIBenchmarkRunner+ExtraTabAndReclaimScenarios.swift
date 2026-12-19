@@ -9,6 +9,55 @@ import SaumCore
 /// Exercises extra tab interactions, cache-scan restart, onboarding, and reclaim.
 /// Compare scenario result tags with lifecycle samples before diagnosing a failure.
 extension UIBenchmarkRunner {
+    private func welcomeButton(_ hooks: FeatureHooks) -> NSButton? {
+        guard let root = hooks.onboardingWindowProvider()?.contentView,
+              let button = benchmarkView(NSButton.self, in: root, matching: { $0.identifier?.rawValue == "SaumWelcomeStatus" }),
+              let image = hooks.statusBarButton()?.image, button.image === image,
+              button.bounds.width >= image.size.width, button.bounds.height >= image.size.height else {
+            recordAssertionFailure("onboarding must use the current, unscaled status item image")
+            return nil
+        }
+        return button
+    }
+
+    private func verifyWelcomeChoices(_ hooks: FeatureHooks) async {
+        guard let win = hooks.onboardingWindowProvider(), let root = win.contentView else {
+            recordAssertionFailure("missing onboarding content")
+            return
+        }
+        appState.prefs.menuBarDotOnly = true
+        try? await Task.sleep(for: .milliseconds(240))
+        _ = welcomeButton(hooks)
+        await captureWindowSnapshot(win, filename: "onboarding_01_icon.png")
+        appState.prefs.menuBarDotOnly = false
+
+        hooks.previewExperience(.island)
+        try? await Task.sleep(for: .milliseconds(320))
+        await captureWindowSnapshot(win, filename: "onboarding_01_island.png")
+        if appState.hasHardwareNotchScreen {
+            appState.onPreviewNotchEffect?(.nowPlaying)
+            try? await Task.sleep(for: .milliseconds(420))
+            checkBenchmark(hooks.settingsPreviewController() != nil && !appState.prefs.notchIslandEnabled, "preview changed live island settings or did not appear")
+            hooks.endSettingsPreview()
+        }
+
+        hooks.previewExperience(.tools)
+        try? await Task.sleep(for: .milliseconds(320))
+        let buttons = benchmarkViews(ShortcutRecorderButton.self, in: root)
+        checkBenchmark(buttons.count == 3 && buttons.allSatisfy { !$0.isEnabled }, "shortcut recorders should start disabled")
+        await captureWindowSnapshot(win, filename: "onboarding_01_tools.png")
+        appState.prefs.globalHotkeysEnabled = true
+        appState.language = .zhHans
+        try? await Task.sleep(for: .milliseconds(250))
+        let recorders = benchmarkViews(ShortcutRecorderButton.self, in: root)
+        let actions: [GlobalHotkeyAction] = [.togglePopover, .captureScreenshot, .toggleClipboardHistory]
+        let badges = actions.map { appState.prefs.effectiveHotkeyBinding(for: $0).shortcutBadge }
+        checkBenchmark(recorders.allSatisfy(\.isEnabled) && recorders.map(\.badge).sorted() == badges.sorted(), "welcome shortcuts differ from Settings")
+        await captureWindowSnapshot(win, filename: "onboarding_01_tools_enabled.png")
+        appState.prefs.globalHotkeysEnabled = false
+        hooks.previewExperience(.monitor)
+    }
+
     func runExtraTabsAndReclaimScenarios(filter: String?) async {
         if shouldRun(filter: filter, "all_tabs_interactive") {
             let restorePrefs = benchmarkRestoration(appState, \.prefs)
@@ -98,21 +147,28 @@ extension UIBenchmarkRunner {
                     await captureWindowSnapshot(win, filename: "onboarding_01_welcome_zh.png")
                 }
 
+                let liveButton = welcomeButton(hooks)
+                let originalImage = liveButton?.image
+                liveButton?.performClick(nil)
+                try? await Task.sleep(for: .milliseconds(450))
+                checkBenchmark(popoverProvider()?.isShown == true && hooks.isOnboardingAlive(), "welcome button must open the real panel")
+                await capturePopoverSnapshot(filename: "onboarding_01_panel.png")
+                closeAction()
                 appState.language = .en
                 appState.prefs.showMenuBarNetwork = true
                 try? await Task.sleep(for: .milliseconds(250))
                 if let win = hooks.onboardingWindowProvider() {
-                    await captureWindowSnapshot(win, filename: "onboarding_01_welcome_en.png")
+                    if captureDirectory != nil {
+                        let original = win.appearance
+                        win.appearance = NSAppearance(named: .aqua)
+                        try? await Task.sleep(for: .milliseconds(200))
+                        await captureWindowSnapshot(win, filename: "onboarding_01_welcome_en.png")
+                        win.appearance = original
+                    }
                 }
 
-                if let win = hooks.onboardingWindowProvider(), captureDirectory != nil {
-                    for choice in [WelcomeExperience.island, .tools] {
-                        hooks.previewExperience(choice)
-                        try? await Task.sleep(for: .milliseconds(320))
-                        await captureWindowSnapshot(win, filename: "onboarding_01_\(choice).png")
-                    }
-                    hooks.previewExperience(.monitor)
-                }
+                checkBenchmark(welcomeButton(hooks)?.image !== originalImage, "welcome status image did not refresh")
+                await verifyWelcomeChoices(hooks)
                 appState.language = .zhHans
                 checkBenchmark(!hooks.selectOnboardingStep(.permissions) && hooks.selectOnboardingStep(.ready), "default onboarding should proceed directly to Ready")
                 try? await Task.sleep(for: .milliseconds(600))

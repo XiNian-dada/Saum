@@ -68,7 +68,7 @@ extension NotchIslandSurfaceView {
                         item: row.item,
                         icon: row.icon,
                         justNowLabel: appState.t("notch.notif.just_now"),
-                        hiddenPreviewLabel: appState.t("notch.notif.hidden_preview"),
+                        hiddenPreviewLabel: appState.t(model.notificationPrivacyMode ? "notch.notif.private_body" : "notch.notif.hidden_preview"),
                         dismissLabel: appState.t("notch.notif.dismiss_one"),
                         hidePreview: hidePreview,
                         privateTitle: model.notificationPrivacyMode ? appState.t("notch.notif.private_title") : nil,

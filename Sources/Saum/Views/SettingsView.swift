@@ -342,13 +342,7 @@ struct SettingsView: View {
     }
 
     private func hotkeyRow(_ action: GlobalHotkeyAction, isOn: Binding<Bool>) -> some View {
-        LabeledContent(state.t(action.titleKey)) {
-            HStack(spacing: 8) {
-                SettingsHotkeyRecorderView(state: state, action: action)
-                Toggle(state.t(action.titleKey), isOn: isOn)
-                    .labelsHidden()
-            }
-        }
+        SettingsHotkeyRow(state: state, action: action, isOn: isOn)
     }
 
     // MARK: - Monitoring

@@ -9,6 +9,15 @@ import SaumCore
 @Observable
 final class OnboardingModel {
     var experience = WelcomeExperience.monitor
+    var statusImage: NSImage?
+    var statusIsDark = false
+    @ObservationIgnored var openPanel: (() -> Void)?
+
+    func updateStatus(from button: NSStatusBarButton?) {
+        statusIsDark = button?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        statusImage = button?.image
+    }
+
     var currentStep: OnboardingStep = .welcome
     var slideDirection: CGFloat = 1
     var permissions: Set<OnboardingPermission> = []
