@@ -1558,3 +1558,11 @@
 "activity.temp" = "%.0f°C";
 "activity.storage" = "Kept in memory only. Process rankings show nearby CPU samples, not proven causes.";
 "activity.ranking" = "Processes near the peak";
+"install.drag" = "Drag Saum to Applications";
+"welcome.choose" = "Choose a preview";
+"welcome.monitor" = "Monitoring";
+"welcome.tools" = "Shortcuts";
+"welcome.title" = "Welcome to Saum";
+"welcome.subtitle" = "Choose what to keep in your menu bar. You can change it in Settings anytime.";
+"welcome.preview" = "Try a preview above without granting permissions.";
+"welcome.tools.note" = "Clipboard history is separate. Screen recording access is requested when you capture.";

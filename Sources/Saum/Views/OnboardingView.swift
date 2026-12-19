@@ -122,7 +122,7 @@ struct OnboardingView: View {
                     try? await Task.sleep(for: .milliseconds(60))
                     guard !Task.isCancelled else { return }
                 }
-                withAnimation(.spring(duration: 0.34, bounce: bounce)) { revealStage = index + 1 }
+                withAnimation(.spring(duration: 0.26, bounce: bounce)) { revealStage = index + 1 }
             }
         }
     }
@@ -183,93 +183,21 @@ struct OnboardingView: View {
     // MARK: - Step 1: Welcome
 
     var welcomeStep: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 10)
-
-            WelcomeEdgeHorizon(reduceMotion: reduceMotion, accessibilityLabel: state.t("onboarding.welcome.pillar.notch.title"))
-                .opacity(revealStage >= 1 ? 1 : 0)
-                .offset(y: revealStage >= 1 ? 0 : -6)
-
-            Spacer(minLength: 18)
-
-            VStack(spacing: 10) {
-                Color.clear.frame(width: 92, height: 92)
-                    .anchorPreference(key: OnboardingIconBounds.self, value: .bounds) { [.welcome: $0] }
-                    .frame(height: 98)
-
-                VStack(spacing: 5) {
-                    Text(state.t("app.title"))
-                        .font(.largeTitle.bold())
-                    Text(state.t("app.tagline"))
-                        .font(.title3.weight(.medium))
-                        .foregroundStyle(.secondary)
-                }
-                .opacity(revealStage >= 2 ? 1.0 : 0.0)
-                .offset(y: revealStage >= 2 ? 0 : 7)
-
-                Text(state.t("onboarding.welcome.subtitle"))
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .lineSpacing(3.5)
-                    .frame(maxWidth: 480)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 3)
-                    .opacity(revealStage >= 2 ? 1.0 : 0.0)
+        VStack(spacing: 18) {
+            Spacer(minLength: 0)
+            Color.clear.frame(width: 82, height: 82)
+                .anchorPreference(key: OnboardingIconBounds.self, value: .bounds) { [.welcome: $0] }
+            VStack(spacing: 6) {
+                Text(state.t("welcome.title")).font(.largeTitle.bold())
+                Text(state.t("welcome.subtitle")).foregroundStyle(.secondary)
             }
-
-            Spacer(minLength: 22)
-
-            HStack(alignment: .top, spacing: 0) {
-                let pillars = [
-                    ("menubar.rectangle", Color.accentColor, "onboarding.welcome.pillar.edge.title", "onboarding.welcome.pillar.edge.detail"),
-                    ("macbook", Color.accentColor, "onboarding.welcome.pillar.notch.title", "onboarding.welcome.pillar.notch.detail"),
-                    ("lock.shield.fill", SaumPalette.normal, "onboarding.welcome.pillar.privacy.title", "onboarding.welcome.pillar.privacy.detail")
-                ]
-                ForEach(pillars.indices, id: \.self) { index in
-                    if index > 0 { welcomeVerticalHairline }
-                    let pillar = pillars[index]
-                    welcomeKeynoteColumn(symbol: pillar.0, accent: pillar.1, title: state.t(pillar.2), detail: state.t(pillar.3))
-                }
-            }
-            .padding(.horizontal, 30)
-            .scaleEffect(revealStage >= 3 ? 1.0 : 0.985)
-            .opacity(revealStage >= 3 ? 1.0 : 0.0)
-            .offset(y: revealStage >= 3 ? 0 : 8)
-
-            Spacer(minLength: 18)
+            .opacity(revealStage >= 2 ? 1 : 0)
+            WelcomeExperienceView(state: state, model: model)
+                .padding(.top, 6)
+                .opacity(revealStage >= 3 ? 1 : 0)
+                .offset(y: revealStage >= 3 ? 0 : 6)
+            Spacer(minLength: 0)
         }
-    }
-
-    var welcomeVerticalHairline: some View {
-        let isHighContrast = (colorSchemeContrast == .increased)
-        return Rectangle()
-            .fill(Color.primary.opacity(isHighContrast ? 0.26 : 0.085))
-            .frame(width: isHighContrast ? 1.0 : 0.5, height: 76)
-            .padding(.top, 6)
-    }
-
-    func welcomeKeynoteColumn(symbol: String, accent: Color, title: String, detail: String) -> some View {
-        VStack(alignment: .center, spacing: 7) {
-            Image(systemName: symbol)
-                .font(.headline)
-                .foregroundStyle(accent)
-                .frame(width: 32, height: 32)
-                .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous).strokeBorder(accent.opacity(0.20), lineWidth: 0.5))
-
-            Text(title)
-                .font(.headline)
-                .multilineTextAlignment(.center)
-                .lineLimit(1)
-
-            secondaryText(detail)
-                .multilineTextAlignment(.center)
-                .lineSpacing(2)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity)
     }
 
     // MARK: - Step 2: Optional Permissions

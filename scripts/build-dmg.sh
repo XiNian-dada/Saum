@@ -149,132 +149,66 @@ func renderBackground(scale: CGFloat, to url: URL) throws {
 
     let cs = CGColorSpaceCreateDeviceRGB()
 
-    // Refined Apple Platinum-Mist canvas (clean high-contrast readability for Finder icon labels in both Light & Dark Mode)
-    let bgColors = [
-        CGColor(colorSpace: cs, components: [0.955, 0.960, 0.975, 1.0])!,
-        CGColor(colorSpace: cs, components: [0.905, 0.916, 0.942, 1.0])!
-    ] as CFArray
-    if let grad = CGGradient(colorsSpace: cs, colors: bgColors, locations: [0.0, 1.0]) {
-        cg.drawLinearGradient(grad, start: CGPoint(x: 0, y: ptH), end: CGPoint(x: 0, y: 0), options: [])
+    func ink(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> CGColor {
+        CGColor(red: r, green: g, blue: b, alpha: a)
+    }
+    func wash(_ colors: [CGColor], from: CGPoint, to: CGPoint) {
+        guard let gradient = CGGradient(colorsSpace: cs, colors: colors as CFArray, locations: nil) else { return }
+        cg.drawLinearGradient(gradient, start: from, end: to, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+    }
+    wash([ink(0.86, 0.91, 0.99), ink(0.975, 0.985, 1), ink(0.94, 0.956, 0.98)],
+         from: CGPoint(x: 0, y: ptH), to: CGPoint(x: 450, y: 80))
+
+    // Folded translucent edges leave the center free for Finder's real drag targets.
+    for layer in 0..<5 {
+        let i = CGFloat(layer)
+        cg.saveGState()
+        cg.move(to: CGPoint(x: -4, y: 220 - i * 29))
+        cg.addCurve(to: CGPoint(x: 664, y: 165 - i * 35),
+                    control1: CGPoint(x: 170 + i * 24, y: -140 + i * 30),
+                    control2: CGPoint(x: 480 - i * 20, y: 105 - i * 36))
+        cg.addLine(to: CGPoint(x: 664, y: -2))
+        cg.addLine(to: CGPoint(x: -4, y: -2))
+        cg.closePath()
+        cg.clip()
+        wash([ink(0.34, 0.60, 0.88, 0.24), ink(1, 1, 1, 0.43), ink(0.51, 0.64, 0.94, 0.20)],
+             from: CGPoint(x: 0, y: 0), to: CGPoint(x: 660, y: 90))
+        cg.restoreGState()
     }
 
-    // Subtle soft Cupertino studio top-center radial glow
-    let haloColors = [
-        CGColor(colorSpace: cs, components: [1.0, 1.0, 1.0, 0.78])!,
-        CGColor(colorSpace: cs, components: [0.40, 0.60, 0.96, 0.08])!,
-        CGColor(colorSpace: cs, components: [1.0, 1.0, 1.0, 0.0])!
-    ] as CFArray
-    if let halo = CGGradient(colorsSpace: cs, colors: haloColors, locations: [0.0, 0.45, 1.0]) {
-        cg.drawRadialGradient(
-            halo,
-            startCenter: CGPoint(x: ptW * 0.5, y: ptH * 0.78),
-            startRadius: 0,
-            endCenter: CGPoint(x: ptW * 0.5, y: ptH * 0.78),
-            endRadius: 310,
-            options: [.drawsAfterEndLocation]
-        )
-    }
-
-    // Precision miniature MacBook notch peninsula motif at very top center (y=ptH in unflipped AppKit coords)
-    let notchW: CGFloat = 112
-    let notchH: CGFloat = 18
-    let ear: CGFloat = 7
-    let br: CGFloat = 8
-    let k: CGFloat = 0.58
-    let nx0 = (ptW - notchW) * 0.5
-    let nx1 = nx0 + notchW
-    let nyTop = ptH
-    let nyBot = ptH - notchH
-
-    let notchPath = CGMutablePath()
-    notchPath.move(to: CGPoint(x: nx0, y: nyTop))
-    notchPath.addCurve(
-        to: CGPoint(x: nx0 + ear, y: nyTop - ear),
-        control1: CGPoint(x: nx0 + ear * k, y: nyTop),
-        control2: CGPoint(x: nx0 + ear, y: nyTop - ear * (1 - k))
-    )
-    notchPath.addLine(to: CGPoint(x: nx0 + ear, y: nyBot + br))
-    notchPath.addCurve(
-        to: CGPoint(x: nx0 + ear + br, y: nyBot),
-        control1: CGPoint(x: nx0 + ear, y: nyBot + br * (1 - k)),
-        control2: CGPoint(x: nx0 + ear + br * (1 - k), y: nyBot)
-    )
-    notchPath.addLine(to: CGPoint(x: nx1 - ear - br, y: nyBot))
-    notchPath.addCurve(
-        to: CGPoint(x: nx1 - ear, y: nyBot + br),
-        control1: CGPoint(x: nx1 - ear - br * (1 - k), y: nyBot),
-        control2: CGPoint(x: nx1 - ear, y: nyBot + br * (1 - k))
-    )
-    notchPath.addLine(to: CGPoint(x: nx1 - ear, y: nyTop - ear))
-    notchPath.addCurve(
-        to: CGPoint(x: nx1, y: nyTop),
-        control1: CGPoint(x: nx1 - ear, y: nyTop - ear * (1 - k)),
-        control2: CGPoint(x: nx1 - ear * k, y: nyTop)
-    )
-    notchPath.closeSubpath()
-    cg.setFillColor(CGColor(colorSpace: cs, components: [0.09, 0.10, 0.12, 0.92])!)
-    cg.addPath(notchPath)
+    let graphite = ink(0.075, 0.096, 0.14)
+    cg.setFillColor(graphite)
+    cg.addPath(CGPath(roundedRect: CGRect(x: 262, y: 392, width: 136, height: 52), cornerWidth: 15, cornerHeight: 15, transform: nil))
     cg.fillPath()
-
-    // Subtle frosted landing pads behind icon drop zones (aligned to Finder icon center at y=198 on 660x420 content canvas)
-    let iconCenterY: CGFloat = ptH - 200
-    for cx in [CGFloat(182), CGFloat(478)] {
-        let padRect = CGRect(x: cx - 76, y: iconCenterY - 76, width: 152, height: 152)
-        let padPath = CGPath(roundedRect: padRect, cornerWidth: 30, cornerHeight: 30, transform: nil)
-        cg.setFillColor(CGColor(colorSpace: cs, components: [1.0, 1.0, 1.0, 0.62])!)
-        cg.addPath(padPath)
-        cg.fillPath()
-        cg.setStrokeColor(CGColor(colorSpace: cs, components: [0.10, 0.14, 0.22, 0.09])!)
-        cg.setLineWidth(1.0)
-        cg.addPath(padPath)
-        cg.strokePath()
-    }
-
-    // Crisp Apple-style drag chevron arrow between Saum.app and Applications
-    let arrowY = iconCenterY
-    let arrowStartX: CGFloat = 294
-    let arrowEndX: CGFloat = 366
-    let arrowHead: CGFloat = 11
-
-    cg.setStrokeColor(CGColor(colorSpace: cs, components: [0.16, 0.44, 0.96, 0.85])!)
-    cg.setLineWidth(2.6)
     cg.setLineCap(.round)
     cg.setLineJoin(.round)
-    cg.beginPath()
-    cg.move(to: CGPoint(x: arrowStartX, y: arrowY))
-    cg.addLine(to: CGPoint(x: arrowEndX, y: arrowY))
-    cg.move(to: CGPoint(x: arrowEndX - arrowHead, y: arrowY + arrowHead * 0.82))
-    cg.addLine(to: CGPoint(x: arrowEndX, y: arrowY))
-    cg.addLine(to: CGPoint(x: arrowEndX - arrowHead, y: arrowY - arrowHead * 0.82))
+    cg.setStrokeColor(ink(0.78, 0.89, 1))
+    cg.setLineWidth(1.65)
+    cg.addLines(between: [CGPoint(x: 311, y: 406), CGPoint(x: 322, y: 406), CGPoint(x: 326, y: 412),
+                          CGPoint(x: 332, y: 399), CGPoint(x: 337, y: 406), CGPoint(x: 349, y: 406)])
+    cg.strokePath()
+    cg.setStrokeColor(ink(0.18, 0.38, 0.69))
+    cg.setLineWidth(3)
+    cg.addLines(between: [CGPoint(x: 298, y: 236), CGPoint(x: 360, y: 236)])
+    cg.move(to: CGPoint(x: 349, y: 247))
+    cg.addLine(to: CGPoint(x: 360, y: 236))
+    cg.addLine(to: CGPoint(x: 349, y: 225))
     cg.strokePath()
 
-    // Brand Header: Saum — The Edge, refined.
-    let paragraph = NSMutableParagraphStyle()
-    paragraph.alignment = .center
-
-    let titleAttrs: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: 24, weight: .bold),
-        .foregroundColor: NSColor(calibratedRed: 0.10, green: 0.12, blue: 0.16, alpha: 0.94),
-        .kern: -0.4,
-        .paragraphStyle: paragraph
-    ]
-    let taglineAttrs: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: 12.5, weight: .medium),
-        .foregroundColor: NSColor(calibratedRed: 0.26, green: 0.30, blue: 0.38, alpha: 0.78),
-        .kern: 0.2,
-        .paragraphStyle: paragraph
-    ]
-    let hintAttrs: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-        .foregroundColor: NSColor(calibratedRed: 0.24, green: 0.28, blue: 0.36, alpha: 0.78),
-        .paragraphStyle: paragraph
-    ]
-
-    ("Saum" as NSString).draw(in: NSRect(x: 0, y: ptH - 70, width: ptW, height: 30), withAttributes: titleAttrs)
-    ("The Edge, refined." as NSString).draw(in: NSRect(x: 0, y: ptH - 92, width: ptW, height: 20), withAttributes: taglineAttrs)
-    ("Drag Saum to Applications  ·  将 Saum 拖入 Applications 即可安装" as NSString)
-        .draw(in: NSRect(x: 0, y: 34, width: ptW, height: 20), withAttributes: hintAttrs)
-
+    func label(_ key: String, locale: String, y: CGFloat, size: CGFloat, weight: NSFont.Weight) throws {
+        let path = "Sources/SaumCore/Resources/\(locale).lproj/Localizable.strings"
+        let data = try Data(contentsOf: URL(fileURLWithPath: path))
+        let strings = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: String]
+        guard let text = strings?[key] else { throw NSError(domain: "SaumDMG", code: 4) }
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size, weight: weight),
+                                                   .foregroundColor: NSColor(cgColor: graphite) ?? NSColor.black]
+        let line = text as NSString
+        let width = line.size(withAttributes: attrs).width
+        line.draw(at: CGPoint(x: round((ptW - width) / 2), y: y), withAttributes: attrs)
+    }
+    try label("app.title", locale: "en", y: 333, size: 32, weight: .bold)
+    try label("install.drag", locale: "zh-Hans", y: 76, size: 16, weight: .semibold)
+    try label("install.drag", locale: "en", y: 53, size: 13, weight: .regular)
     NSGraphicsContext.restoreGraphicsState()
 
     guard let png = rep.representation(using: .png, properties: [:]) else {
@@ -320,11 +254,13 @@ chflags hidden "$MOUNT_DIR/.background" "$MOUNT_DIR/.VolumeIcon.icns" 2>/dev/nul
 
 # Apply Finder drag-to-Applications window geometry & background when running inside a GUI session.
 if [ "${SAUM_DMG_HEADLESS:-0}" != "1" ] && pgrep -qx Finder; then
-    osascript - "$MOUNT_DIR" <<'APPLESCRIPT'
+    osascript - "$MOUNT_DIR" "$(basename "$MOUNT_DIR")" <<'APPLESCRIPT'
 on run argv
     set mountPath to POSIX file (item 1 of argv) as alias
     tell application "Finder"
-        tell mountPath
+        set targetVolume to disk (item 2 of argv)
+        if (POSIX path of (targetVolume as alias)) is not (POSIX path of mountPath) then error "Ambiguous DMG mount"
+        tell targetVolume
             open
             set current view of container window to icon view
             set toolbar visible of container window to false

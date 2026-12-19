@@ -104,6 +104,14 @@ extension UIBenchmarkRunner {
                     await captureWindowSnapshot(win, filename: "onboarding_01_welcome_en.png")
                 }
 
+                if let win = hooks.onboardingWindowProvider(), captureDirectory != nil {
+                    for choice in [WelcomeExperience.island, .tools] {
+                        hooks.previewExperience(choice)
+                        try? await Task.sleep(for: .milliseconds(320))
+                        await captureWindowSnapshot(win, filename: "onboarding_01_\(choice).png")
+                    }
+                    hooks.previewExperience(.monitor)
+                }
                 appState.language = .zhHans
                 checkBenchmark(!hooks.selectOnboardingStep(.permissions) && hooks.selectOnboardingStep(.ready), "default onboarding should proceed directly to Ready")
                 try? await Task.sleep(for: .milliseconds(320))

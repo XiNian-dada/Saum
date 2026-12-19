@@ -1558,3 +1558,11 @@
 "activity.temp" = "%.0f°C";
 "activity.storage" = "仅保存在内存中。进程按最近一次采样的 CPU 占用排序，不代表异常原因。";
 "activity.ranking" = "峰值附近的进程";
+"install.drag" = "将 Saum 拖到「应用程序」";
+"welcome.choose" = "选择体验";
+"welcome.monitor" = "系统监控";
+"welcome.tools" = "效率工具";
+"welcome.title" = "欢迎使用 Saum";
+"welcome.subtitle" = "选好菜单栏里的常用信息，随时可以在设置中调整。";
+"welcome.preview" = "点击上方按钮即可预览，预览无需授权。";
+"welcome.tools.note" = "剪贴板历史需单独开启，截图时才会请求录屏权限。";

@@ -8,6 +8,7 @@ import SaumCore
 @MainActor
 @Observable
 final class OnboardingModel {
+    var experience = WelcomeExperience.monitor
     var currentStep: OnboardingStep = .welcome
     var slideDirection: CGFloat = 1
     var permissions: Set<OnboardingPermission> = []
@@ -167,89 +168,6 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         if let obs = activeObserver {
             NotificationCenter.default.removeObserver(obs)
             activeObserver = nil
-        }
-    }
-}
-
-// MARK: - Isolated Subviews
-
-/// Self-contained Step 1 MacBook Pro aluminum top-edge horizon with dead-center Notch Peninsula.
-/// Unfolds once cleanly on appear (zero idle wakeup loop) and responds to click.
-struct WelcomeEdgeHorizon: View {
-    let reduceMotion: Bool
-    let accessibilityLabel: String
-    @State private var expanded = false
-
-    var body: some View {
-        let frameShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        ZStack(alignment: .top) {
-            frameShape
-                .fill(Color(nsColor: .controlBackgroundColor))
-                .overlay(frameShape.strokeBorder(Color.white.opacity(0.11), lineWidth: 0.5))
-
-            // Miniature translucent macOS menu bar
-            VStack(spacing: 0) {
-                HStack(spacing: 7) {
-                    Image(systemName: "apple.logo")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.65))
-                    RoundedRectangle(cornerRadius: 2, style: .continuous).fill(Color.white.opacity(0.26)).frame(width: 24, height: 3.5)
-                    RoundedRectangle(cornerRadius: 2, style: .continuous).fill(Color.white.opacity(0.16)).frame(width: 18, height: 3.5)
-                    Spacer()
-                    HStack(spacing: 4) {
-                        Circle().fill(SaumPalette.normal.opacity(0.85)).frame(width: 4.5, height: 4.5)
-                        RoundedRectangle(cornerRadius: 2, style: .continuous).fill(Color.white.opacity(0.32)).frame(width: 28, height: 3.5)
-                    }
-                    RoundedRectangle(cornerRadius: 2, style: .continuous).fill(Color.white.opacity(0.22)).frame(width: 16, height: 3.5)
-                }
-                .padding(.horizontal, 14)
-                .frame(height: 22)
-                .background(Color.black.opacity(0.32))
-                Spacer()
-            }
-            .clipShape(frameShape)
-
-            // Authentic dead-center concave-ear Notch Peninsula expanding smoothly from the top edge
-            let ear: CGFloat = 7
-            let shape = NotchPeninsulaShape(topEarRadius: ear, bottomCornerRadius: 10)
-            HStack(spacing: 0) {
-                Circle()
-                    .fill(Color.accentColor)
-                    .frame(width: 6, height: 6)
-                    .opacity(expanded ? 1 : 0.50)
-                Spacer(minLength: 0)
-                HStack(spacing: 1.8) {
-                    ForEach(0..<4, id: \.self) { idx in
-                        Capsule()
-                            .fill(SaumPalette.warning)
-                            .frame(width: 1.8, height: expanded ? CGFloat([5, 10, 7, 4][idx]) : CGFloat([3, 5, 4, 3][idx]))
-                    }
-                }
-                .opacity(expanded ? 1 : 0.55)
-            }
-            .padding(.horizontal, ear + 10)
-            .frame(width: expanded ? 174 : 126, height: expanded ? 27 : 22)
-            .background(Color.black, in: shape)
-            .overlay(shape.stroke(Color.white.opacity(0.10), lineWidth: 0.5))
-        }
-        .frame(width: 468, height: 66)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            withNotchMotion(SaumMotion.smooth, reduceMotion: reduceMotion) { expanded.toggle() }
-        }
-        .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(accessibilityLabel)
-        .task(id: reduceMotion) {
-            if reduceMotion {
-                expanded = true
-                return
-            }
-            expanded = false
-            try? await Task.sleep(for: .milliseconds(220))
-            guard !Task.isCancelled else { return }
-            withAnimation(SaumMotion.smooth) {
-                expanded = true
-            }
         }
     }
 }

@@ -80,6 +80,7 @@ final class UIBenchmarkRunner {
         let notchMenuBarClearanceProvider: () -> (islandMinX: CGFloat, islandMaxX: CGFloat, statusMinX: CGFloat, statusMaxX: CGFloat)?
         let openOnboarding: (OnboardingStep) -> Void
         let selectOnboardingStep: (OnboardingStep) -> Bool
+        let previewExperience: (WelcomeExperience) -> Void
         let closeOnboarding: () -> Void
         let onboardingWindowProvider: () -> NSWindow?
         let isOnboardingAlive: () -> Bool

@@ -99,6 +99,7 @@ extension AppDelegate {
             },
             openOnboarding: { [weak self] step in self?.presentOnboarding(initialStep: step, activateApp: false) },
             selectOnboardingStep: { [weak self] step in self?.onboardingController?.model.select(step) ?? false },
+            previewExperience: { [weak self] choice in self?.onboardingController?.model.experience = choice },
             closeOnboarding: { [weak self] in self?.onboardingController?.dismiss(markCompleted: false, completedNormally: false) },
             onboardingWindowProvider: { [weak self] in self?.onboardingController?.windowForBench },
             isOnboardingAlive: { [weak self] in self?.onboardingController?.isWindowAlive ?? false },

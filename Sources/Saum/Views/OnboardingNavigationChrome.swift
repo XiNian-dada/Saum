@@ -142,7 +142,7 @@ struct OnboardingNavigationChrome<Content: View>: View {
             .fixedSize()
 
             let next = OnboardingStepPlanner.nextStep(after: model.currentStep, in: steps)
-            let advanceKey = model.currentStep == .welcome ? "onboarding.action.get_started" : "onboarding.action.next"
+            let advanceKey = "onboarding.action.next"
             Button {
                 if let next {
                     go(to: next, direction: 1)
