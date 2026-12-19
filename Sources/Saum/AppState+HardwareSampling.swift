@@ -132,6 +132,10 @@ extension AppState {
             if isPopoverOpen || shouldPublishClosedVitals(from: self.vitals, to: sampled) {
                 self.vitals = sampled
             }
+            recentActivity.record(at: sampled.timestamp, cpu: sampled.cpuTotalPercent, memory: sampled.memoryUsedPercent,
+                                  pressure: sampled.memoryPressure,
+                                  watts: plan.smcOptions.contains(.systemPower) || plan.smcOptions.contains(.batteryTempAndPower) ? sampled.systemPowerW : nil,
+                                  temperature: plan.smcOptions.contains(.socTemp) ? sampled.socPeakTempC : nil)
             internalCPUHistory.append(TrendSample(timestamp: sampled.timestamp, value: sampled.cpuTotalPercent))
             if internalCPUHistory.count > 30 { internalCPUHistory.removeFirst(internalCPUHistory.count - 30) }
             internalMemoryHistory.append(TrendSample(timestamp: sampled.timestamp, value: sampled.memoryUsedPercent))

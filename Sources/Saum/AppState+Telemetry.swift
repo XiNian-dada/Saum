@@ -332,6 +332,7 @@ extension AppState {
                 self.topProcesses = full
                 self.backgroundUserProcesses = full
                 self.backgroundProcessSnapshot = .sampled(full, Date())
+                self.recentActivity.recordProcesses(full, at: Date())
                 self.processTreeRoots = finalComputed.0.roots
                 self.ancestorChainByPID = finalComputed.0.ancestorChainByPID
                 self.lastFullProcessSampleAt = Date()
@@ -353,6 +354,7 @@ extension AppState {
                 // Preserve the previous full process tree & timestamp when `/bin/ps` fails or times out.
                 self.backgroundUserProcesses = light
                 self.backgroundProcessSnapshot = .sampled(light, Date())
+                self.recentActivity.recordProcesses(light, at: Date())
                 self.recomputeTelemetryAnomalies()
             }
         }
@@ -368,6 +370,7 @@ extension AppState {
         let light = await processMonitor.sampleLightweightUserProcesses()
         self.backgroundUserProcesses = light
         self.backgroundProcessSnapshot = .sampled(light, Date())
+        self.recentActivity.recordProcesses(light, at: Date())
         recomputeTelemetryAnomalies()
     }
 

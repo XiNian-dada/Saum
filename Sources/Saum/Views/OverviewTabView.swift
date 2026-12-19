@@ -17,6 +17,8 @@ struct OverviewTabView: View {
                 OverviewNetAndFansSection(state: state)
             }
 
+            RecentActivityView(state: state)
+
             if state.prefs.showOverviewTopGroups {
                 OverviewTopGroupsSection(state: state)
             }
@@ -133,7 +135,8 @@ private struct OverviewPrimaryVitalsSection: View {
                             samples: state.cpuHistory,
                             maxValue: 100,
                             color: (state.vitals?.cpuTotalPercent ?? 0) > 85 ? SaumPalette.warning : .accentColor,
-                            chartHeight: 34
+                            chartHeight: 34,
+                            leader: { state.recentActivity.point(at: $0)?.leaders.first?.name }
                         )
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(state.t("overview.cpu"))
@@ -176,7 +179,8 @@ private struct OverviewPrimaryVitalsSection: View {
                             samples: state.memoryHistory,
                             maxValue: 100,
                             color: pressureColor(state.vitals?.memoryPressure ?? .normal),
-                            chartHeight: 34
+                            chartHeight: 34,
+                            leader: { state.recentActivity.point(at: $0)?.memoryLeader?.name }
                         )
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(state.t("overview.memory"))

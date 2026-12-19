@@ -1548,3 +1548,13 @@
 "settings.notch.add_tool" = "Pin a fourth tool";
 "notch.drop.space_preview" = "Space to Quick Look";
 "anomaly.swap.growing" = "Swap usage is rising quickly";
+"activity.title" = "Activity in the last 15 minutes";
+"activity.empty" = "No high load, memory pressure or high temperatures recorded.";
+"activity.active" = "Ongoing";
+"activity.gap" = "Sampling interrupted";
+"activity.recovered" = "Recovered";
+"activity.peak" = "Peak CPU %.1f%%";
+"activity.watts" = "%.1f W";
+"activity.temp" = "%.0f°C";
+"activity.storage" = "Kept in memory only. Process rankings show nearby CPU samples, not proven causes.";
+"activity.ranking" = "Processes near the peak";

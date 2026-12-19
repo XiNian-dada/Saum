@@ -375,8 +375,8 @@ struct PopoverTabBar: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.82)
                         if let alertLevel {
-                            Image(systemName: alertLevel == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
-                                .font(.caption2.weight(.semibold))
+                            Circle()
+                                .frame(width: 6, height: 6)
                                 .foregroundStyle(alertLevel == .critical ? SaumPalette.critical : SaumPalette.warning)
                                 .fixedSize()
                                 .accessibilityHidden(true)

@@ -101,6 +101,8 @@ public final class AppState {
 
     public var vitals: SystemVitals?
     public var battery: BatteryTelemetry?
+    @ObservationIgnored var recentActivity = RecentActivity()
+    var activityExpanded = false
     public var cpuHistory: [TrendSample] = []
     public var memoryHistory: [TrendSample] = []
     public var topProcesses: [ProcessEntry] = []
@@ -468,6 +470,7 @@ public final class AppState {
     public func setPopoverOpen(_ open: Bool, preservingSettings: Bool = false) {
         guard isPopoverOpen != open else { return }
         isPopoverOpen = open
+        if !open { activityExpanded = false }
         if !open { clearTransientActionFeedback() }
         if open {
             if let latestSampledVitals, self.vitals != latestSampledVitals {

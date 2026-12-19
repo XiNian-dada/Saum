@@ -9,6 +9,7 @@ struct SparklineView: View {
     var maxValue: Double = 100
     let color: Color
     var chartHeight: CGFloat = 24
+    var leader: ((Date) -> String?)?
     @State private var hoveredIndex: Int?
 
     var body: some View {
@@ -85,18 +86,23 @@ struct SparklineView: View {
                             .fill(color)
                             .frame(width: 5, height: 5)
                             .position(x: horizontalPosition, y: verticalPosition)
-                        HStack(spacing: 6) {
+                        VStack(spacing: 2) {
+                            if let name = leader?(sample.timestamp) {
+                                Text(name).lineLimit(1).truncationMode(.middle).frame(maxWidth: max(96, geometry.size.width - 16))
+                            }
+                            HStack(spacing: 6) {
                             Text(sample.timestamp, format: .dateTime.hour().minute().second())
                             Text(sample.value, format: .number.precision(.fractionLength(1))) + Text(verbatim: "%")
+                            }
                         }
                         .font(.caption2.weight(.medium))
                         .monospacedDigit()
-                        .fixedSize()
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5))
                         .frame(maxWidth: .infinity, alignment: fraction < 0.5 ? .leading : .trailing)
-                        .offset(y: -23)
+                        .offset(y: leader?(sample.timestamp) == nil ? -23 : -37)
                     }
                 }
                 .frame(width: geometry.size.width, height: geometry.size.height)

@@ -1548,3 +1548,13 @@
 "settings.notch.add_tool" = "固定第四个工具";
 "notch.drop.space_preview" = "空格键快速查看";
 "anomaly.swap.growing" = "交换空间用量快速增长";
+"activity.title" = "最近 15 分钟的异常";
+"activity.empty" = "这段时间未记录到高负载、内存压力或高温。";
+"activity.active" = "持续中";
+"activity.gap" = "采样中断";
+"activity.recovered" = "已恢复";
+"activity.peak" = "CPU 峰值 %.1f%%";
+"activity.watts" = "%.1f W";
+"activity.temp" = "%.0f°C";
+"activity.storage" = "仅保存在内存中。进程按最近一次采样的 CPU 占用排序，不代表异常原因。";
+"activity.ranking" = "峰值附近的进程";
