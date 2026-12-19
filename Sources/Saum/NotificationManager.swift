@@ -2,7 +2,9 @@ import Foundation
 import SaumCore
 import UserNotifications
 
-/// Opt-in macOS notification sender with per-anomaly cooldown. Only active when running from a `.app` bundle.
+/// Architecture: Sends opt-in anomaly and process-exit notices through UserNotifications.
+/// Performance: Per-anomaly cooldowns are pruned on send. Authorization is requested only by an explicit caller.
+/// Troubleshooting: Notifications are unavailable outside an app bundle or without authorization.
 @MainActor
 final class NotificationManager {
     static let shared = NotificationManager()
@@ -37,39 +39,37 @@ final class NotificationManager {
             }
             lastNotifiedAt[anomaly.id] = now
 
-            let content = UNMutableNotificationContent()
-            content.title = anomaly.title
-            content.body = anomaly.detail
-            if anomaly.severity == .critical {
-                content.sound = .default
-            }
-
-            let req = UNNotificationRequest(
+            send(
                 identifier: "saum-\(anomaly.id)",
-                content: content,
-                trigger: nil
+                title: anomaly.title,
+                body: anomaly.detail,
+                sound: anomaly.severity == .critical ? .default : nil
             )
-            UNUserNotificationCenter.current().add(req)
         }
     }
 
     func notifyProcessExited(_ notice: ProcessExitNotice, language: AppLanguage) {
         guard isBundledApp else { return }
-        let content = UNMutableNotificationContent()
-        content.title = L10n.format("notch.process_exit.title_fmt", language: language, notice.name)
-        content.body = L10n.format(
-            "feedback.process_finished_fmt",
-            language: language,
-            notice.name,
-            SaumFormat.duration(notice.elapsedSeconds, language: language)
-        )
-        content.sound = .default
-        let req = UNNotificationRequest(
+        send(
             identifier: "saum-proc-exit-\(notice.id.uuidString)",
-            content: content,
-            trigger: nil
+            title: L10n.format("notch.process_exit.title_fmt", language: language, notice.name),
+            body: L10n.format(
+                "feedback.process_finished_fmt",
+                language: language,
+                notice.name,
+                SaumFormat.duration(notice.elapsedSeconds, language: language)
+            ),
+            sound: .default
         )
-        UNUserNotificationCenter.current().add(req)
+    }
+
+    private func send(identifier: String, title: String, body: String, sound: UNNotificationSound?) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = sound
+        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request)
     }
 
     private func pruneExpiredCooldowns(now: Date, cooldownSeconds: TimeInterval) {

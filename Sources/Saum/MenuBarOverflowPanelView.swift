@@ -4,6 +4,9 @@ import SaumCore
 
 // MARK: - Liquid Glass Floating Overflow Bar UI
 
+/// Architecture: Composes the overflow shelf panel and its AppKit click-catcher boundary.
+/// Performance: Shelf tiles remain value-driven. Input capture stays in a non-hosting AppKit view.
+/// Troubleshooting: Check panel bounds, hit testing, and activation callbacks when clicks miss a tile.
 final class OverflowKeyboardPanel: NSPanel {
     var onActivity: (() -> Void)?
     override func mouseEntered(with event: NSEvent) { onActivity?() }
@@ -61,8 +64,7 @@ struct OverflowShelfPanelView: View {
                                 .foregroundStyle(SaumPalette.normal)
                         }
                         Text(state.t(isLoading ? "overflow.loading" : "overflow.empty"))
-                            .font(.callout.weight(.medium))
-                            .foregroundStyle(Color.readableSecondary)
+                            .readableSecondaryText(font: .callout.weight(.medium))
                     }
                     .padding(.leading, 2)
                     .frame(minHeight: 30)
@@ -167,8 +169,7 @@ struct OverflowShelfPanelView: View {
                         .font(.subheadline)
                         .foregroundStyle(SaumPalette.warning)
                     Text(permissionHintText)
-                        .font(.subheadline)
-                        .foregroundStyle(Color.readableSecondary)
+                        .readableSecondaryText()
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
                     if !hasScreenRecording {
@@ -219,8 +220,7 @@ struct OverflowShelfPanelView: View {
     private func toolbarIconButton(symbol: String, help: String, rotation: Double, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(Color.readableSecondary)
+                .readableSecondaryText(font: .subheadline.weight(.medium))
                 .rotationEffect(.degrees(rotation))
                 .frame(width: 26, height: 26)
                 .interactiveRow(cornerRadius: 13)

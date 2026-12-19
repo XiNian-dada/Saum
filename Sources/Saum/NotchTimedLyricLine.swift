@@ -1,7 +1,10 @@
 import AppKit
 import SwiftUI
 import SaumCore
-
+/// Architecture: Converts timed words into cached AppKit metrics and Metal Canvas glyphs for two lyric sizes.
+/// Geometry invariant: Expanded rows use centered line layouts while the chin always measures one horizontal row.
+/// Lifecycle invariant: Main-actor caches are bounded and clearable when the closed UI releases its caches.
+/// Troubleshooting: Compare measured widths, display scale, and glyph cache keys before changing Canvas drawing.
 enum NotchLyricHighlightColor {
     static func resolve(_ accent: NSColor) -> NSColor {
         guard let srgb = accent.usingColorSpace(.sRGB) else { return .white }
@@ -14,26 +17,20 @@ enum NotchLyricHighlightColor {
         return NSColor(srgbRed: resolved.red, green: resolved.green, blue: resolved.blue, alpha: 1.0)
     }
 }
-
 @MainActor
 enum NotchLyricLayoutCache {
-    private struct LyricEntry {
+    private struct LyricKey: Hashable {
         let words: [SongLyrics.Word]
         let width: Int
-        let layout: LyricLineLayout
     }
-
-    private struct CompactEntry {
+    private struct CompactKey: Hashable {
         let words: [SongLyrics.Word]
         let width: Int
         let height: Int
-        let layout: CompactSingleLineLayout
     }
-
-    private static var lyricEntries: [LyricEntry] = []
-    private static var compactEntries: [CompactEntry] = []
+    private static let lyricEntries = LRUCache<LyricKey, LyricLineLayout>(capacity: 16)
+    private static let compactEntries = LRUCache<CompactKey, CompactSingleLineLayout>(capacity: 16)
     private static var fonts: [String: NSFont] = [:]
-
     @MainActor
     static func clear() {
         lyricEntries.removeAll(keepingCapacity: false)
@@ -51,33 +48,22 @@ enum NotchLyricLayoutCache {
 
     fileprivate static func lyric(words: [SongLyrics.Word], width: CGFloat) -> LyricLineLayout {
         let keyWidth = Int(width.rounded())
-        if let entry = lyricEntries.first(where: { $0.words == words && $0.width == keyWidth }) {
-            return entry.layout
-        }
+        let key = LyricKey(words: words, width: keyWidth)
+        if let cached = lyricEntries.get(key) { return cached }
         let layout = LyricLineLayout.compute(words: words, maxWidth: CGFloat(keyWidth))
-        lyricEntries.insert(LyricEntry(words: words, width: keyWidth, layout: layout), at: 0)
-        if lyricEntries.count > 16 { lyricEntries.removeLast() }
+        lyricEntries.set(key, value: layout)
         return layout
     }
 
     fileprivate static func compact(words: [SongLyrics.Word], width: CGFloat, height: CGFloat) -> CompactSingleLineLayout {
         let keyWidth = Int(width.rounded())
         let keyHeight = Int(height.rounded())
-        if let entry = compactEntries.first(where: {
-            $0.words == words && $0.width == keyWidth && $0.height == keyHeight
-        }) {
-            return entry.layout
-        }
+        let key = CompactKey(words: words, width: keyWidth, height: keyHeight)
+        if let cached = compactEntries.get(key) { return cached }
         let layout = CompactSingleLineLayout.compute(
-            words: words,
-            availableWidth: CGFloat(keyWidth),
-            canvasHeight: CGFloat(keyHeight)
+            words: words, availableWidth: CGFloat(keyWidth), canvasHeight: CGFloat(keyHeight)
         )
-        compactEntries.insert(
-            CompactEntry(words: words, width: keyWidth, height: keyHeight, layout: layout),
-            at: 0
-        )
-        if compactEntries.count > 16 { compactEntries.removeLast() }
+        compactEntries.set(key, value: layout)
         return layout
     }
 }
@@ -86,12 +72,37 @@ private func trimmingTrailingWhitespace(_ text: String) -> String {
     String(text.reversed().drop(while: \.isWhitespace).reversed())
 }
 
+private struct NotchLyricPlacedWord {
+    let word: SongLyrics.Word
+    let rect: CGRect
+}
+
+private struct NotchLyricMotionEntry {
+    let word: SongLyrics.Word
+    let rect: CGRect
+    let motion: SongLyrics.Word.Motion
+}
+private func makeLyricMotionEntries(
+    _ items: [NotchLyricPlacedWord],
+    originX: CGFloat,
+    originY: CGFloat,
+    elapsed: TimeInterval,
+    reduceMotion: Bool
+) -> [NotchLyricMotionEntry] {
+    items.map { item in
+        let motion = reduceMotion
+            ? SongLyrics.Word.Motion(fill: elapsed >= item.word.start ? 1 : 0, lift: 0, glow: 0)
+            : item.word.appleMusicMotion(at: elapsed)
+        let rect = item.rect.offsetBy(dx: originX, dy: originY)
+        return NotchLyricMotionEntry(word: item.word, rect: rect, motion: motion)
+    }
+}
+
 /// Metal-backed 60fps Apple Music Sing word-by-word lyric renderer for the expanded Now Playing card.
 /// Renders feathered left-to-right syllable illumination and monotonic rising-tide elevation
 /// inside a single `Canvas`, using the same cached glyphs throughout each wave.
 struct NotchTimedLyricLine: View {
     static let defaultMaxWidth: CGFloat = 364
-
     let words: [SongLyrics.Word]
     let track: NowPlayingTrack
     let scrub: TimeInterval?
@@ -107,7 +118,6 @@ struct NotchTimedLyricLine: View {
     private var shouldRunDisplayLink: Bool {
         track.isPlaying && scrub == nil && !reduceMotion && !words.isEmpty
     }
-
     var body: some View {
         let resolvedWidth = max(120, availableWidth ?? Self.defaultMaxWidth)
         let initialLayout = NotchLyricLayoutCache.lyric(words: words, width: resolvedWidth)
@@ -131,39 +141,16 @@ struct NotchTimedLyricLine: View {
         let originXOffset = (size.width - layout.containerWidth) * 0.5
         let originYOffset = (size.height - layout.canvasHeight) * 0.5
 
-        let prepared: [(item: LyricLineLayout.PlacedWord, rect: CGRect, motion: SongLyrics.Word.Motion)] = layout.items.map { item in
-            let motion = reduceMotion
-                ? SongLyrics.Word.Motion(fill: elapsed >= item.word.start ? 1 : 0, lift: 0, glow: 0)
-                : item.word.appleMusicMotion(at: elapsed)
-            let rect = CGRect(
-                x: item.rect.minX + originXOffset,
-                y: item.rect.minY + originYOffset,
-                width: item.rect.width,
-                height: item.rect.height
-            )
-            return (item, rect, motion)
-        }
-        let aheadFeather: CGFloat = 11.0
-        let waves = rowWaveFronts(in: prepared.map { ($0.rect, $0.motion) }, aheadFeather: aheadFeather)
-
-        for entry in prepared {
-            let wave = reduceMotion ? nil : matchingRowWave(for: entry.rect, in: waves)
-            drawSyllable(
-                ctx: ctx,
-                size: size,
-                word: entry.item.word,
-                motion: entry.motion,
-                rowWave: wave,
-                aheadFeather: aheadFeather,
-                rect: entry.rect,
-                font: font,
-                displayScale: displayScale,
-                highlightColor: highlightColor,
-                liftPoints: 1.65,
-                sustainScaleFactor: 0.095,
-                reduceMotion: reduceMotion
-            )
-        }
+        let prepared = makeLyricMotionEntries(
+            layout.items, originX: originXOffset, originY: originYOffset,
+            elapsed: elapsed, reduceMotion: reduceMotion
+        )
+        drawPreparedSyllables(
+            ctx: ctx, size: size, entries: prepared, font: font,
+            displayScale: displayScale, highlightColor: highlightColor,
+            aheadFeather: 11.0, liftPoints: 1.65, sustainScaleFactor: 0.095,
+            reduceMotion: reduceMotion
+        )
     }
 }
 
@@ -180,7 +167,6 @@ struct NotchCompactTimedLyricLine: View {
     private var shouldRunDisplayLink: Bool {
         track.isPlaying && !reduceMotion && !words.isEmpty
     }
-
     var body: some View {
         let highlightColor = NotchLyricHighlightColor.resolve(accentNSColor)
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !shouldRunDisplayLink)) { timeline in
@@ -226,41 +212,17 @@ struct NotchCompactTimedLyricLine: View {
 
         let originXOffset: CGFloat = overflow > 1 ? -scrollX : (size.width - layout.totalWidth) * 0.5
 
-        let drawContent: (inout GraphicsContext) -> Void = { targetCtx in
-            let prepared: [(item: CompactSingleLineLayout.PlacedWord, rect: CGRect, motion: SongLyrics.Word.Motion)] = layout.items.map { item in
-                let rect = CGRect(
-                    x: item.rect.minX + originXOffset,
-                    y: item.rect.minY,
-                    width: item.rect.width,
-                    height: item.rect.height
-                )
-                let motion = reduceMotion
-                    ? SongLyrics.Word.Motion(fill: elapsed >= item.word.start ? 1 : 0, lift: 0, glow: 0)
-                    : item.word.appleMusicMotion(at: elapsed)
-                return (item, rect, motion)
-            }
-            let aheadFeather: CGFloat = 7.5
-            let waves = rowWaveFronts(in: prepared.map { ($0.rect, $0.motion) }, aheadFeather: aheadFeather)
-
-            for entry in prepared {
-                if entry.rect.maxX < -16 || entry.rect.minX > size.width + 16 { continue }
-                let wave = reduceMotion ? nil : matchingRowWave(for: entry.rect, in: waves)
-                drawSyllable(
-                    ctx: targetCtx,
-                    size: size,
-                    word: entry.item.word,
-                    motion: entry.motion,
-                    rowWave: wave,
-                    aheadFeather: aheadFeather,
-                    rect: entry.rect,
-                    font: font,
-                    displayScale: displayScale,
-                    highlightColor: highlightColor,
-                    liftPoints: 0.95,
-                    sustainScaleFactor: 0.045,
-                    reduceMotion: reduceMotion
-                )
-            }
+        let drawContent: (GraphicsContext) -> Void = { targetCtx in
+            let prepared = makeLyricMotionEntries(
+                layout.items, originX: originXOffset, originY: 0,
+                elapsed: elapsed, reduceMotion: reduceMotion
+            )
+            drawPreparedSyllables(
+                ctx: targetCtx, size: size, entries: prepared, font: font,
+                displayScale: displayScale, highlightColor: highlightColor,
+                aheadFeather: 7.5, liftPoints: 0.95, sustainScaleFactor: 0.045,
+                reduceMotion: reduceMotion, horizontalPadding: 16
+            )
         }
 
         if overflow > 1 {
@@ -280,8 +242,8 @@ struct NotchCompactTimedLyricLine: View {
             stops.append(.init(color: fadeRight ? .clear : .white, location: 1.0))
 
             ctx.drawLayer { layer in
+                drawContent(layer)
                 var inner = layer
-                drawContent(&inner)
                 inner.blendMode = .destinationIn
                 inner.fill(
                     Path(CGRect(origin: .zero, size: size)),
@@ -293,9 +255,41 @@ struct NotchCompactTimedLyricLine: View {
                 )
             }
         } else {
-            var direct = ctx
-            drawContent(&direct)
+            drawContent(ctx)
         }
+    }
+}
+
+@MainActor
+private func drawPreparedSyllables(
+    ctx: GraphicsContext,
+    size: CGSize,
+    entries: [NotchLyricMotionEntry],
+    font: NSFont,
+    displayScale: CGFloat,
+    highlightColor: NSColor,
+    aheadFeather: CGFloat,
+    liftPoints: CGFloat,
+    sustainScaleFactor: CGFloat,
+    reduceMotion: Bool,
+    horizontalPadding: CGFloat = 0
+) {
+    let waves = rowWaveFronts(
+        in: entries.map { ($0.rect, $0.motion) }, aheadFeather: aheadFeather
+    )
+    for entry in entries {
+        if horizontalPadding > 0,
+           entry.rect.maxX < -horizontalPadding || entry.rect.minX > size.width + horizontalPadding {
+            continue
+        }
+        drawSyllable(
+            ctx: ctx, size: size, word: entry.word, motion: entry.motion,
+            rowWave: reduceMotion ? nil : matchingRowWave(for: entry.rect, in: waves),
+            aheadFeather: aheadFeather, rect: entry.rect, font: font,
+            displayScale: displayScale, highlightColor: highlightColor,
+            liftPoints: liftPoints, sustainScaleFactor: sustainScaleFactor,
+            reduceMotion: reduceMotion
+        )
     }
 }
 
@@ -477,15 +471,10 @@ private func drawSyllable(
 
 /// Pure, deterministic 1–2 line centered word layout engine using native AppKit font metrics.
 private struct LyricLineLayout {
-    struct PlacedWord {
-        let word: SongLyrics.Word
-        let rect: CGRect
-    }
-
     let fontSize: CGFloat
     let containerWidth: CGFloat
     let canvasHeight: CGFloat
-    let items: [PlacedWord]
+    let items: [NotchLyricPlacedWord]
 
     static func compute(words: [SongLyrics.Word], maxWidth: CGFloat) -> LyricLineLayout {
         let usableWidth = max(120, maxWidth - 8)
@@ -531,7 +520,7 @@ private struct LyricLineLayout {
         }
 
         let visibleRows = Array(rows.prefix(2))
-        var placed: [PlacedWord] = []
+        var placed: [NotchLyricPlacedWord] = []
         placed.reserveCapacity(words.count)
 
         for (rowIndex, row) in visibleRows.enumerated() {
@@ -543,7 +532,7 @@ private struct LyricLineLayout {
             var x = (maxWidth - rowWidth) * 0.5
             let y = topHeadroom + CGFloat(rowIndex) * (lineHeight + rowSpacing)
             for token in row {
-                placed.append(PlacedWord(
+                placed.append(NotchLyricPlacedWord(
                     word: token.word,
                     rect: CGRect(x: x, y: y, width: max(1, token.width), height: lineHeight)
                 ))
@@ -567,17 +556,12 @@ private struct LyricLineLayout {
 
 /// Deterministic strictly single-line horizontal layout for the collapsed Notch chin lyric strip.
 private struct CompactSingleLineLayout {
-    struct PlacedWord {
-        let word: SongLyrics.Word
-        let rect: CGRect
-    }
-
     let fontSize: CGFloat
     let totalWidth: CGFloat
-    let items: [PlacedWord]
+    let items: [NotchLyricPlacedWord]
 
     static func compute(words: [SongLyrics.Word], availableWidth: CGFloat, canvasHeight: CGFloat) -> CompactSingleLineLayout {
-        // Prefer 12.0pt semibold; step gently down to 11.2pt if that lets the entire line fit without panning.
+        // Prefer 12.0pt semibold, step gently down to 11.2pt if that lets the entire line fit without panning.
         let primary = measure(words: words, fontSize: 12.0, canvasHeight: canvasHeight)
         if primary.totalWidth <= availableWidth {
             return primary
@@ -596,7 +580,7 @@ private struct CompactSingleLineLayout {
         // Optical vertical centering slightly biased upward from the rounded bottom lip (6pt bottom clearance).
         let y = max(2.0, floor((canvasHeight - lineHeight) * 0.5) - 1.0)
 
-        var placed: [PlacedWord] = []
+        var placed: [NotchLyricPlacedWord] = []
         placed.reserveCapacity(words.count)
         var x: CGFloat = 0
         for (idx, word) in words.enumerated() {
@@ -610,7 +594,7 @@ private struct CompactSingleLineLayout {
             } else {
                 effectiveWidth = fullWidth
             }
-            placed.append(PlacedWord(word: word, rect: CGRect(x: x, y: y, width: max(1, fullWidth), height: lineHeight)))
+            placed.append(NotchLyricPlacedWord(word: word, rect: CGRect(x: x, y: y, width: max(1, fullWidth), height: lineHeight)))
             x += effectiveWidth
         }
         return CompactSingleLineLayout(fontSize: fontSize, totalWidth: x, items: placed)

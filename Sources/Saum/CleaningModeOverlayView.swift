@@ -2,6 +2,9 @@ import SaumCore
 import Observation
 import SwiftUI
 
+/// Architecture: Publishes only the state needed by the full-screen cleaning-mode prompt.
+/// Performance: Progress redraws are limited to the deliberate hold gesture and visibility transitions.
+/// Troubleshooting: Check overlay visibility, language, and lock level when emergency guidance is absent.
 @MainActor
 @Observable
 final class CleaningModeOverlayState {

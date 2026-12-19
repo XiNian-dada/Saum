@@ -1,6 +1,9 @@
 import ApplicationServices
 import CoreGraphics
 
+/// Architecture: Centralizes typed Accessibility reads and per-element IPC budgets.
+/// Performance: Deadline-driven traversal passes its remaining timeout instead of reopening a longer AX call.
+/// Troubleshooting: A nil read indicates AX failure. Unsupported or empty child lists fall back to visible children.
 enum AXElementHelpers {
     static let defaultElementTimeout: Float = 0.08
     private static let defaultSystemWideTimeout: Float = 0.12
@@ -23,25 +26,46 @@ enum AXElementHelpers {
         return element
     }
 
+    static func attributeValue(
+        of element: AXUIElement,
+        attribute: String,
+        timeout: Float = defaultElementTimeout
+    ) -> (status: AXError, value: CFTypeRef?) {
+        stampTimeout(element, timeout)
+        var value: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
+        return (status, value)
+    }
+
     static func frame(of element: AXUIElement) -> CGRect? {
         frame(of: element, timeout: defaultElementTimeout)
     }
 
     static func frame(of element: AXUIElement, timeout: Float) -> CGRect? {
-        stampTimeout(element, timeout)
-        var posRef: CFTypeRef?
-        var sizeRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &posRef) == .success,
-              AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeRef) == .success,
-              let posRef, let sizeRef,
+        frame(of: element, timeoutForNextCall: { timeout })
+    }
+
+    static func frame(of element: AXUIElement, timeoutForNextCall: () -> Float?) -> CGRect? {
+        guard let positionTimeout = timeoutForNextCall() else { return nil }
+        let position = attributeValue(
+            of: element,
+            attribute: kAXPositionAttribute as String,
+            timeout: positionTimeout
+        )
+        guard position.status == .success,
+              let posRef = position.value,
               CFGetTypeID(posRef) == AXValueGetTypeID(),
-              CFGetTypeID(sizeRef) == AXValueGetTypeID() else {
+              let sizeTimeout = timeoutForNextCall() else {
             return nil
         }
+        let size = attributeValue(of: element, attribute: kAXSizeAttribute as String, timeout: sizeTimeout)
+        guard size.status == .success,
+              let sizeRef = size.value,
+              CFGetTypeID(sizeRef) == AXValueGetTypeID() else { return nil }
         var pt = CGPoint.zero
         var sz = CGSize.zero
-        guard AXValueGetValue(posRef as! AXValue, .cgPoint, &pt),
-              AXValueGetValue(sizeRef as! AXValue, .cgSize, &sz) else {
+        guard AXValueGetValue(unsafeDowncast(posRef, to: AXValue.self), .cgPoint, &pt),
+              AXValueGetValue(unsafeDowncast(sizeRef, to: AXValue.self), .cgSize, &sz) else {
             return nil
         }
         return CGRect(origin: pt, size: sz)
@@ -52,10 +76,8 @@ enum AXElementHelpers {
     }
 
     static func string(_ element: AXUIElement, _ attribute: String, timeout: Float) -> String? {
-        stampTimeout(element, timeout)
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
-        return value as? String
+        let result = attributeValue(of: element, attribute: attribute, timeout: timeout)
+        return result.status == .success ? result.value as? String : nil
     }
 
     static func element(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
@@ -63,13 +85,13 @@ enum AXElementHelpers {
     }
 
     static func element(_ element: AXUIElement, _ attribute: String, timeout: Float) -> AXUIElement? {
-        stampTimeout(element, timeout)
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
-              let value, CFGetTypeID(value) == AXUIElementGetTypeID() else {
+        let result = attributeValue(of: element, attribute: attribute, timeout: timeout)
+        guard result.status == .success,
+              let value = result.value,
+              CFGetTypeID(value) == AXUIElementGetTypeID() else {
             return nil
         }
-        return stampTimeout(value as! AXUIElement, timeout)
+        return stampTimeout(unsafeDowncast(value, to: AXUIElement.self), timeout)
     }
 
     static func bool(_ element: AXUIElement, _ attribute: String, default fallback: Bool) -> Bool {
@@ -77,9 +99,54 @@ enum AXElementHelpers {
     }
 
     static func bool(_ element: AXUIElement, _ attribute: String, default fallback: Bool, timeout: Float) -> Bool {
-        stampTimeout(element, timeout)
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return fallback }
-        return (value as? NSNumber)?.boolValue ?? fallback
+        let result = attributeValue(of: element, attribute: attribute, timeout: timeout)
+        guard result.status == .success else { return fallback }
+        return (result.value as? NSNumber)?.boolValue ?? fallback
+    }
+
+    static func children(
+        of element: AXUIElement,
+        timeout: Float = defaultElementTimeout,
+        fallbackOnFailure: Bool = false
+    ) -> [AXUIElement]? {
+        children(of: element, timeoutForNextCall: { timeout }, fallbackOnFailure: fallbackOnFailure)
+    }
+
+    static func children(
+        of element: AXUIElement,
+        timeoutForNextCall: () -> Float?,
+        fallbackOnFailure: Bool = false
+    ) -> [AXUIElement]? {
+        guard let timeout = timeoutForNextCall() else { return nil }
+        let result = attributeValue(of: element, attribute: kAXChildrenAttribute as String, timeout: timeout)
+        switch result.status {
+        case .success:
+            let children = result.value as? [AXUIElement] ?? []
+            if !children.isEmpty { return children }
+            return visibleChildren(of: element, timeoutForNextCall: timeoutForNextCall, defaultEmpty: true)
+        case .attributeUnsupported, .noValue:
+            return visibleChildren(of: element, timeoutForNextCall: timeoutForNextCall, defaultEmpty: true)
+        default:
+            return fallbackOnFailure
+                ? visibleChildren(of: element, timeoutForNextCall: timeoutForNextCall, defaultEmpty: false)
+                : nil
+        }
+    }
+
+    private static func visibleChildren(
+        of element: AXUIElement,
+        timeoutForNextCall: () -> Float?,
+        defaultEmpty: Bool
+    ) -> [AXUIElement]? {
+        guard let timeout = timeoutForNextCall() else { return nil }
+        let result = attributeValue(of: element, attribute: kAXVisibleChildrenAttribute as String, timeout: timeout)
+        switch result.status {
+        case .success:
+            return result.value as? [AXUIElement] ?? []
+        case .attributeUnsupported, .noValue:
+            return defaultEmpty ? [] : nil
+        default:
+            return nil
+        }
     }
 }

@@ -2,6 +2,34 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+/// Architecture: Displays the Drop Shelf shell and item tiles while controller extensions own file operations.
+/// Geometry invariant: The central hardware-notch spacer and tile well keep their fixed hit regions during morphs.
+/// Lifecycle invariant: Tile anchors own preview and drag interactions and are dismantled with the tile view.
+/// Troubleshooting: Check selection IDs, anchor updates, and drop-target state before changing tile transitions.
+
+private func dropShelfControlTransition(reduceMotion: Bool) -> AnyTransition {
+    reduceMotion ? .opacity : .asymmetric(
+        insertion: .opacity.combined(with: .scale(scale: 0.96)).animation(SaumMotion.Notch.content.delay(0.05)),
+        removal: .opacity.animation(SaumMotion.Notch.exit)
+    )
+}
+
+@MainActor
+private func dropShelfUndoButton(
+    language: AppLanguage,
+    opacity: Double,
+    action: @escaping () -> Void
+) -> some View {
+    Button(action: action) {
+        Text(verbatim: L10n.string("notch.drop.undo", language: language))
+            .font(NotchType.caption.weight(.semibold))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Color.white.opacity(opacity), in: Capsule())
+    }
+    .buttonStyle(.plain)
+}
+
 struct NotchDropShelfContentView: View {
     let items: [NotchDropItem]
     let iconsByID: [UUID: NSImage]
@@ -32,12 +60,7 @@ struct NotchDropShelfContentView: View {
     @State private var selection = NotchDropShelfSelection()
     @State private var previewActions = DropShelfTileActions()
 
-    private var shelfControlTransition: AnyTransition {
-        reduceMotion ? .opacity : .asymmetric(
-            insertion: .opacity.combined(with: .scale(scale: 0.96)).animation(SaumMotion.Notch.content.delay(0.05)),
-            removal: .opacity.animation(SaumMotion.Notch.exit)
-        )
-    }
+    private var shelfControlTransition: AnyTransition { dropShelfControlTransition(reduceMotion: reduceMotion) }
 
     var body: some View {
         let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
@@ -130,14 +153,7 @@ struct NotchDropShelfContentView: View {
                             .foregroundStyle(isDropTargeted ? .white.opacity(0.96) : .white.opacity(0.64))
                             .lineLimit(1)
                         if canUndoClear {
-                            Button(action: onUndoClear) {
-                                Text(verbatim: L10n.string("notch.drop.undo", language: language))
-                                    .font(NotchType.caption.weight(.semibold))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(Color.white.opacity(0.14), in: Capsule())
-                            }
-                            .buttonStyle(.plain)
+                            dropShelfUndoButton(language: language, opacity: 0.14, action: onUndoClear)
                         }
                     }
                 }
@@ -246,14 +262,7 @@ struct NotchDropShelfContentView: View {
                         .id(statusMessage != nil)
                         .transition(.opacity)
                     if canUndoClear {
-                        Button(action: onUndoClear) {
-                            Text(verbatim: L10n.string("notch.drop.undo", language: language))
-                                .font(NotchType.caption.weight(.semibold))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.white.opacity(0.12), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
+                        dropShelfUndoButton(language: language, opacity: 0.12, action: onUndoClear)
                     }
                     Spacer(minLength: 4)
                     Button(action: onAirDropAll) {
@@ -295,14 +304,7 @@ struct NotchDropShelfContentView: View {
                             .fixedSize()
                             .padding(.horizontal, 9.5)
                             .padding(.vertical, 4)
-                            .background(
-                                ZStack {
-                                    Capsule().fill(Color.white.opacity(0.12))
-                                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
-                                }
-                            )
-                            .overlay(NotchTopLitBorder(shape: Capsule(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
-                            .clipShape(Capsule())
+                            .notchControlChrome(in: Capsule(), fill: Color.white.opacity(0.12))
                             .overlay(
                                 NotchNativeFileDragOverlay(
                                     urls: items.map(\.url),
@@ -347,12 +349,7 @@ private struct DropShelfItemTile: View {
     @State private var actions = DropShelfTileActions()
     @State private var isCopied = false
 
-    private var shelfControlTransition: AnyTransition {
-        reduceMotion ? .opacity : .asymmetric(
-            insertion: .opacity.combined(with: .scale(scale: 0.96)).animation(SaumMotion.Notch.content.delay(0.05)),
-            removal: .opacity.animation(SaumMotion.Notch.exit)
-        )
-    }
+    private var shelfControlTransition: AnyTransition { dropShelfControlTransition(reduceMotion: reduceMotion) }
 
     var body: some View {
         ZStack(alignment: .topTrailing) {

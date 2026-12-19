@@ -1,113 +1,12 @@
 import AppKit
-import ImageIO
 import QuickLookThumbnailing
 import SwiftUI
 import SaumCore
-import UniformTypeIdentifiers
 
-private enum DropShelfWorkKind: Equatable {
-    case fileMetadata
-    case clipboardImage
-}
-
-@MainActor
-private enum DropShelfWorkRegistry {
-    private static var entries: [UUID: (owner: ObjectIdentifier, kind: DropShelfWorkKind, task: Task<Void, Never>)] = [:]
-    static func register(_ task: Task<Void, Never>, id: UUID, owner: ObjectIdentifier, kind: DropShelfWorkKind) {
-        if kind == .clipboardImage {
-            cancel(owner: owner, kind: .clipboardImage)
-        }
-        entries[id] = (owner, kind, task)
-    }
-    static func cancel(owner: ObjectIdentifier, kind: DropShelfWorkKind? = nil) {
-        let matchingIDs = entries.compactMap { id, entry in
-            entry.owner == owner && (kind == nil || entry.kind == kind) ? id : nil
-        }
-        for id in matchingIDs { entries.removeValue(forKey: id)?.task.cancel() }
-    }
-    static func remove(_ id: UUID) { entries.removeValue(forKey: id) }
-}
-private enum RawClipboardImageFormat: Sendable {
-    case encoded(NotchDropClipboardPlanner.ImageFormat)
-    case tiff
-}
-private struct RawClipboardImage: Sendable {
-    let data: Data
-    let format: RawClipboardImageFormat
-}
-private struct PreparedClipboardImage: Sendable {
-    let fileSizeBytes: Int64
-    let thumbnailData: Data
-    let fileName: String
-    let url: URL
-    let contentHash: String
-    let createdAt: Date
-}
-private func isValidClipboardImageSize(_ data: Data) -> Bool {
-    (NotchDropClipboardPlanner.minClipboardImageBytes...NotchDropClipboardPlanner.maxClipboardImageBytes).contains(data.count)
-}
-private func writeStagedFile(
-    _ data: Data, directory: URL, primaryName: String, collisionName: String
-) -> (name: String, url: URL)? {
-    do {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let primaryURL = directory.appendingPathComponent(primaryName)
-        let name = FileManager.default.fileExists(atPath: primaryURL.path) ? collisionName : primaryName
-        let url = directory.appendingPathComponent(name, isDirectory: false)
-        try data.write(to: url, options: .atomic)
-        return (name, url)
-    } catch { return nil }
-}
-private func clipboardPNGData(_ image: CGImage) -> Data? {
-    let output = NSMutableData()
-    guard let destination = CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil) else { return nil }
-    CGImageDestinationAddImage(destination, image, nil)
-    return CGImageDestinationFinalize(destination) ? output as Data : nil
-}
-private func prepareClipboardImage(_ raw: RawClipboardImage, stagingDirectory: URL, language: AppLanguage, now: Date) -> PreparedClipboardImage? {
-    guard !Task.isCancelled,
-          isValidClipboardImageSize(raw.data),
-          let source = CGImageSourceCreateWithData(raw.data as CFData, nil),
-          CGImageSourceGetCount(source) > 0,
-          let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
-          !Task.isCancelled else { return nil }
-    let data: Data
-    let outputFormat: NotchDropClipboardPlanner.ImageFormat
-    switch raw.format {
-    case .encoded(let format):
-        data = raw.data
-        outputFormat = format
-    case .tiff:
-        guard let converted = clipboardPNGData(image) else { return nil }
-        data = converted
-        outputFormat = .png
-    }
-    guard !Task.isCancelled,
-          isValidClipboardImageSize(data),
-          let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-              kCGImageSourceCreateThumbnailFromImageAlways: true,
-              kCGImageSourceThumbnailMaxPixelSize: 136,
-              kCGImageSourceShouldCacheImmediately: true
-          ] as CFDictionary) else { return nil }
-    guard let thumbnailOutput = clipboardPNGData(thumbnail), !Task.isCancelled else { return nil }
-    let hash = NotchDropClipboardPlanner.contentFingerprint(for: data)
-    let fileName = NotchDropClipboardPlanner.suggestedFileName(format: outputFormat, at: now, language: language)
-    let collisionName = NotchDropClipboardPlanner.suggestedFileName(
-        format: outputFormat, at: now, language: language, collisionSuffix: String(hash.prefix(6))
-    )
-    guard !Task.isCancelled,
-          let stagedFile = writeStagedFile(data, directory: stagingDirectory, primaryName: fileName, collisionName: collisionName)
-    else { return nil }
-    return PreparedClipboardImage(
-        fileSizeBytes: Int64(data.count),
-        thumbnailData: thumbnailOutput,
-        fileName: stagedFile.name,
-        url: stagedFile.url,
-        contentHash: hash,
-        createdAt: now
-    )
-}
-
+/// Architecture: Coordinates Drop Shelf ingestion, thumbnail work, presentation, and staging cleanup.
+/// Geometry invariant: Ingest only changes model content. Island geometry remains owned by the surface controller.
+/// Lifecycle invariant: Detached work is registered by owner and cancelled when the controller or item disappears.
+/// Troubleshooting: Check the work registry, staging directory, and protected paths before changing cleanup timing.
 
 extension NotchIslandController {
     static var clipboardStagingDirectory: URL {
@@ -211,14 +110,7 @@ extension NotchIslandController {
             incoming.reserveCapacity(candidates.count)
             for url in candidates {
                 guard !Task.isCancelled else { break }
-                let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .localizedNameKey])
-                if requireExisting && values == nil { continue }
-                incoming.append(NotchDropItem(
-                    url: url,
-                    fileName: values?.localizedName ?? url.lastPathComponent,
-                    isDirectory: values?.isDirectory ?? false,
-                    fileSizeBytes: values?.fileSize.map(Int64.init)
-                ))
+                if let item = makeDropShelfItem(url, requireExisting: requireExisting) { incoming.append(item) }
             }
             await MainActor.run {
                 DropShelfWorkRegistry.remove(taskID)
@@ -230,13 +122,7 @@ extension NotchIslandController {
                 let retained = incoming.map { item in
                     self.dropShelfQueue.items.first { $0.canonicalPath == item.canonicalPath } ?? item
                 }
-                let result = self.dropShelfQueue.addReturningEvicted(retained)
-                self.deleteManagedTempFiles(result.evicted)
-                guard result.addedCount > 0 else { return }
-                self.performDropShelfHaptic()
-                self.syncDropShelfModel()
-                self.revealDropShelfAfterIngest()
-                if duplicate { self.showDropShelfDuplicateHint() }
+                _ = self.commitDropShelfItems(retained, duplicateHint: duplicate)
             }
         }
         DropShelfWorkRegistry.register(task, id: taskID, owner: owner, kind: .fileMetadata)
@@ -300,12 +186,7 @@ extension NotchIslandController {
         }
         if let existing = dropShelfQueue.existingItem(matchingContentHash: prepared.contentHash),
            FileManager.default.fileExists(atPath: existing.url.path) {
-            try? FileManager.default.removeItem(at: prepared.url)
-            let promoted = dropShelfQueue.addReturningEvicted([existing])
-            deleteManagedTempFiles(promoted.evicted)
-            syncDropShelfModel()
-            showDropShelfDuplicateHint()
-            performDropShelfHaptic()
+            promoteDuplicateDropShelfItem(existing, stagedURL: prepared.url)
             return true
         }
         let item = NotchDropItem(
@@ -314,14 +195,18 @@ extension NotchIslandController {
             isManagedTempFile: true, contentHash: prepared.contentHash
         )
         installDropShelfThumbnail(thumbnail, for: item.id)
-        let result = dropShelfQueue.addReturningEvicted([item])
-        deleteManagedTempFiles(result.evicted)
-        performDropShelfHaptic()
-        model.dropShelfStatusMessage = nil
-        syncDropShelfModel()
-        if model.phase != .dropShelf { openDropShelf(targeted: false) }
-        return true
+        return commitDropShelfItems([item])
     }
+
+    private func promoteDuplicateDropShelfItem(
+        _ item: NotchDropItem, stagedURL: URL? = nil, duplicateHint: Bool = true
+    ) {
+        if let stagedURL { try? FileManager.default.removeItem(at: stagedURL) }
+        _ = commitDropShelfItems(
+            [item], duplicateHint: duplicateHint, reveal: false, haptic: false, refreshExisting: true
+        )
+    }
+
     /// Stages a captured screenshot PNG into `$TMPDIR/SaumDropShelfClipboard`, pre-renders its Drop Shelf
     /// thumbnail immediately, and reveals the Drop Shelf when Notch Island Drop Shelf is enabled.
     @discardableResult
@@ -335,21 +220,15 @@ extension NotchIslandController {
         let hash = NotchDropClipboardPlanner.contentFingerprint(for: pngData)
         if let existing = dropShelfQueue.existingItem(matchingContentHash: hash),
            FileManager.default.fileExists(atPath: existing.url.path) {
-            let promoted = dropShelfQueue.addReturningEvicted([existing])
-            deleteManagedTempFiles(promoted.evicted)
+            promoteDuplicateDropShelfItem(existing, duplicateHint: false)
             model.dropShelfStatusMessage = nil
-            syncDropShelfModel()
             revealDropShelfAfterScreenshotIngestIfEnabled()
             showDropShelfDuplicateHint()
             return true
         }
 
         let stagingDir = Self.clipboardStagingDirectory
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = .current
-        formatter.dateFormat = "HH-mm-ss"
-        let stamp = formatter.string(from: now)
+        let stamp = DropShelfDateFormatting.screenshotTimestamp(now)
         let prefix = AppLanguage.resolveCode(for: appState.language) == "zh-Hans" ? "截图" : "Screenshot"
         let fileName = "\(prefix)_\(stamp).png"
         let collisionName = "\(prefix)_\(stamp)_\(String(hash.prefix(6))).png"
@@ -370,10 +249,7 @@ extension NotchIslandController {
         // Pre-render a crisp square preview thumbnail immediately so Frame 0 never flashes a generic icon.
         installDropShelfThumbnail(Self.makeSquareThumbnail(from: image, pixelSide: 136), for: item.id)
 
-        let result = dropShelfQueue.addReturningEvicted([item])
-        deleteManagedTempFiles(result.evicted)
-        model.dropShelfStatusMessage = nil
-        syncDropShelfModel()
+        _ = commitDropShelfItems([item], reveal: false, haptic: false)
         revealDropShelfAfterScreenshotIngestIfEnabled()
         return true
     }
@@ -396,6 +272,28 @@ extension NotchIslandController {
             }
             syncPanelMousePassThrough()
         }
+    }
+
+    @discardableResult
+    private func commitDropShelfItems(
+        _ items: [NotchDropItem], duplicateHint: Bool = false, reveal: Bool = true,
+        haptic: Bool = true, refreshExisting: Bool = false
+    ) -> Bool {
+        let result = dropShelfQueue.addReturningEvicted(items)
+        deleteManagedTempFiles(result.evicted)
+        guard result.addedCount > 0 || refreshExisting else { return false }
+        model.dropShelfStatusMessage = nil
+        if haptic { performDropShelfHaptic() }
+        syncDropShelfModel()
+        if reveal {
+            if model.phase == .dropShelf {
+                revealDropShelfAfterIngest()
+            } else {
+                openDropShelf(targeted: false)
+            }
+        }
+        if duplicateHint { showDropShelfDuplicateHint() }
+        return true
     }
 
     /// Computes a compact target rect anchored in the Notch Island's left wing for screenshot fly-in animations.
@@ -493,27 +391,16 @@ extension NotchIslandController {
     func deleteManagedTempFiles(_ items: [NotchDropItem]) {
         guard !items.isEmpty else { return }
         let stagingDir = Self.clipboardStagingDirectory
-        let activePaths = NotchDropShelfRemovalPlan.protectedPaths(
-            active: dropShelfQueue.items, undoSnapshot: model.dropShelfClearUndo.items
-        )
+        let activePaths = dropShelfProtectedPaths()
         for item in items {
-            guard !activePaths.contains(item.canonicalPath),
-                  NotchDropClipboardPlanner.shouldDeleteManagedTempFile(
-                      url: item.url,
-                      stagingDirectory: stagingDir,
-                      isManagedTempFile: item.isManagedTempFile
-                  ) else {
-                continue
-            }
+            guard shouldDeleteManagedDropShelfItem(item, stagingDirectory: stagingDir, protectedPaths: activePaths) else { continue }
             DropShelfFileAccess.deleteWhenUnused(item.url)
         }
     }
 
     func pruneStaleClipboardStagingFiles() {
         let stagingDir = Self.clipboardStagingDirectory
-        let activePaths = NotchDropShelfRemovalPlan.protectedPaths(
-            active: dropShelfQueue.items, undoSnapshot: model.dropShelfClearUndo.items
-        ).union(DropShelfFileAccess.protectedPaths)
+        let activePaths = dropShelfProtectedPaths().union(DropShelfFileAccess.protectedPaths)
         let cutoff = Date().addingTimeInterval(-6 * 3600)
         Task.detached(priority: .utility) {
             let fm = FileManager.default
@@ -524,12 +411,7 @@ extension NotchIslandController {
             ) else { return }
             for url in files {
                 let path = url.standardizedFileURL.path
-                guard !activePaths.contains(path),
-                      NotchDropClipboardPlanner.shouldDeleteManagedTempFile(
-                          url: url,
-                          stagingDirectory: stagingDir,
-                          isManagedTempFile: true
-                      ) else {
+                guard !activePaths.contains(path), isManagedDropShelfFile(url, in: stagingDir) else {
                     continue
                 }
                 let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey])
@@ -539,6 +421,14 @@ extension NotchIslandController {
                 }
             }
         }
+    }
+
+
+    private func dropShelfProtectedPaths() -> Set<String> {
+        NotchDropShelfRemovalPlan.protectedPaths(
+            active: dropShelfQueue.items,
+            undoSnapshot: model.dropShelfClearUndo.items
+        )
     }
 
     private func installDropShelfThumbnail(_ image: NSImage, for id: UUID) {

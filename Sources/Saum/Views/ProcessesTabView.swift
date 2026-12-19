@@ -2,6 +2,9 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+/// Architecture: Renders the filtered process tree and delegates row actions to ProcessRowCell.
+/// Performance: Derived rows and Equatable cells limit sampling work and keyboard focus churn.
+/// Troubleshooting: Check the derived display, search focus, and stable PID identity when selection drifts.
 struct ProcessesTabView: View {
     @Bindable var state: AppState
     let scrollProxy: ScrollViewProxy
@@ -205,8 +208,7 @@ struct ProcessesTabView: View {
                          ? state.f("processes.visible_summary_fmt", display.rows.count, display.totalProcessCount)
                          : state.f("processes.count_summary_fmt", display.matchedCount, display.totalProcessCount))
                         .font(.subheadline)
-                        .foregroundStyle(Color.readableSecondary)
-                        .monospacedDigit()
+                        .readableSecondaryNumericText()
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                 }
@@ -223,8 +225,7 @@ struct ProcessesTabView: View {
                 // Activity Monitor-style sortable column header: sole sort control for CPU / RAM.
                 HStack(spacing: 6) {
                     Label(state.t("processes.col.name"), systemImage: isTreeMode ? "list.bullet.indent" : "list.bullet")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.readableSecondary)
+                        .readableSecondaryText(font: .caption.weight(.semibold))
                         .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isTreeMode)
                         .padding(.leading, 8)

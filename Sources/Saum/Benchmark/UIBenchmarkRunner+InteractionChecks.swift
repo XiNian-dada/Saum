@@ -1,6 +1,8 @@
 import AppKit
 import SaumCore
 
+/// Checks reversible shelf removal, download selection, music playback, tab
+/// settling, and status-bar observation. Use named assertion failures and captures.
 extension UIBenchmarkRunner {
     func verifyDropShelfRemoval(_ preview: NotchIslandController, item: NotchDropItem) async {
         let original = preview.model.dropShelfItems.map(\.id)
@@ -132,7 +134,7 @@ extension UIBenchmarkRunner {
         delegate.isAligningCleanMinimal = false
         delegate.refreshStatusBarImageNow()
 
-        // Mutate vitals & battery without mutating prefs/language/yield/healthLevel; status bar must auto-refresh.
+        // Mutate vitals & battery without mutating prefs/language/yield/healthLevel, so status bar must auto-refresh.
         let targetCPU = "\(appState.t("settings.menubar.cpu")) 23%"
         let targetMem = "\(appState.t("settings.menubar.memory")) 61%"
         let targetBat = "\(appState.t("settings.menubar.battery")) 95%"

@@ -1,6 +1,16 @@
 import SwiftUI
 import SaumCore
 
+/// Fixed-stage Canvas glyphs keep their geometry stable while progress animates on compositing-friendly values.
+/// Troubleshooting: reduce-motion paths set terminal progress directly and every drawing remains timer-free.
+private func settleGlyph(reduceMotion: Bool, animation: Animation, update: () -> Void) {
+    if reduceMotion {
+        update()
+    } else {
+        withAnimation(animation) { update() }
+    }
+}
+
 // MARK: - Canonical Hardware Battery Glyph & Milestones (42x22 Optical Stage)
 
 struct NotchBatteryGlyph: View {
@@ -77,11 +87,7 @@ struct NotchBatteryGlyph: View {
         .scaleEffect(active ? 1.0 : 0.94)
         .opacity(active ? 1.0 : 0.72)
         .onAppear {
-            guard !reduceMotion else {
-                settled = true
-                return
-            }
-            withAnimation(.spring(duration: 0.42, bounce: 0.14).delay(0.08)) {
+            settleGlyph(reduceMotion: reduceMotion, animation: .spring(duration: 0.42, bounce: 0.14).delay(0.08)) {
                 settled = true
             }
             if showsSheen {
@@ -200,11 +206,7 @@ struct NotchBluetoothPeripheralGlyph: View {
         .frame(width: 42, height: 22)
         .scaleEffect(connected ? (active ? 1.0 : 0.94) : (active ? 0.94 : 1.0))
         .onAppear {
-            guard !reduceMotion else {
-                settled = true
-                return
-            }
-            withAnimation(.spring(duration: 0.40, bounce: 0.16).delay(0.08)) {
+            settleGlyph(reduceMotion: reduceMotion, animation: .spring(duration: 0.40, bounce: 0.16).delay(0.08)) {
                 settled = true
             }
             if connected && !isLowBattery {
@@ -242,11 +244,7 @@ struct NotchMiniBatteryRing: View {
         .frame(width: 24, height: 24)
         .scaleEffect((filled || reduceMotion) ? 1.0 : 0.94)
         .onAppear {
-            guard !reduceMotion else {
-                filled = true
-                return
-            }
-            withAnimation(.spring(duration: 0.42, bounce: 0.14).delay(0.08)) {
+            settleGlyph(reduceMotion: reduceMotion, animation: .spring(duration: 0.42, bounce: 0.14).delay(0.08)) {
                 filled = true
             }
         }

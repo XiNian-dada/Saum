@@ -2,8 +2,10 @@ import AppKit
 import CoreGraphics
 import QuartzCore
 
-/// Renders a non-activating, GPU-accelerated CoreAnimation fly-in thumbnail that arcs from a captured
-/// screenshot region into the Notch Island Drop Shelf.
+/// Renders a non-activating CoreAnimation fly-in from a screenshot region to the Drop Shelf.
+/// Architecture: retains active animators until the layer tree and overlay window are fully released.
+/// Lifecycle: cancel chase timers and remove the overlay only after completion handoff.
+/// Troubleshooting: source and destination rectangles are global AppKit points while layer positions are host-local.
 @MainActor
 final class ScreenshotFlyInAnimator {
     private static var activeAnimators: [ObjectIdentifier: ScreenshotFlyInAnimator] = [:]
@@ -57,8 +59,7 @@ final class ScreenshotFlyInAnimator {
         )
 
         let animator = ScreenshotFlyInAnimator(window: window, containerLayer: containerLayer, onCompletion: onCompletion)
-        activeAnimators[ObjectIdentifier(animator)] = animator
-        window.orderFrontRegardless()
+        retainAndPresent(animator)
 
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             animator.runReducedMotionFade(containerLayer: containerLayer)
@@ -115,8 +116,7 @@ final class ScreenshotFlyInAnimator {
         )
 
         let animator = ScreenshotFlyInAnimator(window: window, containerLayer: containerLayer, onCompletion: onCompletion)
-        activeAnimators[ObjectIdentifier(animator)] = animator
-        window.orderFrontRegardless()
+        retainAndPresent(animator)
 
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             animator.runReducedMotionFade(containerLayer: containerLayer)
@@ -181,16 +181,21 @@ final class ScreenshotFlyInAnimator {
             backing: .buffered,
             defer: false
         )
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.hasShadow = false
-        window.ignoresMouseEvents = true
+        ScreenshotHUDChrome.configureWindow(
+            window,
+            level: NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) + 4),
+            collectionBehavior: [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary],
+            hasShadow: false,
+            ignoresMouseEvents: true
+        )
         window.hidesOnDeactivate = false
-        window.isReleasedWhenClosed = false
-        window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) + 4)
-        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
         window.setFrame(canvasFrame, display: false)
         return window
+    }
+
+    private static func retainAndPresent(_ animator: ScreenshotFlyInAnimator) {
+        activeAnimators[ObjectIdentifier(animator)] = animator
+        animator.window?.orderFrontRegardless()
     }
 
     private static func attachLayers(

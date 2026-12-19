@@ -2,6 +2,8 @@ import AppKit
 import SaumCore
 import SwiftUI
 
+/// Shared benchmark fixture and restoration helpers. When a scenario fails,
+/// inspect its log tag before changing these common setup paths.
 @MainActor
 func benchmarkView<View: NSView>(
     _ type: View.Type,
@@ -41,6 +43,14 @@ func benchmarkRestoration<Root: AnyObject, Value>(
     return { root[keyPath: keyPath] = original }
 }
 
+@MainActor
+func withBenchmarkBitmapContext(_ bitmap: NSBitmapImageRep, draw: () -> Void) {
+    NSGraphicsContext.saveGraphicsState()
+    defer { NSGraphicsContext.restoreGraphicsState() }
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+    draw()
+}
+
 
 func benchmarkBattery(
     percent: Int,
@@ -68,6 +78,30 @@ func benchmarkBattery(
 }
 
 extension UIBenchmarkRunner {
+    func currentPopoverSurface() -> (window: NSWindow, contentView: NSView)? {
+        guard let popover = popoverProvider(),
+              let contentView = popover.contentViewController?.view,
+              let window = contentView.window else { return nil }
+        return (window, contentView)
+    }
+
+    func clearBenchmarkSampleData(_ controller: NotchIslandController) {
+        controller.injectBenchSampleData(focusActive: false, sampleEvents: [])
+    }
+
+    func motionFixturePanel(_ contentView: NSView, size: NSSize, background: NSColor) -> NSPanel {
+        let panel = NSPanel(contentRect: NSRect(origin: NSPoint(x: 240, y: 240), size: size),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.isOpaque = true
+        panel.backgroundColor = background
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.level = .floating
+        panel.contentView = contentView
+        return panel
+    }
+
     @discardableResult
     func checkBenchmark(_ condition: @autoclosure () -> Bool, _ failure: @autoclosure () -> String) -> Bool {
         if !condition() {
@@ -112,6 +146,15 @@ extension UIBenchmarkRunner {
 
 @available(macOS 15.0, *)
 extension UIBenchmarkRunner {
+    func motionClipboardPanel(_ monitor: ClipboardMonitor) -> NSPanel {
+        let view = ClipboardPanelView(
+            monitor: monitor, appState: appState,
+            onSelect: { _, _ in }, onCopyOnly: { _ in }, onSendToDropShelf: { _ in },
+            onEnable: {}, onSettings: {}, onClose: {}
+        )
+        return motionPanel(view, width: 580, height: 440)
+    }
+
     func motionCheck(
         _ delay: Int,
         _ label: String,

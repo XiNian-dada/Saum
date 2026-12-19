@@ -2,6 +2,8 @@ import AppKit
 import SaumCore
 
 /// Coordinates V1 interactive screenshot capture, annotation overlay, and fly-in stowing into Notch Drop Shelf.
+/// Architecture: owns active capture controllers and pinned panels while feature implementations own their UI.
+/// Troubleshooting: tearDown detaches callbacks before cancelling capture sessions to prevent stale UI re-entry.
 @MainActor
 final class ScreenshotCoordinator {
     private var activeOverlay: ScreenshotOverlayWindowController?

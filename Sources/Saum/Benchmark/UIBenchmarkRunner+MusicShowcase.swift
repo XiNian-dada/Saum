@@ -6,6 +6,8 @@ import ScreenCaptureKit
 import SwiftUI
 import SaumCore
 
+/// Records live or deterministic music and AirPods showcase sequences. Diagnose
+/// missing motion from GIF_LIVE_* logs and compare the saved sequence folder.
 extension UIBenchmarkRunner {
     func runGifMusicAndAirPods() async {
         guard let dir = captureDirectory,
@@ -14,8 +16,14 @@ extension UIBenchmarkRunner {
             log("GIF_LIVE skipped (requires --ui-bench-capture and notched display)")
             return
         }
-        let savedLang = appState.language
-        let savedPrefs = appState.prefs
+        let restoreState = [
+            benchmarkRestoration(appState, \.language),
+            benchmarkRestoration(appState, \.prefs)
+        ]
+        func restore() {
+            restoreState.forEach { $0() }
+            hooks.syncNotchState()
+        }
         closeAction()
         appState.language = .zhHans
         appState.prefs.notchIslandEnabled = true
@@ -29,9 +37,7 @@ extension UIBenchmarkRunner {
 
         guard let controller = hooks.notchController(),
               let view = controller.panelContentViewForBench else {
-            appState.language = savedLang
-            appState.prefs = savedPrefs
-            hooks.syncNotchState()
+            restore()
             log("GIF_LIVE missing_controller")
             return
         }
@@ -156,7 +162,7 @@ extension UIBenchmarkRunner {
         let tint = liveTint ?? fallbackCover.accent
         let showcaseLyrics = liveLyrics ?? NotchNowPlayingCardView.previewSyncedLyrics(for: baseTrack, language: .zhHans)
 
-        controller.injectBenchSampleData(focusActive: false, sampleEvents: [])
+        clearBenchmarkSampleData(controller)
         controller.previewCollapse()
         try? await Task.sleep(for: .milliseconds(320))
 
@@ -221,9 +227,7 @@ extension UIBenchmarkRunner {
         controller.previewCollapse()
         controller.injectBenchNowPlaying(track: nil, artwork: nil, accent: nil, lyrics: nil)
         try? await Task.sleep(for: .milliseconds(250))
-        appState.language = savedLang
-        appState.prefs = savedPrefs
-        hooks.syncNotchState()
+        restore()
         log("GIF_LIVE_DONE dir=\(dir.path)")
     }
 }

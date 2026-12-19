@@ -2,6 +2,8 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+/// Notification stack keeps privacy filtering and source identity stable across row updates and overflow cycling.
+/// Troubleshooting: hidden previews never expose OTP extraction or clipboard actions.
 extension NotchIslandSurfaceView {
     // MARK: - Apple-Style Vertically Expanding Notification Stack
 
@@ -130,6 +132,7 @@ extension NotchIslandSurfaceView {
 }
 
 /// Single Apple-style notification row rendered inside the Notch Island vertical stack.
+/// Troubleshooting: copy-code auto-dismiss waits for its task and is cancelled when the row disappears.
 struct NotchNotificationRowView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var alertSettled = false

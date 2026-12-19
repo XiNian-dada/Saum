@@ -3,6 +3,11 @@ import CoreLocation
 import Foundation
 import SaumCore
 
+/// Architecture: Owns optional coarse location permission, one-shot lookup, and city reverse geocoding.
+/// Geometry invariant: Location data is quantized to a city grid before it leaves the delegate bridge.
+/// Lifecycle invariant: Every request has one continuation and one timeout, both cleared by stop or completion.
+/// Troubleshooting: Check authorization mapping, prompt fallback cancellation, and request timeout ownership.
+
 /// Coarse location permission status exposed to Settings for optional automatic weather lookup.
 public enum WeatherLocationAccessStatus: String, Sendable, Equatable {
     case notDetermined
@@ -18,7 +23,6 @@ final class WeatherLocationProvider {
     var language: AppLanguage {
         didSet { if oldValue != language { cachedAutoCity = nil } }
     }
-
     private static let autoLocationCacheTTL: TimeInterval = 6 * 3600
     private var cachedAutoCity: (city: SavedWeatherCity, resolvedAt: Date)?
     private var locationManager: CLLocationManager?
@@ -27,7 +31,6 @@ final class WeatherLocationProvider {
     private var locationTimeoutTask: Task<Void, Never>?
     private var locationPromptFallbackTask: Task<Void, Never>?
     private var hasAttemptedLocationPrompt = false
-
     init(language: AppLanguage) { self.language = language }
 
     func stop() {
@@ -98,7 +101,6 @@ final class WeatherLocationProvider {
         }
         return resolved
     }
-
     private func ensureLocationManager() -> CLLocationManager {
         if let existing = locationManager {
             return existing

@@ -1,6 +1,8 @@
 import AppKit
 import SaumCore
 
+/// Architecture: owns one movable reference panel and its temporary copy/zoom feedback tasks.
+/// Troubleshooting: zoom anchors use global AppKit bottom-left screen points, not flipped image-view points.
 @MainActor
 final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
     var onClose: (() -> Void)?
@@ -28,13 +30,12 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
             width: originalSize.width, height: originalSize.height
         )
         let panel = ScreenshotReferencePanel(contentRect: pinRect, styleMask: [.borderless], backing: .buffered, defer: false)
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.isMovableByWindowBackground = true
-        panel.isReleasedWhenClosed = false
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
+        ScreenshotHUDChrome.configureWindow(
+            panel,
+            level: .floating,
+            collectionBehavior: [.canJoinAllSpaces, .fullScreenAuxiliary],
+            movableByWindowBackground: true
+        )
         panel.delegate = self
         panel.onCopy = { [weak self] in self?.copyImage() }
         panel.onDismiss = { [weak self] in self?.close() }
@@ -61,13 +62,14 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
             borderWidth: 1 / (panel.screen?.backingScaleFactor ?? 2),
             masksToBounds: true
         )
-        let controls = ScreenshotHUDChrome.makeStack(spacing: 2)
+        let controls = ScreenshotHUDChrome.makeStack(
+            spacing: 2, edgeInsets: NSEdgeInsets(top: 3, left: 5, bottom: 3, right: 5)
+        )
         ScreenshotHUDChrome.styleLayer(
             controls,
             cornerRadius: 15,
             backgroundColor: .black.withAlphaComponent(0.82)
         )
-        controls.edgeInsets = NSEdgeInsets(top: 3, left: 5, bottom: 3, right: 5)
         let specs = [
             ("doc.on.doc.fill", "screenshot.pin.copy", #selector(copyImage)),
             ("drop.halffull", "screenshot.pin.opacity_reset", #selector(resetOpacity)),
@@ -128,9 +130,7 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
               let pngData = NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:]) else {
             return
         }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setData(pngData, forType: .png)
+        ScreenshotHUDChrome.writeToPasteboard(pngData, type: .png)
         copyFeedbackTask?.cancel()
         copyButton?.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))

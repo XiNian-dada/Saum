@@ -2,6 +2,9 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+/// Architecture: Bridges a native key recorder into SwiftUI while keeping capture state in AppKit.
+/// Performance: Key events are filtered before a binding update reaches settings.
+/// Troubleshooting: Check responder focus, modifier validation, and event-monitor teardown when recording stops.
 struct SettingsHotkeyRecorderView: View {
     @Bindable var state: AppState
     let action: GlobalHotkeyAction

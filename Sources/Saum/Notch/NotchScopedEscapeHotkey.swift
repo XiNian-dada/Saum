@@ -2,6 +2,11 @@ import AppKit
 import Carbon.HIToolbox
 import os
 
+/// Architecture: Keeps the Carbon Escape hotkey and workspace observer scoped to an active island pointer session.
+/// Geometry invariant: The hotkey controller has no layout responsibilities and must not affect surface sizing.
+/// Lifecycle invariant: Every registration is released through one locked resource teardown path.
+/// Troubleshooting: Check active/pointer state, Carbon registration status, and observer retention before retrying.
+
 private final class NotchEscapeResources: Sendable {
     private struct State: Sendable {
         var hotkey: UInt = 0

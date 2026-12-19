@@ -3,6 +3,9 @@ import Foundation
 import SwiftUI
 import SaumCore
 
+/// Architecture: Bounds background icon loads and coalesces requests behind a main-actor LRU cache.
+/// Performance: Loading is capped at four jobs and downsampled to the row's fixed 18-point icon.
+/// Troubleshooting: Inspect bundle-path resolution, task reuse, and negative caching before retrying.
 private actor ProcessIconLoadLimiter {
     private struct Job {
         let operation: @Sendable () -> CGImage?

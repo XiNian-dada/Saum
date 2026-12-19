@@ -1,6 +1,7 @@
 import SwiftUI
 import SaumCore
 
+/// An indexed startup entry caches localized identity and defers normalized search text until needed.
 private struct StartupSearchEntry: Identifiable {
     let item: StartupItem
     var normalizedSearchText: String?
@@ -12,6 +13,9 @@ private struct StartupSearchEntry: Identifiable {
     var id: String { item.id }
 }
 
+/// Architecture: Builds a localized search index and renders expandable startup audit rows.
+/// Performance: Search text is normalized lazily and only visible results are filtered on query changes.
+/// Troubleshooting: Distinguish an incomplete audit from an empty result before diagnosing missing launch items.
 struct StartupTabView: View {
     @Bindable var state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -51,9 +55,7 @@ struct StartupTabView: View {
                         .font(.callout)
                     Spacer()
                     Text(state.f("startup.count_summary_fmt", items.count, issueCount))
-                        .font(.subheadline)
-                        .foregroundStyle(Color.readableSecondary)
-                        .monospacedDigit()
+                        .readableSecondaryNumericText()
                 }
             }
 
@@ -152,8 +154,7 @@ struct StartupTabView: View {
                 } label: {
                     HStack(alignment: .center, spacing: 6) {
                         Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.readableSecondary)
+                            .readableSecondaryText(font: .caption.weight(.semibold))
                             .rotationEffect(.degrees(isExpanded ? 90 : 0))
                             .animation(reduceMotion ? nil : SaumMotion.snappy, value: isExpanded)
                             .frame(width: 20, height: 20)
@@ -166,8 +167,7 @@ struct StartupTabView: View {
                                 .truncationMode(.middle)
 
                             Text(subtitle)
-                                .font(.caption)
-                                .foregroundStyle(Color.readableSecondary)
+                                .readableSecondaryText(font: .caption)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
@@ -191,8 +191,7 @@ struct StartupTabView: View {
                     Button(state.t("startup.reveal_plist")) { SystemActions.revealInFinder(path: item.plistPath) }
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.callout.weight(.medium))
-                        .foregroundStyle(Color.readableSecondary)
+                        .readableSecondaryText(font: .callout.weight(.medium))
                         .frame(width: 24, height: 24)
                         .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.control, hoverAlpha: 0.08))
                         .contentShape(Rectangle())
@@ -204,25 +203,16 @@ struct StartupTabView: View {
             }
 
             if case .brokenPlist(let reason) = item.issue {
-                Text(reason)
-                    .font(.subheadline)
-                    .foregroundStyle(SaumPalette.warning)
-                    .lineLimit(2)
-                    .padding(.leading, 26)
+                startupIssueDetail(reason, lineLimit: 2)
             } else if case .missingExecutable(let path) = item.issue {
-                Text(state.f("startup.missing_binary_fmt", path))
-                    .font(.subheadline)
-                    .foregroundStyle(SaumPalette.warning)
-                    .lineLimit(1)
-                    .padding(.leading, 26)
+                startupIssueDetail(state.f("startup.missing_binary_fmt", path), lineLimit: 1)
             }
 
             if isExpanded {
                 VStack(alignment: .leading, spacing: 8) {
                     if let fullIdentifier = titleInfo.identifier {
                         Text(fullIdentifier)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(Color.readableSecondary)
+                            .readableSecondaryText(font: .caption.monospaced())
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .textSelection(.enabled)
@@ -230,8 +220,7 @@ struct StartupTabView: View {
 
                     if let exec = item.executablePath {
                         Text(exec)
-                            .font(.subheadline)
-                            .foregroundStyle(Color.readableSecondary)
+                            .readableSecondaryText()
                             .lineLimit(2)
                             .truncationMode(.middle)
                             .textSelection(.enabled)
@@ -241,15 +230,11 @@ struct StartupTabView: View {
                         HStack(spacing: 10) {
                             if let pid = item.pid {
                                 Text(state.f("startup.pid_fmt", pid))
-                                    .font(.subheadline)
-                                    .foregroundStyle(Color.readableSecondary)
-                                    .monospacedDigit()
+                                    .readableSecondaryNumericText()
                             }
                             if let runs = item.runs {
                                 Text(state.f("startup.runs_fmt", runs))
-                                    .font(.subheadline)
-                                    .foregroundStyle(Color.readableSecondary)
-                                    .monospacedDigit()
+                                    .readableSecondaryNumericText()
                             }
                             Spacer()
                         }
@@ -310,6 +295,14 @@ struct StartupTabView: View {
         Button(item.isDisabled ? state.t("startup.enable") : disableLabel, role: item.isDisabled ? nil : .destructive) {
             itemPendingToggle = item
         }
+    }
+
+    private func startupIssueDetail(_ text: String, lineLimit: Int) -> some View {
+        Text(text)
+            .font(.subheadline)
+            .foregroundStyle(SaumPalette.warning)
+            .lineLimit(lineLimit)
+            .padding(.leading, 26)
     }
 
     private func toggleStartupExpansion(_ id: String) {

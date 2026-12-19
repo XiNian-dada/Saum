@@ -4,6 +4,9 @@ import SceneKit
 import SwiftUI
 import SaumCore
 
+/// Architecture: resolves opt-in video/USDZ assets and coordinates the live 3D fallback and showcase handoff.
+/// Invariant: custom assets must finish front alignment before control returns to the live stage without a pose jump.
+/// Troubleshooting: if media stays blank, verify URL selection, readiness callbacks, and teardown before changing stage timing.
 /// Resolves real-time 3D or optional user-supplied looping transparent video (`.mov`/`.mp4`) / 3D model (`.usdz`) assets
 /// for AirPods / Beats case-open showcases, defaulting to Saum's calibrated real-time PBR SceneKit rig.
 @MainActor

@@ -6,6 +6,9 @@ import ScreenCaptureKit
 import SwiftUI
 import SaumCore
 
+/// Architecture: Discovers shelf items from window snapshots and AX identity, then commits stable entries.
+/// Performance: Scans use bounded work and cached items. Do not add synchronous app-wide AX walks.
+/// Troubleshooting: Missing tiles usually trace to permission, capture capability, or owner-frame matching.
 extension MenuBarOverflowController {
     func reloadItems(force: Bool = false) {
         activeLoadTask?.cancel()
@@ -559,18 +562,6 @@ extension MenuBarOverflowController {
         axChildren(element, timeout: AXElementHelpers.defaultElementTimeout)
     }
     nonisolated static func axChildren(_ element: AXUIElement, timeout: Float) -> [AXUIElement] {
-        AXElementHelpers.stampTimeout(element, timeout)
-        var ref: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &ref) == .success,
-           let children = ref as? [AXUIElement], !children.isEmpty {
-            for child in children { AXElementHelpers.stampTimeout(child, timeout) }
-            return children
-        }
-        guard AXUIElementCopyAttributeValue(element, kAXVisibleChildrenAttribute as CFString, &ref) == .success else {
-            return []
-        }
-        let children = (ref as? [AXUIElement]) ?? []
-        for child in children { AXElementHelpers.stampTimeout(child, timeout) }
-        return children
+        AXElementHelpers.children(of: element, timeout: timeout, fallbackOnFailure: true) ?? []
     }
 }

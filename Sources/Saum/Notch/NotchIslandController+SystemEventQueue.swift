@@ -1,6 +1,11 @@
 import AppKit
 import SaumCore
 
+/// Architecture: Converts transient system payloads into interruptible, priority-ordered pending events.
+/// Geometry invariant: Queueing never mutates card dimensions until showSystemEvent selects a payload.
+/// Lifecycle invariant: Pending events are removed when shown, expired, explicitly cleared, or replaced by kind.
+/// Troubleshooting: Inspect phase eligibility, queue priority, receivedAt freshness, and payload kind.
+
 extension NotchIslandController {
     func receiveSystemEvent(_ payload: NotchSystemEventPayload, forceImmediate: Bool = false) {
         guard isSurfaceActive else { return }
@@ -19,7 +24,6 @@ extension NotchIslandController {
             enqueuePendingSystemEvent(payload)
         }
     }
-
     @discardableResult
     func showNextPendingSystemEvent() -> Bool {
         while let kind = systemEventQueue.popNext(), let pending = pendingSystemEvents.removeValue(forKey: kind) {
@@ -35,17 +39,14 @@ extension NotchIslandController {
         }
         return false
     }
-
     func clearPendingSystemEvents() {
         pendingSystemEvents.removeAll(keepingCapacity: false)
         systemEventQueue.removeAll()
     }
-
     func removePendingSystemEvent(_ kind: NotchSystemEventQueue.Kind) {
         pendingSystemEvents.removeValue(forKey: kind)
         systemEventQueue.remove(kind)
     }
-
     private func enqueuePendingSystemEvent(_ payload: NotchSystemEventPayload) {
         let kind: NotchSystemEventQueue.Kind
         let priority: Int

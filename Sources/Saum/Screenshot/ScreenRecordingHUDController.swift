@@ -3,6 +3,8 @@ import SaumCore
 import UniformTypeIdentifiers
 
 /// Reusable click-through translucent border drawn strictly outside a live capture region.
+/// Architecture: the frame uses global AppKit points and never participates in input delivery.
+/// Troubleshooting: keep hit testing disabled or the capture target can lose pointer events.
 @MainActor
 final class CaptureRegionFrameWindow {
     private var window: NSWindow?
@@ -21,13 +23,13 @@ final class CaptureRegionFrameWindow {
             defer: false,
             screen: screen
         )
-        frameWindow.level = .floating
-        frameWindow.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-        frameWindow.backgroundColor = .clear
-        frameWindow.isOpaque = false
-        frameWindow.hasShadow = false
-        frameWindow.ignoresMouseEvents = true
-        frameWindow.isReleasedWhenClosed = false
+        ScreenshotHUDChrome.configureWindow(
+            frameWindow,
+            level: .floating,
+            collectionBehavior: [.canJoinAllSpaces, .fullScreenAuxiliary, .transient],
+            hasShadow: false,
+            ignoresMouseEvents: true
+        )
         frameWindow.setFrame(outerRect, display: true)
 
         let borderView = CaptureRegionBorderView(
@@ -59,7 +61,7 @@ private final class CaptureRegionBorderView: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+        preconditionFailure("init(coder:) has not been implemented")
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -73,6 +75,8 @@ private final class CaptureRegionBorderView: NSView {
 }
 
 /// Manages the live region recording session, click-through frame, compact floating HUD, and completion toast.
+/// Architecture: coordinates one ScreenCaptureKit session with transient UI that follows the selected region.
+/// Troubleshooting: tear down timers, panels, countdown monitors, and generation-bound export tasks together.
 @MainActor
 final class ScreenRecordingHUDController {
     var onRecordingSaved: ((URL) -> Void)?
@@ -231,14 +235,9 @@ final class ScreenRecordingHUDController {
         stack.addArrangedSubview(captureHUDDragGrip())
 
         let dot = NSView(frame: .zero)
-        dot.wantsLayer = true
-        dot.layer?.backgroundColor = NSColor.systemRed.cgColor
-        dot.layer?.cornerRadius = 4.5
+        ScreenshotHUDChrome.styleLayer(dot, cornerRadius: 4.5, backgroundColor: .systemRed)
         dot.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            dot.widthAnchor.constraint(equalToConstant: 9),
-            dot.heightAnchor.constraint(equalToConstant: 9)
-        ])
+        ScreenshotHUDChrome.constrainSize(dot, width: 9, height: 9)
         statusDotView = dot
         stack.addArrangedSubview(dot)
 
@@ -481,9 +480,7 @@ final class ScreenRecordingHUDController {
     }
 
     private func writeFileURLToPasteboard(_ url: URL) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.writeObjects([url as NSURL])
+        ScreenshotHUDChrome.writeFileURLToPasteboard(url)
     }
 
     private func refreshAudioButton() {

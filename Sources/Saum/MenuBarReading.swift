@@ -1,7 +1,9 @@
 import Foundation
 import SaumCore
 
-/// A sampled reading carries its operating state regardless of the icon the user picks.
+/// Architecture: Maps sampled metrics and preferences into the renderer's stable item model.
+/// Performance: Formatting and status selection remain pure and do not launch helper processes.
+/// Troubleshooting: Compare raw readings, selected icons, and sanitized values when output differs.
 enum MenuBarReading {
     enum BatteryState { case onBattery, charging, plugged, paused, discharging }
 

@@ -1,6 +1,9 @@
 import SwiftUI
 import SaumCore
 
+/// Architecture: Presents menu-bar metric and icon choices using renderer-generated previews.
+/// Performance: Preview specimens are shared with MenuBarRenderer's raster cache.
+/// Troubleshooting: Compare the selected preference with its renderer specimen before diagnosing a mismatch.
 struct MenuBarAppearanceView: View {
     @Bindable var state: AppState
     @Environment(\.displayScale) private var displayScale

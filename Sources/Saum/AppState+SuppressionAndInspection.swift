@@ -1,6 +1,9 @@
 import Foundation
 import SaumCore
 
+/// Architecture: Routes inspections and mutates suppression through preference-copy transactions.
+/// Performance: Suppression publishes once after policy evaluation, not once per rule.
+/// Troubleshooting: Check the mute key and active snooze policy before treating a hidden anomaly as lost.
 extension AppState {
     public func inspectMemoryConsumers() {
         temporarilyRevealedTabs.insert(.processes)
@@ -115,22 +118,20 @@ extension AppState {
         let now = Date()
         var nextPrefs = prefs
         clearSnoozeRules(for: anomaly.muteKey, in: &nextPrefs)
+        let feedback: String
         switch preset {
         case .oneHour:
             let deadline = AnomalyEngine.snoozeDeadline(for: .oneHour, now: now) ?? now.addingTimeInterval(3600)
             nextPrefs.snoozedAnomalyUntil[anomaly.muteKey] = deadline
-            prefs = nextPrefs
             let durText = SaumFormat.duration(deadline.timeIntervalSince(now), language: language)
-            setActionFeedback(f("feedback.alert_snoozed_fmt", anomaly.title, durText), isError: false)
+            feedback = f("feedback.alert_snoozed_fmt", anomaly.title, durText)
         case .restOfToday:
             let deadline = AnomalyEngine.snoozeDeadline(for: .restOfToday, now: now) ?? now.addingTimeInterval(12 * 3600)
             nextPrefs.snoozedAnomalyUntil[anomaly.muteKey] = deadline
-            prefs = nextPrefs
-            setActionFeedback(f("feedback.alert_snoozed_today_fmt", anomaly.title), isError: false)
+            feedback = f("feedback.alert_snoozed_today_fmt", anomaly.title)
         case .untilReboot:
             nextPrefs.snoozedAnomalyUntilReboot[anomaly.muteKey] = AnomalyEngine.currentBootSessionID
-            prefs = nextPrefs
-            setActionFeedback(f("feedback.alert_snoozed_reboot_fmt", anomaly.title), isError: false)
+            feedback = f("feedback.alert_snoozed_reboot_fmt", anomaly.title)
         case .untilPluggedIn:
             if (latestSampledBattery ?? battery)?.isExternalConnected == true {
                 prefs = nextPrefs
@@ -138,9 +139,10 @@ extension AppState {
             }
             nextPrefs.snoozedAnomalyUntilAC.append(anomaly.muteKey)
             nextPrefs.snoozedAnomalyUntilAC = Array(Set(nextPrefs.snoozedAnomalyUntilAC)).sorted()
-            prefs = nextPrefs
-            setActionFeedback(f("feedback.alert_snoozed_ac_fmt", anomaly.title), isError: false)
+            feedback = f("feedback.alert_snoozed_ac_fmt", anomaly.title)
         }
+        prefs = nextPrefs
+        setActionFeedback(feedback, isError: false)
     }
 
     public func unmuteAnomalyKey(_ muteKey: String) {

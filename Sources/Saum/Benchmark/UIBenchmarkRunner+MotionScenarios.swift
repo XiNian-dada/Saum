@@ -2,6 +2,8 @@ import AppKit
 import SaumCore
 import SwiftUI
 
+/// Records tab transitions, notch interruptions, settings search, and onboarding.
+/// Diagnose a failed handoff by matching the named step in the motion recording.
 @available(macOS 15.0, *)
 extension UIBenchmarkRunner {
     func motionTabs() async {
@@ -56,7 +58,7 @@ extension UIBenchmarkRunner {
     }
 
     func motionInterruptions(_ c: NotchIslandController, _ island: NSWindow) async {
-        c.injectBenchSampleData(focusActive: false, sampleEvents: [])
+        clearBenchmarkSampleData(c)
         c.previewCollapse()
         func volume(_ level: Double) { c.presentVolumeHUD(NotchVolumeState(level: level, isMuted: false)) }
         func light(_ level: Double) { c.presentVolumeHUD(NotchVolumeState(kind: .displayBrightness, level: level, isMuted: false)) }
@@ -167,7 +169,7 @@ extension UIBenchmarkRunner {
         }
         func key(_ command: Selector) {
             let editor = field.currentEditor() as? NSTextView ?? NSTextView()
-            checkBenchmark(field.delegate?.control?(field, textView: editor, doCommandBy: command) == true, "Settings search did not handle \(command)")
+            self.checkBenchmark(field.delegate?.control?(field, textView: editor, doCommandBy: command) == true, "Settings search did not handle \(command)")
         }
         let enter = #selector(NSResponder.insertNewline(_:))
         let down = #selector(NSResponder.moveDown(_:))
@@ -206,7 +208,7 @@ extension UIBenchmarkRunner {
         hooks.openOnboarding(.welcome)
         await motionPause(400)
         func select(_ step: OnboardingStep) {
-            checkBenchmark(hooks.selectOnboardingStep(step), "Missing onboarding step \(step)")
+            self.checkBenchmark(hooks.selectOnboardingStep(step), "Missing onboarding step \(step)")
         }
         await recordMotion("welcome", hooks.onboardingWindowProvider(), [
             (500, "ready", { select(.ready) }),
@@ -225,8 +227,8 @@ extension UIBenchmarkRunner {
         panel.backgroundColor = .windowBackgroundColor
         defer { panel.close() }
         let state = appState
-        let savedAccess = state.hasAccessibilityPermission
-        defer { state.hasAccessibilityPermission = savedAccess }
+        let restoreAccess = benchmarkRestoration(state, \.hasAccessibilityPermission)
+        defer { restoreAccess() }
         state.hasAccessibilityPermission = false
         await motionPause(260)
         await recordMotion("permissions", panel, [

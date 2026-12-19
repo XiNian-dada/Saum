@@ -6,10 +6,12 @@ import ScreenCaptureKit
 import SwiftUI
 import SaumCore
 
+/// Exercises extra tab interactions, cache-scan restart, onboarding, and reclaim.
+/// Compare scenario result tags with lifecycle samples before diagnosing a failure.
 extension UIBenchmarkRunner {
     func runExtraTabsAndReclaimScenarios(filter: String?) async {
         if shouldRun(filter: filter, "all_tabs_interactive") {
-            let savedPrefs = appState.prefs
+            let restorePrefs = benchmarkRestoration(appState, \.prefs)
             openAction()
             await measure("12_startup_ports_fans_battery_stress") {
                 // Startup tab: filter toggle + focus expand + hover sweep
@@ -51,7 +53,7 @@ extension UIBenchmarkRunner {
                 try? await Task.sleep(for: .milliseconds(120))
                 appState.prefs.highEnergyThreshold = .high
                 try? await Task.sleep(for: .milliseconds(120))
-                appState.prefs = savedPrefs
+                restorePrefs()
 
                 // Processes tab: CPU <-> RAM sort + inspector toggle
                 await selectBenchmarkTab(.processes, settlingFor: 250)
@@ -80,8 +82,10 @@ extension UIBenchmarkRunner {
 
         if shouldRun(filter: filter, "onboarding"), let hooks = featureHooks {
             await measure("14_onboarding_walkthrough") {
-                let savedPrefs = appState.prefs
-                let savedLang = appState.language
+                let restoreState = [
+                    benchmarkRestoration(appState, \.prefs),
+                    benchmarkRestoration(appState, \.language)
+                ]
                 closeAction()
                 try? await Task.sleep(for: .milliseconds(180))
 
@@ -117,9 +121,7 @@ extension UIBenchmarkRunner {
                 hooks.closeOnboarding()
                 try? await Task.sleep(for: .milliseconds(160))
                 let aliveAfterClose = hooks.isOnboardingAlive()
-                appState.prefs = savedPrefs
-                appState.language = savedLang
-
+                restoreState.forEach { $0() }
                 checkBenchmark(aliveOnOpen && !aliveAfterClose, "onboarding window lifecycle failed")
                 return "aliveOnOpen=\(aliveOnOpen) aliveAfterClose=\(aliveAfterClose)"
             }

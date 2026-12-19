@@ -4,6 +4,9 @@ import SaumCore
 
 // MARK: - Onboarding Root View
 
+/// Architecture: Sequences onboarding steps through model state and shares permission, motion, and icon geometry.
+/// Performance: Reveal state is scoped to the current step and respects Reduce Motion without timers.
+/// Troubleshooting: Check step identity, reveal stage, and permission refresh callbacks when progress appears stuck.
 struct OnboardingView: View {
     @Bindable var state: AppState
     @Bindable var model: OnboardingModel
@@ -374,8 +377,7 @@ struct OnboardingView: View {
                     Text(title)
                         .font(.headline)
                     Text(state.t("onboarding.permissions.optional_badge"))
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(Color.readableSecondary)
+                        .readableSecondaryText(font: .caption.weight(.medium))
                         .padding(.horizontal, 6.5)
                         .padding(.vertical, 1.5)
                         .background(Color.primary.opacity(0.065), in: Capsule())
@@ -497,8 +499,7 @@ struct OnboardingView: View {
 
     private func secondaryText(_ text: String, font: Font = .subheadline) -> some View {
         Text(text)
-            .font(font)
-            .foregroundStyle(Color.readableSecondary)
+            .readableSecondaryText(font: font)
     }
 
     func stepHeader(title: String, subtitle: String) -> some View {

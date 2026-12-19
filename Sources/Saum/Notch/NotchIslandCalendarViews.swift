@@ -2,6 +2,11 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+/// Architecture: Formats a calendar event into a compact schedule peek anchored to the island surface.
+/// Geometry invariant: Hardware-notch wings reserve earRadius plus the notch width before event details render.
+/// Lifecycle invariant: Dismiss and join actions route through NotchIslandActions without retaining event work.
+/// Troubleshooting: Compare countdown mode, displayLocation, and available wing width before changing badges.
+
 extension NotchIslandSurfaceView {
     func subNotchSchedulePeek(_ event: CalendarEventSummary) -> some View {
         let now = model.clockTick
@@ -11,7 +16,6 @@ extension NotchIslandSurfaceView {
         let isFinalCountdown = !event.isAllDay && secondsUntilStart > 0 && secondsUntilStart <= NotchSchedulePlanner.defaultContinuousCountdownSeconds
         let mins = max(0, event.minutesUntilStart(at: now))
         let displayLoc = event.displayLocation
-
         let startStr = Self.cachedTimeFormatter.string(from: event.startDate)
         let timeRange = "\(startStr)–\(Self.cachedTimeFormatter.string(from: event.endDate))"
 
@@ -48,7 +52,6 @@ extension NotchIslandSurfaceView {
         }()
 
         let topBarHeight: CGFloat = model.hasHardwareNotch ? max(model.notchHeight, 32) : 0
-
         return VStack(spacing: 0) {
             if model.hasHardwareNotch {
                 // Utilize the flanking hardware-notch ears quietly: status glyph on left, polite dismiss on right.
@@ -119,13 +122,8 @@ extension NotchIslandSurfaceView {
 
                 HStack(spacing: 6) {
                     if isFinalCountdown {
-                        Text(badgeText)
-                            .font(.system(size: 12, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(color)
+                        scheduleBadgeLabel(badgeText, color: color, size: 12, weight: .bold)
                             .appleNumericRoll(value: Double(remainingSeconds))
-                            .lineLimit(1)
-                            .fixedSize()
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3.5)
                             .background(color.opacity(0.20))
@@ -154,12 +152,7 @@ extension NotchIslandSurfaceView {
                         .clipShape(Capsule())
                         .buttonStyle(NotchTactileButtonStyle())
                     } else if !isFinalCountdown {
-                        Text(badgeText)
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundStyle(color)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .fixedSize()
+                        scheduleBadgeLabel(badgeText, color: color, size: 11, weight: .semibold)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3.5)
                             .background(color.opacity(0.18))
@@ -176,5 +169,14 @@ extension NotchIslandSurfaceView {
             .padding(.horizontal, earRadius + 15)
             .padding(.bottom, 11)
         }
+    }
+
+    private func scheduleBadgeLabel(_ text: String, color: Color, size: CGFloat, weight: Font.Weight) -> some View {
+        Text(verbatim: text)
+            .font(.system(size: size, weight: weight, design: .rounded))
+            .foregroundStyle(color)
+            .monospacedDigit()
+            .lineLimit(1)
+            .fixedSize()
     }
 }

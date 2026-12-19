@@ -6,6 +6,8 @@ import ScreenCaptureKit
 import SwiftUI
 import SaumCore
 
+/// Measures popover idle and interaction paths, six-tab LRU, process search, and
+/// open/close behavior. Use per-scenario metrics and assertion tags to isolate regressions.
 extension UIBenchmarkRunner {
     func runPopoverInteractionScenarios(filter: String?, pid: pid_t) async {
 
@@ -31,9 +33,7 @@ extension UIBenchmarkRunner {
         if shouldRun(filter: filter, "hover_overview") {
             await selectBenchmarkTab(.overview, settlingFor: 300)
             await measure("2a_overview_cursor_sweep") {
-                guard let pop = popoverProvider(),
-                      let popWin = pop.contentViewController?.view.window,
-                      let contentView = pop.contentViewController?.view else { return "no_window" }
+                guard let (popWin, contentView) = currentPopoverSurface() else { return "no_window" }
                 let hoverViews = collectHoverViews(in: contentView)
                 let bounds = contentView.bounds
                 let ticks = 360
@@ -134,9 +134,7 @@ extension UIBenchmarkRunner {
         if shouldRun(filter: filter, "battery_flow") {
             await selectBenchmarkTab(.battery, settlingFor: 400)
             await measure("4_battery_powerflow_plus_hover") {
-                guard let pop = popoverProvider(),
-                      let popWin = pop.contentViewController?.view.window,
-                      let contentView = pop.contentViewController?.view else { return "no_window" }
+                guard let (popWin, contentView) = currentPopoverSurface() else { return "no_window" }
                 let hoverViews = collectHoverViews(in: contentView)
                 let bounds = contentView.bounds
                 let ticks = 360
@@ -156,9 +154,7 @@ extension UIBenchmarkRunner {
             appState.processViewMode = .tree
             try? await Task.sleep(for: .milliseconds(500))
             await measure("5a_processes_expand_collapse_hover") {
-                guard let pop = popoverProvider(),
-                      let popWin = pop.contentViewController?.view.window,
-                      let contentView = pop.contentViewController?.view else { return "no_window" }
+                guard let (popWin, contentView) = currentPopoverSurface() else { return "no_window" }
                 let roots = appState.processTreeRoots
                 let multiRoot = roots.prefix(8).first(where: { !$0.children.isEmpty })
                 let targetPID = multiRoot?.entry.pid ?? 0

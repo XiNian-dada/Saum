@@ -4,9 +4,11 @@ import Foundation
 import IOBluetooth
 import SaumCore
 
-/// Opt-in, low-overhead CoreBluetooth listener for nearby AirPods open-case BLE Continuity packets (`0x004C`, type `0x07`).
-/// Never instantiates `CBCentralManager` until explicitly started by user preference, pauses while the screen sleeps,
-/// filters non-Apple packets off the main actor, and matches against paired macOS AirPods/Beats to prevent neighbor false triggers.
+/// Architecture: opt-in, low-overhead CoreBluetooth listener for nearby AirPods open-case BLE Continuity packets (`0x004C`, type `0x07`).
+/// Starts `CBCentralManager` only after explicit user preference and pauses while the screen sleeps.
+/// Filters non-Apple packets off the main actor and matches paired macOS AirPods/Beats to prevent neighbor false triggers.
+/// Invariant: RSSI is only a proximity hint. A valid lid packet and paired-device match are still required for a showcase update.
+/// Troubleshooting: check scan state, packet type/length, paired address matching, and lid filtering before relaxing RSSI limits.
 @MainActor
 final class AirPodsProximityMonitor {
     struct ShowcaseUpdate: Sendable, Equatable {

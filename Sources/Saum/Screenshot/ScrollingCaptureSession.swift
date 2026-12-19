@@ -24,6 +24,9 @@ struct ScrollingCaptureResult {
 }
 
 /// Captures a live scrolling display region via ScreenCaptureKit and stitches frames off the main thread.
+/// Architecture: detaches the SCStream before the serial stitcher finalizes its independently owned image.
+/// Coordinates: frame matching and stitching operate on captured top-left pixel buffers.
+/// Troubleshooting: detach capture references before stopping the stream, then reset the serial stitcher pipeline.
 @MainActor
 final class ScrollingCaptureSession {
     var onProgress: ((ScrollingCaptureProgress) -> Void)?
@@ -210,7 +213,7 @@ final class ScrollingCaptureSession {
         let primaryMaxY = (NSScreen.screens.first(where: { $0.frame.origin == .zero }) ?? NSScreen.screens.first)?
             .frame.maxY ?? 0
         let centerAppKit = CGPoint(x: region.globalAppKitRect.midX, y: region.globalAppKitRect.midY)
-        // AppKit screen Y grows upward; CGEvent's Quartz screen origin is at the primary display's top.
+        // AppKit screen Y grows upward while CGEvent's Quartz screen origin is at the primary display's top.
         let quartzCenter = CGPoint(x: centerAppKit.x, y: primaryMaxY - centerAppKit.y)
 
         let timer = DispatchSource.makeTimerSource(queue: .main)
@@ -429,7 +432,7 @@ private final class ScrollingStitchPipeline: NSObject, SCStreamOutput, SCStreamD
     }
 
     private static func makeIndependentCGImage(from pixelBuffer: CVPixelBuffer) -> CGImage? {
-        // SCStream reuses pixel buffers after the callback; copy bytes before unlocking or handing work off.
+        // SCStream reuses pixel buffers after callbacks, so copy bytes before unlocking or handing work off.
         CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
 

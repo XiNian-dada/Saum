@@ -3,6 +3,9 @@ import Darwin
 import Foundation
 import SaumCore
 
+/// Architecture: Keeps reclaim selection, prepared quit identities, and outcomes with AppState.
+/// Performance: Cache release is deferred until closed-UI idle. The natural 12-second reclaim window remains intact.
+/// Troubleshooting: Verify process identity and reclaim outcome before interpreting a missing memory drop.
 public struct PreparedMemoryQuitTarget: Identifiable, Sendable, Equatable {
     public var id: Int32 { candidate.pid }
     public let candidate: MemoryReclaimCandidate

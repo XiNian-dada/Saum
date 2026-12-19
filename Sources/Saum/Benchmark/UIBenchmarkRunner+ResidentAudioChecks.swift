@@ -6,6 +6,8 @@ import ScreenCaptureKit
 import SwiftUI
 import SaumCore
 
+/// Verifies resident audio-card geometry, accessibility text, sequencing, and
+/// deadlines. Use AUDIO_* logs and numbered captures to locate a failed phase.
 extension UIBenchmarkRunner {
     func verifyResidentAudioConnection(_ controller: NotchIslandController) async -> Bool {
         guard let view = controller.panelContentViewForBench, let window = view.window,
@@ -19,6 +21,12 @@ extension UIBenchmarkRunner {
         }
         model.reduceAudioPreviewMotion = false
         let systemReduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        func audioNotice(
+            _ id: String, title: String? = "AirPods Pro", battery: NotchAudioNotice.Battery? = nil,
+            placement: NotchAudioNotice.Placement = .init(), previousPlacement: NotchAudioNotice.Placement? = nil
+        ) -> NotchAudioNotice {
+            NotchAudioNotice(id: id, kind: .airPods, displayName: title, battery: battery, placement: placement, previousPlacement: previousPlacement)
+        }
 
         let bar = CGRect(x: 0, y: 0, width: 1200, height: 32)
         let cutout = CGRect(x: 510, y: 0, width: 180, height: 32)
@@ -42,40 +50,13 @@ extension UIBenchmarkRunner {
         func capture(_ name: String, sample: Bool = false) async -> (bitmap: NSBitmapImageRep, windowServer: Bool)? {
             guard captureDirectory != nil || sample else { return nil }
             let filename = "audio_resident_\(name).png"
-            let bitmap: NSBitmapImageRep
-            let windowServer: Bool
-            var windowImage: CGImage?
-            if let filter {
-                let configuration = SCStreamConfiguration()
-                configuration.width = Int((window.frame.width * window.backingScaleFactor).rounded())
-                configuration.height = Int((window.frame.height * window.backingScaleFactor).rounded())
-                configuration.ignoreShadowsSingleWindow = true
-                configuration.showsCursor = false
-                windowImage = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+            guard let frame = await captureWindowBitmap(window, fallbackView: view, filter: filter) else { return nil }
+            if captureDirectory != nil {
+                let event = frame.windowServer ? "CAPTURE_SAVED_WINDOW_SERVER" : "CAPTURE_SAVED"
+                let size = NSSize(width: frame.bitmap.pixelsWide, height: frame.bitmap.pixelsHigh)
+                saveBitmap(frame.bitmap, name: filename, event: event, size: size, failureName: filename)
             }
-            if let windowImage {
-                bitmap = NSBitmapImageRep(cgImage: windowImage)
-                windowServer = true
-            } else {
-                view.layoutSubtreeIfNeeded()
-                guard let hosted = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
-                view.cacheDisplay(in: view.bounds, to: hosted)
-                bitmap = hosted
-                windowServer = false
-            }
-            if let dir = captureDirectory,
-               let png = bitmap.representation(using: .png, properties: [:]) {
-                do {
-                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                    let path = dir.appendingPathComponent(filename)
-                    try png.write(to: path)
-                    let event = windowServer ? "CAPTURE_SAVED_WINDOW_SERVER" : "CAPTURE_SAVED"
-                    log("\(event) \(path.path) size=\(bitmap.pixelsWide)x\(bitmap.pixelsHigh)")
-                } catch {
-                    log("CAPTURE_WRITE_FAILED \(filename)")
-                }
-            }
-            return (bitmap, windowServer)
+            return frame
         }
         func verifyPlacement(
             _ name: String, leftLifted: Bool?, rightLifted: Bool?, lidOpen: Bool
@@ -160,9 +141,7 @@ extension UIBenchmarkRunner {
         try? await Task.sleep(for: .milliseconds(350))
         let beganCollapsed = model.phase == .collapsed && model.audioNotice == nil && controller.isPanelVisibleForBench
         await capture("01_collapsed")
-        let notice = NotchAudioNotice(id: "bench-resident-audio", kind: .airPods, displayName: "AirPods Pro",
-                                      battery: .init(leftPercent: 82, casePercent: 94),
-                                      placement: .init(left: true, right: false))
+        let notice = audioNotice("bench-resident-audio", battery: .init(leftPercent: 82, casePercent: 94), placement: .init(left: true, right: false))
         let start = ContinuousClock.now
         controller.receiveAudioEvent(notice)
         model.audioWingWidth = clearWing
@@ -200,9 +179,10 @@ extension UIBenchmarkRunner {
         let wideHeight = model.currentHeight
 
         let updatedTitle = "Bernard’s AirPods Pro"
-        let updated = NotchAudioNotice(id: notice.id, kind: .airPods, displayName: updatedTitle,
-                                       battery: .init(leftPercent: 82, rightPercent: 59, casePercent: 94),
-                                       placement: .init(left: true, right: true), previousPlacement: notice.placement)
+        let updated = audioNotice(
+            notice.id, title: updatedTitle, battery: .init(leftPercent: 82, rightPercent: 59, casePercent: 94),
+            placement: .init(left: true, right: true), previousPlacement: notice.placement
+        )
         let leftUpdate = ContinuousClock.now
         controller.updateAudioEvent(updated)
         let updatedInPlace = model.audioNotice == updated && model.audioDetailsRevealed && shownAt != nil
@@ -213,8 +193,7 @@ extension UIBenchmarkRunner {
         let updatedReadout = verifyReadout("06_updated", title: updatedTitle, readings: [("left", 82), ("right", 59), ("case", 94)])
         let bothFromLeft = await verifyPlacement("06_updated", leftLifted: true, rightLifted: true, lidOpen: true)
 
-        let returned = NotchAudioNotice(id: notice.id, kind: .airPods, displayName: updatedTitle, battery: updated.battery,
-                                        placement: .init(left: false, right: false), previousPlacement: updated.placement)
+        let returned = audioNotice(notice.id, title: updatedTitle, battery: updated.battery, placement: .init(left: false, right: false), previousPlacement: updated.placement)
         let returnUpdate = ContinuousClock.now
         controller.updateAudioEvent(returned)
         try? await Task.sleep(until: returnUpdate.advanced(by: .milliseconds(90)), clock: .continuous)
@@ -231,9 +210,7 @@ extension UIBenchmarkRunner {
         await capture("07_closed")
 
         let crowdedTitle = "AirPods Pro — a deliberately long Bluetooth device name"
-        let crowded = NotchAudioNotice(id: "bench-crowded-audio", kind: .airPods, displayName: crowdedTitle,
-                                      battery: .init(leftPercent: 56, rightPercent: 82, casePercent: 90),
-                                      placement: .init(left: true, right: true))
+        let crowded = audioNotice("bench-crowded-audio", title: crowdedTitle, battery: .init(leftPercent: 56, rightPercent: 82, casePercent: 90), placement: .init(left: true, right: true))
         controller.receiveAudioEvent(crowded)
         model.audioWingWidth = rightCrowded
         try? await Task.sleep(for: .milliseconds(600))
@@ -266,7 +243,7 @@ extension UIBenchmarkRunner {
             try? await Task.sleep(for: .milliseconds(350))
             model.reduceAudioPreviewMotion = reducedMotion
             let placement: NotchAudioNotice.Placement = file == "11_reduce_motion" ? .init(left: false, right: true) : .init()
-            let variant = NotchAudioNotice(id: file, kind: .airPods, displayName: title, battery: battery, placement: placement)
+            let variant = audioNotice(file, title: title, battery: battery, placement: placement)
             controller.receiveAudioEvent(variant)
             model.audioWingWidth = clearWing
             let began = model.audioDetailsRevealed == (reducedMotion || systemReduceMotion)
@@ -278,8 +255,7 @@ extension UIBenchmarkRunner {
             log("AUDIO_VARIANT \(file) started=\(began) shown=\(shown)")
             if file == "11_reduce_motion" {
                 reducedPose = await verifyPlacement(file, leftLifted: false, rightLifted: true, lidOpen: true)
-                let reducedUpdate = NotchAudioNotice(id: file, kind: .airPods, displayName: title, battery: battery,
-                                                     placement: .init(left: true, right: true), previousPlacement: placement)
+                let reducedUpdate = audioNotice(file, title: title, battery: battery, placement: .init(left: true, right: true), previousPlacement: placement)
                 controller.updateAudioEvent(reducedUpdate)
                 try? await Task.sleep(for: .milliseconds(65))
                 let reducedBoth = await verifyPlacement("20_reduce_motion_both", leftLifted: true, rightLifted: true, lidOpen: true)
@@ -294,21 +270,17 @@ extension UIBenchmarkRunner {
 
         try? await Task.sleep(for: .milliseconds(350))
         model.reduceAudioPreviewMotion = false
-        let rightNotice = NotchAudioNotice(id: "bench-right-ear", kind: .airPods, displayName: "AirPods Pro",
-                                           placement: .init(left: nil, right: true))
+        let rightNotice = audioNotice("bench-right-ear", placement: .init(left: nil, right: true))
         let rightStart = ContinuousClock.now
         controller.receiveAudioEvent(rightNotice)
         model.audioWingWidth = clearWing
         let rightShownAt = controller.audioShownAt
         try? await Task.sleep(until: rightStart.advanced(by: .milliseconds(245)), clock: .continuous)
-        controller.updateAudioEvent(NotchAudioNotice(id: rightNotice.id, kind: .airPods, displayName: rightNotice.displayName,
-                                                     placement: .init(left: false, right: true)))
+        controller.updateAudioEvent(audioNotice(rightNotice.id, placement: .init(left: false, right: true)))
         try? await Task.sleep(until: rightStart.advanced(by: .milliseconds(620)), clock: .continuous)
         let rightOnly = await verifyPlacement("21_right_lifted_without_battery", leftLifted: false, rightLifted: true, lidOpen: true)
         let rightUpdate = ContinuousClock.now
-        let bothOutside = NotchAudioNotice(id: rightNotice.id, kind: .airPods, displayName: rightNotice.displayName,
-                                           placement: .init(left: true, right: true),
-                                           previousPlacement: .init(left: false, right: true))
+        let bothOutside = audioNotice(rightNotice.id, title: rightNotice.displayName, placement: .init(left: true, right: true), previousPlacement: .init(left: false, right: true))
         controller.updateAudioEvent(bothOutside)
         try? await Task.sleep(until: rightUpdate.advanced(by: .milliseconds(45)), clock: .continuous)
         let rightStayedUp = await verifyPlacement("22_right_stays_lifted", leftLifted: nil, rightLifted: true, lidOpen: true)
@@ -326,8 +298,7 @@ extension UIBenchmarkRunner {
 
         var lateReturnsVerified = false
         let originalDismissed = await waitForAudioDismissal()
-        let metadata = NotchAudioNotice(id: bothOutside.id, kind: .airPods, displayName: bothOutside.displayName,
-                                        battery: .init(leftPercent: 64, rightPercent: 57), placement: bothOutside.placement)
+        let metadata = audioNotice(bothOutside.id, title: bothOutside.displayName, battery: .init(leftPercent: 64, rightPercent: 57), placement: bothOutside.placement)
         if originalDismissed,
            let leftReturn = metadata.confirmingInsertion(.init(left: false)),
            let rightReturn = leftReturn.confirmingInsertion(.init(right: false)) {
@@ -368,9 +339,7 @@ extension UIBenchmarkRunner {
             let secondDismissed = await waitForAudioDismissal()
 
             // Verify rapid left-then-right return plays continuously in sequence without interrupting left.
-            let rapidBase = NotchAudioNotice(id: "bench-rapid-return", kind: .airPods, displayName: "AirPods Pro",
-                                             battery: .init(leftPercent: 80, rightPercent: 84, casePercent: 52),
-                                             placement: .init(left: true, right: true))
+            let rapidBase = audioNotice("bench-rapid-return", battery: .init(leftPercent: 80, rightPercent: 84, casePercent: 52), placement: .init(left: true, right: true))
             var rapidSequentialVerified = false
             var midDisconnectContinuousVerified = false
             if let rapidLeft = rapidBase.confirmingInsertion(.init(left: false)),
@@ -403,8 +372,7 @@ extension UIBenchmarkRunner {
                 log("AUDIO_RAPID_RETURN keptCard=\(rapidKeptCard) leftFirst=\(midSequentialPose) bothClosed=\(rapidFinalPose) dismissed=\(rapidDismissed)")
 
                 // Verify HAL disconnect after left returns (>750ms) does not collapse the card before right arrives.
-                let graceBase = NotchAudioNotice(id: "bench-grace-return", kind: .airPods, displayName: "AirPods Pro",
-                                                 battery: rapidBase.battery, placement: .init(left: true, right: true))
+                let graceBase = audioNotice("bench-grace-return", battery: rapidBase.battery, placement: .init(left: true, right: true))
                 if let graceLeft = graceBase.confirmingInsertion(.init(left: false)),
                    let graceRight = graceLeft.confirmingInsertion(.init(right: false)) {
                     let graceStart = ContinuousClock.now

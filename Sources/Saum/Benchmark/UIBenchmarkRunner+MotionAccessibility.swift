@@ -2,6 +2,8 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+/// Compares normal and reduced-motion notch transitions side by side. A mismatch
+/// reports its side and expected phase so the matching timeline is easy to inspect.
 @available(macOS 15.0, *)
 extension UIBenchmarkRunner {
     func motionAccessibility() async {

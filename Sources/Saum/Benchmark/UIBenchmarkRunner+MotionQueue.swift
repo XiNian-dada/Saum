@@ -1,6 +1,8 @@
 import AppKit
 import SaumCore
 
+/// Verifies notification swipes, queued USB handoffs, and reconnect priority.
+/// Compare queue-step assertions with the recorded state transition order.
 @available(macOS 15.0, *)
 extension UIBenchmarkRunner {
     func motionQueue(_ c: NotchIslandController, _ island: NSWindow) async {
@@ -19,6 +21,12 @@ extension UIBenchmarkRunner {
                 body: "Synthetic queue handoff fixture"
             )
             c.handleIncomingNotification(item, icon: nil, axBanner: nil, bypassMuteAndMode: true)
+        }
+        func connectUSB(_ id: UInt64) {
+            c.receiveUSBEvent(USBConnectionNotice(id: id, name: "Bench WorkSSD", kind: .storageConnected, port: 0x221_004))
+        }
+        func disconnectUSB(_ id: UInt64) {
+            c.receiveUSBEvent(USBConnectionNotice(id: id, name: "Bench WorkSSD", kind: .disconnected, port: 0x221_004, isStorageDevice: true))
         }
 
         c.dismissAllNotifications(userInitiated: false)
@@ -47,9 +55,7 @@ extension UIBenchmarkRunner {
             }),
             motionCheck(280, "check-swipe-dismissed", singleSwipeStayedVisible && singleSwipeDismissed, "queue single notification swipe state mismatch"),
             (420, "usb-connect", {
-                c.receiveUSBEvent(USBConnectionNotice(
-                    id: 88_001, name: "Bench WorkSSD", kind: .storageConnected, port: 0x221_004
-                ))
+                connectUSB(88_001)
             }),
             (430, "notification-arrives", {
                 notification("USB queue handoff")
@@ -59,12 +65,8 @@ extension UIBenchmarkRunner {
                     && c.model.visibleNotifications.count == 1
             }),
             (400, "check-usb-disconnect-reconnect-queued", {
-                c.receiveUSBEvent(USBConnectionNotice(
-                    id: 88_001, name: "Bench WorkSSD", kind: .disconnected, port: 0x221_004, isStorageDevice: true
-                ))
-                c.receiveUSBEvent(USBConnectionNotice(
-                    id: 88_002, name: "Bench WorkSSD", kind: .storageConnected, port: 0x221_004
-                ))
+                disconnectUSB(88_001)
+                connectUSB(88_002)
                 reconnectReplacedQueuedDisconnect = c.model.phase == .notificationStack
             }),
             (430, "notification-clears", {
@@ -75,17 +77,13 @@ extension UIBenchmarkRunner {
             }),
             motionCheck(280, "check-reconnect-visible", usbWasQueued && reconnectReplacedQueuedDisconnect && reconnectWasPresented, "queue reconnect handoff state mismatch"),
             (620, "active-disconnect", {
-                c.receiveUSBEvent(USBConnectionNotice(
-                    id: 88_002, name: "Bench WorkSSD", kind: .disconnected, port: 0x221_004, isStorageDevice: true
-                ))
+                disconnectUSB(88_002)
                 activeDisconnectWasPresented = c.model.phase == .usbConnection
                     && c.model.usbNotice?.id == 88_002
                     && c.model.usbNotice?.kind == .disconnected
             }),
             (430, "active-reconnect", {
-                c.receiveUSBEvent(USBConnectionNotice(
-                    id: 88_003, name: "Bench WorkSSD", kind: .storageConnected, port: 0x221_004
-                ))
+                connectUSB(88_003)
                 activeReconnectWasPresented = c.model.phase == .usbConnection
                     && c.model.usbNotice?.id == 88_003
                     && c.model.usbNotice?.kind == .storageConnected

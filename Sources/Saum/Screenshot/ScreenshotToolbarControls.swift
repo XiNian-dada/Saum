@@ -3,6 +3,8 @@ import SaumCore
 
 // MARK: - Toolbar Custom Controls
 
+/// Architecture: custom-draws compact controls to preserve optical centering and stable hit targets.
+/// Troubleshooting: keep fixed dimensions and backing-scale pixel alignment in the drawing path.
 /// Symmetrically padded pill button with exact optical centering for SF Symbol + label pairs.
 @MainActor
 final class ScreenshotPillButton: NSButton {
@@ -69,14 +71,12 @@ final class ScreenshotPillButton: NSButton {
         translatesAutoresizingMaskIntoConstraints = false
         setContentHuggingPriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .horizontal)
-        NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: fixedHeight)
-        ])
+        ScreenshotHUDChrome.constrainSize(self, height: fixedHeight)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+        preconditionFailure("init(coder:) has not been implemented")
     }
 
     override var intrinsicContentSize: NSSize {
@@ -145,15 +145,12 @@ final class ScreenshotSwatchButton: NSButton {
         toolTip = L10n.string("screenshot.color.\(preset.rawValue)", language: language)
         setAccessibilityLabel(toolTip ?? "")
         translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: 24),
-            heightAnchor.constraint(equalToConstant: 24)
-        ])
+        ScreenshotHUDChrome.constrainSize(self, width: 24, height: 24)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+        preconditionFailure("init(coder:) has not been implemented")
     }
 
     override func draw(_ dirtyRect: NSRect) {

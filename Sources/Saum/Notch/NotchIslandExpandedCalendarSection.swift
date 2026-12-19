@@ -2,6 +2,8 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+/// Expanded agenda preserves day-offset identity so the selected pill and event list transition without reflow jumps.
+/// Troubleshooting: calendar authorization remains user-driven. Unavailable events resolve to the planner's empty-day range.
 extension NotchIslandSurfaceView {
     @ViewBuilder
     var calendarCard: some View {
@@ -35,29 +37,7 @@ extension NotchIslandSurfaceView {
                 // Sleek 7-day Switcher Header (Arrows + Relative Day Label | 7 Interactive Day Pips with Event Dots)
                 HStack(spacing: 6) {
                     HStack(spacing: 1) {
-                        Button {
-                            actions.send(.selectDayOffset(model.selectedDayOffset - 1))
-                        } label: {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(model.selectedDayOffset > dayRange.lowerBound ? NotchInk.secondary : NotchInk.quaternary)
-                                .frame(width: 20, height: 20)
-                                .background(
-                                    ZStack {
-                                        Circle().fill(Color.white.opacity(model.selectedDayOffset > dayRange.lowerBound ? 0.08 : 0.03))
-                                        if model.selectedDayOffset > dayRange.lowerBound {
-                                            HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
-                                        }
-                                    }
-                                )
-                                .clipShape(Circle())
-                                .frame(width: 28, height: 28)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(NotchTactileButtonStyle())
-                        .disabled(model.selectedDayOffset <= dayRange.lowerBound)
-                        .help(appState.t("notch.calendar.prev_day"))
-                        .accessibilityLabel(appState.t("notch.calendar.prev_day"))
+                        dayNavigationButton(direction: -1, dayRange: dayRange)
 
                         ZStack {
                             Text(dayHeaderTitle(for: agenda))
@@ -82,29 +62,7 @@ extension NotchIslandSurfaceView {
                         }
                         .frame(minWidth: 92, alignment: .center)
 
-                        Button {
-                            actions.send(.selectDayOffset(model.selectedDayOffset + 1))
-                        } label: {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(model.selectedDayOffset < dayRange.upperBound ? NotchInk.secondary : NotchInk.quaternary)
-                                .frame(width: 20, height: 20)
-                                .background(
-                                    ZStack {
-                                        Circle().fill(Color.white.opacity(model.selectedDayOffset < dayRange.upperBound ? 0.08 : 0.03))
-                                        if model.selectedDayOffset < dayRange.upperBound {
-                                            HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
-                                        }
-                                    }
-                                )
-                                .clipShape(Circle())
-                                .frame(width: 28, height: 28)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(NotchTactileButtonStyle())
-                        .disabled(model.selectedDayOffset >= dayRange.upperBound)
-                        .help(appState.t("notch.calendar.next_day"))
-                        .accessibilityLabel(appState.t("notch.calendar.next_day"))
+                        dayNavigationButton(direction: 1, dayRange: dayRange)
                     }
 
                     Spacer(minLength: 4)
@@ -262,6 +220,37 @@ extension NotchIslandSurfaceView {
             NotchTopLitBorder(shape: RoundedRectangle(cornerRadius: 12, style: .continuous))
         )
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func dayNavigationButton(direction: Int, dayRange: ClosedRange<Int>) -> some View {
+        let isPrevious = direction < 0
+        let isEnabled = isPrevious
+            ? model.selectedDayOffset > dayRange.lowerBound
+            : model.selectedDayOffset < dayRange.upperBound
+        let label = appState.t(isPrevious ? "notch.calendar.prev_day" : "notch.calendar.next_day")
+        return Button {
+            actions.send(.selectDayOffset(model.selectedDayOffset + direction))
+        } label: {
+            Image(systemName: isPrevious ? "chevron.left" : "chevron.right")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(isEnabled ? NotchInk.secondary : NotchInk.quaternary)
+                .frame(width: 20, height: 20)
+                .background(
+                    ZStack {
+                        Circle().fill(Color.white.opacity(isEnabled ? 0.08 : 0.03))
+                        if isEnabled {
+                            HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
+                        }
+                    }
+                )
+                .clipShape(Circle())
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(NotchTactileButtonStyle())
+        .disabled(!isEnabled)
+        .help(label)
+        .accessibilityLabel(label)
     }
 
     @ViewBuilder

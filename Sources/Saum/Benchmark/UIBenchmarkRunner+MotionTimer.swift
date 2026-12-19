@@ -2,6 +2,8 @@ import AppKit
 import SaumCore
 import SwiftUI
 
+/// Exercises preset replacement, short-timer completion, keep-awake, and privacy
+/// indicators. Check the failing step and restored model state before adjusting timing.
 @available(macOS 15.0, *)
 extension UIBenchmarkRunner {
     func motionTimer(_ c: NotchIslandController, _ island: NSWindow) async {

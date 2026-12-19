@@ -72,7 +72,9 @@ enum ScreenRecordingError: Error, LocalizedError, Sendable {
     }
 }
 
-/// Native ScreenCaptureKit + AVAssetWriter region recorder (60fps H.264 MP4 + optional system audio).
+/// Architecture: owns the stream and serial AVAssetWriter pipeline for one region recording.
+/// Coordinates: capture source rectangles are display-local points scaled to even output pixels.
+/// Troubleshooting: stop SCStream delivery before draining the writer queue or deleting partial output.
 @MainActor
 final class ScreenRecordingSession {
     var onStatusChange: ((ScreenRecordingStatus) -> Void)?
@@ -270,7 +272,7 @@ final class ScreenRecordingSession {
     }
 }
 
-/// Runs sample ingestion strictly on its private serial `queue`; drained via barrier before finish/cancel.
+/// Runs sample ingestion on the private serial queue and drains via barrier before finish or cancel.
 private final class ScreenRecordingWriterPipeline: NSObject, SCStreamOutput, SCStreamDelegate {
     let queue = DispatchQueue(label: "com.leeinx.saum.screenrecording.writer", qos: .userInitiated)
     private let onStreamFailure: @Sendable (String) -> Void
@@ -389,8 +391,7 @@ private final class ScreenRecordingWriterPipeline: NSObject, SCStreamOutput, SCS
 
         if alreadyFinished {
             if writer.status == .completed { return }
-            discardOutput()
-            throw ScreenRecordingError.exportFailed(failureMessage ?? writer.error?.localizedDescription ?? "Writer stopped.")
+            try failWriter(failureMessage ?? writer.error?.localizedDescription ?? "Writer stopped.")
         }
 
         guard sessionStarted else {
@@ -399,8 +400,7 @@ private final class ScreenRecordingWriterPipeline: NSObject, SCStreamOutput, SCS
         }
         guard writer.status == .writing else {
             let detail = writer.error?.localizedDescription ?? "Writer is not recording."
-            discardOutput()
-            throw ScreenRecordingError.exportFailed(detail)
+            try failWriter(detail)
         }
         if sessionEndPTS.isValid, sessionEndPTS > sessionStartPTS {
             writer.endSession(atSourceTime: sessionEndPTS)
@@ -426,6 +426,11 @@ private final class ScreenRecordingWriterPipeline: NSObject, SCStreamOutput, SCS
     private func discardOutput() {
         writer.cancelWriting()
         try? FileManager.default.removeItem(at: outputURL)
+    }
+
+    private func failWriter(_ detail: String) throws -> Never {
+        discardOutput()
+        throw ScreenRecordingError.exportFailed(detail)
     }
 
     private static func drain(_ targetQueue: DispatchQueue) async {

@@ -2,6 +2,8 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+/// Tests an isolated clipboard store, keyboard navigation, pinning, and pause
+/// states. Diagnose store failures separately from visible panel transitions.
 @available(macOS 15.0, *)
 extension UIBenchmarkRunner {
     func motionClipboardDetails() async {
@@ -9,9 +11,9 @@ extension UIBenchmarkRunner {
             .appendingPathComponent("SaumMotion-\(UUID().uuidString)", isDirectory: true)
         let store = ClipboardHistoryStore(directoryURL: folder)
         let board = NSPasteboard.withUniqueName()
-        let preferences = appState.prefs
+        let restorePreferences = benchmarkRestoration(appState, \.prefs)
         defer {
-            appState.prefs = preferences
+            restorePreferences()
             board.releaseGlobally()
             try? FileManager.default.removeItem(at: folder)
         }
@@ -49,12 +51,7 @@ extension UIBenchmarkRunner {
                 return
             }
 
-            let view = ClipboardPanelView(
-                monitor: monitor, appState: appState,
-                onSelect: { _, _ in }, onCopyOnly: { _ in }, onSendToDropShelf: { _ in },
-                onEnable: {}, onSettings: {}, onClose: {}
-            )
-            let panel = motionPanel(view, width: 580, height: 440)
+            let panel = motionClipboardPanel(monitor)
             panel.ignoresMouseEvents = false
             panel.makeKeyAndOrderFront(nil)
             await motionPause(450)

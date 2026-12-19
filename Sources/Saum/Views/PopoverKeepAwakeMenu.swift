@@ -1,6 +1,9 @@
 import SwiftUI
 import SaumCore
 
+/// Architecture: Presents keep-awake presets and live session controls using AppState as the sole source of truth.
+/// Performance: Only timed sessions use TimelineView. Hover remains a CALayer update without state invalidation.
+/// Troubleshooting: Compare selected presets with the active mode and assertion state before debugging display sleep.
 struct PopoverKeepAwakeMenu: View {
     let state: AppState
     let dismiss: () -> Void
@@ -77,8 +80,7 @@ struct PopoverKeepAwakeMenu: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(state.keepAwakeState != nil ? Self.warmGold : Color.readableSecondary)
                 Text(state.t("keep_awake.title"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.readableSecondary)
+                    .readableSecondaryText(font: .caption.weight(.semibold))
             }
             .padding(.horizontal, 8)
             .padding(.top, 2)
@@ -93,9 +95,7 @@ struct PopoverKeepAwakeMenu: View {
                         Text(active.formattedStatusSummary(at: Date(), language: state.language))
                     }
                 }
-                .font(.caption2)
-                .foregroundStyle(Color.readableSecondary)
-                .monospacedDigit()
+                .readableSecondaryNumericText(font: .caption2)
                 .lineLimit(2)
                 .padding(.horizontal, 8)
                 .padding(.bottom, 2)
@@ -116,17 +116,10 @@ struct PopoverKeepAwakeMenu: View {
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 6)
-                    .background(
-                        ZStack {
-                            RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous)
-                                .fill(Self.warmGold.opacity(0.10))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous)
-                                        .strokeBorder(Self.warmGold.opacity(0.24), lineWidth: 0.6)
-                                )
-                            HoverHighlightBackdrop(cornerRadius: SaumRadius.menuItem, hoverAlpha: 0.075)
-                        }
-                    )
+                    .background(menuItemBackground(
+                        fillColor: Self.warmGold.opacity(0.10),
+                        strokeColor: Self.warmGold.opacity(0.24)
+                    ))
                     .clipShape(RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous))
                     .contentShape(Rectangle())
                 }
@@ -164,17 +157,10 @@ struct PopoverKeepAwakeMenu: View {
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 6)
-                    .background(
-                        ZStack {
-                            RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous)
-                                .fill(selected ? Self.warmGold.opacity(0.12) : Color.clear)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous)
-                                        .strokeBorder(selected ? Self.warmGold.opacity(0.28) : .clear, lineWidth: 0.6)
-                                )
-                            HoverHighlightBackdrop(cornerRadius: SaumRadius.menuItem, hoverAlpha: 0.075)
-                        }
-                    )
+                    .background(menuItemBackground(
+                        fillColor: selected ? Self.warmGold.opacity(0.12) : .clear,
+                        strokeColor: selected ? Self.warmGold.opacity(0.28) : .clear
+                    ))
                     .clipShape(RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous))
                     .contentShape(Rectangle())
                 }
@@ -190,8 +176,7 @@ struct PopoverKeepAwakeMenu: View {
                     .foregroundStyle(state.prefs.keepAwakePreventDisplaySleep ? Self.warmGold : Color.readableSecondary)
                     .frame(width: 18)
                 Text(state.t("keep_awake.prevent_display_sleep"))
-                    .font(.caption)
-                    .foregroundStyle(Color.readableSecondary)
+                    .readableSecondaryText(font: .caption)
                 Spacer(minLength: 6)
                 Toggle(state.t("keep_awake.prevent_display_sleep"), isOn: Binding(
                     get: { state.prefs.keepAwakePreventDisplaySleep },
@@ -207,5 +192,13 @@ struct PopoverKeepAwakeMenu: View {
         }
         .padding(8)
         .frame(width: 224)
+    }
+
+    private func menuItemBackground(fillColor: Color, strokeColor: Color) -> some View {
+        let shape = RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous)
+        return ZStack {
+            shape.fill(fillColor).overlay(shape.strokeBorder(strokeColor, lineWidth: 0.6))
+            HoverHighlightBackdrop(cornerRadius: SaumRadius.menuItem, hoverAlpha: 0.075)
+        }
     }
 }

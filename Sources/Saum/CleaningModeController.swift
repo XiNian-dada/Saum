@@ -3,6 +3,9 @@ import ApplicationServices
 import SaumCore
 import SwiftUI
 
+/// Architecture: Owns cleaning-mode windows, event capture, lock level, and unlock-state transitions.
+/// Performance: Global hooks and the progress timer exist only while the mode is active or held.
+/// Troubleshooting: Confirm AX permission, event-tap state, and screen observers before diagnosing lock gaps.
 @MainActor
 final class CleaningModeController {
     private(set) var isActive = false

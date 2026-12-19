@@ -2,6 +2,8 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+/// Expanded content anchors side controls to the hardware notch and reveals the agenda before the utility footer.
+/// Troubleshooting: reduced motion disables wall fades while the same layout and actions remain available.
 extension NotchIslandSurfaceView {
     // MARK: - Expanded Minimalist Peninsula (Hardware-Notch Flanking Header + Airy Content)
 
@@ -38,42 +40,7 @@ extension NotchIslandSurfaceView {
 
                     expandedCameraMicDots(privacySnap)
 
-                    if privacySnap.screenRecordingActive {
-                        if model.focusState.isActive {
-                            let tint = NotchIslandController.color(for: model.focusState.tint)
-                            Image(systemName: model.focusState.symbolName)
-                                .symbolRenderingMode(.monochrome)
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(tint)
-                                .frame(width: 20, height: 20)
-                                .background(tint.opacity(0.18))
-                                .clipShape(Circle())
-                                .help(model.focusState.displayName)
-                        }
-                    } else if model.focusState.isActive {
-                        let tint = NotchIslandController.color(for: model.focusState.tint)
-                        HStack(spacing: 4.5) {
-                            Image(systemName: model.focusState.symbolName)
-                                .symbolRenderingMode(.monochrome)
-                                .font(.system(size: 10, weight: .semibold))
-                            Text(model.focusState.displayName)
-                                .font(NotchType.caption.weight(.semibold))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                        .foregroundStyle(tint)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(tint.opacity(0.18))
-                        .clipShape(Capsule())
-                    } else {
-                        Text(formattedShortDate)
-                            .font(NotchType.caption)
-                            .monospacedDigit()
-                            .foregroundStyle(NotchInk.secondary)
-                            .lineLimit(1)
-                            .fixedSize()
-                    }
+                    expandedFocusStatus(isScreenRecording: privacySnap.screenRecordingActive)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -144,54 +111,7 @@ extension NotchIslandSurfaceView {
 
             // Tier 3: Clean Footer Strip (inline Alerts or Open Saum on left · Accented status pills + Unified Utility Rail on right)
             HStack(spacing: 6) {
-                if let topAlert = appState.anomalies.first {
-                    Button(action: actions.handler(.openMainPopover)) {
-                        HStack(spacing: 4.5) {
-                            Image(systemName: topAlert.severity == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(topAlert.severity == .critical ? SaumPalette.critical : SaumPalette.warning)
-                                .symbolEffect(.bounce, value: reduceMotion ? 0 : topAlert.id.hashValue)
-                            Text(alertSummaryText)
-                                .font(NotchType.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(NotchInk.primary)
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(
-                            ZStack {
-                                Capsule().fill((topAlert.severity == .critical ? SaumPalette.critical : SaumPalette.warning).opacity(0.14))
-                                HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
-                            }
-                        )
-                        .clipShape(Capsule())
-                        .fixedSize()
-                    }
-                    .buttonStyle(NotchTactileButtonStyle())
-                } else {
-                    Button(action: actions.handler(.openMainPopover)) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "waveform.path.ecg")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(NotchInk.secondary.opacity(0.85))
-                            Text(appState.t("notch.action.open_saum"))
-                                .font(NotchType.caption)
-                                .foregroundStyle(NotchInk.secondary)
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3.5)
-                        .background(
-                            HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.10)
-                        )
-                        .clipShape(Capsule())
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(NotchTactileButtonStyle())
-                }
+                footerStatusButton(appState.anomalies.first)
 
                 Spacer(minLength: 4)
 
@@ -258,6 +178,93 @@ extension NotchIslandSurfaceView {
             return content.opacity(allowWallFade ? opacity : 1)
         }
         .clipped()
+    }
+
+    @ViewBuilder
+    private func expandedFocusStatus(isScreenRecording: Bool) -> some View {
+        let tint = NotchIslandController.color(for: model.focusState.tint)
+        if isScreenRecording {
+            if model.focusState.isActive {
+                Image(systemName: model.focusState.symbolName)
+                    .symbolRenderingMode(.monochrome)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 20, height: 20)
+                    .background(tint.opacity(0.18))
+                    .clipShape(Circle())
+                    .help(model.focusState.displayName)
+            }
+        } else if model.focusState.isActive {
+            HStack(spacing: 4.5) {
+                Image(systemName: model.focusState.symbolName)
+                    .symbolRenderingMode(.monochrome)
+                    .font(.system(size: 10, weight: .semibold))
+                Text(model.focusState.displayName)
+                    .font(NotchType.caption.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .foregroundStyle(tint)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(tint.opacity(0.18))
+            .clipShape(Capsule())
+        } else {
+            Text(formattedShortDate)
+                .font(NotchType.caption)
+                .monospacedDigit()
+                .foregroundStyle(NotchInk.secondary)
+                .lineLimit(1)
+                .fixedSize()
+        }
+    }
+
+    private func footerStatusButton(_ alert: Anomaly?) -> some View {
+        let isAlert = alert != nil
+        let alertColor = alert.map { $0.severity == .critical ? SaumPalette.critical : SaumPalette.warning }
+        let symbolName = alert.map {
+            $0.severity == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill"
+        } ?? "waveform.path.ecg"
+        let symbolColor = alertColor ?? NotchInk.secondary.opacity(0.85)
+        return Button(action: actions.handler(.openMainPopover)) {
+            HStack(spacing: isAlert ? 4.5 : 5) {
+                footerStatusSymbol(alert, name: symbolName, color: symbolColor)
+                Text(isAlert ? alertSummaryText : appState.t("notch.action.open_saum"))
+                    .font(NotchType.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(isAlert ? NotchInk.primary : NotchInk.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .padding(.horizontal, isAlert ? 8 : 6)
+            .padding(.vertical, isAlert ? 4 : 3.5)
+            .background {
+                ZStack {
+                    if let alertColor {
+                        Capsule().fill(alertColor.opacity(0.14))
+                    }
+                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: isAlert ? 0.12 : 0.10)
+                }
+            }
+            .clipShape(Capsule())
+            .fixedSize(horizontal: isAlert, vertical: isAlert)
+        }
+        .buttonStyle(NotchTactileButtonStyle())
+        .modifier(FooterCapsuleHitShape(isEnabled: !isAlert))
+    }
+
+    @ViewBuilder
+    private func footerStatusSymbol(_ alert: Anomaly?, name: String, color: Color) -> some View {
+        if let alert {
+            Image(systemName: name)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(color)
+                .symbolEffect(.bounce, value: reduceMotion ? 0 : alert.id.hashValue)
+        } else {
+            Image(systemName: name)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(color)
+        }
     }
 
     @ViewBuilder
@@ -413,5 +420,18 @@ extension NotchIslandSurfaceView {
             )
         }
         .fixedSize()
+    }
+}
+
+private struct FooterCapsuleHitShape: ViewModifier {
+    let isEnabled: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.contentShape(Capsule())
+        } else {
+            content
+        }
     }
 }

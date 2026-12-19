@@ -3,6 +3,7 @@ import SaumCore
 
 /// Owns onboarding's step progress indicator, navigation footer, and animated step changes.
 /// The content closure remains between the two chrome bars so the original layout and anchors stay intact.
+/// Troubleshooting: Check the active step and reduced-motion transaction when navigation feels discontinuous.
 struct OnboardingNavigationChrome<Content: View>: View {
     @Bindable var state: AppState
     @Bindable var model: OnboardingModel
@@ -137,8 +138,7 @@ struct OnboardingNavigationChrome<Content: View>: View {
                 Text(verbatim: "/ \(steps.count)")
                     .monospacedDigit()
             }
-            .font(.callout.weight(.medium))
-            .foregroundStyle(Color.readableSecondary)
+            .readableSecondaryText(font: .callout.weight(.medium))
             .fixedSize()
 
             let next = OnboardingStepPlanner.nextStep(after: model.currentStep, in: steps)

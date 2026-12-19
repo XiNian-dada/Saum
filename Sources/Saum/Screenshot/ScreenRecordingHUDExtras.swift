@@ -2,6 +2,9 @@ import AppKit
 import QuartzCore
 import SaumCore
 
+/// Architecture: owns the countdown panel, keyboard monitor, and its prior-app focus restoration.
+/// Coordinates: countdown frames use global AppKit bottom-left screen points.
+/// Troubleshooting: close removes the event monitor before hiding the panel and restoring the previous app.
 @MainActor
 final class ScreenRecordingCountdown {
     private var panel: NSPanel?
@@ -29,11 +32,11 @@ final class ScreenRecordingCountdown {
             ),
             styleMask: [.borderless], backing: .buffered, defer: false
         )
-        panel.level = .statusBar
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.isReleasedWhenClosed = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        ScreenshotHUDChrome.configureWindow(
+            panel,
+            level: .statusBar,
+            collectionBehavior: [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        )
         let glass = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: cardWidth, height: cardHeight))
         ScreenshotHUDChrome.styleHUDSurface(glass, cornerRadius: 24, masksToBounds: true)
         let skipTitle = L10n.string("screenshot.recording.countdown.skip", language: language)
@@ -154,9 +157,6 @@ func captureHUDDragGrip() -> NSImageView {
     grip.contentTintColor = NSColor.white.withAlphaComponent(0.28)
     grip.setAccessibilityElement(false)
     grip.translatesAutoresizingMaskIntoConstraints = false
-    NSLayoutConstraint.activate([
-        grip.widthAnchor.constraint(equalToConstant: 12),
-        grip.heightAnchor.constraint(equalToConstant: 16)
-    ])
+    ScreenshotHUDChrome.constrainSize(grip, width: 12, height: 16)
     return grip
 }

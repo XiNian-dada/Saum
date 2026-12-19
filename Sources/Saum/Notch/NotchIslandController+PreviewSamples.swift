@@ -2,6 +2,11 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+/// Architecture: Builds deterministic preview payloads for benchmark and design surfaces.
+/// Geometry invariant: Samples exercise the same model phases and dimensions as production presentation paths.
+/// Lifecycle invariant: Preview generation avoids persistent preferences, external I/O, and live monitor ownership.
+/// Troubleshooting: If a preview diverges, compare its phase payload with the corresponding controller action.
+
 extension NotchIslandController {
     func preparePreviewSurface(reduceAudioMotion: Bool) {
         isSurfaceActive = true
@@ -354,4 +359,33 @@ extension NotchIslandController {
         presentSchedulePeek(for: event, now: now, persistent: countdown)
     }
 
+}
+
+extension NotchNowPlayingCardView {
+    static func previewSyncedLyrics(for track: NowPlayingTrack, language: AppLanguage) -> SongLyrics? {
+        let isZh = AppLanguage.resolveCode(for: language) == "zh-Hans"
+        let baseMs = max(0, Int((track.elapsedAtSnapshot - 0.9) * 1000))
+        func yrcLine(offsetMs: Int, tokens: [(String, Int)]) -> String {
+            let lineStart = baseMs + offsetMs
+            let totalDur = tokens.reduce(0) { $0 + $1.1 }
+            var cursor = lineStart
+            var body = "[\(lineStart),\(totalDur)]"
+            for (token, duration) in tokens {
+                body += "(\(cursor),\(duration),0)\(token)"
+                cursor += duration
+            }
+            return body
+        }
+        let lines: [[(String, Int)]] = isZh
+            ? [
+                [("末", 260), ("班", 240), ("车", 320), ("沿", 300), ("着", 260), ("海", 480), ("岸", 560), ("驶", 340), ("过", 620)],
+                [("夜", 280), ("色", 260), ("沿", 240), ("着", 240), ("霓", 360), ("虹", 420), ("温", 320), ("柔", 380), ("倾", 320), ("洒", 560)],
+                [("风", 360), ("穿", 280), ("过", 260), ("空", 340), ("旷", 380), ("的", 220), ("午", 320), ("夜", 360), ("街", 340), ("道", 580)]
+            ] : [
+                [("Waiting ", 460), ("in ", 220), ("a ", 180), ("car ", 560), ("by ", 280), ("the ", 240), ("neon ", 540), ("shore", 720)],
+                [("Waiting ", 460), ("for ", 240), ("a ", 180), ("ride ", 560), ("in ", 240), ("the ", 220), ("dark", 780)],
+                [("The ", 240), ("city ", 460), ("is ", 260), ("my ", 320), ("church ", 580), ("tonight", 820)]
+            ]
+        return SongLyrics(wordTimed: lines.enumerated().map { yrcLine(offsetMs: $0.offset * 3400, tokens: $0.element) }.joined(separator: "\n"))
+    }
 }

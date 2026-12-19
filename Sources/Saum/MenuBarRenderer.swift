@@ -26,7 +26,9 @@ enum MeterGlyph: String, Hashable, Sendable {
     }
 }
 
-/// Draws live values with CoreText, SF Symbols and two small hardware meters.
+/// Architecture: Rasterizes menu-bar metrics into a cached AppKit image using CoreText and CoreGraphics.
+/// Performance: Cache keys include scale and appearance. The status item never hosts SwiftUI.
+/// Troubleshooting: Check item identity, backing scale, and effective appearance when glyphs or widths appear stale.
 @MainActor
 enum MenuBarRenderer {
     enum StatusTone: Int, Equatable, Hashable, Sendable {
@@ -250,10 +252,8 @@ enum MenuBarRenderer {
             )
             let symbol = cachedSymbol(.symbol(symbolName), role: 4, colorKey: tint.key, color: tint.color, scale: scale)
             let attributes: [NSAttributedString.Key: Any] = [.font: badgeFont, .foregroundColor: tint.color]
-            let line = CTLineCreateWithAttributedString(NSAttributedString(string: "\(count)", attributes: attributes))
-            var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
-            let textWidth = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
-            preparedAlertSegments.append(PreparedAlertSegment(symbol: symbol, line: line, textWidth: textWidth))
+            let measured = makeTextLine("\(count)", attributes: attributes)
+            preparedAlertSegments.append(PreparedAlertSegment(symbol: symbol, line: measured.line, textWidth: measured.width))
         }
 
         if let alerts = activeAlerts {
@@ -325,19 +325,16 @@ enum MenuBarRenderer {
                 let parts = item.text.split(separator: "\n", maxSplits: 1).map(String.init)
                 let topText = parts.first ?? item.text
                 let bottomText = parts.count > 1 ? parts[1] : ""
-                let topLine = CTLineCreateWithAttributedString(NSAttributedString(string: topText, attributes: stackedAttrs))
-                let bottomLine = CTLineCreateWithAttributedString(NSAttributedString(string: bottomText, attributes: stackedAttrs))
-                let topWidth = CGFloat(CTLineGetTypographicBounds(topLine, nil, nil, nil))
-                let bottomWidth = CGFloat(CTLineGetTypographicBounds(bottomLine, nil, nil, nil))
-                line = topLine
-                secondaryLine = bottomLine
-                valueWidth = max(valueWidths[.networkRate] ?? 0, max(topWidth, bottomWidth))
+                let top = makeTextLine(topText, attributes: stackedAttrs)
+                let bottom = makeTextLine(bottomText, attributes: stackedAttrs)
+                line = top.line
+                secondaryLine = bottom.line
+                valueWidth = max(valueWidths[.networkRate] ?? 0, max(top.width, bottom.width))
             } else {
-                let valueLine = CTLineCreateWithAttributedString(NSAttributedString(string: item.text, attributes: textAttrs))
-                let textWidth = CGFloat(CTLineGetTypographicBounds(valueLine, nil, nil, nil))
-                line = valueLine
+                let value = makeTextLine(item.text, attributes: textAttrs)
+                line = value.line
                 secondaryLine = nil
-                valueWidth = max(valueWidths[item.format] ?? 0, textWidth)
+                valueWidth = max(valueWidths[item.format] ?? 0, value.width)
             }
             preparedItems.append(PreparedMetric(
                 symbol: sym, overlay: ov, slotWidth: slotW, line: line,
@@ -388,27 +385,29 @@ enum MenuBarRenderer {
                 primaryColor: primaryColor,
                 appearance: effectiveAppearance
             ).color
-            ctx.saveGState()
-            ctx.addPath(pillPath)
-            ctx.setFillColor(pillTone.withAlphaComponent(isDark ? 0.20 : 0.12).cgColor)
-            ctx.fillPath()
-            ctx.addPath(pillPath)
-            ctx.setStrokeColor(pillTone.withAlphaComponent(isDark ? 0.44 : 0.34).cgColor)
-            ctx.setLineWidth(strokeWidth)
-            ctx.strokePath()
-            ctx.restoreGState()
+            withSavedGraphicsState(of: ctx) {
+                ctx.addPath(pillPath)
+                ctx.setFillColor(pillTone.withAlphaComponent(isDark ? 0.20 : 0.12).cgColor)
+                ctx.fillPath()
+                ctx.addPath(pillPath)
+                ctx.setStrokeColor(pillTone.withAlphaComponent(isDark ? 0.44 : 0.34).cgColor)
+                ctx.setLineWidth(strokeWidth)
+                ctx.strokePath()
+            }
 
             var segX = pillX + alertPillPadX
             let badgeBaselineY = snap((canvasHeight - badgeFont.capHeight) / 2.0, scale: scale)
             for (idx, seg) in preparedAlertSegments.enumerated() {
                 if let sym = seg.symbol {
-                    let symY = snap((canvasHeight - sym.size.height) / 2.0, scale: scale)
-                    ctx.draw(sym.cgImage, in: CGRect(x: snap(segX, scale: scale), y: symY, width: sym.size.width, height: sym.size.height))
+                    drawCentered(sym, x: segX, centerY: canvasHeight * 0.5, scale: scale, in: ctx)
                     segX += sym.size.width + alertIconToCountGap
                 }
                 let countSlot = max(badgeCountWidth, seg.textWidth)
-                ctx.textPosition = CGPoint(x: snap(segX + (countSlot - seg.textWidth) / 2, scale: scale), y: badgeBaselineY)
-                CTLineDraw(seg.line, ctx)
+                drawText(
+                    seg.line,
+                    at: CGPoint(x: snap(segX + (countSlot - seg.textWidth) / 2, scale: scale), y: badgeBaselineY),
+                    in: ctx
+                )
                 segX += countSlot
                 if idx < preparedAlertSegments.count - 1 {
                     drawHairline(
@@ -424,8 +423,7 @@ enum MenuBarRenderer {
             }
             x += alertPillWidth
         } else if let sym = resolvedStatus {
-            let symY = snap((canvasHeight - sym.size.height) / 2.0, scale: scale)
-            ctx.draw(sym.cgImage, in: CGRect(x: snap(x, scale: scale), y: symY, width: sym.size.width, height: sym.size.height))
+            drawCentered(sym, x: x, centerY: canvasHeight * 0.5, scale: scale, in: ctx)
             x += sym.size.width
         }
 
@@ -452,7 +450,7 @@ enum MenuBarRenderer {
                 let rawSymX = x + max(0, (metric.slotWidth - sym.size.width - (metric.overlay != nil ? overlayOverhang : 0)) / 2)
                 let symX = snap(rawSymX, scale: scale)
                 let symY = snap((canvasHeight - sym.size.height) / 2.0, scale: scale)
-                ctx.draw(sym.cgImage, in: CGRect(x: symX, y: symY, width: sym.size.width, height: sym.size.height))
+                drawCentered(sym, x: symX, centerY: canvasHeight * 0.5, scale: scale, in: ctx)
 
                 if let ov = metric.overlay {
                     // Punch a crisp knockout halo in the bottom-right corner before drawing the micro-badge.
@@ -466,13 +464,10 @@ enum MenuBarRenderer {
             // Keep the mark and its value together. Spare digit space separates the next metric.
             let textX = snap(x, scale: scale)
             if let bottomLine = metric.secondaryLine {
-                ctx.textPosition = CGPoint(x: textX, y: stackedTopBaselineY)
-                CTLineDraw(metric.line, ctx)
-                ctx.textPosition = CGPoint(x: textX, y: stackedBottomBaselineY)
-                CTLineDraw(bottomLine, ctx)
+                drawText(metric.line, at: CGPoint(x: textX, y: stackedTopBaselineY), in: ctx)
+                drawText(bottomLine, at: CGPoint(x: textX, y: stackedBottomBaselineY), in: ctx)
             } else {
-                ctx.textPosition = CGPoint(x: textX, y: digitBaselineY)
-                CTLineDraw(metric.line, ctx)
+                drawText(metric.line, at: CGPoint(x: textX, y: digitBaselineY), in: ctx)
             }
             x += metric.valueWidth
 

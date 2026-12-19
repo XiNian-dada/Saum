@@ -7,6 +7,11 @@ import os
 import SQLite3
 import SaumCore
 
+/// Architecture: Keeps SQLite reads, icon lookup, and cache delivery behind the notification monitor boundary.
+/// Geometry invariant: Database records carry content only. Icon raster size is fixed before UI delivery.
+/// Lifecycle invariant: Reads are generation-gated and icon tasks are coalesced per normalized cache key.
+/// Troubleshooting: Check WAL access, schema fallback, generation equality, and icon cache order in that sequence.
+
 /// Event-driven macOS notification observer powering Notch Island notification responses.
 /// Supports two opt-in system backends (plus `.saumOnly` / `.off` with zero overhead):
 /// - Scheme A (`.accessibilityBanner`): `AXObserver` attached to `NotificationCenter` (`com.apple.notificationcenterui`),
@@ -90,8 +95,7 @@ extension NotchNotificationMonitor {
         dbReadTask = nil
         dbPendingRescan = false
         dbHighWaterRecID = nil
-        localizedAppCache.removeAll(keepingCapacity: false)
-        localizedAppCacheOrder.removeAll(keepingCapacity: false)
+        localizedAppCache.removeAll()
         dbDirSource?.cancel()
         dbDirSource = nil
         dbFileSource?.cancel()
@@ -147,7 +151,7 @@ extension NotchNotificationMonitor {
             isInstalledLocally: appInfo?.url != nil
         )
         let key = Self.iconCacheKey(bundleIdentifier: item.bundleIdentifier, appName: item.appName)
-        let cached = iconCache[key]
+        let cached = iconCache.get(key)
         // Text can be shown with the built-in placeholder, keeping cold icon loading off the UI executor.
         onNotificationReceived?(item, cached, nil)
         if cached == nil {
@@ -157,19 +161,14 @@ extension NotchNotificationMonitor {
 
     private func localizedAppInfo(for bundleID: String) -> LocalizedAppInfo {
         let key = bundleID.lowercased()
-        if let cached = localizedAppCache[key] { return cached }
+        if let cached = localizedAppCache.get(key) { return cached }
         let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
         let name = url.map {
             FileManager.default.displayName(atPath: $0.path)
                 .replacingOccurrences(of: ".app", with: "")
         }
         let result = LocalizedAppInfo(url: url, name: name)
-        localizedAppCache[key] = result
-        localizedAppCacheOrder.append(key)
-        if localizedAppCacheOrder.count > Self.maxLocalizedAppCacheEntries {
-            let evicted = localizedAppCacheOrder.removeFirst()
-            localizedAppCache.removeValue(forKey: evicted)
-        }
+        localizedAppCache.set(key, value: result)
         return result
     }
 
@@ -409,7 +408,7 @@ extension NotchNotificationMonitor {
     // Preview surfaces have no live notification backend. Keep icon discovery off the animation path.
     func previewIcon(for item: NotchNotificationItem) -> NSImage? {
         let key = Self.iconCacheKey(bundleIdentifier: item.bundleIdentifier, appName: item.appName)
-        if let cached = iconCache[key] { return cached }
+        if let cached = iconCache.get(key) { return cached }
         loadNotificationIcon(for: item, key: key, knownURL: nil, isPreview: true)
         return nil
     }
@@ -421,14 +420,7 @@ extension NotchNotificationMonitor {
 
     func cacheIcon(_ image: NSImage, forKey key: String) {
         guard !key.isEmpty else { return }
-        if iconCache[key] == nil {
-            iconCacheOrder.append(key)
-            if iconCacheOrder.count > Self.maxCachedIcons {
-                let evicted = iconCacheOrder.removeFirst()
-                iconCache.removeValue(forKey: evicted)
-            }
-        }
-        iconCache[key] = image
+        iconCache.set(key, value: image)
     }
 }
 

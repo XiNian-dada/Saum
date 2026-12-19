@@ -3,18 +3,23 @@ import CoreAudio
 import Foundation
 import SaumCore
 
+/// Architecture: reads live output and microphone routing state and applies explicit user selections.
+/// Invariant: only visible devices with active output channels are offered. Mute state covers writable input channels.
+/// Troubleshooting: if a route is absent or mute is unsupported, inspect property scope, channel buffers, and settable flags.
 @MainActor
 final class NotchAudioRoutingController {
+    private typealias Property = NotchAudioMonitor.Property
+
     func refreshSnapshot() -> AudioRoutingSnapshot {
         let defaultOutputID = Self.readDeviceID(selector: kAudioHardwarePropertyDefaultOutputDevice)
         let rawDevices = Self.deviceIDs().compactMap { deviceID -> AudioOutputDeviceInfo? in
             guard Self.readUInt32(deviceID, selector: kAudioDevicePropertyDeviceIsAlive) != 0,
                   Self.readUInt32(deviceID, selector: kAudioDevicePropertyIsHidden) == 0,
                   Self.channelCount(deviceID, scope: kAudioDevicePropertyScopeOutput) > 0,
-                  let name = Self.readString(deviceID, selector: kAudioObjectPropertyName) else {
+                  let name = Property(deviceID, kAudioObjectPropertyName).readString() else {
                 return nil
             }
-            let uid = Self.readString(deviceID, selector: kAudioDevicePropertyDeviceUID) ?? ""
+            let uid = Property(deviceID, kAudioDevicePropertyDeviceUID).readString() ?? ""
             let transport = Self.readUInt32(deviceID, selector: kAudioDevicePropertyTransportType)
             return AudioOutputDeviceInfo(
                 id: deviceID,
@@ -34,11 +39,11 @@ final class NotchAudioRoutingController {
 
     @discardableResult
     func selectOutputDevice(id: AudioDeviceID) -> AudioRoutingSnapshot {
-        var address = Self.address(kAudioHardwarePropertyDefaultOutputDevice)
+        var address = Property(Property.systemObject, kAudioHardwarePropertyDefaultOutputDevice).address
         var deviceID = id
         let size = UInt32(MemoryLayout<AudioDeviceID>.size)
         AudioObjectSetPropertyData(
-            AudioObjectID(kAudioObjectSystemObject),
+            Property.systemObject,
             &address,
             0,
             nil,
@@ -62,65 +67,28 @@ final class NotchAudioRoutingController {
         return refreshSnapshot()
     }
 
-    private static let systemObject = AudioObjectID(kAudioObjectSystemObject)
-
-    private static func address(
-        _ selector: AudioObjectPropertySelector,
-        scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal,
-        element: AudioObjectPropertyElement = kAudioObjectPropertyElementMain
-    ) -> AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: element)
-    }
-
     private static func deviceIDs() -> [AudioDeviceID] {
-        var propertyAddress = address(kAudioHardwarePropertyDevices)
-        var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(systemObject, &propertyAddress, 0, nil, &size) == noErr,
-              size >= UInt32(MemoryLayout<AudioDeviceID>.size) else { return [] }
-        let count = Int(size) / MemoryLayout<AudioDeviceID>.size
-        var ids = [AudioDeviceID](repeating: 0, count: count)
-        guard AudioObjectGetPropertyData(systemObject, &propertyAddress, 0, nil, &size, &ids) == noErr else { return [] }
-        let actualCount = min(count, Int(size) / MemoryLayout<AudioDeviceID>.size)
-        return Array(ids.prefix(actualCount))
+        Property(Property.systemObject, kAudioHardwarePropertyDevices).readUInt32Values() ?? []
     }
 
     private static func readDeviceID(selector: AudioObjectPropertySelector) -> AudioDeviceID {
-        readValue(systemObject, selector: selector) ?? kAudioObjectUnknown
+        Property(Property.systemObject, selector).readValue(as: AudioDeviceID.self) ?? kAudioObjectUnknown
     }
 
     private static func readUInt32(_ objectID: AudioObjectID, selector: AudioObjectPropertySelector) -> UInt32 {
-        readValue(objectID, selector: selector) ?? 0
-    }
-
-    private static func readValue<T>(_ objectID: AudioObjectID, selector: AudioObjectPropertySelector) -> T? {
-        var propertyAddress = address(selector)
-        guard AudioObjectHasProperty(objectID, &propertyAddress) else { return nil }
-        let storage = UnsafeMutableRawPointer.allocate(byteCount: MemoryLayout<T>.size, alignment: MemoryLayout<T>.alignment)
-        defer { storage.deallocate() }
-        var size = UInt32(MemoryLayout<T>.size)
-        guard AudioObjectGetPropertyData(objectID, &propertyAddress, 0, nil, &size, storage) == noErr else { return nil }
-        return storage.load(as: T.self)
-    }
-
-    private static func readString(_ objectID: AudioObjectID, selector: AudioObjectPropertySelector) -> String? {
-        var propertyAddress = address(selector)
-        guard AudioObjectHasProperty(objectID, &propertyAddress) else { return nil }
-        var value: Unmanaged<CFString>?
-        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-        guard AudioObjectGetPropertyData(objectID, &propertyAddress, 0, nil, &size, &value) == noErr,
-              let string = value?.takeRetainedValue() else { return nil }
-        return string as String
+        Property(objectID, selector).readValue(as: UInt32.self) ?? 0
     }
 
     private static func channelCount(_ deviceID: AudioDeviceID, scope: AudioObjectPropertyScope) -> Int {
-        var propertyAddress = address(kAudioDevicePropertyStreamConfiguration, scope: scope)
+        let property = Property(deviceID, kAudioDevicePropertyStreamConfiguration, scope)
+        var propertyAddress = property.address
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(deviceID, &propertyAddress, 0, nil, &size) == noErr,
               Int(size) >= MemoryLayout<AudioBufferList>.size else { return 0 }
         let allocatedBytes = Int(size)
         let buffer = UnsafeMutableRawPointer.allocate(byteCount: allocatedBytes, alignment: MemoryLayout<AudioBufferList>.alignment)
         defer { buffer.deallocate() }
-        guard AudioObjectGetPropertyData(deviceID, &propertyAddress, 0, nil, &size, buffer) == noErr,
+        guard property.read(into: buffer, size: &size) == noErr,
               Int(size) >= MemoryLayout<AudioBufferList>.size,
               Int(size) <= allocatedBytes else { return 0 }
         let rawList = buffer.assumingMemoryBound(to: AudioBufferList.self)
@@ -148,23 +116,18 @@ final class NotchAudioRoutingController {
     private static func readInputMuteState() -> AudioInputMuteState {
         let inputID = readDeviceID(selector: kAudioHardwarePropertyDefaultInputDevice)
         guard inputID != kAudioObjectUnknown,
-              let name = readString(inputID, selector: kAudioObjectPropertyName) else { return .unavailable }
+              let name = Property(inputID, kAudioObjectPropertyName).readString() else { return .unavailable }
         guard let status = inputMuteStatus(inputID) else { return .unsupported(deviceName: name) }
         let isMuted = status.values.allSatisfy { $0 != 0 }
         return isMuted ? .muted(deviceName: name) : .unmuted(deviceName: name)
     }
 
     private static func readMuteValue(_ deviceID: AudioDeviceID, address propertyAddress: AudioObjectPropertyAddress) -> UInt32? {
-        var mutableAddress = propertyAddress
-        guard AudioObjectHasProperty(deviceID, &mutableAddress) else { return nil }
-        var value: UInt32 = 0
-        var size = UInt32(MemoryLayout<UInt32>.size)
-        guard AudioObjectGetPropertyData(deviceID, &mutableAddress, 0, nil, &size, &value) == noErr else { return nil }
-        return value
+        Property(deviceID, address: propertyAddress).readUInt32()
     }
 
     private static func inputMuteStatus(_ deviceID: AudioDeviceID) -> (addresses: [AudioObjectPropertyAddress], values: [UInt32])? {
-        let masterAddress = address(kAudioDevicePropertyMute, scope: kAudioDevicePropertyScopeInput)
+        let masterAddress = Property(deviceID, kAudioDevicePropertyMute, kAudioDevicePropertyScopeInput).address
         if isSettable(deviceID, address: masterAddress),
            let value = readMuteValue(deviceID, address: masterAddress) {
             return ([masterAddress], [value])
@@ -173,11 +136,12 @@ final class NotchAudioRoutingController {
         var addresses: [AudioObjectPropertyAddress] = []
         var values: [UInt32] = []
         for channel in 1...inputChannels {
-            let channelAddress = address(
+            let channelAddress = Property(
+                deviceID,
                 kAudioDevicePropertyMute,
-                scope: kAudioDevicePropertyScopeInput,
-                element: AudioObjectPropertyElement(channel)
-            )
+                kAudioDevicePropertyScopeInput,
+                AudioObjectPropertyElement(channel)
+            ).address
             guard isSettable(deviceID, address: channelAddress),
                   let value = readMuteValue(deviceID, address: channelAddress) else { continue }
             addresses.append(channelAddress)

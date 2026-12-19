@@ -2,6 +2,9 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+/// Architecture: Keeps process rows Equatable and groups inspector actions around one selected process identity.
+/// Performance: Hover remains layer-only. Equality includes every displayed value but excludes closures.
+/// Troubleshooting: Verify the equality fields and stable PID before diagnosing stale labels or badges.
 struct ProcessRowCell: View, Equatable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let row: DerivedProcessRow
@@ -40,8 +43,7 @@ struct ProcessRowCell: View, Equatable {
             if row.hasChildren {
                 Button(action: onToggleExpand) {
                     Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.readableSecondary)
+                        .readableSecondaryText(font: .caption.weight(.semibold))
                         .rotationEffect(.degrees(row.isExpanded ? 90 : 0))
                         .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.82), value: row.isExpanded)
                         .frame(width: 24, height: 24)
@@ -66,9 +68,7 @@ struct ProcessRowCell: View, Equatable {
                                 .lineLimit(1)
                             if let childBadge = row.childBadge {
                                 Text("· \(childBadge)")
-                                    .font(.caption)
-                                    .foregroundStyle(Color.readableSecondary)
-                                    .monospacedDigit()
+                                    .readableSecondaryNumericText(font: .caption)
                                     .lineLimit(1)
                                     .fixedSize()
                             }
@@ -94,16 +94,13 @@ struct ProcessRowCell: View, Equatable {
                             }
                             if isTerminating {
                                 Text(quittingLabel)
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(Color.readableSecondary)
+                                    .readableSecondaryText(font: .caption.weight(.medium))
                                     .lineLimit(1)
                                     .fixedSize()
                             }
                         }
                         Text(row.subtitle)
-                            .font(.subheadline)
-                            .foregroundStyle(Color.readableSecondary)
-                            .monospacedDigit()
+                            .readableSecondaryNumericText()
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
@@ -118,9 +115,7 @@ struct ProcessRowCell: View, Equatable {
                             .frame(width: 54, alignment: .trailing)
 
                         Text(row.rssText)
-                            .font(.callout.weight(.medium))
-                            .monospacedDigit()
-                            .foregroundStyle(Color.readableSecondary)
+                            .readableSecondaryNumericText(font: .callout.weight(.medium))
                             .frame(width: 64, alignment: .trailing)
                     }
                 }
@@ -168,8 +163,7 @@ struct ProcessInspectorDrawer: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(state.t("processes.inspector.lineage"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.readableSecondary)
+                    .readableSecondaryText(font: .caption.weight(.semibold))
                 Text(lineageText)
                     .font(.subheadline)
                     .monospacedDigit()
@@ -178,8 +172,7 @@ struct ProcessInspectorDrawer: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(state.t("processes.inspector.command"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.readableSecondary)
+                    .readableSecondaryText(font: .caption.weight(.semibold))
                 Text(entry.commandLine)
                     .font(.caption.monospaced())
                     .lineLimit(3)
@@ -188,9 +181,7 @@ struct ProcessInspectorDrawer: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text(state.f("processes.inspector.uptime_owner", entry.elapsedText.isEmpty ? "—" : entry.elapsedText, entry.uid))
-                    .font(.subheadline)
-                    .foregroundStyle(Color.readableSecondary)
-                    .monospacedDigit()
+                    .readableSecondaryNumericText()
                     .lineLimit(1)
 
                 HStack(spacing: 6) {

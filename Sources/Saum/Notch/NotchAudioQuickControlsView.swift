@@ -2,6 +2,9 @@ import AppKit
 import SaumCore
 import SwiftUI
 
+/// Architecture: presents localized audio controls. AppKit anchors own the native output-menu lifecycle.
+/// Invariant: benchmark mode blocks device writes and menu callbacks keep presentation state synchronized with the notch.
+/// Troubleshooting: if a menu is misplaced or stays open, inspect its anchor view and presentation callback first.
 struct NotchAudioOutputMenuButton: View {
     let activeSymbolName: String
     let helpText: String

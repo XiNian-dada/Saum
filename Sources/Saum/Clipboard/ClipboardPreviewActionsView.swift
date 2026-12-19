@@ -5,6 +5,7 @@ import SaumCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Architecture: wraps Quick Look content while the parent owns the preview lifecycle.
 @MainActor
 struct ClipboardQuickLookView: NSViewRepresentable {
     let url: URL
@@ -28,6 +29,9 @@ struct ClipboardQuickLookView: NSViewRepresentable {
     }
 }
 
+/// Architecture: provides item-specific actions while detached work is guarded by the current item identity.
+/// Lifecycle: invalidate asynchronous actions when the selected clipboard item changes.
+/// Troubleshooting: report pasteboard failure separately from a successful action or transform.
 @MainActor
 struct ClipboardPreviewActionsView: View {
     let item: ClipboardItem
@@ -279,9 +283,7 @@ struct ClipboardPreviewActionsView: View {
     }
 
     private func copyText(_ text: String) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        if pasteboard.setString(text, forType: .string) {
+        if ScreenshotHUDChrome.writeTextToPasteboard(text) {
             showFeedback("clipboard.preview.copied")
         } else {
             showFeedback("clipboard.preview.copy_failed")

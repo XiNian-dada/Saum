@@ -5,6 +5,8 @@ import ImageIO
 import SaumCore
 import UniformTypeIdentifiers
 
+/// Architecture: samples bounded video frames and atomically promotes a completed temporary GIF.
+/// Troubleshooting: cancellation removes the temporary file and destination names are collision-free.
 enum RecordingGIFExporter {
     static func exportGIF(from sourceURL: URL) async throws -> URL {
         let asset = AVURLAsset(url: sourceURL)

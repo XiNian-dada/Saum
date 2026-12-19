@@ -1,7 +1,10 @@
 import AppKit
 import SwiftUI
 import SaumCore
-
+/// Architecture: Composes lyric stage rows and the collapsed chin strip around the timed Canvas renderers.
+/// Geometry invariant: Rail rows retain their slot identity while the stage moves through the notch center.
+/// Lifecycle invariant: Boundary synchronization sleeps only until the next lyric wake and cancels with the view.
+/// Troubleshooting: Verify stage IDs, slot offsets, and reduce-motion branches before changing transitions.
 /// Pure SwiftUI GPU 3-dot Apple Music instrumental interlude breathing wave (zero SwiftUI timers).
 struct NotchLyricInterludeDots: View {
     let tint: NSColor
@@ -9,7 +12,6 @@ struct NotchLyricInterludeDots: View {
     let reduceMotion: Bool
     var dotSize: CGFloat = 6
     var spacing: CGFloat = 6
-
     @State private var pulsing = false
 
     var body: some View {
@@ -43,14 +45,12 @@ struct NotchLyricInterludeDots: View {
         }
     }
 }
-
 /// Pure GPU compositor transition (scale + vertical glide + opacity, zero `.blur()` filter toggle)
 /// so Metal `Canvas` word-timed lyrics never switch offscreen rasterization or flash on line exit.
 private struct LyricDepthModifier: ViewModifier {
     let offsetY: CGFloat
     let scale: CGFloat
     let opacity: Double
-
     func body(content: Content) -> some View {
         content
             .scaleEffect(scale, anchor: .center)
@@ -58,7 +58,6 @@ private struct LyricDepthModifier: ViewModifier {
             .opacity(opacity)
     }
 }
-
 private extension AnyTransition {
     static var appleMusicRailEdge: AnyTransition {
         .asymmetric(
@@ -99,7 +98,40 @@ private struct LyricRailItem: Identifiable {
 
     var slotID: String { String(slot) }
 }
-
+private struct LyricSyncTaskKey: Equatable {
+    let trackID: String
+    let snapshot: Date
+    let elapsed: TimeInterval
+    let isPlaying: Bool
+    let duration: TimeInterval
+    let hasWords: Bool
+    let lineCount: Int
+}
+private func lyricRailText(
+    id: String, slot: Int, text: String, words: [SongLyrics.Word] = [], seekTime: TimeInterval? = nil
+) -> LyricRailItem {
+    LyricRailItem(id: id, slot: slot, kind: .text(text, words: words, seekTime: seekTime))
+}
+private func lyricInterludeDots(
+    tint: NSColor,
+    isPlaying: Bool,
+    reduceMotion: Bool,
+    dotSize: CGFloat = 6,
+    spacing: CGFloat = 6,
+    frame: CGSize = CGSize(width: 34, height: 14),
+    bottomPadding: CGFloat = 0
+) -> some View {
+    NotchLyricInterludeDots(
+        tint: tint, isPlaying: isPlaying, reduceMotion: reduceMotion,
+        dotSize: dotSize, spacing: spacing
+    )
+    .frame(width: frame.width, height: frame.height)
+    .padding(.bottom, bottomPadding)
+}
+private func copyLyricText(_ text: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+}
 /// The stage wakes at line boundaries with Apple Music continuous vertical rail glide.
 /// Every lyric line keeps a stable view identity across Next -> Active -> Previous so lines physically
 /// roll upward in unison instead of fading out and re-materializing in disconnected slots.
@@ -113,7 +145,6 @@ struct NotchAppleMusicLyricsStage: View {
     let reduceMotion: Bool
     var availableWidth: CGFloat? = nil
     let onSeekToTime: (TimeInterval) -> Void
-
     @State private var syncNow = Date()
     @State private var nextRailLineID: String?
     @State private var railSettlesAt: TimeInterval = 0
@@ -122,7 +153,6 @@ struct NotchAppleMusicLyricsStage: View {
     private var resolvedStageWidth: CGFloat {
         stageWidth ?? availableWidth ?? NotchTimedLyricLine.defaultMaxWidth
     }
-
     private static let railMotionDuration: TimeInterval = 0.30
 
     private var lyricHighlightColor: Color { Color(nsColor: NotchLyricHighlightColor.resolve(accentNSColor)) }
@@ -133,20 +163,9 @@ struct NotchAppleMusicLyricsStage: View {
         return reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: Self.railMotionDuration, bounce: 0.0)
     }
 
-    private struct SyncTaskKey: Equatable {
-        let trackID: String
-        let snapshot: Date
-        let elapsed: TimeInterval
-        let isPlaying: Bool
-        let duration: TimeInterval
-        let hasWords: Bool
-        let lineCount: Int
-    }
-
     private var currentElapsed: TimeInterval {
         externalScrubElapsed ?? track.estimatedElapsed(at: syncNow)
     }
-
     var body: some View {
         let frame = track.duration > 1.0 ? lyrics?.frame(at: currentElapsed, trackDuration: track.duration) : nil
 
@@ -169,19 +188,13 @@ struct NotchAppleMusicLyricsStage: View {
                         .padding(.vertical, 4)
                         .contextMenu {
                             Button(L10n.string("notch.lyrics.copy", language: language)) {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(lyrics.plain, forType: .string)
+                                copyLyricText(lyrics.plain)
                             }
                         }
                 }
                 .id(track.trackID)
             } else if lyrics != nil {
-                NotchLyricInterludeDots(
-                    tint: accentNSColor,
-                    isPlaying: track.isPlaying,
-                    reduceMotion: reduceMotion
-                )
-                .frame(width: 34, height: 14)
+                lyricInterludeDots(tint: accentNSColor, isPlaying: track.isPlaying, reduceMotion: reduceMotion)
             }
         }
         .frame(maxWidth: .infinity, alignment: .center)
@@ -196,7 +209,7 @@ struct NotchAppleMusicLyricsStage: View {
         }
         .clipped()
 .mask(lyricVerticalMask(top: 0.06, bottom: 0.93))
-        .task(id: SyncTaskKey(
+        .task(id: LyricSyncTaskKey(
             trackID: track.trackID,
             snapshot: track.snapshotDate, elapsed: track.elapsedAtSnapshot, isPlaying: track.isPlaying,
             duration: track.duration, hasWords: lyrics?.lines.first?.words.isEmpty == false, lineCount: lyrics?.lines.count ?? 0
@@ -208,48 +221,35 @@ struct NotchAppleMusicLyricsStage: View {
     private func matchedWords(for cueText: String, near frame: SongLyrics.Frame?) -> [SongLyrics.Word] {
         lyrics?.matchedWords(displaying: cueText, at: currentElapsed, near: frame?.activeIndex) ?? []
     }
-
     private func liveCueRailItems(cue: PlayerLyricCue, frame: SongLyrics.Frame?) -> [LyricRailItem] {
         var items: [LyricRailItem] = []
         if let prev = cue.previous ?? frame?.previousText, !prev.isEmpty {
-            items.append(LyricRailItem(
-                id: "\(track.trackID):cue:\(cue.index - 1)",
-                slot: -1,
-                kind: .text(prev, words: [], seekTime: frame?.previousIndex.flatMap { index in
-                    guard let lyrics, lyrics.lines.indices.contains(index), lyrics.lines[index].text == prev else { return nil }
-                    return lyrics.lines[index].time
-                })
-            ))
+            let seekTime = frame?.previousIndex.flatMap { (index: Int) -> TimeInterval? in
+                guard let lyrics, lyrics.lines.indices.contains(index), lyrics.lines[index].text == prev else { return nil }
+                return lyrics.lines[index].time
+            }
+            items.append(lyricRailText(id: "\(track.trackID):cue:\(cue.index - 1)", slot: -1, text: prev, seekTime: seekTime))
         }
         let words = matchedWords(for: cue.text, near: frame)
-        items.append(LyricRailItem(
-            id: "\(track.trackID):cue:\(cue.index)",
-            slot: 0,
-            kind: .text(cue.text, words: words, seekTime: nil)
-        ))
+        items.append(lyricRailText(id: "\(track.trackID):cue:\(cue.index)", slot: 0, text: cue.text, words: words))
         if let next = cue.next ?? frame?.nextText, !next.isEmpty {
-            items.append(LyricRailItem(
-                id: "\(track.trackID):cue:\(cue.index + 1)",
-                slot: 1,
-                kind: .text(next, words: [], seekTime: next == frame?.nextText ? frame?.nextTime : nil)
+            items.append(lyricRailText(
+                id: "\(track.trackID):cue:\(cue.index + 1)", slot: 1, text: next,
+                seekTime: next == frame?.nextText ? frame?.nextTime : nil
             ))
         }
         return items
     }
-
     private func syncedRailItems(_ frame: SongLyrics.Frame) -> [LyricRailItem] {
         var items: [LyricRailItem] = []
         if let prev = frame.previousText, !prev.isEmpty {
             let prevID = frame.previousIndex.map { "\(track.trackID):line:\($0)" }
                 ?? "\(track.trackID):prev:\(prev)"
-            items.append(LyricRailItem(
-                id: prevID,
-                slot: -1,
-                kind: .text(prev, words: [], seekTime: frame.previousIndex.flatMap { index in
-                    guard let lyrics, lyrics.lines.indices.contains(index) else { return nil }
-                    return lyrics.lines[index].time
-                })
-            ))
+            let seekTime = frame.previousIndex.flatMap { (index: Int) -> TimeInterval? in
+                guard let lyrics, lyrics.lines.indices.contains(index) else { return nil }
+                return lyrics.lines[index].time
+            }
+            items.append(lyricRailText(id: prevID, slot: -1, text: prev, seekTime: seekTime))
         }
         if frame.isInterlude {
             items.append(LyricRailItem(
@@ -261,24 +261,15 @@ struct NotchAppleMusicLyricsStage: View {
             let words = frame.activeIndex.flatMap { lyrics?.lines[$0].words } ?? []
             let activeID = frame.activeIndex.map { "\(track.trackID):line:\($0)" }
                 ?? "\(track.trackID):active:\(active)"
-            items.append(LyricRailItem(
-                id: activeID,
-                slot: 0,
-                kind: .text(active, words: words, seekTime: nil)
-            ))
+            items.append(lyricRailText(id: activeID, slot: 0, text: active, words: words))
         }
         if let next = frame.nextText, !next.isEmpty {
             let nextID = frame.nextIndex.map { "\(track.trackID):line:\($0)" }
                 ?? "\(track.trackID):next:\(next)"
-            items.append(LyricRailItem(
-                id: nextID,
-                slot: 1,
-                kind: .text(next, words: [], seekTime: frame.nextTime)
-            ))
+            items.append(lyricRailText(id: nextID, slot: 1, text: next, seekTime: frame.nextTime))
         }
         return items
     }
-
     private func isActiveItemMultiline(in items: [LyricRailItem]) -> Bool {
         let slotWidth = resolvedStageWidth
         guard let active = items.first(where: { $0.slot == 0 }) else { return false }
@@ -289,7 +280,6 @@ struct NotchAppleMusicLyricsStage: View {
         let width = (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 17, weight: .bold)]).width
         return width > max(120, slotWidth - 8)
     }
-
     @ViewBuilder
     private func railStage(items: [LyricRailItem], stateKey: String) -> some View {
         // The edge transition enters from below and exits above. Only a single forward
@@ -335,7 +325,6 @@ struct NotchAppleMusicLyricsStage: View {
         }
     }
 }
-
 /// Unified GPU-composited rail row that retains identity as a lyric line glides Next -> Active -> Previous.
 private struct NotchRailLyricRow: View {
     let item: LyricRailItem
@@ -349,7 +338,6 @@ private struct NotchRailLyricRow: View {
     let reduceMotion: Bool
     let availableWidth: CGFloat
     let onSeekToTime: (TimeInterval) -> Void
-
     @State private var isHovered = false
 
     var body: some View {
@@ -391,18 +379,12 @@ private struct NotchRailLyricRow: View {
                 }
             }
     }
-
     @ViewBuilder
     private func rowBody(isActive: Bool, interactive: Bool, seekTime: TimeInterval?) -> some View {
         switch item.kind {
         case .interlude(let showIntroLabel):
             HStack(spacing: 7) {
-                NotchLyricInterludeDots(
-                    tint: accentNSColor,
-                    isPlaying: track.isPlaying,
-                    reduceMotion: reduceMotion
-                )
-                .frame(width: 34, height: 14)
+                lyricInterludeDots(tint: accentNSColor, isPlaying: track.isPlaying, reduceMotion: reduceMotion)
 
                 if showIntroLabel {
                     Text(verbatim: L10n.string("notch.lyrics.intro", language: language))
@@ -477,15 +459,12 @@ private struct NotchRailLyricRow: View {
                 }
                 .contextMenu {
                     Button(L10n.string("notch.lyrics.copy", language: language)) {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(text, forType: .string)
+                        copyLyricText(text)
                     }
                 }
         }
     }
 }
-
-
 /// Whisper-thin single-line lyric strip rendered right beneath the hardware notch when collapsed.
 /// Stays strictly on 1 row (`24pt` tall) with `12pt` semibold typography, word-by-word optical sweep
 /// when QRC/YRC timings exist, feathered vertical glide mask, and 0 Hz idle wakeup when paused.
@@ -517,15 +496,6 @@ struct NotchCollapsedLyricStripView: View {
         var hue: CGFloat = 0, sat: CGFloat = 0, bri: CGFloat = 0, alpha: CGFloat = 0
         blended.getHue(&hue, saturation: &sat, brightness: &bri, alpha: &alpha)
         return NSColor(deviceHue: hue, saturation: min(sat, 0.26), brightness: max(bri, 0.94), alpha: 1.0)
-    }
-
-    private struct SyncTaskKey: Equatable {
-        let trackID: String
-        let snapshot: Date
-        let elapsed: TimeInterval
-        let isPlaying: Bool
-        let duration: TimeInterval
-        let lineCount: Int
     }
 
     private var currentElapsed: TimeInterval { track.estimatedElapsed(at: syncNow) }
@@ -570,12 +540,13 @@ struct NotchCollapsedLyricStripView: View {
         .frame(height: 24, alignment: .center)
         .clipped()
 .mask(lyricVerticalMask(top: 0.12, bottom: 0.86))
-        .task(id: SyncTaskKey(
+        .task(id: LyricSyncTaskKey(
             trackID: track.trackID,
             snapshot: track.snapshotDate,
             elapsed: track.elapsedAtSnapshot,
             isPlaying: track.isPlaying,
             duration: track.duration,
+            hasWords: false,
             lineCount: lyrics?.lines.count ?? 0
         )) {
             await synchronizeLyricBoundaries(track: track, lyrics: lyrics, animation: lineAnimation, now: $syncNow)
@@ -583,12 +554,10 @@ struct NotchCollapsedLyricStripView: View {
     }
 
     private var compactInterlude: some View {
-        NotchLyricInterludeDots(
+        lyricInterludeDots(
             tint: calmAccentNSColor, isPlaying: track.isPlaying, reduceMotion: reduceMotion,
-            dotSize: 4.2, spacing: 4.5
+            dotSize: 4.2, spacing: 4.5, frame: CGSize(width: 24, height: 12), bottomPadding: 3
         )
-        .frame(width: 24, height: 12)
-        .padding(.bottom, 3)
     }
 
     private func matchedWords(for cueText: String, near frame: SongLyrics.Frame?) -> [SongLyrics.Word] {

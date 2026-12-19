@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 
 // MARK: - Interactive Selection & Annotation Canvas
 
+/// Architecture: owns selection, annotation drafts, input routing, and one flipped view-local coordinate space.
+/// Troubleshooting: dispose pending editors, tracking areas, and mosaic state in tearDown before releasing capture.
 @MainActor
 final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
     var onConfirmStow: (() -> Void)?
@@ -87,9 +89,7 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
             self.currentTool = (tool == .eyedropper && self.currentTool == .eyedropper) ? .select : tool
             self.selectedAnnotationID = nil
             self.discardDeadline = 0
-            self.updateToolbarState()
-            self.refreshCursor()
-            self.needsDisplay = true
+            self.refreshToolAppearance()
         }
         view.onSelectColor = { [weak self] color in
             self?.currentColor = color
@@ -135,7 +135,7 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+        preconditionFailure("init(coder:) has not been implemented")
     }
 
     func setOCRBusy(_ busy: Bool) {
@@ -382,13 +382,10 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
             selectedAnnotationID = nil
             annotationDragInitial = nil
             annotationDragItems = []
-            updateToolbarState()
-            needsDisplay = true
+            refreshToolbarAndDisplay()
         } else if currentTool != .select {
             currentTool = .select
-            updateToolbarState()
-            refreshCursor()
-            needsDisplay = true
+            refreshToolAppearance()
         } else {
             handleEscape()
         }
@@ -500,12 +497,7 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
     private func appendActivePenPath(to points: [CGPoint]) {
         guard points.count >= 3, let path = activePenPath else { return }
         let firstIndex = points.count == 3 ? 1 : points.count - 1
-        for index in firstIndex ..< points.count {
-            let control = points[index - 1]
-            let next = points[index]
-            let midpoint = CGPoint(x: (control.x + next.x) * 0.5, y: (control.y + next.y) * 0.5)
-            path.addQuadCurve(to: midpoint, control: control)
-        }
+        ScreenshotAnnotationRenderer.appendPenSegments(points, to: path, startingAt: firstIndex)
     }
 
     override func keyDown(with event: NSEvent) {

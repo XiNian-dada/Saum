@@ -6,6 +6,8 @@ import SaumCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Owns the nonactivating panel and restores the captured front app before optional paste-key synthesis.
+/// Troubleshooting: paste is suppressed if copy fails, focus does not return, permissions are absent, or a new presentation starts.
 @MainActor
 final class ClipboardPanelController: NSObject, NSWindowDelegate {
     var onSendToDropShelf: (([URL]) -> Void)?
@@ -150,7 +152,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
                     try? await Task.sleep(for: .milliseconds(15))
                 }
             }
-            // orderOut restores the prior key window; also let the physical Return key release before ⌘V.
+            // orderOut restores the prior key window. Let the physical Return key release before ⌘V.
             try? await Task.sleep(for: .milliseconds(90))
             guard postCloseGeneration == self.presentationGeneration,
                   !targetApp.isTerminated,
@@ -217,7 +219,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
     }
 
     private func makePanel() -> ClipboardFloatingPanel {
-        // It accepts keyboard focus without activating Saum; selection later restores the originating app.
+        // It accepts keyboard focus without activating Saum. Selection later restores the originating app.
         let result = ClipboardFloatingPanel(
             contentRect: CGRect(x: 0, y: 0, width: 580, height: 440),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -342,25 +344,27 @@ private enum ClipboardCaretLocator {
         primaryScreenMaxY: CGFloat,
         screenFrames: [CGRect]
     ) -> CGRect? {
-        if let axRect = boundsFromSelectedTextRange(in: element) {
-            let appKitRect = ClipboardPanelPlacement.appKitRect(
-                fromAccessibilityRect: axRect,
-                primaryScreenMaxY: primaryScreenMaxY
-            )
-            if ClipboardPanelPlacement.isUsableCaretRect(appKitRect, screenFrames: screenFrames) {
-                return appKitRect
-            }
+        if let axRect = boundsFromSelectedTextRange(in: element),
+           let caret = usableCaretRect(axRect, primaryScreenMaxY: primaryScreenMaxY, screenFrames: screenFrames) {
+            return caret
         }
-        if let axRect = boundsFromSelectedTextMarkerRange(in: element) {
-            let appKitRect = ClipboardPanelPlacement.appKitRect(
-                fromAccessibilityRect: axRect,
-                primaryScreenMaxY: primaryScreenMaxY
-            )
-            if ClipboardPanelPlacement.isUsableCaretRect(appKitRect, screenFrames: screenFrames) {
-                return appKitRect
-            }
+        if let axRect = boundsFromSelectedTextMarkerRange(in: element),
+           let caret = usableCaretRect(axRect, primaryScreenMaxY: primaryScreenMaxY, screenFrames: screenFrames) {
+            return caret
         }
         return nil
+    }
+
+    private static func usableCaretRect(
+        _ accessibilityRect: CGRect,
+        primaryScreenMaxY: CGFloat,
+        screenFrames: [CGRect]
+    ) -> CGRect? {
+        let rect = ClipboardPanelPlacement.appKitRect(
+            fromAccessibilityRect: accessibilityRect,
+            primaryScreenMaxY: primaryScreenMaxY
+        )
+        return ClipboardPanelPlacement.isUsableCaretRect(rect, screenFrames: screenFrames) ? rect : nil
     }
 
     private static func boundsFromSelectedTextRange(in element: AXUIElement) -> CGRect? {
@@ -381,7 +385,7 @@ private enum ClipboardCaretLocator {
         if let direct = bounds(for: range, in: element), direct.height >= 1 {
             return direct
         }
-        // Some Cocoa/WebKit editors return an empty rect at end-of-line for length == 0; probe preceding glyph.
+        // Some Cocoa/WebKit editors return an empty rect at end-of-line for length == 0. Probe the preceding glyph.
         if range.length == 0, range.location > 0 {
             let previous = CFRange(location: range.location - 1, length: 1)
             if let prevRect = bounds(for: previous, in: element), prevRect.height >= 1 {
@@ -393,12 +397,16 @@ private enum ClipboardCaretLocator {
 
     private static func bounds(for range: CFRange, in element: AXUIElement) -> CGRect? {
         var mutableRange = range
-        guard let param = AXValueCreate(.cfRange, &mutableRange) else { return nil }
+        guard let parameter = AXValueCreate(.cfRange, &mutableRange) else { return nil }
+        return bounds(for: parameter, attribute: kAXBoundsForRangeParameterizedAttribute as CFString, in: element)
+    }
+
+    private static func bounds(for parameter: CFTypeRef, attribute: CFString, in element: AXUIElement) -> CGRect? {
         var boundsRef: CFTypeRef?
         guard AXUIElementCopyParameterizedAttributeValue(
             element,
-            kAXBoundsForRangeParameterizedAttribute as CFString,
-            param,
+            attribute,
+            parameter,
             &boundsRef
         ) == .success,
               let boundsRef,
@@ -419,18 +427,10 @@ private enum ClipboardCaretLocator {
               let markerRange = markerRangeRef else {
             return nil
         }
-        var boundsRef: CFTypeRef?
-        guard AXUIElementCopyParameterizedAttributeValue(
-            element,
-            "AXBoundsForTextMarkerRange" as CFString,
-            markerRange,
-            &boundsRef
-        ) == .success,
-              let boundsRef,
-              CFGetTypeID(boundsRef) == AXValueGetTypeID() else {
-            return nil
-        }
-        var rect = CGRect.zero
-        return AXValueGetValue(boundsRef as! AXValue, .cgRect, &rect) ? rect : nil
+        return bounds(
+            for: markerRange,
+            attribute: "AXBoundsForTextMarkerRange" as CFString,
+            in: element
+        )
     }
 }

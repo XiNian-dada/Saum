@@ -10,6 +10,9 @@ private enum ClipboardImageCaptureLimits {
     static let thumbnailMaximumSide = 2048
 }
 
+/// Architecture: owns pasteboard polling, privacy policy, persisted history, and bounded preview caches.
+/// Lifecycle: stop invalidates generation-bound tasks before removing observers and timers.
+/// Troubleshooting: recheck pasteboard change counts after each monitor pause or resume.
 @MainActor
 @Observable
 final class ClipboardMonitor {
@@ -95,8 +98,7 @@ final class ClipboardMonitor {
         monitorGeneration &+= 1
         startTask?.cancel()
         startTask = nil
-        timer?.cancel()
-        timer = nil
+        stopTimer()
         observers.forEach { $0.0.removeObserver($0.1) }
         observers.removeAll()
         ingestTask?.cancel()
@@ -133,10 +135,10 @@ final class ClipboardMonitor {
             let rich = item.richRepresentations(plainTextOnly: plainTextOnly)
             if let rtf = rich.rtf, !representation.setData(rtf, forType: .rtf) { return false }
             if let html = rich.html, !representation.setData(html, forType: .html) { return false }
-            didWrite = replacePasteboardContents { pasteboard.writeObjects([representation]) }
+            didWrite = ScreenshotHUDChrome.writeToPasteboard([representation], on: pasteboard)
         } else if !plainTextOnly, !item.filePaths.isEmpty {
             let urls = item.filePaths.map { URL(fileURLWithPath: $0) as NSURL }
-            didWrite = replacePasteboardContents { pasteboard.writeObjects(urls) }
+            didWrite = ScreenshotHUDChrome.writeToPasteboard(urls, on: pasteboard)
         } else if !plainTextOnly,
                   let filename = item.imageBlobFilename,
                   let data = await store.loadImageData(blobFilename: filename) {
@@ -144,7 +146,7 @@ final class ClipboardMonitor {
             let pasteboardType: NSPasteboard.PasteboardType = (lower.hasSuffix(".jpg") || lower.hasSuffix(".jpeg"))
                 ? NSPasteboard.PasteboardType("public.jpeg")
                 : .png
-            didWrite = replacePasteboardContents { pasteboard.setData(data, forType: pasteboardType) }
+            didWrite = ScreenshotHUDChrome.writeDataToPasteboard(data, type: pasteboardType, on: pasteboard)
         } else {
             return false
         }
@@ -160,11 +162,6 @@ final class ClipboardMonitor {
             await self.refreshFromStore()
         }
         return true
-    }
-
-    private func replacePasteboardContents(_ write: () -> Bool) -> Bool {
-        pasteboard.clearContents()
-        return write()
     }
 
     func togglePin(id: UUID) {
@@ -221,9 +218,7 @@ final class ClipboardMonitor {
         Task { [weak self] in
             guard let self else { return }
             let result = await operationCoordinator.clearUnpinned(limit: fetchLimit)
-            if result.mutationSucceeded { releaseThumbnailCache() }
-            applyOperationState()
-            if result.loadSucceeded { diskUsageBytes = await store.diskUsageBytes() }
+            await applyMutationResult(result)
         }
     }
 
@@ -231,9 +226,7 @@ final class ClipboardMonitor {
         Task { [weak self] in
             guard let self else { return }
             let result = await operationCoordinator.clearAll(limit: fetchLimit)
-            if result.mutationSucceeded { releaseThumbnailCache() }
-            applyOperationState()
-            if result.loadSucceeded { diskUsageBytes = await store.diskUsageBytes() }
+            await applyMutationResult(result)
         }
     }
 
@@ -255,9 +248,7 @@ final class ClipboardMonitor {
             Task { [weak self] in
                 guard let self else { return }
                 let result = await operationCoordinator.retryFailedOperation(limit: fetchLimit)
-                if result.mutationSucceeded { releaseThumbnailCache() }
-                applyOperationState()
-                if result.loadSucceeded { diskUsageBytes = await store.diskUsageBytes() }
+                await applyMutationResult(result)
             }
         } else {
             sync(prefs: currentPrefs, isBenchMode: false)
@@ -278,6 +269,12 @@ final class ClipboardMonitor {
         items = state.items
         storeError = state.storeError
         hasVerifiedStoreContents = state.hasVerifiedStoreContents
+    }
+
+    private func applyMutationResult(_ result: ClipboardHistoryOperationResult) async {
+        if result.mutationSucceeded { releaseThumbnailCache() }
+        applyOperationState()
+        if result.loadSucceeded { diskUsageBytes = await store.diskUsageBytes() }
     }
 
     func imageData(filename: String) async -> Data? {
@@ -358,9 +355,13 @@ final class ClipboardMonitor {
         if visible {
             checkPasteboard()
         }
+        stopTimer()
+        startTimer(preserveBaseline: true)
+    }
+
+    private func stopTimer() {
         timer?.cancel()
         timer = nil
-        startTimer(preserveBaseline: true)
     }
 
     private func startTimer(preserveBaseline: Bool = false) {
@@ -582,8 +583,7 @@ final class ClipboardMonitor {
             startTimer()
             return
         }
-        timer?.cancel()
-        timer = nil
+        stopTimer()
         if case .until(let deadline) = recording.manualPause {
             resumeTask = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow)))

@@ -3,6 +3,9 @@ import SaumCore
 
 // MARK: - Refined Vector Over-Ear Headsets (AirPods Max & Beats Over-Ear)
 
+/// Architecture: selects a model-specific Canvas drawing while animating a shared front-facing 54 × 28 point glyph.
+/// Invariant: local normalized paths keep their physical scale. Sweep sheen is source-atop clipped to the glyph.
+/// Troubleshooting: if the band or cups jump, check fixed frame order and model selection before changing path coordinates.
 /// Pure SwiftUI vector over-ear headphones in Saum's crisp luminous peripheral language (no charging case).
 /// - AirPods Max: open knit-mesh canopy headband + brushed aluminum earcups + Digital Crown nub.
 struct OverEarHeadphoneGlyph: View, Animatable {
@@ -101,14 +104,15 @@ private struct OverEarHeadphoneCanvas: View {
     /// Reuse the same immutable path for its fill and hairline so their edges stay perfectly aligned.
     private func drawOval(_ rect: CGRect, in context: GraphicsContext, fill: GraphicsContext.Shading,
                           outline: Color, width: CGFloat) {
-        let path = Path(ellipseIn: rect)
-        context.fill(path, with: fill)
-        context.stroke(path, with: .color(outline), lineWidth: width)
+        AirPodsVectorDrawing.fillAndStroke(Path(ellipseIn: rect), in: context, fill: fill, outline: outline, lineWidth: width)
     }
 
     private func grayscaleGradient(_ shades: [Double], from start: CGFloat, to end: CGFloat) -> GraphicsContext.Shading {
-        .linearGradient(Gradient(colors: shades.map { Color(white: $0) }),
-                        startPoint: CGPoint(x: 0, y: start), endPoint: CGPoint(x: 0, y: end))
+        AirPodsVectorDrawing.linearGradient(
+            shades.map { Color(white: $0) },
+            from: CGPoint(x: 0, y: start),
+            to: CGPoint(x: 0, y: end)
+        )
     }
 
     private func stroke(_ path: Path, in context: GraphicsContext, with shading: GraphicsContext.Shading, width: CGFloat) {

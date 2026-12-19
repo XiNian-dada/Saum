@@ -2,6 +2,32 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+/// Architecture: Supplies collapsed and hover-peek content for the shared island surface.
+/// Geometry invariant: Ear badges are inset from earRadius and scale around their own centers.
+/// Lifecycle invariant: Resting content contains no polling. Timed values arrive through the model clock tick.
+/// Troubleshooting: Compare restingLayout, rendered wing width, and bottomRadius before changing badge placement.
+
+private func restingRightEarSymbol(
+    _ name: String,
+    tint: Color,
+    scale: CGFloat,
+    inset: CGFloat,
+    reduceMotion: Bool
+) -> some View {
+    Image(systemName: name)
+        .symbolRenderingMode(.monochrome)
+        .font(NotchType.caption.weight(.semibold))
+        .foregroundStyle(tint)
+        .frame(width: 14, height: 14)
+        .scaleEffect(scale)
+        .padding(.trailing, inset)
+        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
+}
+
+private func restingBadgeTransition(reduceMotion: Bool) -> AnyTransition {
+    reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4))
+}
+
 extension NotchIslandSurfaceView {
     // A single artwork layer stays attached to the moving wall through interrupted transitions.
     @ViewBuilder
@@ -106,7 +132,7 @@ extension NotchIslandSurfaceView {
                         .padding(.leading, leftOuterInset)
                         .help(tooltipText)
                         .accessibilityLabel(tooltipText)
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
+                        .transition(restingBadgeTransition(reduceMotion: reduceMotion))
                     } else if let timer = model.activeTimer, !timer.isFinished(at: model.clockTick) {
                         let now = model.clockTick
                         let baseTint = timer.isBreak ? SaumPalette.normal : SaumPalette.warning
@@ -122,7 +148,7 @@ extension NotchIslandSurfaceView {
                         .padding(.leading, leftOuterInset)
                         .help("\(timerTitle) · \(timer.formattedClock(at: now))")
                         .accessibilityLabel("\(timerTitle) \(timer.formattedClock(at: now))")
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
+                        .transition(restingBadgeTransition(reduceMotion: reduceMotion))
                     } else if let awake = model.keepAwakeState {
                         let now = model.clockTick
                         let tint = SaumPalette.warning
@@ -149,7 +175,7 @@ extension NotchIslandSurfaceView {
                         .padding(.leading, leftOuterInset)
                         .help(statusTip)
                         .accessibilityLabel(statusTip)
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: 4)))
+                        .transition(restingBadgeTransition(reduceMotion: reduceMotion))
                     } else if model.showsDownloadWings, let item = model.activeDownload {
                         NotchDownloadWingView(item: item, showsValue: false)
                             .padding(.leading, leftOuterInset)
@@ -192,23 +218,13 @@ extension NotchIslandSurfaceView {
                     Color.clear
                     if model.showsPrivacyDotOnRightEar {
                         let snap = model.privacySensorSnapshot
-                        let screenDotColor = SaumPalette.screenRecordingInUse
-                        let camDotColor = SaumPalette.cameraInUse
-                        let micDotColor = SaumPalette.microphoneInUse
-                        let dotColors: [Color] = {
-                            var result: [Color] = []
-                            if snap.screenRecordingActive { result.append(screenDotColor) }
-                            if snap.cameraActive { result.append(camDotColor) }
-                            if snap.microphoneActive { result.append(micDotColor) }
-                            return result
-                        }()
-                        let dotLabels: [String] = {
-                            var result: [String] = []
-                            if snap.screenRecordingActive { result.append(appState.t("notch.privacy.dot.screen_recording")) }
-                            if snap.cameraActive { result.append(appState.t("notch.privacy.dot.camera")) }
-                            if snap.microphoneActive { result.append(appState.t("notch.privacy.dot.mic")) }
-                            return result
-                        }()
+                        let activeDots = [
+                            (snap.screenRecordingActive, SaumPalette.screenRecordingInUse, appState.t("notch.privacy.dot.screen_recording")),
+                            (snap.cameraActive, SaumPalette.cameraInUse, appState.t("notch.privacy.dot.camera")),
+                            (snap.microphoneActive, SaumPalette.microphoneInUse, appState.t("notch.privacy.dot.mic"))
+                        ].filter { $0.0 }
+                        let dotColors = activeDots.map { $0.1 }
+                        let dotLabels = activeDots.map { $0.2 }
                         let dotDiameter = privacyDotDiameter
                         let ear = earRadius
                         HStack(spacing: 3) {
@@ -239,23 +255,21 @@ extension NotchIslandSurfaceView {
                             return content.offset(x: inwardShift).opacity(opacity)
                         }
                     } else if model.showsCapsLockOnRightEar {
-                        Image(systemName: "capslock.fill")
-                            .symbolRenderingMode(.monochrome)
-                            .font(NotchType.caption.weight(.semibold))
-                            .foregroundStyle(SaumPalette.normal)
-                            .frame(width: 14, height: 14)
-                            .scaleEffect(badgeHoverScale)
-                            .padding(.trailing, rightOuterInset)
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
+                        restingRightEarSymbol(
+                            "capslock.fill",
+                            tint: SaumPalette.normal,
+                            scale: badgeHoverScale,
+                            inset: rightOuterInset,
+                            reduceMotion: reduceMotion
+                        )
                     } else if model.showsFocusOnRightEar {
-                        Image(systemName: model.focusState.symbolName)
-                            .symbolRenderingMode(.monochrome)
-                            .font(NotchType.caption.weight(.semibold))
-                            .foregroundStyle(NotchIslandController.color(for: model.focusState.tint))
-                            .frame(width: 14, height: 14)
-                            .scaleEffect(badgeHoverScale)
-                            .padding(.trailing, rightOuterInset)
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)).combined(with: .offset(x: -4)))
+                        restingRightEarSymbol(
+                            model.focusState.symbolName,
+                            tint: NotchIslandController.color(for: model.focusState.tint),
+                            scale: badgeHoverScale,
+                            inset: rightOuterInset,
+                            reduceMotion: reduceMotion
+                        )
                     } else if model.showsDownloadWings, let item = model.activeDownload {
                         let maxValueWidth = max(16, renderedWingWidth - rightOuterInset - 2)
                         NotchDownloadWingView(item: item, showsValue: true)

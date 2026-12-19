@@ -4,6 +4,9 @@ import SceneKit
 import SwiftUI
 import SaumCore
 
+/// Architecture: isolates alpha-video and optional USDZ renderers behind dismantle-safe AppKit stage hosts.
+/// Invariant: video front alignment is callback-driven. USDZ turntable yaw zero is the handoff-facing orientation.
+/// Troubleshooting: for a missing frame or stalled turn, check media readiness, stage teardown, and the active action key.
 struct AirPodsAlphaVideoView: NSViewRepresentable {
     let url: URL
     let paused: Bool
@@ -453,12 +456,12 @@ struct AirPodsUSDZStageView: NSViewRepresentable {
         coordinator.pivotNode = pivot
 
         // Soft three-point studio lighting tailored for pure-black Notch Island contrast.
-        addStudioLight(to: scene, type: .omni, intensity: 1100, position: SCNVector3(2.8, 3.2, 4.2))
-        addStudioLight(
+        AirPodsSceneKitMaterials.addLight(to: scene, type: .omni, intensity: 1100, position: SCNVector3(2.8, 3.2, 4.2))
+        AirPodsSceneKitMaterials.addLight(
             to: scene, type: .omni, intensity: 650, position: SCNVector3(-3.0, 2.0, -2.5),
             color: NSColor(srgbRed: 0.86, green: 0.92, blue: 1.0, alpha: 1)
         )
-        addStudioLight(to: scene, type: .ambient, intensity: 340)
+        AirPodsSceneKitMaterials.addLight(to: scene, type: .ambient, intensity: 340)
 
         let cameraNode = SCNNode()
         cameraNode.camera = SCNCamera()
@@ -475,18 +478,4 @@ struct AirPodsUSDZStageView: NSViewRepresentable {
         view.scene = scene
         view.isPlaying = !reduceMotion
     }
-}
-
-@MainActor
-private func addStudioLight(
-    to scene: SCNScene, type: SCNLight.LightType, intensity: CGFloat,
-    position: SCNVector3 = SCNVector3Zero, color: NSColor? = nil
-) {
-    let node = SCNNode()
-    node.light = SCNLight()
-    node.light?.type = type
-    node.light?.intensity = intensity
-    if let color { node.light?.color = color }
-    node.position = position
-    scene.rootNode.addChildNode(node)
 }

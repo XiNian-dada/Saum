@@ -2,6 +2,11 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+/// Architecture: Renders one USB connection notice with a shared glyph, status indicator, and optional usage meter.
+/// Geometry invariant: Wing content subtracts earRadius before deciding whether localized status text fits.
+/// Lifecycle invariant: The card observes model data and performs only explicit Finder activation on tap.
+/// Troubleshooting: Check device kind, usbLayout, and usableWing before changing caption thresholds.
+
 struct NotchUSBConnectionCardView: View {
     let device: USBConnectionNotice
     let appState: AppState
@@ -9,11 +14,9 @@ struct NotchUSBConnectionCardView: View {
     let reduceMotion: Bool
     let previewMusic: Bool
     let earRadius: CGFloat
-
     var body: some View {
         usbConnectionCard(device)
     }
-
     func usbConnectionCard(_ device: USBConnectionNotice) -> some View {
         let title = device.name.isEmpty ? appState.t(device.kind == .storageConnected ? "notch.usb.storage" : "notch.usb.unnamed") : device.name
         let status: String = switch device.kind {

@@ -23,6 +23,9 @@ extension ScreenshotStrokeWidth {
 
 // MARK: - Floating HUD Toolbar
 
+/// Architecture: composes input controls and stages layout changes so animated tool rows remain continuous.
+/// Lifecycle: callbacks remain weakly bound to the canvas owner to avoid retaining capture sessions.
+/// Troubleshooting: keep selection state in the canvas and let this view report actions through callbacks.
 @MainActor
 final class ScreenshotToolbarView: NSVisualEffectView {
     var onSelectTool: ((ScreenshotToolKind) -> Void)?
@@ -195,7 +198,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+        preconditionFailure("init(coder:) has not been implemented")
     }
 
     func updateState(
@@ -412,13 +415,9 @@ final class ScreenshotToolbarView: NSVisualEffectView {
 
     func makeSeparator() -> NSView {
         let sep = NSView(frame: .zero)
-        sep.wantsLayer = true
-        sep.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.14).cgColor
+        ScreenshotHUDChrome.styleLayer(sep, cornerRadius: 0, backgroundColor: .white.withAlphaComponent(0.14))
         sep.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            sep.widthAnchor.constraint(equalToConstant: 1),
-            sep.heightAnchor.constraint(equalToConstant: 18)
-        ])
+        ScreenshotHUDChrome.constrainSize(sep, width: 1, height: 18)
         return sep
     }
 

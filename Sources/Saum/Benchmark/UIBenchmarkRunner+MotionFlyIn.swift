@@ -1,21 +1,15 @@
 import AppKit
 import QuartzCore
 
+/// Tests screenshot fly-in arc, pointer-following, reduced-motion fade, and
+/// teardown. Diagnose failures using terminal completion and layer-cleanup checks.
 @available(macOS 15.0, *)
 extension UIBenchmarkRunner {
     func motionFlyIn() async {
         let size = NSSize(width: 800, height: 480)
-        let panel = NSPanel(contentRect: NSRect(origin: NSPoint(x: 240, y: 240), size: size),
-                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.isReleasedWhenClosed = false
-        panel.isOpaque = true
-        panel.backgroundColor = NSColor(calibratedWhite: 0.07, alpha: 1)
-        panel.hasShadow = false
-        panel.ignoresMouseEvents = true
-        panel.level = .floating
         let host = NSView(frame: NSRect(origin: .zero, size: size))
         host.wantsLayer = true
-        panel.contentView = host
+        let panel = motionFixturePanel(host, size: size, background: NSColor(calibratedWhite: 0.07, alpha: 1))
         guard let root = host.layer else {
             recordAssertionFailure("fly-in missing host layer")
             panel.close()
@@ -114,7 +108,7 @@ extension UIBenchmarkRunner {
             let handoffReady = scene == "arc" ? handoffPrepared : true
             let passed = finished && released && layersClean && completions == expected
                 && completedScene == scene && handoffReady
-            checkBenchmark(
+            self.checkBenchmark(
                 passed,
                 "fly-in \(scene) finished=\(finished) released=\(released) layersClean=\(layersClean)"
                 + " completedScene=\(completedScene ?? "none") completions=\(completions) handoffReady=\(handoffReady)"

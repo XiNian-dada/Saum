@@ -1,23 +1,15 @@
 import AppKit
 import SaumCore
 
+/// Exercises annotation tools, undo/redo, responsive toolbar layouts, and OCR
+/// transitions. Inspect the toolbar fixture and final-state assertion on failure.
 @available(macOS 15.0, *)
 extension UIBenchmarkRunner {
     func motionToolbar() async {
         let size = NSSize(width: 1180, height: 440)
-        let panel = NSPanel(
-            contentRect: NSRect(origin: NSPoint(x: 240, y: 240), size: size),
-            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
-        )
-        panel.isReleasedWhenClosed = false
-        panel.isOpaque = true
-        panel.backgroundColor = NSColor(calibratedWhite: 0.08, alpha: 1)
-        panel.hasShadow = false
-        panel.ignoresMouseEvents = true
-        panel.level = .floating
         let fixture = MotionToolbarFixture(frame: NSRect(origin: .zero, size: size))
         fixture.onFailure = { [weak self] message in self?.recordAssertionFailure(message) }
-        panel.contentView = fixture
+        let panel = motionFixturePanel(fixture, size: size, background: NSColor(calibratedWhite: 0.08, alpha: 1))
         defer {
             panel.orderOut(nil)
             panel.contentView = nil
@@ -126,7 +118,7 @@ private final class MotionToolbarFixture: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+        return nil
     }
 
     func refresh() {

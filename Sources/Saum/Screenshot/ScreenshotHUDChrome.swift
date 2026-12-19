@@ -1,6 +1,8 @@
 import AppKit
 import SaumCore
 
+/// Architecture: centralizes shared AppKit chrome while callers retain ownership of content and lifecycle.
+/// Troubleshooting: inspect configured window flags before changing stacking, focus, or click-through behavior.
 @MainActor
 enum ScreenshotHUDChrome {
     static func makeDarkHUDContainer() -> NSVisualEffectView {
@@ -43,16 +45,36 @@ enum ScreenshotHUDChrome {
             defer: false
         )
         panel.isFloatingPanel = true
-        panel.isMovableByWindowBackground = movableByWindowBackground
-        panel.level = .statusBar
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = true
+        configureWindow(
+            panel,
+            level: .statusBar,
+            collectionBehavior: [.canJoinAllSpaces, .fullScreenAuxiliary, .transient],
+            hasShadow: true,
+            movableByWindowBackground: movableByWindowBackground
+        )
         panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-        // Keep transient HUDs from taking the key window; callers that need focus opt in explicitly.
+        // Keep transient HUDs from taking the key window while callers that need focus opt in explicitly.
         return panel
+    }
+
+    static func configureWindow(
+        _ window: NSWindow,
+        level: NSWindow.Level,
+        collectionBehavior: NSWindow.CollectionBehavior,
+        hasShadow: Bool = true,
+        ignoresMouseEvents: Bool = false,
+        acceptsMouseMovedEvents: Bool = false,
+        movableByWindowBackground: Bool = false
+    ) {
+        window.level = level
+        window.collectionBehavior = collectionBehavior
+        window.backgroundColor = .clear
+        window.isOpaque = false
+        window.hasShadow = hasShadow
+        window.ignoresMouseEvents = ignoresMouseEvents
+        window.acceptsMouseMovedEvents = acceptsMouseMovedEvents
+        window.isMovableByWindowBackground = movableByWindowBackground
+        window.isReleasedWhenClosed = false
     }
 
     static func makeLabel(
@@ -124,6 +146,13 @@ enum ScreenshotHUDChrome {
             view.topAnchor.constraint(equalTo: container.topAnchor, constant: insets.top),
             view.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -insets.bottom)
         ])
+    }
+
+    static func constrainSize(_ view: NSView, width: CGFloat? = nil, height: CGFloat? = nil) {
+        var constraints: [NSLayoutConstraint] = []
+        if let width { constraints.append(view.widthAnchor.constraint(equalToConstant: width)) }
+        if let height { constraints.append(view.heightAnchor.constraint(equalToConstant: height)) }
+        NSLayoutConstraint.activate(constraints)
     }
 
     static func makeStack(
@@ -209,17 +238,40 @@ enum ScreenshotHUDChrome {
     }
 
     static func writeToPasteboard(_ data: Data, type: NSPasteboard.PasteboardType) {
-        let pasteboard = NSPasteboard.general
+        _ = writeDataToPasteboard(data, type: type)
+    }
+
+    @discardableResult
+    static func writeDataToPasteboard(
+        _ data: Data,
+        type: NSPasteboard.PasteboardType,
+        on pasteboard: NSPasteboard = .general
+    ) -> Bool {
         pasteboard.clearContents()
-        pasteboard.setData(data, forType: type)
+        return pasteboard.setData(data, forType: type)
     }
 
     static func writeToPasteboard(_ text: String) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        _ = writeTextToPasteboard(text)
     }
 
+    @discardableResult
+    static func writeTextToPasteboard(_ text: String, on pasteboard: NSPasteboard = .general) -> Bool {
+        pasteboard.clearContents()
+        return pasteboard.setString(text, forType: .string)
+    }
+
+    @discardableResult
+    static func writeToPasteboard(_ objects: [NSPasteboardWriting], on pasteboard: NSPasteboard = .general) -> Bool {
+        pasteboard.clearContents()
+        return pasteboard.writeObjects(objects)
+    }
+
+    static func writeFileURLToPasteboard(_ url: URL) {
+        _ = writeToPasteboard([url as NSURL])
+    }
+
+    /// Positions a transient panel in AppKit's bottom-left screen coordinate space.
     static func makePanelOrigin(size: NSSize, anchorRect: NSRect) -> CGPoint {
         let screen = NSScreen.screens.first(where: { $0.frame.intersects(anchorRect) }) ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -321,10 +373,7 @@ enum ScreenshotHUDChrome {
         button.image = makeSymbolImage(symbol, description: tooltip, pointSize: pointSize, weight: weight)
         button.contentTintColor = tint
         button.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            button.widthAnchor.constraint(equalToConstant: size.width),
-            button.heightAnchor.constraint(equalToConstant: size.height)
-        ])
+        constrainSize(button, width: size.width, height: size.height)
         return button
     }
 
@@ -342,10 +391,7 @@ enum ScreenshotHUDChrome {
         button.toolTip = title
         button.setAccessibilityLabel(title)
         button.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            button.widthAnchor.constraint(equalToConstant: size),
-            button.heightAnchor.constraint(equalToConstant: size)
-        ])
+        constrainSize(button, width: size, height: size)
         return (button, image)
     }
 

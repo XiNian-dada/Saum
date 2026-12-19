@@ -3,6 +3,11 @@ import QuartzCore
 import SwiftUI
 import SaumCore
 
+/// Architecture: Owns the expanded Now Playing card, transport controls, scrubber, and artwork badge.
+/// Geometry invariant: The card keeps the hardware-notch spacer and ear inset in every phase.
+/// Lifecycle invariant: Scrubbing state belongs to the card and is cleared only when the recording changes.
+/// Troubleshooting: If lyrics flash or controls jump, inspect the recording identity and animation transaction.
+
 /// Pure Metal `Canvas` 4-bar acoustic spectrum visualizer.
 /// Synthesizes non-repeating multi-harmonic organic wave motion (zero mechanical 2-keyframe looping,
 /// zero SwiftUI `.repeatForever` / `.blur` transition glitches on macOS 26), gently boosted by
@@ -75,7 +80,6 @@ struct NotchMiniSpectrumView: View {
         return 0.65
     }
 }
-
 private struct NotchSpectrumCanvas: View, Animatable {
     let tint: NSColor
     let fractions: [CGFloat]
@@ -195,7 +199,8 @@ struct NotchNowPlayingCardView: View {
     var body: some View {
         let topBarHeight: CGFloat = hasHardwareNotch ? max(notchHeight, 32) : 30
         let liveFraction = dragScrubFraction ?? track.progressFraction(at: clockTick)
-        let displayedElapsed = dragScrubFraction.map { $0 * track.duration } ?? track.estimatedElapsed(at: clockTick)
+        let displayedElapsed = dragScrubFraction.map { $0 * track.duration }
+            ?? track.estimatedElapsed(at: clockTick)
         let canSeek = track.canSeek && track.duration > 1.0
         let slideDir: CGFloat = skipDirection >= 0 ? 1 : -1
         let recording = MusicRecordingKey(track)
@@ -417,36 +422,6 @@ struct NotchNowPlayingCardView: View {
         .onChange(of: track.trackID) { dragScrubFraction = nil }
         .accessibilityIdentifier("notch.now_playing.card")
     }
-    static func previewSyncedLyrics(for track: NowPlayingTrack, language: AppLanguage) -> SongLyrics? {
-        let isZh = AppLanguage.resolveCode(for: language) == "zh-Hans"
-        let baseMs = max(0, Int((track.elapsedAtSnapshot - 0.9) * 1000))
-        func yrcLine(offsetMs: Int, tokens: [(String, Int)]) -> String {
-            let lineStart = baseMs + offsetMs
-            let totalDur = tokens.reduce(0) { $0 + $1.1 }
-            var cursor = lineStart
-            var body = "[\(lineStart),\(totalDur)]"
-            for (tok, dur) in tokens {
-                body += "(\(cursor),\(dur),0)\(tok)"
-                cursor += dur
-            }
-            return body
-        }
-        let lines: [[(String, Int)]] = isZh
-            ? [
-                [("末", 260), ("班", 240), ("车", 320), ("沿", 300), ("着", 260), ("海", 480), ("岸", 560), ("驶", 340), ("过", 620)],
-                [("夜", 280), ("色", 260), ("沿", 240), ("着", 240), ("霓", 360), ("虹", 420), ("温", 320), ("柔", 380), ("倾", 320), ("洒", 560)],
-                [("风", 360), ("穿", 280), ("过", 260), ("空", 340), ("旷", 380), ("的", 220), ("午", 320), ("夜", 360), ("街", 340), ("道", 580)]
-            ]
-            : [
-                [("Waiting ", 460), ("in ", 220), ("a ", 180), ("car ", 560), ("by ", 280), ("the ", 240), ("neon ", 540), ("shore", 720)],
-                [("Waiting ", 460), ("for ", 240), ("a ", 180), ("ride ", 560), ("in ", 240), ("the ", 220), ("dark", 780)],
-                [("The ", 240), ("city ", 460), ("is ", 260), ("my ", 320), ("church ", 580), ("tonight", 820)]
-            ]
-        let yrc = lines.enumerated()
-            .map { yrcLine(offsetMs: $0.offset * 3400, tokens: $0.element) }
-            .joined(separator: "\n")
-        return SongLyrics(wordTimed: yrc)
-    }
 }
 
 private struct NotchTransportButton: View {
@@ -614,47 +589,5 @@ private struct NotchNowPlayingScrubberRow: View {
                 .appleNumericRoll(value: isEngaged ? 0 : remaining)
                 .frame(width: max(38, CGFloat(NowPlayingTrack.formatClock(track.duration).count) * 7 + 10), alignment: .trailing)
         }
-    }
-}
-
-/// Deterministic offline vibrant album cover generator for Settings Preview and README showcase GIFs.
-@MainActor
-enum NotchNowPlayingArtworkFactory {
-    static func previewCover(variant: Int = 0) -> (image: NSImage, accent: NSColor) {
-        let side = 128
-        let size = NSSize(width: side, height: side)
-        let accent = variant == 0
-            ? NSColor(red: 0.98, green: 0.38, blue: 0.56, alpha: 1.0)
-            : NSColor(red: 0.22, green: 0.86, blue: 0.66, alpha: 1.0)
-        guard let rep = NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side,
-            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
-        ), let gfx = NSGraphicsContext(bitmapImageRep: rep) else {
-            return (NSImage(size: size), accent)
-        }
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = gfx
-        let rect = NSRect(origin: .zero, size: size)
-        let palette: [(CGFloat, CGFloat, CGFloat)] = variant == 0
-            ? [(0.96, 0.28, 0.48), (0.56, 0.24, 0.94), (0.14, 0.12, 0.34)]
-            : [(0.16, 0.80, 0.62), (0.14, 0.44, 0.92), (0.08, 0.14, 0.28)]
-        let colors = palette.map { NSColor(red: $0.0, green: $0.1, blue: $0.2, alpha: 1) }
-        NSGradient(colors: colors)?.draw(in: rect, angle: -42)
-        // Subtle luminous disc motif reminiscent of modern Apple Music Spatial covers
-        NSColor.white.withAlphaComponent(0.18).setFill()
-        NSBezierPath(ovalIn: NSRect(x: 24, y: 24, width: 80, height: 80)).fill()
-        NSColor.white.withAlphaComponent(0.32).setStroke()
-        let ring = NSBezierPath(ovalIn: NSRect(x: 34, y: 34, width: 60, height: 60))
-        ring.lineWidth = 2.0
-        ring.stroke()
-        if let sym = NSImage(systemSymbolName: "music.note", accessibilityDescription: nil)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 34, weight: .semibold).applying(.init(hierarchicalColor: .white))) {
-            sym.draw(in: NSRect(x: 45, y: 43, width: 38, height: 42))
-        }
-        NSGraphicsContext.restoreGraphicsState()
-        let img = NSImage(size: size)
-        img.addRepresentation(rep)
-        return (img, accent)
     }
 }

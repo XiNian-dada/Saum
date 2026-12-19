@@ -1,6 +1,11 @@
 import SwiftUI
 import SaumCore
 
+/// Architecture: Displays power focus feedback in hardware-notch wings or the compact centered layout.
+/// Geometry invariant: Source, title, and level share fixed anchors across the cutout and compact variants.
+/// Lifecycle invariant: HUD content is a pure projection of one model payload and owns no timers.
+/// Troubleshooting: Check cutoutHeight, wing width, and parsedPercent before changing visual thresholds.
+
 struct NotchPowerHUD: View {
     let hud: NotchFocusHUD
     let layout: NotchPowerLayout

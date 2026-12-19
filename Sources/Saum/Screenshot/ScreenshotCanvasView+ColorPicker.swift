@@ -1,6 +1,9 @@
 import AppKit
 import SaumCore
 
+/// Architecture: samples immutable capture pixels and draws the magnifier in flipped canvas coordinates.
+/// Lifecycle: clear the prior eyedropper overlay when leaving the tool or tearing down the canvas.
+/// Troubleshooting: cursor warping converts from view-local top-left points to Quartz screen coordinates.
 @MainActor
 extension ScreenshotCanvasView {
     func handleColorPickerKey(_ event: NSEvent) -> Bool {
@@ -10,9 +13,7 @@ extension ScreenshotCanvasView {
         let key = event.charactersIgnoringModifiers?.lowercased()
         if key == "i" {
             currentTool = currentTool == .eyedropper ? .select : .eyedropper
-            updateToolbarState()
-            refreshCursor()
-            needsDisplay = true
+            refreshToolAppearance()
             return true
         }
         guard currentTool == .eyedropper else { return false }
@@ -74,8 +75,7 @@ extension ScreenshotCanvasView {
             viewSize: bounds.size
         ) else { return }
         if stay {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(color.formatted(as: colorFormat), forType: .string)
+            _ = ScreenshotHUDChrome.writeTextToPasteboard(color.formatted(as: colorFormat))
             showInlineToast("screenshot.color.copied_continue")
         } else {
             onPickColor?(color, colorFormat)
@@ -129,12 +129,7 @@ extension ScreenshotCanvasView {
         for row in 0..<grid.count {
             for column in 0..<grid[row].count {
                 guard let pixel = grid[row][column] else { continue }
-                let fillColor = NSColor(
-                    srgbRed: CGFloat(pixel.r) / 255,
-                    green: CGFloat(pixel.g) / 255,
-                    blue: CGFloat(pixel.b) / 255,
-                    alpha: 1
-                )
+                let fillColor = self.color(pixel.r, pixel.g, pixel.b)
                 context.setFillColor(fillColor.cgColor)
                 context.fill(CGRect(x: CGFloat(column) * cell, y: CGFloat(row) * cell, width: cell, height: cell))
             }
@@ -222,12 +217,7 @@ extension ScreenshotCanvasView {
         )
 
         let swatchRect = CGRect(x: capsuleX + 11, y: capsuleY + 15, width: 16, height: 16)
-        let swatchColor = NSColor(
-            srgbRed: CGFloat(color.r) / 255,
-            green: CGFloat(color.g) / 255,
-            blue: CGFloat(color.b) / 255,
-            alpha: 1
-        )
+        let swatchColor = self.color(color.r, color.g, color.b)
         context.setFillColor(swatchColor.cgColor)
         context.fillEllipse(in: swatchRect)
         context.setStrokeColor(NSColor.white.withAlphaComponent(0.45).cgColor)
@@ -237,6 +227,10 @@ extension ScreenshotCanvasView {
         // Flipped coordinates (+Y down): primary readout on top row, hint on bottom row.
         labelText.draw(at: CGPoint(x: capsuleX + 34, y: capsuleY + 7))
         hintText.draw(at: CGPoint(x: capsuleX + 34, y: capsuleY + 25))
+    }
+
+    private func color(_ red: UInt8, _ green: UInt8, _ blue: UInt8) -> NSColor {
+        NSColor(srgbRed: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255, alpha: 1)
     }
 
     func tearDownColorPicker() {

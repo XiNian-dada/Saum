@@ -1,6 +1,9 @@
 import SwiftUI
 import SaumCore
 
+/// Architecture: Draws a bounded telemetry history from values sampled by AppState.
+/// Performance: This view performs no sampling or timers. Closed panels stop publishing history upstream.
+/// Troubleshooting: Check sample ordering, empty history, and the supplied range before investigating a flat line.
 struct SparklineView: View {
     let samples: [TrendSample]
     var maxValue: Double = 100

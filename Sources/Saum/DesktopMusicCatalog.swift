@@ -1,6 +1,8 @@
 import Foundation
 import SaumCore
 
+/// Cross-player metadata is accepted only after exact recording matching. Network bodies use explicit byte limits.
+/// Troubleshooting: stale or ambiguous matches return no catalog entry rather than borrowing another edition's media.
 /// A known duration distinguishes editions of a song. Recheck a provisional match when it arrives.
 struct MusicRecordingKey: Hashable, Sendable {
     let id: String

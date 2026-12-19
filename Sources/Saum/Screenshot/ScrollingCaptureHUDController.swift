@@ -3,6 +3,8 @@ import SaumCore
 import UniformTypeIdentifiers
 
 /// Manages the live scrolling long-screenshot session, outer border frame, floating HUD, and PNG export.
+/// Architecture: keeps capture callbacks, preview panel, and progress controls scoped to one session.
+/// Troubleshooting: finish disables every HUD action before the session drains and stitches its final frames.
 @MainActor
 final class ScrollingCaptureHUDController {
     var onCompleteStow: ((_ pngData: Data, _ image: NSImage, _ sourceScreenRect: NSRect) -> Void)?
@@ -24,9 +26,11 @@ final class ScrollingCaptureHUDController {
     private var metricsLabel: NSTextField?
     private var hintLabel: NSTextField?
     private var autoScrollButton: NSButton?
+    private var hudButtons: [NSButton] = []
     private var previewPanel: NSPanel?
     private var previewImageView: NSImageView?
     private var busyIndicator: NSProgressIndicator?
+    private var busyLabel: NSTextField?
     private var isFinishing = false
     private var previewHidden = false
 
@@ -223,6 +227,7 @@ final class ScrollingCaptureHUDController {
         let busyLabel = ScreenshotHUDChrome.makeLabel(
             "", font: .systemFont(ofSize: 10, weight: .medium), color: .white.withAlphaComponent(0.7)
         )
+        self.busyLabel = busyLabel
         busyLabel.identifier = NSUserInterfaceItemIdentifier("scroll-busy-label")
         busyLabel.isHidden = true
         rootStack.addArrangedSubview(busyLabel)
@@ -231,6 +236,7 @@ final class ScrollingCaptureHUDController {
             titleKey: "screenshot.scroll.preview_toggle", language: language,
             target: self, action: #selector(handleTogglePreview)
         )
+        hudButtons = rootStack.arrangedSubviews.compactMap { $0 as? NSButton }
 
         container.addSubview(rootStack)
         ScreenshotHUDChrome.pinToEdges(rootStack, of: container)
@@ -271,13 +277,9 @@ final class ScrollingCaptureHUDController {
             hintLabel.stringValue = L10n.string("screenshot.scroll.stitching", language: language)
         }
         busyIndicator?.isHidden = !isFinishing
-        if let label = hudPanel?.contentView?.subviews.compactMap({ $0 as? NSStackView })
-            .flatMap(\.arrangedSubviews).compactMap({ $0 as? NSTextField })
-            .first(where: { $0.identifier?.rawValue == "scroll-busy-label" }) {
-            label.isHidden = !isFinishing
-            if isFinishing {
-                label.stringValue = L10n.string("screenshot.scroll.stitching", language: language)
-            }
+        busyLabel?.isHidden = !isFinishing
+        if isFinishing {
+            busyLabel?.stringValue = L10n.string("screenshot.scroll.stitching", language: language)
         }
 
         if let autoBtn = autoScrollButton {
@@ -326,9 +328,11 @@ final class ScrollingCaptureHUDController {
         previewImageView = nil
         busyIndicator?.stopAnimation(nil)
         busyIndicator = nil
+        busyLabel = nil
         metricsLabel = nil
         hintLabel = nil
         autoScrollButton = nil
+        hudButtons.removeAll()
     }
 
     private func dismissToast(notifyFinished: Bool = false) {
@@ -373,12 +377,10 @@ final class ScrollingCaptureHUDController {
         previewImageView?.image = nil
         previewImageView = nil
         latestProgress = nil
-        hudPanel?.contentView?.subviews.compactMap { $0 as? NSStackView }
-            .flatMap(\.arrangedSubviews).compactMap { $0 as? NSButton }
-            .forEach {
-                $0.isEnabled = false
-                $0.alphaValue = 0.35
-            }
+        hudButtons.forEach {
+            $0.isEnabled = false
+            $0.alphaValue = 0.35
+        }
         busyIndicator?.startAnimation(nil)
         refreshHUD()
     }

@@ -3,6 +3,8 @@ import Foundation
 import SaumCore
 
 /// Observes read-only HAL metadata. A new available output is a connection, even if it is not selected.
+/// Architecture: tracks output routes plus optional AirPods ear and listening-mode properties with generation-scoped listeners.
+/// Troubleshooting: callbacks must use the main dispatch queue and exact registered block for reliable stop/restart cleanup.
 @MainActor
 final class NotchAudioMonitor {
     var onNotice: ((NotchAudioNotice) -> Void)?
@@ -10,19 +12,35 @@ final class NotchAudioMonitor {
     var onRemoval: ((String) -> Void)?
     var onListeningModeChanged: ((AirPodsListeningModeNotice) -> Void)?
 
-    private struct Property: Hashable {
+    /// Architecture: binds one HAL object, selector, scope, and element for observers and typed readers.
+    /// Invariant: listener removal reuses the same address and block on the main dispatch queue.
+    /// Troubleshooting: optional AirPods properties can vanish. Unregister first, then re-check exists before resubscribing.
+    struct Property: Hashable {
+        static let systemObject = AudioObjectID(kAudioObjectSystemObject)
+
         let object: AudioObjectID
         let selector: AudioObjectPropertySelector
         let scope: AudioObjectPropertyScope
+        let element: AudioObjectPropertyElement
 
-        init(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) {
+        init(
+            _ object: AudioObjectID,
+            _ selector: AudioObjectPropertySelector,
+            _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal,
+            _ element: AudioObjectPropertyElement = kAudioObjectPropertyElementMain
+        ) {
             self.object = object
             self.selector = selector
             self.scope = scope
+            self.element = element
+        }
+
+        init(_ object: AudioObjectID, address: AudioObjectPropertyAddress) {
+            self.init(object, address.mSelector, address.mScope, address.mElement)
         }
 
         var address: AudioObjectPropertyAddress {
-            AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+            AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: element)
         }
 
         var exists: Bool {
@@ -46,9 +64,45 @@ final class NotchAudioMonitor {
             var address = self.address
             return AudioObjectGetPropertyData(object, &address, 0, nil, &size, value)
         }
+
+        func readUInt32Values() -> [UInt32]? {
+            var address = self.address
+            var size: UInt32 = 0
+            guard AudioObjectGetPropertyDataSize(object, &address, 0, nil, &size) == noErr,
+                  Int(size).isMultiple(of: MemoryLayout<UInt32>.stride) else { return nil }
+            let count = Int(size) / MemoryLayout<UInt32>.stride
+            guard count > 0 else { return [] }
+            var values = [UInt32](repeating: 0, count: count)
+            let result = values.withUnsafeMutableBytes { buffer in
+                guard let baseAddress = buffer.baseAddress else { return kAudioHardwareBadObjectError }
+                return read(into: baseAddress, size: &size)
+            }
+            guard result == noErr else { return nil }
+            return Array(values.prefix(Int(size) / MemoryLayout<UInt32>.stride))
+        }
+
+        func readUInt32() -> UInt32? {
+            readValue(as: UInt32.self)
+        }
+
+        func readValue<Value>(as type: Value.Type) -> Value? {
+            guard exists else { return nil }
+            let storage = UnsafeMutableRawPointer.allocate(byteCount: MemoryLayout<Value>.size, alignment: MemoryLayout<Value>.alignment)
+            defer { storage.deallocate() }
+            var size = UInt32(MemoryLayout<Value>.size)
+            guard read(into: storage, size: &size) == noErr, size == UInt32(MemoryLayout<Value>.size) else { return nil }
+            return storage.load(as: type)
+        }
+
+        func readString() -> String? {
+            var value: Unmanaged<CFString>?
+            var size = UInt32(MemoryLayout.size(ofValue: value))
+            guard read(into: &value, size: &size) == noErr, let string = value?.takeRetainedValue() else { return nil }
+            return string as String
+        }
     }
 
-    private static let system = AudioObjectID(kAudioObjectSystemObject)
+    private static let system = Property.systemObject
     private static let devices = Property(system, kAudioHardwarePropertyDevices)
     private static let output = kAudioDevicePropertyScopeOutput
     private static let builtInHeadphoneSources: Set<UInt32> = [0x6864706e, 0x68647068] // 'hdpn', 'hdph'
@@ -157,7 +211,7 @@ final class NotchAudioMonitor {
     }
 
     private func refresh() {
-        guard let devices = Self.readValues(Self.devices) else { return }
+        guard let devices = Self.devices.readUInt32Values() else { return }
         var watched: Set<Property> = [Self.devices, Property(Self.system, kAudioHardwarePropertyDefaultOutputDevice)]
         var connected: [String: NotchAudioNotice.Kind] = [:]
         var bluetoothOutputs: Set<String> = []
@@ -186,28 +240,28 @@ final class NotchAudioMonitor {
             let sources = Property(device, kAudioDevicePropertyDataSources, Self.output)
             if transport == .builtIn { watched.formUnion([jack, source, sources]) }
 
-            guard let isAlive = Self.readValue(alive), isAlive != 0,
-                  let outputStreams = Self.readValues(streams), !outputStreams.isEmpty else { continue }
+            guard let isAlive = alive.readUInt32(), isAlive != 0,
+                  let outputStreams = streams.readUInt32Values(), !outputStreams.isEmpty else { continue }
             let terminals = outputStreams.map { Property($0, kAudioStreamPropertyTerminalType) }
             watched.formUnion(terminals)
 
-            let uid = Self.readString(device, kAudioDevicePropertyDeviceUID) ?? "object:\(device)"
+            let uid = Property(device, kAudioDevicePropertyDeviceUID).readString() ?? "object:\(device)"
             let key = switch transport {
             case .builtIn: "built-in-headphone-jack"
             case .bluetooth: NotchAudioOutput.bluetoothConnectionKey(uid)
             default: uid
             }
             let headphoneTerminal = terminals.contains { property in
-                let terminal = Self.readValue(property)
+                let terminal = property.readUInt32()
                 // Apple drivers may expose the USB Audio terminal code directly instead of the HAL FourCC.
                 return terminal == kAudioStreamTerminalTypeHeadphones || terminal == 0x0302 || terminal == 0x0402
             }
-            let deviceName = transport == .bluetooth ? Self.readString(device, kAudioObjectPropertyName) : nil
+            let deviceName = transport == .bluetooth ? Property(device, kAudioObjectPropertyName).readString() : nil
             var kind: NotchAudioNotice.Kind?
             if transport == .builtIn {
-                let connectedJack = Self.readValue(jack).map { $0 != 0 }
+                let connectedJack = jack.readUInt32().map { $0 != 0 }
                 let dedicatedOutput = uid.hasPrefix("BuiltInHeadphoneOutput")
-                let selectedSources = Self.readValues(source) ?? []
+                let selectedSources = source.readUInt32Values() ?? []
                 let selectedHeadphones = selectedSources.contains(where: Self.builtInHeadphoneSources.contains)
                 let terminalIsActive = headphoneTerminal && (connectedJack == true || !selectedSources.contains(Self.builtInSpeakerSource))
                 kind = NotchAudioOutput.kind(transport: transport, headphoneTerminal: terminalIsActive,
@@ -229,8 +283,8 @@ final class NotchAudioMonitor {
                         airPodsProductIDs[key] = pid
                     }
                     let inferredModel = details?.model ?? AirPodsModel.infer(from: [
-                        Self.readString(device, kAudioObjectPropertyModelName),
-                        Self.readString(device, kAudioDevicePropertyModelUID),
+                        Property(device, kAudioObjectPropertyModelName).readString(),
+                        Property(device, kAudioDevicePropertyModelUID).readString(),
                         deviceName,
                         details?.displayName
                     ])
@@ -251,7 +305,7 @@ final class NotchAudioMonitor {
             }
             guard let kind else { continue }
             connected[key] = kind
-            if transport == .usb, let name = Self.readString(device, kAudioObjectPropertyName), !name.isEmpty {
+            if transport == .usb, let name = Property(device, kAudioObjectPropertyName).readString(), !name.isEmpty {
                 usbNames[key] = name
             }
         }
@@ -314,10 +368,10 @@ final class NotchAudioMonitor {
 
     private static func readPlacement(_ device: AudioObjectID) -> NotchAudioNotice.Placement? {
         guard Property(device, budStates).exists else { return nil }
-        guard readValue(Property(device, earDetectionEnabled)) == 1,
-              let side = readValue(Property(device, primaryBudSide)),
-              let states = readValues(Property(device, budStates)),
-              readValue(Property(device, primaryBudSide)) == side else { return .init() }
+        guard Property(device, earDetectionEnabled).readUInt32() == 1,
+              let side = Property(device, primaryBudSide).readUInt32(),
+              let states = Property(device, budStates).readUInt32Values(),
+              Property(device, primaryBudSide).readUInt32() == side else { return .init() }
         return .init(halStates: states, primarySide: side)
     }
 
@@ -326,7 +380,7 @@ final class NotchAudioMonitor {
     }
 
     private static func readListeningMode(_ device: AudioObjectID) -> AirPodsListeningMode? {
-        guard let raw = readValue(Property(device, listeningModeSelector)) else { return nil }
+        guard let raw = Property(device, listeningModeSelector).readUInt32() else { return nil }
         return AirPodsListeningMode(halValue: raw)
     }
 
@@ -476,7 +530,7 @@ final class NotchAudioMonitor {
     }
 
     private static func transport(of device: AudioObjectID) -> NotchAudioOutput.Transport {
-        switch readValue(Property(device, kAudioDevicePropertyTransportType)) {
+        switch Property(device, kAudioDevicePropertyTransportType).readUInt32() {
         case kAudioDeviceTransportTypeBuiltIn: .builtIn
         case kAudioDeviceTransportTypeUSB: .usb
         case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: .bluetooth
@@ -489,40 +543,10 @@ final class NotchAudioMonitor {
         NotchAudioOutput.kind(
             transport: transport,
             headphoneTerminal: headphoneTerminal,
-            manufacturer: transport == .bluetooth ? readString(device, kAudioObjectPropertyManufacturer) : nil,
-            modelName: readString(device, kAudioObjectPropertyModelName),
-            modelUID: readString(device, kAudioDevicePropertyModelUID),
+            manufacturer: transport == .bluetooth ? Property(device, kAudioObjectPropertyManufacturer).readString() : nil,
+            modelName: Property(device, kAudioObjectPropertyModelName).readString(),
+            modelUID: Property(device, kAudioDevicePropertyModelUID).readString(),
             deviceName: deviceName
         )
-    }
-
-    private static func readValues(_ property: Property) -> [UInt32]? {
-        var address = property.address
-        var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(property.object, &address, 0, nil, &size) == noErr else { return nil }
-        guard Int(size).isMultiple(of: MemoryLayout<UInt32>.stride) else { return nil }
-        let count = Int(size) / MemoryLayout<UInt32>.stride
-        guard count > 0 else { return [] }
-        var values = [UInt32](repeating: 0, count: count)
-        let result = values.withUnsafeMutableBytes { buffer in
-            property.read(into: buffer.baseAddress!, size: &size)
-        }
-        guard result == noErr else { return nil }
-        return Array(values.prefix(Int(size) / MemoryLayout<UInt32>.stride))
-    }
-
-    private static func readValue(_ property: Property) -> UInt32? {
-        var value: UInt32 = 0
-        var size = UInt32(MemoryLayout<UInt32>.stride)
-        guard property.read(into: &value, size: &size) == noErr,
-              size == MemoryLayout<UInt32>.stride else { return nil }
-        return value
-    }
-
-    private static func readString(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String? {
-        var value: Unmanaged<CFString>?
-        var size = UInt32(MemoryLayout.size(ofValue: value))
-        guard Property(object, selector).read(into: &value, size: &size) == noErr else { return nil }
-        return value?.takeRetainedValue() as String?
     }
 }

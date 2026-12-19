@@ -2,6 +2,11 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+/// Architecture: Renders one island shell and routes phase-specific payloads to focused child views.
+/// Geometry invariant: The shape is built from the current earRadius and bottomRadius before child content renders.
+/// Lifecycle invariant: Payload clearing and geometry changes stay in the same animation transaction.
+/// Troubleshooting: Inspect phase, effective radius, and surface coordinate space before changing child layout.
+
 // MARK: - Minimalist Notch Island SwiftUI Surface
 
 struct NotchIslandSurfaceView: View {

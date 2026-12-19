@@ -5,6 +5,9 @@ import SceneKit
 import SwiftUI
 import SaumCore
 
+/// Architecture: hosts a cached SceneKit rig while its main-actor coordinator owns pose, alignment, and load generations.
+/// Invariant: the pivot stays at the showcase turntable origin. Front alignment settles to yaw zero before live pose updates.
+/// Troubleshooting: for an empty stage, inspect template generation, cancellation, and required modelRoot node names first.
 struct AirPodsLive3DStageView: NSViewRepresentable {
     @MainActor private static let sharedMetalDevice: MTLDevice? = MTLCreateSystemDefaultDevice()
 

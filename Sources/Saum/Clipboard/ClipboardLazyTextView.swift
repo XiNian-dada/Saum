@@ -13,6 +13,9 @@ enum ClipboardPreviewAction {
     case selectIndex(Int)
 }
 
+/// Architecture: bridges progressive UTF-8 text loading into AppKit without replacing the current scroll origin.
+/// Lifecycle: detach bounds observers and cancel pending chunks when dismantling the representable.
+/// Troubleshooting: detach bounds observers when SwiftUI dismantles the representable.
 struct ClipboardLazyTextView: View {
     let itemID: UUID
     let text: String
@@ -180,8 +183,7 @@ private struct ClipboardTextViewRepresentable: NSViewRepresentable {
             buffer = ClipboardProgressiveTextBuffer(fullText: text)
             let initial = buffer.loadInitial()
             textView?.string = initial
-            scrollView?.contentView.scroll(to: .zero)
-            if let scrollView { scrollView.reflectScrolledClipView(scrollView.contentView) }
+            restoreScrollOrigin(.zero)
             publishProgress()
         }
 
@@ -190,13 +192,9 @@ private struct ClipboardTextViewRepresentable: NSViewRepresentable {
             let upgraded = buffer.upgrade(to: text, preserveFullLoad: didRequestLoadAll)
             textView?.string = upgraded.initial
             if let remaining = upgraded.remaining, !remaining.isEmpty {
-                textView?.textStorage?.append(NSAttributedString(string: remaining, attributes: [
-                    .font: textView?.font ?? .systemFont(ofSize: 12),
-                    .foregroundColor: NSColor.labelColor
-                ]))
+                appendText(remaining)
             }
-            scrollView?.contentView.scroll(to: origin)
-            if let scrollView { scrollView.reflectScrolledClipView(scrollView.contentView) }
+            restoreScrollOrigin(origin)
             publishProgress()
         }
 
@@ -227,16 +225,25 @@ private struct ClipboardTextViewRepresentable: NSViewRepresentable {
         }
 
         private func append(_ chunk: String) {
-            guard let textView else { return }
             let origin = scrollView?.contentView.bounds.origin ?? .zero
+            appendText(chunk)
+            restoreScrollOrigin(origin)
+            publishProgress()
+        }
+
+        private func appendText(_ text: String) {
+            guard let textView else { return }
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: textView.font ?? .systemFont(ofSize: 12),
                 .foregroundColor: NSColor.labelColor
             ]
-            textView.textStorage?.append(NSAttributedString(string: chunk, attributes: attributes))
-            scrollView?.contentView.scroll(to: origin)
-            if let scrollView { scrollView.reflectScrolledClipView(scrollView.contentView) }
-            publishProgress()
+            textView.textStorage?.append(NSAttributedString(string: text, attributes: attributes))
+        }
+
+        private func restoreScrollOrigin(_ origin: NSPoint) {
+            guard let scrollView else { return }
+            scrollView.contentView.scroll(to: origin)
+            scrollView.reflectScrolledClipView(scrollView.contentView)
         }
 
         private func publishProgress() {

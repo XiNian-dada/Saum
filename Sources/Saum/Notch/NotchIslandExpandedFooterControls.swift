@@ -1,6 +1,11 @@
 import SwiftUI
 import SaumCore
 
+/// Architecture: Owns expanded footer actions that bridge user intent into the island action router.
+/// Geometry invariant: Footer controls stay below the content and use the same capsule chrome as sibling actions.
+/// Lifecycle invariant: Button actions are synchronous sends, so no footer task outlives the expanded surface.
+/// Troubleshooting: Check action routing and reduced-motion styling before changing footer spacing.
+
 // MARK: - Expanded Notch Footer Timer & Keep-Awake Controls
 
 extension NotchIslandSurfaceView {
@@ -210,24 +215,44 @@ extension NotchIslandSurfaceView {
         Button(appState.t("keep_awake.stop"), action: actions.handler(.stopKeepAwake))
     }
 
-    private func footerCircleDismissButton(
+    private func footerCircleButton(
         minHitWidth: CGFloat,
         helpText: String,
+        fill: Color,
+        scale: CGFloat,
+        litBorder: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Image(systemName: "xmark")
                 .font(.system(size: 10, weight: .semibold))
-                .scaleEffect(0.82)
+                .scaleEffect(scale)
                 .foregroundStyle(NotchInk.secondary)
                 .frame(width: 22, height: 22)
                 .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.14))
-                .background(Color.white.opacity(0.10), in: Circle())
+                .background(fill, in: Circle())
+                .overlay {
+                    if litBorder {
+                        NotchTopLitBorder(
+                            shape: Circle(), topOpacity: NotchSurface.controlTopRimOpacity,
+                            bottomOpacity: NotchSurface.controlBottomRimOpacity
+                        )
+                    }
+                }
                 .frame(minWidth: minHitWidth, minHeight: 28)
                 .contentShape(Rectangle())
         }
         .buttonStyle(NotchTactileButtonStyle())
         .help(helpText)
+    }
+
+    private func footerCircleDismissButton(
+        minHitWidth: CGFloat, helpText: String, action: @escaping () -> Void
+    ) -> some View {
+        footerCircleButton(
+            minHitWidth: minHitWidth, helpText: helpText,
+            fill: Color.white.opacity(0.10), scale: 0.82, action: action
+        )
     }
 
     private func footerTintedPillBackground(tint: Color, borderOpacity: Double) -> some View {
@@ -261,27 +286,9 @@ extension NotchIslandSurfaceView {
     }
 
     func footerPresetCloseButton(action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: "xmark")
-                .font(.system(size: 10, weight: .semibold))
-                .scaleEffect(0.84)
-                .foregroundStyle(NotchInk.secondary)
-                .frame(width: 22, height: 22)
-                .background(
-                    ZStack {
-                        Circle().fill(NotchSurface.controlFill)
-                        HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
-                    }
-                )
-                .overlay(NotchTopLitBorder(
-                    shape: Circle(),
-                    topOpacity: NotchSurface.controlTopRimOpacity,
-                    bottomOpacity: NotchSurface.controlBottomRimOpacity
-                ))
-                .clipShape(Circle())
-                .frame(minWidth: 28, minHeight: 28)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(NotchTactileButtonStyle())
+        footerCircleButton(
+            minHitWidth: 28, helpText: "",
+            fill: NotchSurface.controlFill, scale: 0.84, litBorder: true, action: action
+        )
     }
 }

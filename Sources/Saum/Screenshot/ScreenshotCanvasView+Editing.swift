@@ -1,6 +1,9 @@
 import AppKit
 import SaumCore
 
+/// Architecture: moves selections and annotation drafts through the canvas-local top-left coordinate space.
+/// Lifecycle: commit or cancel inline text before discarding its field or ending a drag.
+/// Troubleshooting: preserve marked-text routing before consuming Escape, Return, or editing shortcuts.
 @MainActor
 extension ScreenshotCanvasView {
     func drawAnnotationSelection(in context: CGContext, selection: CGRect) {
@@ -46,8 +49,7 @@ extension ScreenshotCanvasView {
         selectedAnnotationID = nil
         if handle == nil {
             if !history.items.isEmpty {
-                updateToolbarState()
-                needsDisplay = true
+                refreshToolbarAndDisplay()
                 return true
             }
             history = ScreenshotAnnotationHistory()
@@ -78,8 +80,7 @@ extension ScreenshotCanvasView {
         annotationDragInitial = nil
         annotationDragItems = []
         activeDraft = nil
-        updateToolbarState()
-        needsDisplay = true
+        refreshToolbarAndDisplay()
         return true
     }
 
@@ -126,9 +127,7 @@ extension ScreenshotCanvasView {
                 currentTool = tools[number - 1]
                 discardDeadline = 0
                 selectedAnnotationID = nil
-                updateToolbarState()
-                refreshCursor()
-                needsDisplay = true
+                refreshToolAppearance()
                 return true
             }
             if event.charactersIgnoringModifiers?.lowercased() == "p", selectionRect != nil {
@@ -138,8 +137,7 @@ extension ScreenshotCanvasView {
             if [51, 117].contains(event.keyCode), let selectedAnnotationID {
                 history.replace(history.items.filter { $0.id != selectedAnnotationID })
                 self.selectedAnnotationID = nil
-                updateToolbarState()
-                needsDisplay = true
+                refreshToolbarAndDisplay()
                 return true
             }
         }
@@ -174,9 +172,7 @@ extension ScreenshotCanvasView {
         if currentTool != .select {
             activeDraft = nil
             currentTool = .select
-            updateToolbarState()
-            refreshCursor()
-            needsDisplay = true
+            refreshToolAppearance()
             return
         }
         if !history.items.isEmpty, ProcessInfo.processInfo.systemUptime > discardDeadline {
@@ -276,8 +272,7 @@ extension ScreenshotCanvasView {
                 fontSize: currentStrokeWidth.textPointSize
             )
             history.push(annotation)
-            updateToolbarState()
-            needsDisplay = true
+            refreshToolbarAndDisplay()
         }
     }
 
@@ -307,15 +302,13 @@ extension ScreenshotCanvasView {
 
     func performUndo() {
         if history.undo() {
-            updateToolbarState()
-            needsDisplay = true
+            refreshToolbarAndDisplay()
         }
     }
 
     func performRedo() {
         if history.redo() {
-            updateToolbarState()
-            needsDisplay = true
+            refreshToolbarAndDisplay()
         }
     }
 

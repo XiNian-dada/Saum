@@ -3,6 +3,9 @@ import Foundation
 import SwiftUI
 import SaumCore
 
+/// Architecture: Owns the shelf panel and presentation transaction, separate from discovery and activation.
+/// Performance: Reuses the panel and animates its layer without rebuilding window ownership.
+/// Troubleshooting: Inspect visibility, screen selection, and reversal state when presentation stalls.
 extension MenuBarOverflowController {
     // MARK: - Panel Layout & Presentation
 

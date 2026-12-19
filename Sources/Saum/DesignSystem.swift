@@ -3,6 +3,9 @@ import QuartzCore
 import SwiftUI
 import SaumCore
 
+/// Architecture: Shared design primitives keep transitions, cards, badges, and row surfaces visually consistent.
+/// Performance: High-frequency hover is layer-only and never invalidates SwiftUI state.
+/// Troubleshooting: If hover sticks, inspect tracking-area teardown and effective-appearance color resolution.
 enum SaumMotion {
     /// Tactile spring for interactive disclosures, pills, and presets.
     static let snappy: Animation = .spring(duration: 0.28, bounce: 0.22)
@@ -19,37 +22,27 @@ enum SaumMotion {
 
 extension AnyTransition {
     /// Anchor-aware top disclosure reveal with fast exit so collapsing rows never feel sluggish.
-    static var appleReveal: AnyTransition {
-        anchoredCardSwap(insertionScale: 0.96, insertionY: -5, removalScale: 0.98, removalY: -3, exitDuration: 0.15)
-    }
+    static var appleReveal: AnyTransition { anchoredCardSwap(insertionScale: 0.96, insertionY: -5, removalScale: 0.98, removalY: -3, exitDuration: 0.15) }
 
     /// Subtle spatial card swap for section and editor transitions.
-    static var appleCardSwap: AnyTransition {
-        anchoredCardSwap(insertionScale: 0.975, insertionY: 6, removalScale: 0.985, removalY: -4, exitDuration: 0.14)
-    }
+    static var appleCardSwap: AnyTransition { anchoredCardSwap(insertionScale: 0.975, insertionY: 6, removalScale: 0.985, removalY: -4, exitDuration: 0.14) }
 
     static var appleControlSwap: AnyTransition {
-        anchoredCardSwap(
-            insertionScale: 0.98, insertionY: -3, removalScale: nil, removalY: 0,
-            exitDuration: 0.10, insertionDuration: 0.18, insertionDelay: 0.10
-        )
+        anchoredCardSwap(insertionScale: 0.98, insertionY: -3, removalScale: nil, removalY: 0,
+                         exitDuration: 0.10, insertionDuration: 0.18, insertionDelay: 0.10)
     }
 
     private static func anchoredCardSwap(
         insertionScale: CGFloat, insertionY: CGFloat, removalScale: CGFloat?, removalY: CGFloat,
         exitDuration: Double, insertionDuration: Double? = nil, insertionDelay: Double = 0
     ) -> AnyTransition {
-        let insertion = AnyTransition.opacity
-            .combined(with: .scale(scale: insertionScale, anchor: .top))
+        let insertion = AnyTransition.opacity.combined(with: .scale(scale: insertionScale, anchor: .top))
             .combined(with: .offset(y: insertionY))
         let removal = removalScale.map {
-            AnyTransition.opacity
-                .combined(with: .scale(scale: $0, anchor: .top))
+            AnyTransition.opacity.combined(with: .scale(scale: $0, anchor: .top))
                 .combined(with: .offset(y: removalY))
         } ?? .opacity
-        let animatedInsertion = insertionDuration.map {
-            insertion.animation(.easeOut(duration: $0).delay(insertionDelay))
-        } ?? insertion
+        let animatedInsertion = insertionDuration.map { insertion.animation(.easeOut(duration: $0).delay(insertionDelay)) } ?? insertion
         return .asymmetric(
             insertion: animatedInsertion,
             removal: removal.animation(.easeOut(duration: exitDuration))
@@ -104,14 +97,20 @@ struct SectionEntrance<Value: Hashable & Sendable>: ViewModifier {
 }
 
 extension View {
-    func appleNumericRoll(value: Double) -> some View {
-        modifier(AppleNumericRollModifier(value: value))
-    }
+    func appleNumericRoll(value: Double) -> some View { modifier(AppleNumericRollModifier(value: value)) }
 }
 
 extension Color {
-    static var readableSecondary: Color {
-        Color(nsColor: .secondaryLabelColor)
+    static var readableSecondary: Color { Color(nsColor: .secondaryLabelColor) }
+}
+
+extension View {
+    func readableSecondaryText(font: Font = .subheadline) -> some View {
+        self.font(font).foregroundStyle(Color.readableSecondary)
+    }
+
+    func readableSecondaryNumericText(font: Font = .subheadline) -> some View {
+        readableSecondaryText(font: font).monospacedDigit()
     }
 }
 
@@ -149,44 +148,34 @@ struct SurfaceCard<Content: View>: View {
 
     var body: some View {
         let isHighContrast = (colorSchemeContrast == .increased)
+        let shape = RoundedRectangle(cornerRadius: SaumRadius.card, style: .continuous)
 
-        let fillColor: Color = {
-            if reduceTransparency { return Color(nsColor: .controlBackgroundColor) }
-            if let tint {
-                return tint.opacity(colorScheme == .dark ? (isHighContrast ? 0.16 : 0.11) : (isHighContrast ? 0.12 : 0.08))
-            }
-            return colorScheme == .dark
-                ? Color.white.opacity(isHighContrast ? 0.11 : 0.075)
-                : Color.white.opacity(isHighContrast ? 0.88 : 0.76)
-        }()
+        let fillColor = if reduceTransparency {
+            Color(nsColor: .controlBackgroundColor)
+        } else if let tint {
+            tint.opacity(colorScheme == .dark ? (isHighContrast ? 0.16 : 0.11) : (isHighContrast ? 0.12 : 0.08))
+        } else if colorScheme == .dark {
+            Color.white.opacity(isHighContrast ? 0.11 : 0.075)
+        } else {
+            Color.white.opacity(isHighContrast ? 0.88 : 0.76)
+        }
 
-        let strokeColor: Color = {
-            if let tint {
-                return tint.opacity(isHighContrast ? 0.72 : 0.42)
-            }
-            return colorScheme == .dark
-                ? Color.white.opacity(isHighContrast ? 0.42 : 0.095)
-                : Color.black.opacity(isHighContrast ? 0.38 : 0.085)
-        }()
+        let strokeColor = if let tint {
+            tint.opacity(isHighContrast ? 0.72 : 0.42)
+        } else if colorScheme == .dark {
+            Color.white.opacity(isHighContrast ? 0.42 : 0.095)
+        } else {
+            Color.black.opacity(isHighContrast ? 0.38 : 0.085)
+        }
 
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: SaumRadius.card, style: .continuous)
-                    .fill(fillColor)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: SaumRadius.card, style: .continuous)
-                            .strokeBorder(strokeColor, lineWidth: isHighContrast ? 1.15 : 0.75)
-                    )
-                    .shadow(
-                        color: colorScheme == .light && !reduceTransparency && !isHighContrast && tint == nil
-                            ? Color.black.opacity(0.035)
-                            : .clear,
-                        radius: 6,
-                        x: 0,
-                        y: 2
-                    )
+                shape.fill(fillColor)
+                    .overlay(shape.strokeBorder(strokeColor, lineWidth: isHighContrast ? 1.15 : 0.75))
+                    .shadow(color: colorScheme == .light && !reduceTransparency && !isHighContrast && tint == nil
+                            ? Color.black.opacity(0.035) : .clear, radius: 6, x: 0, y: 2)
             )
     }
 }
@@ -198,6 +187,7 @@ struct StatusBadge: View {
 
     var body: some View {
         let isHighContrast = (colorSchemeContrast == .increased)
+        let capsule = Capsule()
         Text(text)
             .font(.subheadline.weight(.semibold))
             .lineLimit(1)
@@ -205,12 +195,10 @@ struct StatusBadge: View {
             .foregroundStyle(color)
             .padding(.horizontal, 8.5)
             .padding(.vertical, 3.5)
-            .background(color.opacity(isHighContrast ? 0.24 : 0.16))
-            .clipShape(Capsule())
-            .overlay(
-                Capsule()
-                    .strokeBorder(color.opacity(isHighContrast ? 0.68 : 0.30), lineWidth: isHighContrast ? 1.0 : 0.6)
-            )
+            .background {
+                capsule.fill(color.opacity(isHighContrast ? 0.24 : 0.16))
+                    .overlay(capsule.strokeBorder(color.opacity(isHighContrast ? 0.68 : 0.30), lineWidth: isHighContrast ? 1.0 : 0.6))
+            }
             .fixedSize(horizontal: true, vertical: false)
     }
 }
@@ -223,66 +211,55 @@ struct HealthPill: View {
     let state: AppState
     var onTap: (() -> Void)? = nil
 
-    private var hasAlerts: Bool {
-        criticalCount > 0 || warningCount > 0
-    }
-
-    private var containerColor: Color {
-        if criticalCount > 0 { return SaumPalette.critical }
-        if warningCount > 0 { return SaumPalette.warning }
-        return SaumPalette.normal
-    }
-
-    private var statusText: String {
-        if criticalCount > 0 && warningCount > 0 {
-            return "\(state.f("health.critical_short_fmt", criticalCount)) · \(state.f("health.warning_short_fmt", warningCount))"
+    private var status: (color: Color, text: String, symbol: String, hasAlerts: Bool) {
+        switch (criticalCount > 0, warningCount > 0) {
+        case (true, true):
+            return (
+                SaumPalette.critical,
+                "\(state.f("health.critical_short_fmt", criticalCount)) · \(state.f("health.warning_short_fmt", warningCount))",
+                "exclamationmark.octagon.fill",
+                true
+            )
+        case (true, false):
+            return (SaumPalette.critical, state.f("health.critical_count", criticalCount), "exclamationmark.octagon.fill", true)
+        case (false, true):
+            return (SaumPalette.warning, state.f("health.warning_count", warningCount), "exclamationmark.triangle.fill", true)
+        case (false, false):
+            return (SaumPalette.normal, state.t("health.healthy"), "checkmark.circle.fill", false)
         }
-        if criticalCount > 0 { return state.f("health.critical_count", criticalCount) }
-        if warningCount > 0 { return state.f("health.warning_count", warningCount) }
-        return state.t("health.healthy")
-    }
-
-    private var statusSymbol: String {
-        if criticalCount > 0 { return "exclamationmark.octagon.fill" }
-        if warningCount > 0 { return "exclamationmark.triangle.fill" }
-        return "checkmark.circle.fill"
     }
 
     var body: some View {
         let isHighContrast = (colorSchemeContrast == .increased)
+        let capsule = Capsule()
+        let summary = status
         let content = HStack(spacing: 6) {
-            Image(systemName: statusSymbol)
+            Image(systemName: summary.symbol)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(containerColor)
+                .foregroundStyle(summary.color)
                 .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-                .animation(reduceMotion ? nil : SaumMotion.smooth, value: statusSymbol)
-            Text(statusText)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Color.readableSecondary)
+                .animation(reduceMotion ? nil : SaumMotion.smooth, value: summary.symbol)
+            Text(summary.text)
+                .readableSecondaryNumericText(font: .subheadline.weight(.semibold))
                 .lineLimit(1)
-                .monospacedDigit()
                 .contentTransition(.opacity)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: statusText)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: summary.text)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 4.5)
         .background(
             ZStack {
-                Capsule()
-                    .fill(containerColor.opacity(isHighContrast ? 0.22 : 0.14))
-                if hasAlerts && onTap != nil {
+                capsule.fill(summary.color.opacity(isHighContrast ? 0.22 : 0.14))
+                if summary.hasAlerts && onTap != nil {
                     HoverHighlightBackdrop(isCapsule: true, hoverAlpha: 0.08)
                 }
             }
-            .overlay(
-                Capsule()
-                    .strokeBorder(containerColor.opacity(isHighContrast ? 0.68 : 0.30), lineWidth: isHighContrast ? 1.0 : 0.7)
-            )
+            .overlay(capsule.strokeBorder(summary.color.opacity(isHighContrast ? 0.68 : 0.30), lineWidth: isHighContrast ? 1.0 : 0.7))
         )
         .contentShape(Capsule())
         .clipShape(Capsule())
 
-        if hasAlerts, let onTap {
+        if summary.hasAlerts, let onTap {
             Button(action: onTap) {
                 content
             }
@@ -312,9 +289,7 @@ struct AnimatedGaugeBar: View {
                 .fill(Color.primary.opacity(isHighContrast ? 0.16 : 0.10))
             if clampedProgress > 0.001 {
                 Rectangle()
-                    .fill(
-                        tint
-                    )
+                    .fill(tint)
                     .scaleEffect(x: clampedProgress, y: 1.0, anchor: .leading)
                     .animation(reduceMotion ? nil : SaumMotion.metric, value: clampedProgress)
                     .clipShape(Capsule())
@@ -368,12 +343,7 @@ private struct HoverHighlightRepresentable: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: HoverBackdropNSView, context: Context) {
-        nsView.configure(
-            cornerRadius: cornerRadius,
-            isCapsule: isCapsule,
-            hoverColor: hoverColor,
-            hoverAlpha: hoverAlpha
-        )
+        nsView.configure(cornerRadius: cornerRadius, isCapsule: isCapsule, hoverColor: hoverColor, hoverAlpha: hoverAlpha)
     }
 }
 
@@ -398,7 +368,7 @@ final class HoverBackdropNSView: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+        return nil
     }
 
     // Never intercept clicks, drags, or scroll wheel events.
@@ -447,12 +417,8 @@ final class HoverBackdropNSView: NSView {
         if let existing = trackingArea {
             removeTrackingArea(existing)
         }
-        let area = NSTrackingArea(
-            rect: .zero,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                  owner: self, userInfo: nil)
         addTrackingArea(area)
         trackingArea = area
     }
@@ -479,17 +445,16 @@ final class HoverBackdropNSView: NSView {
 
     private func updateCornerRadius() {
         let radius = isCapsule ? (bounds.height * 0.5) : cornerRadius
-        if layer?.cornerRadius != radius {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            layer?.cornerRadius = radius
-            CATransaction.commit()
-        }
+        if layer?.cornerRadius != radius { updateLayer(cornerRadius: radius, animated: false) }
     }
 
     private func applyHoverColor(animated: Bool) {
         let targetCGColor = isHovered ? cachedHoverCGColor : Self.clearCGColor
+        updateLayer(backgroundColor: targetCGColor, animated: animated)
+    }
 
+    private func updateLayer(backgroundColor: CGColor? = nil, cornerRadius: CGFloat? = nil, animated: Bool) {
+        guard let layer else { return }
         CATransaction.begin()
         if animated {
             CATransaction.setAnimationDuration(isHovered ? 0.10 : 0.14)
@@ -497,7 +462,8 @@ final class HoverBackdropNSView: NSView {
         } else {
             CATransaction.setDisableActions(true)
         }
-        layer?.backgroundColor = targetCGColor
+        if let backgroundColor { layer.backgroundColor = backgroundColor }
+        if let cornerRadius { layer.cornerRadius = cornerRadius }
         CATransaction.commit()
     }
 }
@@ -646,10 +612,6 @@ struct NotchOptionalMatchedGeometry: ViewModifier {
     var properties: MatchedGeometryProperties = .frame
 
     func body(content: Content) -> some View {
-        if let namespace {
-            content.matchedGeometryEffect(id: id, in: namespace, properties: properties)
-        } else {
-            content
-        }
+        if let namespace { content.matchedGeometryEffect(id: id, in: namespace, properties: properties) } else { content }
     }
 }

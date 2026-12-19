@@ -24,6 +24,9 @@ private struct ScreenshotExportResult: Sendable {
 // MARK: - Overlay Window Controller
 
 /// Manages the full-screen screenshot selection, annotation canvas, floating toolbar, and Retina PNG export.
+/// Architecture: owns capture-to-export tasks and invalidates them with session generations on dismissal
+/// Coordinates: captured pixels are top-left image pixels and overlay frames are AppKit screen points.
+/// Troubleshooting: export tasks are generation-guarded and dismissal invalidates them before releasing the canvas.
 @MainActor
 final class ScreenshotOverlayWindowController: NSObject {
     var onConfirmStow: ((_ pngData: Data, _ image: NSImage, _ sourceScreenRect: NSRect) -> Void)?
@@ -80,14 +83,13 @@ final class ScreenshotOverlayWindowController: NSObject {
             defer: false,
             screen: capture.screen
         )
-        window.level = .screenSaver
-        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        window.backgroundColor = .clear
-        window.isOpaque = false
-        window.hasShadow = false
-        window.ignoresMouseEvents = false
-        window.acceptsMouseMovedEvents = true
-        window.isReleasedWhenClosed = false
+        ScreenshotHUDChrome.configureWindow(
+            window,
+            level: .screenSaver,
+            collectionBehavior: [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary],
+            hasShadow: false,
+            acceptsMouseMovedEvents: true
+        )
         window.setFrame(screenFrame, display: true)
 
         let canvas = ScreenshotCanvasView(

@@ -4,6 +4,8 @@ import IOKit
 import OSLog
 import SaumCore
 
+/// IOKit match iterators and Disk Arbitration callbacks share this monitor's main-queue lifetime and retained context.
+/// Troubleshooting: stop detaches both dispatch queues before releasing iterators, the notification port, and pending tasks.
 @MainActor
 final class NotchUSBMonitor {
     static let log = Logger(subsystem: "com.leeinx.saum", category: "USB")
@@ -28,14 +30,12 @@ final class NotchUSBMonitor {
             self.port = port
             IONotificationPortSetDispatchQueue(port, .main)
             let removal = IOServiceAddMatchingNotification(port, kIOTerminatedNotification, IOServiceMatching("IOUSBHostDevice"), { context, iterator in
-                guard let context else { return }
-                MainActor.assumeIsolated { Unmanaged<NotchUSBMonitor>.fromOpaque(context).takeUnretainedValue().drain(iterator, removed: true) }
+                MainActor.assumeIsolated { NotchUSBMonitor.monitor(from: context)?.drain(iterator, removed: true) }
             }, context, &removals)
             if removal == KERN_SUCCESS { drain(removals, removed: true) }
 
             let arrival = IOServiceAddMatchingNotification(port, kIOFirstMatchNotification, IOServiceMatching("IOUSBHostDevice"), { context, iterator in
-                guard let context else { return }
-                MainActor.assumeIsolated { Unmanaged<NotchUSBMonitor>.fromOpaque(context).takeUnretainedValue().drain(iterator) }
+                MainActor.assumeIsolated { NotchUSBMonitor.monitor(from: context)?.drain(iterator) }
             }, context, &arrivals)
             if arrival == KERN_SUCCESS { drain(arrivals, existing: true) }
             Self.log.notice("IOKit listening arrival=\(arrival) removal=\(removal)")
@@ -53,29 +53,31 @@ final class NotchUSBMonitor {
             if let disk = DADiskCreateFromVolumePath(nil, session, url as CFURL) { readVolume(disk, existing: true) }
         }
         DARegisterDiskAppearedCallback(session, nil, { disk, context in
-            guard let context else { return }
-            MainActor.assumeIsolated { Unmanaged<NotchUSBMonitor>.fromOpaque(context).takeUnretainedValue().readVolume(disk) }
+            MainActor.assumeIsolated { NotchUSBMonitor.monitor(from: context)?.readVolume(disk) }
         }, context)
         DARegisterDiskDescriptionChangedCallback(session, nil, [kDADiskDescriptionVolumePathKey] as CFArray, { disk, _, context in
-            guard let context else { return }
-            MainActor.assumeIsolated { Unmanaged<NotchUSBMonitor>.fromOpaque(context).takeUnretainedValue().readVolume(disk) }
+            MainActor.assumeIsolated { NotchUSBMonitor.monitor(from: context)?.readVolume(disk) }
         }, context)
         DARegisterDiskUnmountApprovalCallback(session, nil, { disk, context in
-            if let context, let bsd = DADiskGetBSDName(disk) {
-                MainActor.assumeIsolated {
-                    let monitor = Unmanaged<NotchUSBMonitor>.fromOpaque(context).takeUnretainedValue()
-                    let key = String(cString: bsd)
-                    if monitor.connections.deviceID(forDisk: key) != nil { monitor.unmountRequests[key] = .now }
-                }
+            MainActor.assumeIsolated {
+                guard let monitor = NotchUSBMonitor.monitor(from: context), let bsd = DADiskGetBSDName(disk) else { return }
+                let key = String(cString: bsd)
+                if monitor.connections.deviceID(forDisk: key) != nil { monitor.unmountRequests[key] = .now }
             }
             return nil
         }, context)
         DARegisterDiskDisappearedCallback(session, nil, { disk, context in
-            guard let context, let bsd = DADiskGetBSDName(disk) else { return }
-            MainActor.assumeIsolated { Unmanaged<NotchUSBMonitor>.fromOpaque(context).takeUnretainedValue().unmount(String(cString: bsd), confirmed: false) }
+            MainActor.assumeIsolated {
+                guard let monitor = NotchUSBMonitor.monitor(from: context), let bsd = DADiskGetBSDName(disk) else { return }
+                monitor.unmount(String(cString: bsd), confirmed: false)
+            }
         }, context)
         DASessionSetDispatchQueue(session, .main)
         Self.log.notice("Disk Arbitration listening")
+    }
+
+    private nonisolated static func monitor(from context: UnsafeMutableRawPointer?) -> NotchUSBMonitor? {
+        context.map { Unmanaged<NotchUSBMonitor>.fromOpaque($0).takeUnretainedValue() }
     }
 
     func stop() {

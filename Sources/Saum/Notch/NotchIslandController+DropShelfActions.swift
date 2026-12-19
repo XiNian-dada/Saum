@@ -2,6 +2,11 @@ import AppKit
 import Quartz
 import SwiftUI
 
+/// Architecture: Hosts Quick Look, sharing, and open-panel anchors used by Drop Shelf tiles.
+/// Geometry invariant: Anchor views are hit-test transparent and inherit the tile's layout without resizing it.
+/// Lifecycle invariant: Preview leases are released when the panel or anchor is dismantled.
+/// Troubleshooting: Check first responder status, preview lease ownership, and panel data source identity.
+
 @MainActor
 final class DropShelfTileActions: NSView, @MainActor QLPreviewPanelDataSource, @MainActor QLPreviewPanelDelegate {
     private var previewURLs: [URL] = []

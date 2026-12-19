@@ -1,6 +1,9 @@
 import SwiftUI
 import SaumCore
 
+/// Architecture: composes audio notices into local glyphs and serializes per-ear AirPods case poses on the main actor.
+/// Invariant: vector cases stay on the 54 × 28 point canvas, and each placement update preserves unspecified ear state.
+/// Troubleshooting: if a fast return is lost, inspect queued placement order and cancellation before changing animation timing.
 enum AirPodsReadout {
     case name, left, right, indicator
 }

@@ -1,5 +1,8 @@
 import Foundation
 
+/// Architecture: Persists preference snapshots through the debounced AppState save path.
+/// Performance: Multiple control changes coalesce into one scheduled write.
+/// Troubleshooting: Check persistence suppression and the pending save task before investigating stale settings.
 extension AppState {
     public func flushPendingPreferencesSave() {
         guard !suppressPreferencesPersistence else {

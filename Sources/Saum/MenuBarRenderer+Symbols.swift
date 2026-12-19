@@ -4,7 +4,34 @@ import CoreText
 import Foundation
 import SaumCore
 
+/// Architecture: Builds and caches reusable symbols, meter specimens, and bitmap drawing helpers.
+/// Performance: Symbol rasterization is lazy and shared by the status item and settings previews.
+/// Troubleshooting: Verify icon role, color key, and scale before debugging a missing glyph.
 extension MenuBarRenderer {
+    static func makeTextLine(
+        _ text: String,
+        attributes: [NSAttributedString.Key: Any]
+    ) -> (line: CTLine, width: CGFloat) {
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
+        return (line, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)))
+    }
+
+    static func drawText(_ line: CTLine, at position: CGPoint, in context: CGContext) {
+        context.textPosition = position
+        CTLineDraw(line, context)
+    }
+
+    static func drawCentered(
+        _ symbol: CachedSymbol,
+        x: CGFloat,
+        centerY: CGFloat,
+        scale: CGFloat,
+        in context: CGContext
+    ) {
+        let origin = CGPoint(x: snap(x, scale: scale), y: snap(centerY - symbol.size.height / 2, scale: scale))
+        context.draw(symbol.cgImage, in: CGRect(origin: origin, size: symbol.size))
+    }
+
     static func drawHairline(
         x: CGFloat,
         centerY: CGFloat,
@@ -18,10 +45,10 @@ extension MenuBarRenderer {
         let snappedX = snap(x - thickness * 0.5, scale: s)
         let snappedY = snap(centerY - height * 0.5, scale: s)
         let snappedH = snap(height, scale: s)
-        ctx.saveGState()
-        ctx.setFillColor(color.cgColor)
-        ctx.fill(CGRect(x: snappedX, y: snappedY, width: thickness, height: snappedH))
-        ctx.restoreGState()
+        withSavedGraphicsState(of: ctx) {
+            ctx.setFillColor(color.cgColor)
+            ctx.fill(CGRect(x: snappedX, y: snappedY, width: thickness, height: snappedH))
+        }
     }
 
     static func specimen(_ item: MetricItem, scale: CGFloat) -> NSImage {
@@ -52,9 +79,7 @@ extension MenuBarRenderer {
         }
         guard let overlayName = item.overlaySymbol,
               let ov = cachedSymbol(.symbol(overlayName), role: 2, colorKey: colorKey, color: color, scale: scale) else {
-            let image = NSImage(cgImage: sym.cgImage, size: sym.size)
-            image.isTemplate = false
-            return image
+            return monochromeImage(for: sym)
         }
 
         let overhang: CGFloat = 3.0
@@ -62,9 +87,7 @@ extension MenuBarRenderer {
         let totalW = ceil(sym.size.width + overhang)
         let totalH = ceil(sym.size.height + padBottom)
         guard let ctx = makeBitmapContext(width: totalW, height: totalH, scale: scale) else {
-            let fallback = NSImage(cgImage: sym.cgImage, size: sym.size)
-            fallback.isTemplate = false
-            return fallback
+            return monochromeImage(for: sym)
         }
         ctx.interpolationQuality = .high
         ctx.draw(sym.cgImage, in: CGRect(x: 0, y: padBottom, width: sym.size.width, height: sym.size.height))
@@ -73,14 +96,8 @@ extension MenuBarRenderer {
         let ovY = snap(max(0.5, padBottom - 2.0), scale: scale)
         drawOverlayBadge(ov, at: CGPoint(x: ovX, y: ovY), in: ctx)
 
-        guard let cg = ctx.makeImage() else {
-            let fallback = NSImage(cgImage: sym.cgImage, size: sym.size)
-            fallback.isTemplate = false
-            return fallback
-        }
-        let image = NSImage(cgImage: cg, size: NSSize(width: totalW, height: totalH))
-        image.isTemplate = false
-        return image
+        guard let cg = ctx.makeImage() else { return monochromeImage(for: sym) }
+        return monochromeImage(cg, size: NSSize(width: totalW, height: totalH))
     }
 
     static func cachedSymbol(
@@ -148,10 +165,10 @@ extension MenuBarRenderer {
             symbol.draw(in: NSRect(origin: drawOrigin, size: ptSize))
             NSGraphicsContext.restoreGraphicsState()
         } else if case let .artwork(icon, level) = mark {
-            ctx.saveGState()
-            ctx.translateBy(x: drawOrigin.x, y: drawOrigin.y)
-            MenuBarMeterArtwork.draw(icon, level: level, in: ctx)
-            ctx.restoreGState()
+            withSavedGraphicsState(of: ctx) {
+                ctx.translateBy(x: drawOrigin.x, y: drawOrigin.y)
+                MenuBarMeterArtwork.draw(icon, level: level, in: ctx)
+            }
         }
 
         if let rect = fillRect {
@@ -191,10 +208,26 @@ extension MenuBarRenderer {
 
     static func drawOverlayBadge(_ ov: CachedSymbol, at origin: CGPoint, in ctx: CGContext) {
         let ovRect = CGRect(origin: origin, size: ov.size)
-        ctx.saveGState()
-        ctx.setBlendMode(.clear)
-        ctx.fillEllipse(in: ovRect.insetBy(dx: -1.1, dy: -1.1))
-        ctx.restoreGState()
+        withSavedGraphicsState(of: ctx) {
+            ctx.setBlendMode(.clear)
+            ctx.fillEllipse(in: ovRect.insetBy(dx: -1.1, dy: -1.1))
+        }
         ctx.draw(ov.cgImage, in: ovRect)
+    }
+
+    static func withSavedGraphicsState<T>(of context: CGContext, drawing: () throws -> T) rethrows -> T {
+        context.saveGState()
+        defer { context.restoreGState() }
+        return try drawing()
+    }
+
+    private static func monochromeImage(for symbol: CachedSymbol) -> NSImage {
+        monochromeImage(symbol.cgImage, size: symbol.size)
+    }
+
+    private static func monochromeImage(_ cgImage: CGImage, size: CGSize) -> NSImage {
+        let image = NSImage(cgImage: cgImage, size: size)
+        image.isTemplate = false
+        return image
     }
 }

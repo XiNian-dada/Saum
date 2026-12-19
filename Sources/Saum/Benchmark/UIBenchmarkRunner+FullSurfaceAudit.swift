@@ -3,6 +3,8 @@ import Foundation
 import SwiftUI
 import SaumCore
 
+/// Captures menu-bar, overflow, popover, settings, onboarding, notch, and tools
+/// surfaces. Diagnose missing or misaligned images from CAPTURE_* and ICON_METRIC logs.
 extension UIBenchmarkRunner {
     func runFullSurfaceAudit() async {
         let savedPrefs = appState.prefs
@@ -43,7 +45,7 @@ extension UIBenchmarkRunner {
     }
 
     func captureMenuBarAudit(dark: NSAppearance?, light: NSAppearance?) async {
-        guard let directory = captureDirectory else { return }
+        guard captureDirectory != nil else { return }
         var cells: [(MenuBarMetric, MenuBarIcon, NSImage)] = []
         for metric in MenuBarMetric.allCases {
             let reading = MenuBarReading.example(for: metric)
@@ -63,41 +65,40 @@ extension UIBenchmarkRunner {
         ] {
             guard let bitmap = makeBitmap(width: cellWidth * CGFloat(columns), height: cellHeight * CGFloat(rows)) else { continue }
             bitmap.size = NSSize(width: cellWidth * CGFloat(columns), height: cellHeight * CGFloat(rows))
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-            background.setFill()
-            NSRect(origin: .zero, size: bitmap.size).fill()
-            for (index, cell) in cells.enumerated() {
-                let column = index % columns
-                let row = index / columns
-                let rect = NSRect(x: CGFloat(column) * cellWidth, y: CGFloat(rows - row - 1) * cellHeight,
-                                  width: cellWidth, height: cellHeight)
-                let item = MenuBarReading.example(for: cell.0).item(icon: cell.1)
-                let glyph = isDark ? MenuBarRenderer.darkNotchGlyph(item, scale: 4) : MenuBarRenderer.specimen(item, scale: 4)
-                let imageRect = NSRect(x: rect.midX - glyph.size.width * 2,
-                                       y: rect.midY - glyph.size.height * 2 + 6,
-                                       width: glyph.size.width * 4, height: glyph.size.height * 4)
-                NSColor.systemTeal.withAlphaComponent(0.35).setStroke()
-                let border = rect.insetBy(dx: 1, dy: 1)
-                let path = NSBezierPath(rect: border)
-                path.lineWidth = 1
-                path.stroke()
-                let iconBox = NSBezierPath(rect: imageRect)
-                iconBox.setLineDash([2, 2], count: 2, phase: 0)
-                iconBox.lineWidth = 0.8
-                iconBox.stroke()
-                NSColor.systemRed.withAlphaComponent(0.65).setStroke()
-                let cross = NSBezierPath()
-                cross.move(to: NSPoint(x: imageRect.midX - 6, y: imageRect.midY))
-                cross.line(to: NSPoint(x: imageRect.midX + 6, y: imageRect.midY))
-                cross.move(to: NSPoint(x: imageRect.midX, y: imageRect.midY - 6))
-                cross.line(to: NSPoint(x: imageRect.midX, y: imageRect.midY + 6))
-                cross.lineWidth = 0.8
-                cross.stroke()
-                glyph.draw(in: imageRect)
-                drawLabel("\(cell.0.rawValue).\(cell.1.rawValue)", at: NSPoint(x: rect.minX + 6, y: rect.minY + 5), color: foreground)
+            withBenchmarkBitmapContext(bitmap) {
+                background.setFill()
+                NSRect(origin: .zero, size: bitmap.size).fill()
+                for (index, cell) in cells.enumerated() {
+                    let column = index % columns
+                    let row = index / columns
+                    let rect = NSRect(x: CGFloat(column) * cellWidth, y: CGFloat(rows - row - 1) * cellHeight,
+                                      width: cellWidth, height: cellHeight)
+                    let item = MenuBarReading.example(for: cell.0).item(icon: cell.1)
+                    let glyph = isDark ? MenuBarRenderer.darkNotchGlyph(item, scale: 4) : MenuBarRenderer.specimen(item, scale: 4)
+                    let imageRect = NSRect(x: rect.midX - glyph.size.width * 2,
+                                           y: rect.midY - glyph.size.height * 2 + 6,
+                                           width: glyph.size.width * 4, height: glyph.size.height * 4)
+                    NSColor.systemTeal.withAlphaComponent(0.35).setStroke()
+                    let border = rect.insetBy(dx: 1, dy: 1)
+                    let path = NSBezierPath(rect: border)
+                    path.lineWidth = 1
+                    path.stroke()
+                    let iconBox = NSBezierPath(rect: imageRect)
+                    iconBox.setLineDash([2, 2], count: 2, phase: 0)
+                    iconBox.lineWidth = 0.8
+                    iconBox.stroke()
+                    NSColor.systemRed.withAlphaComponent(0.65).setStroke()
+                    let cross = NSBezierPath()
+                    cross.move(to: NSPoint(x: imageRect.midX - 6, y: imageRect.midY))
+                    cross.line(to: NSPoint(x: imageRect.midX + 6, y: imageRect.midY))
+                    cross.move(to: NSPoint(x: imageRect.midX, y: imageRect.midY - 6))
+                    cross.line(to: NSPoint(x: imageRect.midX, y: imageRect.midY + 6))
+                    cross.lineWidth = 0.8
+                    cross.stroke()
+                    glyph.draw(in: imageRect)
+                    drawLabel("\(cell.0.rawValue).\(cell.1.rawValue)", at: NSPoint(x: rect.minX + 6, y: rect.minY + 5), color: foreground)
+                }
             }
-            NSGraphicsContext.restoreGraphicsState()
             saveBitmap(bitmap, name: "fs_01_menubar_icons_\(suffix).png")
         }
 
@@ -109,16 +110,14 @@ extension UIBenchmarkRunner {
                 alertSummary: .init(criticalCount: 1, warningCount: 2), items: items, appearance: appearance, scale: 4)
             stripRows.append(normal)
         }
-        _ = directory
         if let bitmap = makeBitmap(width: 1800, height: CGFloat(stripRows.count) * 88) {
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-            NSColor(calibratedWhite: 0.2, alpha: 1).setFill()
-            NSRect(x: 0, y: 0, width: 1800, height: bitmap.pixelsHigh).fill()
-            for (index, image) in stripRows.enumerated() {
-                image.draw(in: NSRect(x: 8, y: CGFloat(index) * 88 + 20, width: image.size.width, height: image.size.height))
+            withBenchmarkBitmapContext(bitmap) {
+                NSColor(calibratedWhite: 0.2, alpha: 1).setFill()
+                NSRect(x: 0, y: 0, width: 1800, height: bitmap.pixelsHigh).fill()
+                for (index, image) in stripRows.enumerated() {
+                    image.draw(in: NSRect(x: 8, y: CGFloat(index) * 88 + 20, width: image.size.width, height: image.size.height))
+                }
             }
-            NSGraphicsContext.restoreGraphicsState()
             saveBitmap(bitmap, name: "fs_01_menubar_strips.png")
         }
     }
@@ -362,12 +361,8 @@ extension UIBenchmarkRunner {
     }
 
     func scrollActiveScrollViewToFraction(_ fraction: CGFloat, in root: NSView) -> Bool {
-        guard let scroll = findScrollView(in: root), let document = scroll.documentView else { return false }
-        let maximum = max(0, document.bounds.height - scroll.contentView.bounds.height)
-        let y = maximum * min(1, max(0, fraction))
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: document.isFlipped ? y : maximum - y))
-        scroll.reflectScrolledClipView(scroll.contentView)
-        return maximum > 0
+        guard let scroll = findScrollView(in: root) else { return false }
+        return scrollBenchmarkScrollView(scroll, to: fraction)
     }
 
     func findScrollView(in view: NSView) -> NSScrollView? {
@@ -384,14 +379,6 @@ extension UIBenchmarkRunner {
         (text as NSString).draw(at: point, withAttributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: color])
     }
 
-    func saveBitmap(_ bitmap: NSBitmapImageRep, name: String) {
-        guard let directory = captureDirectory,
-              let data = bitmap.representation(using: .png, properties: [:]) else { return }
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try? data.write(to: directory.appendingPathComponent(name))
-        log("CAPTURE_SAVED \(directory.appendingPathComponent(name).path)")
-    }
-
     func captureHostedView<Content: View>(_ content: Content, size: NSSize, appearance: NSAppearance?,
                                           background: NSColor, filename: String) {
         let hosting = NSHostingView(rootView: content.frame(width: size.width, height: size.height))
@@ -399,11 +386,10 @@ extension UIBenchmarkRunner {
         hosting.appearance = appearance
         if let bitmap = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
             hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-            background.setFill()
-            NSRect(origin: .zero, size: size).fill(using: .destinationOver)
-            NSGraphicsContext.restoreGraphicsState()
+            withBenchmarkBitmapContext(bitmap) {
+                background.setFill()
+                NSRect(origin: .zero, size: size).fill(using: .destinationOver)
+            }
             saveBitmap(bitmap, name: filename)
         }
     }

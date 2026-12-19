@@ -2,6 +2,8 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+/// Covers cleaning overlay, OCR, countdown, overflow, pin hover, and clipboard
+/// recording. Use each scenario tag to isolate missing presentation or cleanup.
 @available(macOS 15.0, *)
 extension UIBenchmarkRunner {
     func motionTools() async {
@@ -115,9 +117,7 @@ extension UIBenchmarkRunner {
             appState.prefs.clipboardHistoryEnabled = true
             monitor.sync(prefs: appState.prefs, isBenchMode: false)
             for _ in 0..<40 where !monitor.hasVerifiedStoreContents { await motionPause(25) }
-            let view = ClipboardPanelView(monitor: monitor, appState: appState, onSelect: { _, _ in },
-                onCopyOnly: { _ in }, onSendToDropShelf: { _ in }, onEnable: {}, onSettings: {}, onClose: {})
-            let panel = motionPanel(view, width: 580, height: 440)
+            let panel = motionClipboardPanel(monitor)
             await motionPause(250)
             await recordMotion("clipboard", panel, [
                 (450, "pause", { monitor.updateRecording(.pause(.untilUnlock)) }),

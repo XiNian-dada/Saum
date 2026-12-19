@@ -3,6 +3,9 @@ import CoreGraphics
 import SceneKit
 import SaumCore
 
+/// Architecture: assembles cached bundled rigs and their live lid, LED, and earbud-pose controls.
+/// Invariant: each model remains in the AirPodsCaseGlyph 54 × 28 frame and calibrated 176 × 112 camera stage.
+/// Troubleshooting: for fallback models, check modelRoot, saum.pivot, and the front-facing yaw before tuning geometry.
 /// Low-overhead real-time 3D PBR SceneKit rig calibrated directly to `AirPodsCaseGlyph`'s
 /// `54 × 28` coordinate system (`unitScale = 0.1`, `heroGlyphScale = 3.15`, `176 × 112` stage).
 /// Loads bundled `.scn` rigs for every `AirPodsModel` with synchronized hinged lid, LED, and earbud lift.
@@ -239,47 +242,92 @@ enum AirPodsSceneKitBuilder {
         let baseRootOffsetY: Float
     }
 
+    @MainActor
+    private static func makeComponents(
+        model: AirPodsModel,
+        isOverEar: Bool,
+        usesBundledAsset: Bool,
+        spec: AirPodsCaseSpec,
+        scene: SCNScene,
+        rootOffsetNode: SCNNode,
+        pivotNode: SCNNode,
+        lidPivotNode: SCNNode? = nil,
+        budsContainerNode: SCNNode? = nil,
+        leftBudNode: SCNNode? = nil,
+        rightBudNode: SCNNode? = nil,
+        ledNode: SCNNode? = nil,
+        ledMaterial: SCNMaterial? = nil,
+        ledPreservesDiffuseTexture: Bool = false,
+        seamY: Float = 0,
+        closedLidAngle: Float = 0,
+        openLidAngle: Float = 0,
+        baseRootOffsetY: Float = 0,
+        placeholderNode: SCNNode? = nil
+    ) -> DetachedRigComponents {
+        let placeholder = placeholderNode ?? SCNNode()
+        return DetachedRigComponents(
+            model: model,
+            isOverEar: isOverEar,
+            usesBundledAsset: usesBundledAsset,
+            spec: spec,
+            scene: scene,
+            rootOffsetNode: rootOffsetNode,
+            pivotNode: pivotNode,
+            lidPivotNode: lidPivotNode ?? placeholder,
+            budsContainerNode: budsContainerNode ?? placeholder,
+            leftBudNode: leftBudNode ?? placeholder,
+            rightBudNode: rightBudNode ?? placeholder,
+            ledNode: ledNode ?? placeholder,
+            ledMaterial: ledMaterial ?? SCNMaterial(),
+            ledPreservesDiffuseTexture: ledPreservesDiffuseTexture,
+            seamY: seamY,
+            closedLidAngle: closedLidAngle,
+            openLidAngle: openLidAngle,
+            baseRootOffsetY: baseRootOffsetY
+        )
+    }
+
     private struct BundledModelConfig {
         let assetName: String
-        let closedLidAngle: Float
-        let openLidAngle: Float
-        let scale: Float
-        let offset: SCNVector3
-        let baseRootOffsetY: Float
+        var closedLidAngle: Float = 0
+        var openLidAngle: Float = 0
+        var scale: Float = 1
+        var offset = SCNVector3(0, 0, 0)
+        var baseRootOffsetY: Float = 0
     }
 
     private static func bundledConfig(for model: AirPodsModel) -> BundledModelConfig {
         switch model {
         case .airPodsGen1_2:
-            BundledModelConfig(assetName: "airpods_1_2", closedLidAngle: 0.0, openLidAngle: -1.85, scale: 1.0, offset: SCNVector3(0, 0, 0), baseRootOffsetY: 0.08)
+            .init(assetName: "airpods_1_2", openLidAngle: -1.85, baseRootOffsetY: 0.08)
         case .airPodsGen3:
-            BundledModelConfig(assetName: "airpods_3", closedLidAngle: 1.9024, openLidAngle: 0.0, scale: 1.0, offset: SCNVector3(0, -0.04, 0.15), baseRootOffsetY: 0)
+            .init(assetName: "airpods_3", closedLidAngle: 1.9024, offset: SCNVector3(0, -0.04, 0.15))
         case .airPodsGen4:
-            BundledModelConfig(assetName: "airpods_4", closedLidAngle: 2.0246, openLidAngle: 0.0, scale: 1.0, offset: SCNVector3(0, -0.04, 0.15), baseRootOffsetY: 0)
+            .init(assetName: "airpods_4", closedLidAngle: 2.0246, offset: SCNVector3(0, -0.04, 0.15))
         case .airPodsPro1:
-            BundledModelConfig(assetName: "airpods_pro_1", closedLidAngle: 2.0071, openLidAngle: 0.0, scale: 1.0, offset: SCNVector3(0, -0.04, 0.12), baseRootOffsetY: 0)
+            .init(assetName: "airpods_pro_1", closedLidAngle: 2.0071, offset: SCNVector3(0, -0.04, 0.12))
         case .airPodsPro2:
-            BundledModelConfig(assetName: "airpods_pro_2", closedLidAngle: 1.9897, openLidAngle: 0.0, scale: 1.0, offset: SCNVector3(0, -0.04, 0.15), baseRootOffsetY: 0)
+            .init(assetName: "airpods_pro_2", closedLidAngle: 1.9897, offset: SCNVector3(0, -0.04, 0.15))
         case .airPodsPro3:
-            BundledModelConfig(assetName: "airpods_pro_3", closedLidAngle: 2.0071, openLidAngle: 0.0, scale: 1.0, offset: SCNVector3(0, -0.04, 0.16), baseRootOffsetY: 0)
+            .init(assetName: "airpods_pro_3", closedLidAngle: 2.0071, offset: SCNVector3(0, -0.04, 0.16))
         case .airPodsMax:
-            BundledModelConfig(assetName: "airpods_max", closedLidAngle: 0, openLidAngle: 0, scale: 1.0, offset: SCNVector3Zero, baseRootOffsetY: 0)
+            .init(assetName: "airpods_max")
         case .powerbeatsPro2:
-            BundledModelConfig(assetName: "powerbeats_pro_2", closedLidAngle: 1.8064, openLidAngle: 0.0, scale: 0.90, offset: SCNVector3(0, -0.08, 0.20), baseRootOffsetY: 0)
+            .init(assetName: "powerbeats_pro_2", closedLidAngle: 1.8064, scale: 0.90, offset: SCNVector3(0, -0.08, 0.20))
         case .powerbeatsFit:
-            BundledModelConfig(assetName: "powerbeats_fit", closedLidAngle: 1.7628, openLidAngle: 0.0, scale: 0.92, offset: SCNVector3(0, -0.08, 0.18), baseRootOffsetY: 0)
+            .init(assetName: "powerbeats_fit", closedLidAngle: 1.7628, scale: 0.92, offset: SCNVector3(0, -0.08, 0.18))
         case .beatsSoloBuds, .beatsEarbuds:
-            BundledModelConfig(assetName: "beats_solo_buds", closedLidAngle: 2.0508, openLidAngle: 0.0, scale: 1.08, offset: SCNVector3(0, -0.02, 0.16), baseRootOffsetY: 0)
+            .init(assetName: "beats_solo_buds", closedLidAngle: 2.0508, scale: 1.08, offset: SCNVector3(0, -0.02, 0.16))
         case .beatsStudioBudsPlus:
-            BundledModelConfig(assetName: "beats_studio_buds_plus", closedLidAngle: 2.0246, openLidAngle: 0.0, scale: 1.04, offset: SCNVector3(0, -0.02, 0.18), baseRootOffsetY: 0)
+            .init(assetName: "beats_studio_buds_plus", closedLidAngle: 2.0246, scale: 1.04, offset: SCNVector3(0, -0.02, 0.18))
         case .beatsStudioPro, .beatsHeadphones:
-            BundledModelConfig(assetName: "beats_studio_pro", closedLidAngle: 0, openLidAngle: 0, scale: 1.0, offset: SCNVector3Zero, baseRootOffsetY: 0)
+            .init(assetName: "beats_studio_pro")
         case .beatsSolo4:
-            BundledModelConfig(assetName: "beats_solo_4", closedLidAngle: 0, openLidAngle: 0, scale: 1.0, offset: SCNVector3Zero, baseRootOffsetY: 0)
+            .init(assetName: "beats_solo_4")
         case .beatsFlex:
-            BundledModelConfig(assetName: "beats_flex", closedLidAngle: 0, openLidAngle: 0, scale: 1.0, offset: SCNVector3Zero, baseRootOffsetY: 0)
+            .init(assetName: "beats_flex")
         case .beatsPill:
-            BundledModelConfig(assetName: "beats_pill", closedLidAngle: 0, openLidAngle: 0, scale: 1.0, offset: SCNVector3Zero, baseRootOffsetY: 0)
+            .init(assetName: "beats_pill")
         }
     }
 
@@ -290,22 +338,11 @@ enum AirPodsSceneKitBuilder {
         return Bundle.main.url(forResource: assetName, withExtension: "scn", subdirectory: "AirPodsModels")
     }
 
-    /// Lazily cached procedural studio softbox HDRI reflection map (~128 KB), released when idle.
-    @MainActor private static var studioEnvironmentImage: CGImage?
-
-    @MainActor
-    private static func sharedStudioEnvironmentImage() -> CGImage {
-        if let cached = studioEnvironmentImage { return cached }
-        let generated = makeStudioEnvironmentImage()
-        studioEnvironmentImage = generated
-        return generated
-    }
-
     @MainActor
     static func releaseIdleCaches() {
         templateByModel.removeAll(keepingCapacity: false)
         templateOrder.removeAll(keepingCapacity: false)
-        studioEnvironmentImage = nil
+        AirPodsSceneKitMaterials.releaseIdleCaches()
     }
 
     @MainActor
@@ -340,57 +377,52 @@ enum AirPodsSceneKitBuilder {
     private static func cloneTemplate(_ template: DetachedRigComponents) -> DetachedRigComponents {
         guard template.usesBundledAsset else { return buildEmptyFallbackComponents(for: template.model) }
 
-        SCNTransaction.begin()
-        SCNTransaction.disableActions = true
-        SCNTransaction.animationDuration = 0
-        defer { SCNTransaction.commit() }
+        return AirPodsSceneKitMaterials.withoutImplicitActions {
+            let scene = SCNScene()
+            scene.lightingEnvironment.contents = template.scene.lightingEnvironment.contents
+            scene.lightingEnvironment.intensity = template.scene.lightingEnvironment.intensity
+            let root = template.scene.rootNode.clone()
+            scene.rootNode.addChildNode(root)
+            guard let rootOffsetNode = root.childNode(withName: "saum.rootOffset", recursively: true),
+                  let pivotNode = root.childNode(withName: "saum.pivot", recursively: true),
+                  let modelRoot = root.childNode(withName: "modelRoot", recursively: true) else {
+                return buildEmptyFallbackComponents(for: template.model)
+            }
 
-        let scene = SCNScene()
-        scene.lightingEnvironment.contents = template.scene.lightingEnvironment.contents
-        scene.lightingEnvironment.intensity = template.scene.lightingEnvironment.intensity
-        let root = template.scene.rootNode.clone()
-        scene.rootNode.addChildNode(root)
-        guard let rootOffsetNode = root.childNode(withName: "saum.rootOffset", recursively: true),
-              let pivotNode = root.childNode(withName: "saum.pivot", recursively: true),
-              let modelRoot = root.childNode(withName: "modelRoot", recursively: true) else {
-            return buildEmptyFallbackComponents(for: template.model)
+            let dummy = SCNNode()
+            let lidPivotNode = modelRoot.childNode(withName: "lidPivot", recursively: true) ?? dummy
+            let budsContainerNode = modelRoot.childNode(withName: "budsContainer", recursively: true) ?? dummy
+            let leftBudNode = modelRoot.childNode(withName: "leftBud", recursively: true) ?? dummy
+            let rightBudNode = modelRoot.childNode(withName: "rightBud", recursively: true) ?? dummy
+            let ledNode = modelRoot.childNode(withName: "led", recursively: true) ?? dummy
+            let ledMaterial = (template.ledMaterial.copy() as? SCNMaterial) ?? SCNMaterial()
+            // SCNNode.clone shares geometry. A new case should not recolor an existing scene's LED.
+            if let geometry = ledNode.geometry?.copy() as? SCNGeometry {
+                geometry.materials = [ledMaterial]
+                ledNode.geometry = geometry
+            }
+            return makeComponents(
+                model: template.model,
+                isOverEar: template.isOverEar,
+                usesBundledAsset: true,
+                spec: template.spec,
+                scene: scene,
+                rootOffsetNode: rootOffsetNode,
+                pivotNode: pivotNode,
+                lidPivotNode: lidPivotNode,
+                budsContainerNode: budsContainerNode,
+                leftBudNode: leftBudNode,
+                rightBudNode: rightBudNode,
+                ledNode: ledNode,
+                ledMaterial: ledMaterial,
+                ledPreservesDiffuseTexture: AirPodsSceneKitMaterials.preservesDiffuseTexture(ledMaterial),
+                seamY: template.seamY,
+                closedLidAngle: template.closedLidAngle,
+                openLidAngle: template.openLidAngle,
+                baseRootOffsetY: template.baseRootOffsetY,
+                placeholderNode: dummy
+            )
         }
-
-        let dummy = SCNNode()
-        let lidPivotNode = modelRoot.childNode(withName: "lidPivot", recursively: true) ?? dummy
-        let budsContainerNode = modelRoot.childNode(withName: "budsContainer", recursively: true) ?? dummy
-        let leftBudNode = modelRoot.childNode(withName: "leftBud", recursively: true) ?? dummy
-        let rightBudNode = modelRoot.childNode(withName: "rightBud", recursively: true) ?? dummy
-        let ledNode = modelRoot.childNode(withName: "led", recursively: true) ?? dummy
-        let ledMaterial = (template.ledMaterial.copy() as? SCNMaterial) ?? SCNMaterial()
-        // SCNNode.clone shares geometry. A new case should not recolor an existing scene's LED.
-        if let geometry = ledNode.geometry?.copy() as? SCNGeometry {
-            geometry.materials = [ledMaterial]
-            ledNode.geometry = geometry
-        }
-        let ledPreservesDiffuseTexture = ledMaterial.diffuse.contents is Data
-            || ledMaterial.diffuse.contents is NSImage
-            || (ledMaterial.diffuse.contents.map { CFGetTypeID($0 as CFTypeRef) == CGImage.typeID } ?? false)
-        return DetachedRigComponents(
-            model: template.model,
-            isOverEar: template.isOverEar,
-            usesBundledAsset: true,
-            spec: template.spec,
-            scene: scene,
-            rootOffsetNode: rootOffsetNode,
-            pivotNode: pivotNode,
-            lidPivotNode: lidPivotNode,
-            budsContainerNode: budsContainerNode,
-            leftBudNode: leftBudNode,
-            rightBudNode: rightBudNode,
-            ledNode: ledNode,
-            ledMaterial: ledMaterial,
-            ledPreservesDiffuseTexture: ledPreservesDiffuseTexture,
-            seamY: template.seamY,
-            closedLidAngle: template.closedLidAngle,
-            openLidAngle: template.openLidAngle,
-            baseRootOffsetY: template.baseRootOffsetY
-        )
     }
 
     @MainActor
@@ -425,239 +457,122 @@ enum AirPodsSceneKitBuilder {
         return buildEmptyFallbackComponents(for: model)
     }
 
-    private static func makeCameraNode() -> SCNNode {
-        let cameraNode = SCNNode()
-        let cam = SCNCamera()
-        cam.projectionDirection = .vertical
-        cam.fieldOfView = AirPods3DSceneRig.cameraFieldOfView
-        cam.zNear = 0.5
-        cam.zFar = 40.0
-        cameraNode.camera = cam
-        cameraNode.position = SCNVector3(0, 0, AirPods3DSceneRig.cameraZ)
-        return cameraNode
-    }
-
     @MainActor
     private static func buildEmptyFallbackComponents(for model: AirPodsModel) -> DetachedRigComponents {
-        SCNTransaction.begin()
-        SCNTransaction.disableActions = true
-        SCNTransaction.animationDuration = 0
-        defer { SCNTransaction.commit() }
-
-        let isSingleUnit = !model.hasChargingCase
-        let scene = SCNScene()
-        let rootOffsetNode = SCNNode()
-        rootOffsetNode.name = "saum.rootOffset"
-        let pivotNode = SCNNode()
-        pivotNode.name = "saum.pivot"
-        rootOffsetNode.addChildNode(pivotNode)
-        scene.rootNode.addChildNode(rootOffsetNode)
-        scene.rootNode.addChildNode(makeCameraNode())
-        let dummy = SCNNode()
-        return DetachedRigComponents(
-            model: model,
-            isOverEar: isSingleUnit,
-            usesBundledAsset: false,
-            spec: AirPodsCaseSpec.spec(for: isSingleUnit ? .airPodsPro2 : model),
-            scene: scene,
-            rootOffsetNode: rootOffsetNode,
-            pivotNode: pivotNode,
-            lidPivotNode: dummy,
-            budsContainerNode: dummy,
-            leftBudNode: dummy,
-            rightBudNode: dummy,
-            ledNode: dummy,
-            ledMaterial: SCNMaterial(),
-            ledPreservesDiffuseTexture: false,
-            seamY: 0,
-            closedLidAngle: 0,
-            openLidAngle: 0,
-            baseRootOffsetY: 0
-        )
+        return AirPodsSceneKitMaterials.withoutImplicitActions {
+            let isSingleUnit = !model.hasChargingCase
+            let scene = SCNScene()
+            let rootOffsetNode = SCNNode()
+            rootOffsetNode.name = "saum.rootOffset"
+            let pivotNode = SCNNode()
+            pivotNode.name = "saum.pivot"
+            rootOffsetNode.addChildNode(pivotNode)
+            scene.rootNode.addChildNode(rootOffsetNode)
+            scene.rootNode.addChildNode(AirPodsSceneKitMaterials.cameraNode())
+            let dummy = SCNNode()
+            return makeComponents(
+                model: model,
+                isOverEar: isSingleUnit,
+                usesBundledAsset: false,
+                spec: AirPodsCaseSpec.spec(for: isSingleUnit ? .airPodsPro2 : model),
+                scene: scene,
+                rootOffsetNode: rootOffsetNode,
+                pivotNode: pivotNode,
+                ledMaterial: SCNMaterial(),
+                placeholderNode: dummy
+            )
+        }
     }
 
     @MainActor
     private static func buildBundledDetachedComponents(for model: AirPodsModel) -> DetachedRigComponents? {
-        SCNTransaction.begin()
-        SCNTransaction.disableActions = true
-        SCNTransaction.animationDuration = 0
-        defer { SCNTransaction.commit() }
+        return AirPodsSceneKitMaterials.withoutImplicitActions {
+            let cfg = bundledConfig(for: model)
+            guard let url = bundledSceneURL(named: cfg.assetName),
+                  let loadedScene = try? SCNScene(url: url, options: nil),
+                  let modelRoot = loadedScene.rootNode.childNode(withName: "modelRoot", recursively: true) else {
+                return nil
+            }
 
-        let cfg = bundledConfig(for: model)
-        guard let url = bundledSceneURL(named: cfg.assetName),
-              let loadedScene = try? SCNScene(url: url, options: nil),
-              let modelRoot = loadedScene.rootNode.childNode(withName: "modelRoot", recursively: true) else {
-            return nil
-        }
+            let isSingleUnit = !model.hasChargingCase
+            let spec = AirPodsCaseSpec.spec(for: isSingleUnit ? .airPodsPro2 : model)
+            let scene = SCNScene()
+            scene.lightingEnvironment.contents = AirPodsSceneKitMaterials.studioEnvironmentImage()
+            scene.lightingEnvironment.intensity = 1.08
 
-        let isSingleUnit = !model.hasChargingCase
-        let spec = AirPodsCaseSpec.spec(for: isSingleUnit ? .airPodsPro2 : model)
-        let scene = SCNScene()
-        scene.lightingEnvironment.contents = sharedStudioEnvironmentImage()
-        scene.lightingEnvironment.intensity = 1.08
+            let rootOffsetNode = SCNNode()
+            rootOffsetNode.name = "saum.rootOffset"
+            scene.rootNode.addChildNode(rootOffsetNode)
+            let pivotNode = SCNNode()
+            pivotNode.name = "saum.pivot"
+            rootOffsetNode.addChildNode(pivotNode)
 
-        let rootOffsetNode = SCNNode()
-        rootOffsetNode.name = "saum.rootOffset"
-        scene.rootNode.addChildNode(rootOffsetNode)
+            modelRoot.removeFromParentNode()
+            modelRoot.scale = SCNVector3(cfg.scale, cfg.scale, cfg.scale)
+            modelRoot.position = cfg.offset
+            pivotNode.addChildNode(modelRoot)
+            AirPodsSceneKitMaterials.installLighting(into: scene)
 
-        let pivotNode = SCNNode()
-        pivotNode.name = "saum.pivot"
-        rootOffsetNode.addChildNode(pivotNode)
+            AirPodsSceneKitMaterials.addLight(
+                to: scene,
+                type: .ambient,
+                intensity: 130,
+                color: NSColor(white: 0.96, alpha: 1.0)
+            )
+            scene.rootNode.addChildNode(AirPodsSceneKitMaterials.cameraNode())
 
-        modelRoot.removeFromParentNode()
-        modelRoot.scale = SCNVector3(cfg.scale, cfg.scale, cfg.scale)
-        modelRoot.position = cfg.offset
-        pivotNode.addChildNode(modelRoot)
+            let dummy = SCNNode()
+            if isSingleUnit {
+                return makeComponents(
+                    model: model,
+                    isOverEar: true,
+                    usesBundledAsset: true,
+                    spec: spec,
+                    scene: scene,
+                    rootOffsetNode: rootOffsetNode,
+                    pivotNode: pivotNode,
+                    ledMaterial: SCNMaterial(),
+                    baseRootOffsetY: cfg.baseRootOffsetY,
+                    placeholderNode: dummy
+                )
+            }
 
-        installLighting(into: scene)
-        let ambientNode = SCNNode()
-        let ambient = SCNLight()
-        ambient.type = .ambient
-        ambient.intensity = 130
-        ambient.color = NSColor(white: 0.96, alpha: 1.0)
-        ambientNode.light = ambient
-        scene.rootNode.addChildNode(ambientNode)
-        scene.rootNode.addChildNode(makeCameraNode())
+            let lidPivotNode = modelRoot.childNode(withName: "lidPivot", recursively: true) ?? dummy
+            let budsContainerNode = modelRoot.childNode(withName: "budsContainer", recursively: true) ?? dummy
+            let leftBudNode = modelRoot.childNode(withName: "leftBud", recursively: true) ?? dummy
+            let rightBudNode = modelRoot.childNode(withName: "rightBud", recursively: true) ?? dummy
+            let ledNode = modelRoot.childNode(withName: "led", recursively: true) ?? dummy
+            guard lidPivotNode !== dummy,
+                  budsContainerNode !== dummy,
+                  leftBudNode !== dummy,
+                  rightBudNode !== dummy else { return nil }
 
-        let dummy = SCNNode()
-        if isSingleUnit {
-            return DetachedRigComponents(
+            let ledMaterial = ledNode.geometry?.firstMaterial ?? SCNMaterial()
+            if ledNode.geometry?.firstMaterial == nil {
+                ledMaterial.lightingModel = .physicallyBased
+                ledNode.geometry?.materials = [ledMaterial]
+            }
+            return makeComponents(
                 model: model,
-                isOverEar: true,
+                isOverEar: false,
                 usesBundledAsset: true,
                 spec: spec,
                 scene: scene,
                 rootOffsetNode: rootOffsetNode,
                 pivotNode: pivotNode,
-                lidPivotNode: dummy,
-                budsContainerNode: dummy,
-                leftBudNode: dummy,
-                rightBudNode: dummy,
-                ledNode: dummy,
-                ledMaterial: SCNMaterial(),
-                ledPreservesDiffuseTexture: false,
-                seamY: 0,
-                closedLidAngle: 0,
-                openLidAngle: 0,
-                baseRootOffsetY: cfg.baseRootOffsetY
+                lidPivotNode: lidPivotNode,
+                budsContainerNode: budsContainerNode,
+                leftBudNode: leftBudNode,
+                rightBudNode: rightBudNode,
+                ledNode: ledNode,
+                ledMaterial: ledMaterial,
+                ledPreservesDiffuseTexture: AirPodsSceneKitMaterials.preservesDiffuseTexture(ledMaterial),
+                closedLidAngle: cfg.closedLidAngle,
+                openLidAngle: cfg.openLidAngle,
+                baseRootOffsetY: cfg.baseRootOffsetY,
+                placeholderNode: dummy
             )
         }
-
-        let lidPivotNode = modelRoot.childNode(withName: "lidPivot", recursively: true) ?? dummy
-        let budsContainerNode = modelRoot.childNode(withName: "budsContainer", recursively: true) ?? dummy
-        let leftBudNode = modelRoot.childNode(withName: "leftBud", recursively: true) ?? dummy
-        let rightBudNode = modelRoot.childNode(withName: "rightBud", recursively: true) ?? dummy
-        let ledNode = modelRoot.childNode(withName: "led", recursively: true) ?? dummy
-
-        guard lidPivotNode !== dummy,
-              budsContainerNode !== dummy,
-              leftBudNode !== dummy,
-              rightBudNode !== dummy else {
-            return nil
-        }
-
-        let ledMaterial: SCNMaterial
-        let ledPreservesDiffuseTexture: Bool
-        if let existing = ledNode.geometry?.firstMaterial {
-            ledMaterial = existing
-            ledPreservesDiffuseTexture = existing.diffuse.contents is Data
-                || existing.diffuse.contents is NSImage
-                || (existing.diffuse.contents.map { CFGetTypeID($0 as CFTypeRef) == CGImage.typeID } ?? false)
-        } else {
-            let mat = SCNMaterial()
-            mat.lightingModel = .physicallyBased
-            ledNode.geometry?.materials = [mat]
-            ledMaterial = mat
-            ledPreservesDiffuseTexture = false
-        }
-
-        return DetachedRigComponents(
-            model: model,
-            isOverEar: false,
-            usesBundledAsset: true,
-            spec: spec,
-            scene: scene,
-            rootOffsetNode: rootOffsetNode,
-            pivotNode: pivotNode,
-            lidPivotNode: lidPivotNode,
-            budsContainerNode: budsContainerNode,
-            leftBudNode: leftBudNode,
-            rightBudNode: rightBudNode,
-            ledNode: ledNode,
-            ledMaterial: ledMaterial,
-            ledPreservesDiffuseTexture: ledPreservesDiffuseTexture,
-            seamY: 0,
-            closedLidAngle: cfg.closedLidAngle,
-            openLidAngle: cfg.openLidAngle,
-            baseRootOffsetY: cfg.baseRootOffsetY
-        )
-    }
-
-    // MARK: - Studio Lighting & Environment
-
-    private static func installLighting(into scene: SCNScene) {
-        let lights: [(intensity: CGFloat, color: NSColor, angles: SCNVector3)] = [
-            (720, NSColor(srgbRed: 1.0, green: 0.99, blue: 0.98, alpha: 1.0), SCNVector3(-0.55, 0.38, 0)),
-            (460, NSColor(srgbRed: 0.86, green: 0.92, blue: 1.0, alpha: 1.0), SCNVector3(-0.22, -2.55, 0)),
-            (220, NSColor(srgbRed: 0.94, green: 0.96, blue: 1.0, alpha: 1.0), SCNVector3(0.18, -0.45, 0))
-        ]
-        for spec in lights {
-            let node = SCNNode()
-            let light = SCNLight()
-            light.type = .directional
-            light.intensity = spec.intensity
-            light.color = spec.color
-            node.light = light
-            node.eulerAngles = spec.angles
-            scene.rootNode.addChildNode(node)
-        }
-    }
-
-    private static func makeStudioEnvironmentImage() -> CGImage {
-        let w = 256
-        let h = 128
-        let cs = CGColorSpaceCreateDeviceRGB()
-        guard let ctx = CGContext(
-            data: nil,
-            width: w,
-            height: h,
-            bitsPerComponent: 8,
-            bytesPerRow: w * 4,
-            space: cs,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else {
-            return NSImage(size: NSSize(width: 2, height: 2)).cgImage(forProposedRect: nil, context: nil, hints: nil)!
-        }
-
-        // Studio softbox gradient from bright overhead skybox to neutral dark charcoal floor.
-        let bgColors: [CGColor] = [
-            CGColor(srgbRed: 0.92, green: 0.94, blue: 0.98, alpha: 1.0),
-            CGColor(srgbRed: 0.56, green: 0.58, blue: 0.62, alpha: 1.0),
-            CGColor(srgbRed: 0.20, green: 0.21, blue: 0.24, alpha: 1.0),
-            CGColor(srgbRed: 0.08, green: 0.09, blue: 0.11, alpha: 1.0)
-        ]
-        if let grad = CGGradient(colorsSpace: cs, colors: bgColors as CFArray, locations: [0.0, 0.36, 0.62, 1.0]) {
-            ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: CGFloat(h)), end: CGPoint(x: 0, y: 0), options: [])
-        }
-
-        // Crisp left/right vertical softbox reflector strips to accentuate cylindrical porcelain edges.
-        let stripColors: [CGColor] = [
-            CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.92),
-            CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.0)
-        ]
-        if let radial = CGGradient(colorsSpace: cs, colors: stripColors as CFArray, locations: [0.0, 1.0]) {
-            for centerX in [CGFloat(w) * 0.22, CGFloat(w) * 0.78] {
-                ctx.drawRadialGradient(
-                    radial,
-                    startCenter: CGPoint(x: centerX, y: CGFloat(h) * 0.64),
-                    startRadius: 2,
-                    endCenter: CGPoint(x: centerX, y: CGFloat(h) * 0.64),
-                    endRadius: 34,
-                    options: []
-                )
-            }
-        }
-        return ctx.makeImage()!
     }
 
     /// Benchmark-only helper rendering a 3×2 high-DPI multi-angle sheet (front seated, 3/4 left,

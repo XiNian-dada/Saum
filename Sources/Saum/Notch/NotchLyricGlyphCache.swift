@@ -3,6 +3,11 @@ import CoreText
 import CoreGraphics
 import SwiftUI
 
+/// Architecture: Provides a bounded main-actor LRU of dim and lit CoreText glyph images.
+/// Geometry invariant: Both raster variants share one measured size, baseline, scale, and text position.
+/// Lifecycle invariant: Pixel and entry limits evict oldest keys, and clear releases all retained images.
+/// Troubleshooting: Compare font name, scale key, color key, and pixel accounting before changing rasterization.
+
 @MainActor
 enum NotchLyricGlyphCache {
     struct Entry: Sendable {
@@ -68,18 +73,15 @@ enum NotchLyricGlyphCache {
         let pixelHeight = max(1, Int(ceil(pointSize.height * pixelScale)))
         let imagePixels = pixelWidth * pixelHeight
         guard imagePixels <= pixelLimit,
-              let dim = rasterize(
+              let pair = rasterizePair(
                 line, width: pixelWidth, height: pixelHeight, scale: pixelScale,
-                color: CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.34), descent: descent
-              ),
-              let lit = rasterize(
-                line, width: pixelWidth, height: pixelHeight, scale: pixelScale,
-                color: color.cgColor.copy(alpha: 1) ?? color.cgColor, descent: descent
+                dimColor: CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.34),
+                litColor: color.cgColor.copy(alpha: 1) ?? color.cgColor, descent: descent
               ) else { return nil }
 
         let entry = Entry(
-            dim: Image(decorative: dim, scale: pixelScale),
-            lit: Image(decorative: lit, scale: pixelScale),
+            dim: Image(decorative: pair.dim, scale: pixelScale),
+            lit: Image(decorative: pair.lit, scale: pixelScale),
             size: pointSize,
             key: key,
             pixels: imagePixels * 2
@@ -109,5 +111,21 @@ enum NotchLyricGlyphCache {
         context.setFillColor(color)
         CTLineDraw(line, context)
         return context.makeImage()
+    }
+
+    private static func rasterizePair(
+        _ line: CTLine,
+        width: Int,
+        height: Int,
+        scale: CGFloat,
+        dimColor: CGColor,
+        litColor: CGColor,
+        descent: CGFloat
+    ) -> (dim: CGImage, lit: CGImage)? {
+        guard let dim = rasterize(line, width: width, height: height, scale: scale, color: dimColor, descent: descent),
+              let lit = rasterize(line, width: width, height: height, scale: scale, color: litColor, descent: descent) else {
+            return nil
+        }
+        return (dim, lit)
     }
 }

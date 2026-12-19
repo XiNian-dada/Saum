@@ -1,5 +1,8 @@
 import SwiftUI
 
+/// Architecture: Places settings preview chips into a wrapping flow using deterministic size proposals.
+/// Performance: Layout computes positions in one pass and carries no persistent cache state.
+/// Troubleshooting: Inspect proposed width and subview ideal sizes when a chip wraps unexpectedly.
 struct SettingsPreviewFlowLayout: Layout {
     var horizontalSpacing: CGFloat = 5
     var verticalSpacing: CGFloat = 5

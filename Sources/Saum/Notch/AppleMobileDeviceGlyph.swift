@@ -1,6 +1,9 @@
 import SwiftUI
 import SaumCore
 
+/// Architecture: draws era-specific Apple mobile hardware and clipped wallpaper details in one reusable Canvas.
+/// Invariant: screen, bezel, and controls derive from the same centered device rectangle and normalized model spec.
+/// Troubleshooting: if a camera/notch is misplaced, check the variant spec and clipped screen bounds before adjusting paths.
 // MARK: - Multi-Era Apple iPhone & iPad USB Hardware Glyphs (Connect / Disconnect)
 
 struct AppleMobileDeviceGlyph: View {
@@ -173,7 +176,7 @@ private struct AppleMobileDeviceCanvas: View, Animatable {
             ctx.fill(Path(roundedRect: vol2, cornerRadius: 0.3), with: buttonColor)
             ctx.fill(Path(roundedRect: power, cornerRadius: 0.3), with: buttonColor)
         } else {
-            // Left edge: Action/Mute toggle + Volume Up & Down; Right edge: Side Power button.
+            // Left edge: Action/Mute toggle + Volume Up & Down. Right edge: Side Power button.
             let mute = CGRect(x: body.minX - 0.55, y: body.minY + body.height * 0.19, width: 0.65, height: 1.35)
             let volUp = CGRect(x: body.minX - 0.55, y: body.minY + body.height * 0.29, width: 0.65, height: 2.2)
             let volDown = CGRect(x: body.minX - 0.55, y: body.minY + body.height * 0.42, width: 0.65, height: 2.2)
@@ -186,11 +189,14 @@ private struct AppleMobileDeviceCanvas: View, Animatable {
     }
 
     private func fillWallpaperGradient(in ctx: GraphicsContext, rect: CGRect, colors: [Color]) {
-        ctx.fill(Path(rect), with: .linearGradient(
-            Gradient(colors: colors),
-            startPoint: CGPoint(x: rect.minX, y: rect.minY),
-            endPoint: CGPoint(x: rect.maxX, y: rect.maxY)
-        ))
+        ctx.fill(
+            Path(rect),
+            with: AirPodsVectorDrawing.linearGradient(
+                colors,
+                from: CGPoint(x: rect.minX, y: rect.minY),
+                to: CGPoint(x: rect.maxX, y: rect.maxY)
+            )
+        )
     }
 
     private func drawWallpaper(in ctx: GraphicsContext, rect: CGRect, illumination u: CGFloat) {
@@ -240,17 +246,10 @@ private struct AppleMobileDeviceCanvas: View, Animatable {
                     Color(red: 0.26, green: 0.20, blue: 0.60).opacity(0.92 * alpha)
             ])
             let orb = CGRect(x: rect.minX + rect.width * 0.12, y: rect.minY + rect.height * 0.28, width: rect.width * 0.95, height: rect.height * 0.44)
-            ctx.fill(
-                Path(ellipseIn: orb),
-                with: .radialGradient(
-                    Gradient(colors: [
-                        Color(red: 0.52, green: 0.88, blue: 1.0).opacity(0.72 * alpha),
-                        Color.clear
-                    ]),
-                    center: CGPoint(x: orb.midX, y: orb.midY),
-                    startRadius: 0.5,
-                    endRadius: rect.width * 0.65
-                )
+            AirPodsVectorDrawing.fillRadialGradient(
+                ctx, in: orb,
+                colors: [Color(red: 0.52, green: 0.88, blue: 1.0).opacity(0.72 * alpha), .clear],
+                endRadius: rect.width * 0.65
             )
 
         case .iPhoneSE:
@@ -261,18 +260,14 @@ private struct AppleMobileDeviceCanvas: View, Animatable {
                     Color(red: 0.16, green: 0.20, blue: 0.42).opacity(0.95 * alpha)
             ])
             let petal = CGRect(x: rect.minX + 0.8, y: rect.minY + rect.height * 0.22, width: rect.width - 1.6, height: rect.height * 0.56)
-            ctx.fill(
-                Path(ellipseIn: petal),
-                with: .radialGradient(
-                    Gradient(colors: [
-                        Color(red: 1.0, green: 0.82, blue: 0.78).opacity(0.68 * alpha),
-                        Color(red: 0.94, green: 0.32, blue: 0.40).opacity(0.40 * alpha),
-                        Color.clear
-                    ]),
-                    center: CGPoint(x: petal.midX, y: petal.midY),
-                    startRadius: 0.5,
-                    endRadius: petal.width * 0.65
-                )
+            AirPodsVectorDrawing.fillRadialGradient(
+                ctx, in: petal,
+                colors: [
+                    Color(red: 1.0, green: 0.82, blue: 0.78).opacity(0.68 * alpha),
+                    Color(red: 0.94, green: 0.32, blue: 0.40).opacity(0.40 * alpha),
+                    .clear
+                ],
+                endRadius: petal.width * 0.65
             )
 
         case .iPhoneClassic:
@@ -335,14 +330,10 @@ private struct AppleMobileDeviceCanvas: View, Animatable {
                     Color(red: 0.22, green: 0.66, blue: 0.92).opacity(0.90 * alpha)
             ])
             let glow = CGRect(x: rect.minX + rect.width * 0.20, y: rect.minY + rect.height * 0.14, width: rect.width * 0.60, height: rect.height * 0.72)
-            ctx.fill(
-                Path(ellipseIn: glow),
-                with: .radialGradient(
-                    Gradient(colors: [Color(red: 0.95, green: 0.74, blue: 1.0).opacity(0.62 * alpha), .clear]),
-                    center: CGPoint(x: glow.midX, y: glow.midY),
-                    startRadius: 0.5,
-                    endRadius: glow.width * 0.6
-                )
+            AirPodsVectorDrawing.fillRadialGradient(
+                ctx, in: glow,
+                colors: [Color(red: 0.95, green: 0.74, blue: 1.0).opacity(0.62 * alpha), .clear],
+                endRadius: glow.width * 0.6
             )
 
         case .iPadHomeButton:

@@ -1,6 +1,9 @@
 import AppKit
 import SaumCore
 
+/// Architecture: draws selection chrome in the flipped canvas coordinate space.
+/// Lifecycle: drawing reads capture state and must not retain transient CGContext values.
+/// Troubleshooting: keep CGContext paths and AppKit view geometry top-left based here.
 @MainActor
 extension ScreenshotCanvasView {
         func drawHintPill(in ctx: CGContext) {
@@ -135,28 +138,28 @@ extension ScreenshotCanvasView {
             )
         }
 
-        func drawRoundedChromeRect(
-            _ rect: CGRect,
-            cornerRadius: CGFloat,
-            fillColor: NSColor,
-            strokeColor: NSColor,
-            lineWidth: CGFloat,
-            in context: CGContext
-        ) {
-            let path = CGPath(
-                roundedRect: rect,
-                cornerWidth: cornerRadius,
-                cornerHeight: cornerRadius,
-                transform: nil
-            )
-            context.saveGState()
-            context.setFillColor(fillColor.cgColor)
-            context.addPath(path)
-            context.fillPath()
-            context.setStrokeColor(strokeColor.cgColor)
-            context.setLineWidth(lineWidth)
-            context.addPath(path)
-            context.strokePath()
-            context.restoreGState()
-        }
+    func drawRoundedChromeRect(
+        _ rect: CGRect,
+        cornerRadius: CGFloat,
+        fillColor: NSColor,
+        strokeColor: NSColor,
+        lineWidth: CGFloat,
+        in context: CGContext
+    ) {
+        let path = CGPath(
+            roundedRect: rect,
+            cornerWidth: cornerRadius,
+            cornerHeight: cornerRadius,
+            transform: nil
+        )
+        context.saveGState()
+        context.setFillColor(fillColor.cgColor)
+        context.addPath(path)
+        context.fillPath()
+        context.setStrokeColor(strokeColor.cgColor)
+        context.setLineWidth(lineWidth)
+        context.addPath(path)
+        context.strokePath()
+        context.restoreGState()
+    }
 }

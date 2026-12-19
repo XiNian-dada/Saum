@@ -1,6 +1,9 @@
 import Foundation
 import SaumCore
 
+/// Architecture: Applies sampled battery, fan, and helper results at the observable state boundary.
+/// Performance: Closed-popover publication is thresholded to avoid telemetry-driven view invalidation.
+/// Troubleshooting: Compare samples with published values and the active probe plan before blaming the UI.
 extension AppState {
     func refreshBatteryOnlyAsync() async {
         guard batteryPresence != .absent else { return }

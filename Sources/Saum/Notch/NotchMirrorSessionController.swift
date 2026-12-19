@@ -2,6 +2,11 @@ import AppKit
 import AVFoundation
 import Observation
 
+/// Architecture: Serializes camera permission, capture-session generation, and sleep teardown on the main actor.
+/// Geometry invariant: The controller exposes only session state. Preview sizing remains a view concern.
+/// Lifecycle invariant: Generation changes invalidate stale permission and capture completions before teardown.
+/// Troubleshooting: Inspect authorization status, generation, and session running state before changing retries.
+
 enum NotchMirrorStatus: Equatable, Sendable {
     case idle
     case requestingPermission
@@ -18,14 +23,12 @@ final class NotchMirrorSessionController {
     private(set) var status: NotchMirrorStatus = .idle
     private(set) var activeSession: AVCaptureSession?
     var isMirrored = true
-
     private var generation: UInt64 = 0
     private var sleepObservers: [NSObjectProtocol] = []
 
     var isCameraActiveForPrivacySuppression: Bool {
         status == .starting || status == .running || activeSession != nil
     }
-
     init() {}
 
     func start(isBenchMode: Bool) {
@@ -69,7 +72,6 @@ final class NotchMirrorSessionController {
         status = .idle
         removeSleepObservers()
     }
-
     func toggleMirrored() {
         isMirrored.toggle()
     }
@@ -111,7 +113,6 @@ final class NotchMirrorSessionController {
             }
         }
     }
-
     private enum CaptureStartOutcome {
         case noCamera
         case failed
@@ -124,15 +125,14 @@ final class NotchMirrorSessionController {
         let session = AVCaptureSession()
         session.beginConfiguration()
         session.sessionPreset = session.canSetSessionPreset(.hd1280x720) ? .hd1280x720 : .medium
+        defer { session.commitConfiguration() }
 
         do {
             let input = try AVCaptureDeviceInput(device: device)
             guard session.canAddInput(input) else {
-                session.commitConfiguration()
                 return .failed
             }
             session.addInput(input)
-            session.commitConfiguration()
             session.startRunning()
             guard session.isRunning else {
                 teardownSession(session)
@@ -140,7 +140,6 @@ final class NotchMirrorSessionController {
             }
             return .started(session)
         } catch {
-            session.commitConfiguration()
             return .failed
         }
     }
@@ -165,13 +164,10 @@ final class NotchMirrorSessionController {
     private func installSleepObservers() {
         removeSleepObservers()
         let center = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
-            let observer = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in
-                    self?.stop()
-                }
+        sleepObservers = [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification].map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.stop() }
             }
-            sleepObservers.append(observer)
         }
     }
 

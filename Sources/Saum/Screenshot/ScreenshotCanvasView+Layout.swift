@@ -1,8 +1,22 @@
 import AppKit
 import SaumCore
 
+/// Architecture: lays out the toolbar and maps points between global AppKit and flipped view coordinates.
+/// Lifecycle: hide and detach the toolbar with its canvas rather than retaining it across captures.
+/// Troubleshooting: screen origins grow upward while this canvas and captured image points grow downward.
 @MainActor
 extension ScreenshotCanvasView {
+    func refreshToolbarAndDisplay() {
+        updateToolbarState()
+        needsDisplay = true
+    }
+
+    func refreshToolAppearance() {
+        updateToolbarState()
+        refreshCursor()
+        needsDisplay = true
+    }
+
     func repositionToolbar(preservingOrigin: Bool = false) {
         guard let selection = selectionRect else {
             toolbarView.isHidden = true
@@ -32,7 +46,7 @@ extension ScreenshotCanvasView {
     }
 
     func updateHoveredWindow(at viewPoint: CGPoint) {
-        // AppKit screen coordinates are bottom-left based; the flipped canvas point is top-left based.
+        // AppKit screen coordinates are bottom-left based while the flipped canvas point is top-left based.
         let screenPoint = CGPoint(x: capture.screen.frame.minX + viewPoint.x,
                                   y: capture.screen.frame.maxY - viewPoint.y)
         let candidate = ScreenshotWindowCandidate.topMostWindow(at: screenPoint, from: capture.windowCandidates)

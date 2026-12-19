@@ -5,6 +5,9 @@ import Darwin
 import ScreenCaptureKit
 import SwiftUI
 import SaumCore
+/// Architecture: Reveals a captured item, forwards native activation, and anchors accessible panels beside the shelf.
+/// Performance: AX probing is time-bounded and activation runs outside the drawing path.
+/// Troubleshooting: A failed reveal can indicate stale snapshots, restricted AX access, or a changed target window.
 extension MenuBarOverflowController {
     // MARK: - Two-Tier Universal Item Activation
     func openOriginalMenu(for item: CapturedOverflowItem, target: AXUIElement? = nil) {
@@ -374,12 +377,13 @@ extension MenuBarOverflowController {
     }
     static func windows(of pid: pid_t) -> [AXUIElement] {
         let app = AXUIElementCreateApplication(pid)
-        AXElementHelpers.stampTimeout(app, 0.08)
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success else { return [] }
-        let list = value as? [AXUIElement] ?? []
-        for window in list { AXElementHelpers.stampTimeout(window, 0.08) }
-        return list
+        let result = AXElementHelpers.attributeValue(
+            of: app,
+            attribute: kAXWindowsAttribute as String,
+            timeout: 0.08
+        )
+        guard result.status == .success else { return [] }
+        return result.value as? [AXUIElement] ?? []
     }
     static func expectedWindowOrigin(
         for frame: CGRect,

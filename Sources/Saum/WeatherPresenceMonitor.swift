@@ -2,6 +2,11 @@ import AppKit
 import Foundation
 import SaumCore
 
+/// Architecture: Converts sleep, lock, wake, and return activity notifications into weather delivery callbacks.
+/// Geometry invariant: Presence sampling has no UI geometry and must never mutate island layout.
+/// Lifecycle invariant: start removes old observers, stop cancels tasks, and return monitors are one-shot.
+/// Troubleshooting: Inspect isRunning, observer arrays, and wake evaluation cancellation before timing changes.
+
 @MainActor
 final class WeatherPresenceMonitor {
     var onSleepOrLock: (() -> Void)?
@@ -17,36 +22,41 @@ final class WeatherPresenceMonitor {
     private var returnLocalActivityMonitor: Any?
     private var startupTask: Task<Void, Never>?
     private var wakeEvalTask: Task<Void, Never>?
+
     func start() {
         removeObservers()
         isRunning = true
         let workspace = NSWorkspace.shared.notificationCenter
-        workspaceObservers = observe(
-            [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification], in: workspace
-        ) { $0.handleDisplaySleepOrLock(displayAsleep: true, screenLocked: nil) }
-        workspaceObservers += observe(
-            [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification], in: workspace
-        ) {
-            $0.isDisplayAsleep = false
-            $0.handleSystemWakeOrUnlock(delayMs: 2600)
-        }
-        workspaceObservers += observe(
-            [NSWorkspace.sessionDidBecomeActiveNotification], in: workspace
-        ) {
-            $0.isDisplayAsleep = false
-            $0.isScreenLocked = false
-            $0.handleSystemWakeOrUnlock(delayMs: 1400)
+        workspaceObservers = observe([
+            NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+            NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
+            NSWorkspace.sessionDidBecomeActiveNotification
+        ], in: workspace) { monitor, name in
+            switch name {
+            case NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification:
+                monitor.handleDisplaySleepOrLock(displayAsleep: true, screenLocked: nil)
+            case NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification:
+                monitor.isDisplayAsleep = false
+                monitor.handleSystemWakeOrUnlock(delayMs: 2600)
+            case NSWorkspace.sessionDidBecomeActiveNotification:
+                monitor.isDisplayAsleep = false
+                monitor.isScreenLocked = false
+                monitor.handleSystemWakeOrUnlock(delayMs: 1400)
+            default:
+                break
+            }
         }
         let distributed = DistributedNotificationCenter.default()
-        distributedObservers = observe(
-            [Notification.Name("com.apple.screenIsLocked")], in: distributed
-        ) { $0.handleDisplaySleepOrLock(displayAsleep: nil, screenLocked: true) }
-        distributedObservers += observe(
-            [Notification.Name("com.apple.screenIsUnlocked")], in: distributed
-        ) {
-            $0.isScreenLocked = false
-            $0.isDisplayAsleep = false
-            $0.handleSystemWakeOrUnlock(delayMs: 1600)
+        distributedObservers = observe([
+            Notification.Name("com.apple.screenIsLocked"), Notification.Name("com.apple.screenIsUnlocked")
+        ], in: distributed) { monitor, name in
+            if name.rawValue == "com.apple.screenIsLocked" {
+                monitor.handleDisplaySleepOrLock(displayAsleep: nil, screenLocked: true)
+            } else {
+                monitor.isScreenLocked = false
+                monitor.isDisplayAsleep = false
+                monitor.handleSystemWakeOrUnlock(delayMs: 1600)
+            }
         }
         startupTask?.cancel()
         startupTask = evaluationTask(delayMs: 2600)
@@ -63,12 +73,13 @@ final class WeatherPresenceMonitor {
     private func observe(
         _ names: [Notification.Name],
         in center: NotificationCenter,
-        action: @escaping @Sendable @MainActor (WeatherPresenceMonitor) -> Void
+        action: @escaping @MainActor (WeatherPresenceMonitor, Notification.Name) -> Void
     ) -> [NSObjectProtocol] {
         names.map { name in
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    if let self { action(self) }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    action(self, name)
                 }
             }
         }

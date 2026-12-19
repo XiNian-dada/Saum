@@ -2,6 +2,11 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+/// Architecture: Bridges SwiftUI download controls to native drag sessions and a compact selection menu.
+/// Geometry invariant: Native overlays consume the control's existing frame and never alter card sizing.
+/// Lifecycle invariant: Press state and outgoing-drag state reset on mouse-up or drag-session completion.
+/// Troubleshooting: Check captured closures, drag threshold, and interaction callbacks before changing gestures.
+
 struct NotchDownloadFileDragSource: NSViewRepresentable {
     let fileURL: () -> URL?
     let onReveal: () -> Void

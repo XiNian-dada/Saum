@@ -1,6 +1,11 @@
 import AppKit
 import SaumCore
 
+/// Architecture: Tracks temporary-file leases shared by previews, sharing, and the Drop Shelf queue.
+/// Geometry invariant: File lifetime never changes tile or island geometry.
+/// Lifecycle invariant: A path is deleted only after all leases and queue protections release it.
+/// Troubleshooting: Inspect standardized paths, lease tokens, and protectedPaths before changing deletion.
+
 @MainActor
 enum DropShelfFileAccess {
     private static var lifetime = NotchDropShelfFileLifetime()
@@ -8,13 +13,16 @@ enum DropShelfFileAccess {
 
     static var protectedPaths: Set<String> { lifetime.protectedPaths }
 
+    private static func managedPath(for url: URL) -> String? {
+        guard NotchDropClipboardPlanner.shouldDeleteManagedTempFile(
+            url: url, stagingDirectory: NotchIslandController.clipboardStagingDirectory, isManagedTempFile: true
+        ) else { return nil }
+        return url.standardizedFileURL.path
+    }
+
     static func retain(_ urls: [URL]) -> UUID {
         let token = UUID()
-        let paths = Set(urls.filter { url in
-            NotchDropClipboardPlanner.shouldDeleteManagedTempFile(
-                url: url, stagingDirectory: NotchIslandController.clipboardStagingDirectory, isManagedTempFile: true
-            )
-        }.map { $0.standardizedFileURL.path })
+        let paths = Set(urls.compactMap(managedPath(for:)))
         leases[token] = paths
         lifetime.retain(paths: paths)
         return token
@@ -39,9 +47,7 @@ enum DropShelfFileAccess {
     }
 
     static func deleteWhenUnused(_ url: URL) {
-        guard NotchDropClipboardPlanner.shouldDeleteManagedTempFile(
-            url: url, stagingDirectory: NotchIslandController.clipboardStagingDirectory, isManagedTempFile: true
-        ), lifetime.requestDeletion(path: url.standardizedFileURL.path) else { return }
+        guard let path = managedPath(for: url), lifetime.requestDeletion(path: path) else { return }
         try? FileManager.default.removeItem(at: url)
     }
 }

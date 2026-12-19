@@ -6,6 +6,9 @@ import UniformTypeIdentifiers
 
 // MARK: - Shared Annotation Renderer
 
+/// Architecture: shares annotation rendering, geometry, and bounded mosaic cache between preview and export.
+/// Lifecycle: mosaic images remain bounded and are discarded with their owning capture session.
+/// Troubleshooting: establish the expected top-left CGContext transform before drawing selection-local paths.
 /// Renders screenshot annotations using top-left selection-local point coordinates.
 /// Shared verbatim between the live `NSView` preview and the offscreen Retina PNG export
 /// so preview and exported output are pixel-identical.
@@ -70,6 +73,9 @@ struct ScreenshotMosaicCache {
 }
 
 enum ScreenshotAnnotationRenderer {
+    /// Architecture: shares geometry and rasterization between the live preview and Retina export.
+    /// Coordinates: annotation points are image top-left pixels and the caller owns CGContext transforms.
+    /// Troubleshooting: selection-local points stay top-left based until a drawing helper flips explicitly.
     static func draw(
         _ annotations: [ScreenshotAnnotation],
         in ctx: CGContext,
@@ -155,6 +161,15 @@ enum ScreenshotAnnotationRenderer {
         return CGColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a)
     }
 
+    static func appendPenSegments(_ points: [CGPoint], to path: CGMutablePath, startingAt startIndex: Int) {
+        for index in startIndex ..< points.count {
+            let control = points[index - 1]
+            let next = points[index]
+            let midpoint = CGPoint(x: (control.x + next.x) * 0.5, y: (control.y + next.y) * 0.5)
+            path.addQuadCurve(to: midpoint, control: control)
+        }
+    }
+
     private static func drawStep(_ annotation: ScreenshotAnnotation, in context: CGContext) {
         let center = annotation.startPoint
         context.saveGState()
@@ -236,12 +251,8 @@ enum ScreenshotAnnotationRenderer {
     private static func drawEllipse(_ annotation: ScreenshotAnnotation, in ctx: CGContext) {
         let rect = annotation.normalizedRect
         guard rect.width >= 1 || rect.height >= 1 else { return }
-
-        ctx.saveGState()
-        ctx.setStrokeColor(cgColor(for: annotation.color))
-        ctx.setLineWidth(annotation.lineWidth)
-        ctx.strokeEllipse(in: rect)
-        ctx.restoreGState()
+        let path = CGPath(ellipseIn: rect, transform: nil)
+        stroke(path, color: cgColor(for: annotation.color), width: annotation.lineWidth, in: ctx)
     }
 
     private static func drawRectangle(_ annotation: ScreenshotAnnotation, in ctx: CGContext) {
@@ -250,14 +261,23 @@ enum ScreenshotAnnotationRenderer {
 
         let radius = min(2.0, min(rect.width, rect.height) * 0.25)
         let path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        stroke(path, color: cgColor(for: annotation.color), width: annotation.lineWidth, join: .round, in: ctx)
+    }
 
-        ctx.saveGState()
-        ctx.setStrokeColor(cgColor(for: annotation.color))
-        ctx.setLineWidth(annotation.lineWidth)
-        ctx.setLineJoin(.round)
-        ctx.addPath(path)
-        ctx.strokePath()
-        ctx.restoreGState()
+    private static func stroke(
+        _ path: CGPath,
+        color: CGColor,
+        width: CGFloat,
+        join: CGLineJoin? = nil,
+        in context: CGContext
+    ) {
+        context.saveGState()
+        context.setStrokeColor(color)
+        context.setLineWidth(width)
+        if let join { context.setLineJoin(join) }
+        context.addPath(path)
+        context.strokePath()
+        context.restoreGState()
     }
 
     private static func drawPen(_ annotation: ScreenshotAnnotation, path: CGPath?, in ctx: CGContext) {
@@ -279,18 +299,15 @@ enum ScreenshotAnnotationRenderer {
             ctx.addPath(path)
             ctx.addLine(to: last)
         } else {
-            ctx.move(to: first)
+            let strokePath = CGMutablePath()
+            strokePath.move(to: first)
             if pts.count == 2 {
-                ctx.addLine(to: pts[1])
+                strokePath.addLine(to: pts[1])
             } else {
-                for index in 1 ..< pts.count {
-                    let prev = pts[index - 1]
-                    let curr = pts[index]
-                    let mid = CGPoint(x: (prev.x + curr.x) * 0.5, y: (prev.y + curr.y) * 0.5)
-                    ctx.addQuadCurve(to: mid, control: prev)
-                }
-                if let last = pts.last { ctx.addLine(to: last) }
+                appendPenSegments(pts, to: strokePath, startingAt: 1)
+                if let last = pts.last { strokePath.addLine(to: last) }
             }
+            ctx.addPath(strokePath)
             ctx.strokePath()
         }
         ctx.restoreGState()
@@ -314,17 +331,10 @@ enum ScreenshotAnnotationRenderer {
             rawRect = annotation.normalizedRect
         } else {
             let pad = max(10, annotation.lineWidth * 3)
-            var minX = CGFloat.greatestFiniteMagnitude
-            var minY = CGFloat.greatestFiniteMagnitude
-            var maxX = -CGFloat.greatestFiniteMagnitude
-            var maxY = -CGFloat.greatestFiniteMagnitude
-            for p in annotation.points {
-                minX = min(minX, p.x)
-                minY = min(minY, p.y)
-                maxX = max(maxX, p.x)
-                maxY = max(maxY, p.y)
+            let pointsBounds = annotation.points.reduce(CGRect.null) {
+                $0.union(CGRect(origin: $1, size: .zero))
             }
-            rawRect = CGRect(x: minX - pad, y: minY - pad, width: (maxX - minX) + pad * 2, height: (maxY - minY) + pad * 2)
+            rawRect = pointsBounds.insetBy(dx: -pad, dy: -pad)
         }
 
         let localRect = rawRect.intersection(selectionBounds)

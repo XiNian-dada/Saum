@@ -5,6 +5,8 @@ import SaumCore
 import notify
 
 /// Observes existing powerd records without starting a Bluetooth client.
+/// Powerd notify signals trigger bounded refreshes. Archived per-ear timestamps reject stale charging state.
+/// Troubleshooting: stop cancels notify tokens and refresh work before clearing address history.
 @MainActor
 final class AirPodsCasePowerMonitor {
     var onInsertion: ((String, NotchAudioNotice.Placement) -> Void)?

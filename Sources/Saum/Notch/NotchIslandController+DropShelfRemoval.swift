@@ -2,6 +2,11 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+/// Architecture: Implements Drop Shelf removal, delayed commit, and one-step undo over queue snapshots.
+/// Geometry invariant: Removal updates content inside the existing Drop Shelf shell and preserves its anchor.
+/// Lifecycle invariant: Undo tasks are cancelled before replacement and commit owns final managed-file cleanup.
+/// Troubleshooting: Compare snapshot, remaining queue, and protected paths before changing undo timing.
+
 extension NotchIslandController {
     func beginDropShelfClearUndo() {
         beginDropShelfRemoval(ids: Set(dropShelfQueue.items.map(\.id)))

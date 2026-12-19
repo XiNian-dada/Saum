@@ -3,6 +3,11 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+/// Architecture: Presents camera session state and hosts the AppKit capture preview layer.
+/// Geometry invariant: Preview content stays inside the rounded well below the notch header.
+/// Lifecycle invariant: View appearance starts the session and disappearance stops it.
+/// Troubleshooting: Check controller status, activeSession identity, and preview-layer mirroring in order.
+
 struct NotchMirrorView: View {
     static let previewHeight: CGFloat = 176
 
@@ -23,7 +28,6 @@ struct NotchMirrorView: View {
         VStack(spacing: 8) {
             header
                 .frame(height: topBarHeight)
-
             previewContent
                 .frame(maxWidth: .infinity)
                 .frame(height: Self.previewHeight)
@@ -64,7 +68,6 @@ struct NotchMirrorView: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-
             Spacer()
                 .frame(width: hasHardwareNotch ? notchWidth + 16 : 8)
 
@@ -96,7 +99,6 @@ struct NotchMirrorView: View {
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
     }
-
     @ViewBuilder
     private var previewContent: some View {
         switch controller.status {
@@ -155,7 +157,6 @@ struct NotchMirrorView: View {
         }
         .foregroundStyle(NotchInk.secondary)
     }
-
     private func actionButton(_ key: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(verbatim: L10n.string(key, language: language))
@@ -166,8 +167,7 @@ struct NotchMirrorView: View {
                 .background(NotchSurface.controlFill, in: Capsule())
                 .overlay {
                     NotchTopLitBorder(
-                        shape: Capsule(),
-                        topOpacity: NotchSurface.controlTopRimOpacity,
+                        shape: Capsule(), topOpacity: NotchSurface.controlTopRimOpacity,
                         bottomOpacity: NotchSurface.controlBottomRimOpacity
                     )
                 }
@@ -179,7 +179,6 @@ struct NotchMirrorView: View {
         .buttonStyle(NotchTactileButtonStyle())
     }
 }
-
 private struct NotchMirrorPreview: NSViewRepresentable {
     let session: AVCaptureSession
     let isMirrored: Bool
@@ -190,7 +189,6 @@ private struct NotchMirrorPreview: NSViewRepresentable {
         view.isMirrored = isMirrored
         return view
     }
-
     func updateNSView(_ nsView: NotchMirrorPreviewView, context: Context) {
         if nsView.previewLayer.session !== session {
             nsView.previewLayer.session = session
@@ -203,7 +201,6 @@ private struct NotchMirrorPreview: NSViewRepresentable {
         nsView.previewLayer.session = nil
     }
 }
-
 @MainActor
 private final class NotchMirrorPreviewView: NSView {
     let previewLayer = AVCaptureVideoPreviewLayer()

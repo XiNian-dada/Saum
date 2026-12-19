@@ -2,10 +2,11 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+/// Countdown tasks are event-driven: schedule only the next visible boundary and cancel stale wakes on state changes.
+/// Troubleshooting: a missed tick is recovered from the model's absolute deadline on the next scheduled wake.
 extension NotchIslandController {
     func syncKeepAwakeState(_ state: KeepAwakeState?) {
-        keepAwakeTickTask?.cancel()
-        keepAwakeTickTask = nil
+        cancelTask(&keepAwakeTickTask)
         model.keepAwakeState = state
         model.showKeepAwakePresetBar = false
         model.clockTick = Date()
@@ -24,8 +25,7 @@ extension NotchIslandController {
     }
 
     func scheduleNextKeepAwakeTick() {
-        keepAwakeTickTask?.cancel()
-        keepAwakeTickTask = nil
+        cancelTask(&keepAwakeTickTask)
         guard isSurfaceActive,
               let awake = model.keepAwakeState,
               case .timed = awake.mode,
@@ -103,8 +103,7 @@ extension NotchIslandController {
     }
 
     func cancelTimer() {
-        timerTickTask?.cancel()
-        timerTickTask = nil
+        cancelTask(&timerTickTask)
         withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
             model.activeTimer = nil
             model.showTimerPresetBar = false
@@ -125,8 +124,7 @@ extension NotchIslandController {
     /// and continuous final 15s) for whichever countdown currently owns the left-wing ring
     /// (in-progress calendar event or running focus timer), and schedules the exact next zero-polling wake.
     func syncCountdownHintAndScheduleTick() {
-        countdownHintTask?.cancel()
-        countdownHintTask = nil
+        cancelTask(&countdownHintTask)
 
         guard isSurfaceActive else {
             clearCountdownHint(animated: false)
@@ -180,8 +178,7 @@ extension NotchIslandController {
 
             if let hint = eval.hint {
                 if hint.isContinuous {
-                    countdownHintDismissTask?.cancel()
-                    countdownHintDismissTask = nil
+                    cancelTask(&countdownHintDismissTask)
                     if model.activeCountdownHint != hint {
                         let wasNil = model.activeCountdownHint == nil
                         if wasNil {
@@ -227,7 +224,7 @@ extension NotchIslandController {
             try? await Task.sleep(for: .seconds(wakeDelay))
             guard !Task.isCancelled, let self, self.isSurfaceActive else { return }
             self.model.clockTick = Date()
-            // Prune if the source changed while sleeping; sync re-evaluates the current active source.
+            // Prune if the source changed while sleeping. Sync re-evaluates the current active source.
             if let existing = self.model.activeCountdownHint, existing.source.sourceKey != sourceKey {
                 self.clearCountdownHint(animated: true)
             }
@@ -246,8 +243,7 @@ extension NotchIslandController {
     }
 
     func clearCountdownHint(animated: Bool) {
-        countdownHintDismissTask?.cancel()
-        countdownHintDismissTask = nil
+        cancelTask(&countdownHintDismissTask)
         guard model.activeCountdownHint != nil else { return }
         if animated {
             withAnimation(notchAnimation(SaumMotion.Notch.collapse)) {
@@ -262,8 +258,7 @@ extension NotchIslandController {
     /// Low-CPU smart timer scheduler: wakes once per minute while collapsed (>60s),
     /// and ticks at 1Hz only while expanded or during the final 60 seconds.
     func scheduleNextTimerTick() {
-        timerTickTask?.cancel()
-        timerTickTask = nil
+        cancelTask(&timerTickTask)
         guard isSurfaceActive, let timer = model.activeTimer, !timer.isPaused else { return }
         let timerID = timer.id
         let totalDuration = timer.totalDuration
@@ -301,6 +296,11 @@ extension NotchIslandController {
             self.model.clockTick = Date()
             self.scheduleNextTimerTick()
         }
+    }
+
+    private func cancelTask(_ task: inout Task<Void, Never>?) {
+        task?.cancel()
+        task = nil
     }
 
 }
