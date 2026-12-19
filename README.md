@@ -24,20 +24,20 @@
 
 ---
 
-**Saum**（德语意为“边缘、缝线”）专注于打磨 macOS 屏幕顶部边缘的每一毫米体验——定位在系统自带「活动监视器」与重型全功能监控套件之间。它以纯 AppKit `CGContext` / `CoreText` 状态项与事件驱动零轮询架构常驻菜单栏（灵动半岛收起空闲低至 **`0.23%` CPU**），在配备刘海屏的 MacBook 上无缝呈现贴合硬件刘海的极简灵动半岛，展开即可完成硬件状态巡检、父子进程树溯源、AppleSMC 电池限充与风扇曲线控制、能效场景切换、顶栏图标收纳、异常自启项与端口排障，并内置本地剪贴板历史、原生截图录屏 OCR 取色与多屏清洁模式。
+**Saum**（德语意为“边缘、缝线”）专注于打磨 macOS 屏幕顶部边缘的每一毫米体验——定位在系统自带「活动监视器」与重型全功能监控套件之间。它以纯 AppKit `CGContext` / `CoreText` 状态项常驻菜单栏，结合事件回调与按需采样（灵动半岛收起空闲低至 **`0.23%` CPU**），在配备刘海屏的 MacBook 上无缝呈现贴合硬件刘海的极简灵动半岛，展开即可完成硬件状态巡检、父子进程树溯源、AppleSMC 电池限充与风扇曲线控制、能效场景切换、顶栏图标收纳、异常自启项与端口排障，并内置本地剪贴板历史、原生截图录屏 OCR 取色与多屏清洁模式。
 
 针对 macOS 26（Tahoe）SDK 原生适配 **Liquid Glass** 材质，高频悬停高亮、导航胶囊滑块、音频频谱波形与功率流向动画全部下沉至 CoreAnimation `CALayer` GPU 合成层，避免 120Hz ProMotion 屏幕下出现 SwiftUI 视图树突发负载。
 
 ## 灵动半岛与交互动效
 
-灵动半岛严格遵循同心圆角几何、可随时打断的物理弹簧与「减少动态效果」适配；所有硬件与系统提示均由原生事件驱动（CoreAudio、IOKit HID、DiskArbitration、`NWPathMonitor`、EventKit、`DistributedNotification`、CoreMediaIO），静态收起时零高频轮询，且每项提示均可在模块化的设置面板中独立开关或展开预览。
+灵动半岛严格遵循同心圆角几何、可随时打断的物理弹簧与「减少动态效果」适配。硬件与系统提示优先使用原生事件（CoreAudio、IOKit HID、DiskArbitration、`NWPathMonitor`、EventKit、`DistributedNotification`、CoreMediaIO），静态收起时停止动效，部分可选功能仍需定时采样，且每项提示均可在模块化的设置面板中独立开关或展开预览。
 
 <div align="center">
 
 | 3D AirPods / Beats 开盖旋转展台 | 灵动半岛实时下载进度与完成卡 |
 |:---:|:---:|
 | <img src="docs/assets/notch-airpods-3d.gif" alt="3D SceneKit AirPods Pro case-open rotating showcase handing off to connected card and AirPods Max 3D stage" width="440"/> | <img src="docs/assets/notch-downloads.gif" alt="Notch Island Downloads progress wings morphing into live speed card and Finder-ready completion check" width="440"/> |
-| BLE 近场开盖即呈现 3D SceneKit 旋转展台与三路电量，戴耳后无感接管已连接状态卡 | 零轮询追踪 `~/Downloads` 下载，收起态双翼进度无缝展开实时速率与完成绿勾定位 |
+| BLE 近场开盖即呈现 3D SceneKit 旋转展台与三路电量，戴耳后无感接管已连接状态卡 | 通过目录事件追踪 `~/Downloads` 下载，收起态双翼进度无缝展开实时速率与完成绿勾定位 |
 
 | 音频外设、AirPods 连续回盒与降噪模式 | U 盘同卡挂载、推出与外接显示器 |
 |:---:|:---:|
@@ -83,7 +83,7 @@
   - 仅在活跃硬件刘海屏上启用（外接单屏或合盖自动销毁释放面板），指针离开刘海轮廓时强制 `ignoresMouseEvents = true` 零拦截顶部菜单操作。
   - 内置 7 日日程横向滑切与临近 3 分钟倒计时条、Apple Music / Spotify / QQ 音乐 / 网易云音乐卡片（收起态同心封面、多谐波有机频谱与 `⌥⌘L` 下巴单行逐字歌词，展开态逐字流光歌词与专辑动态配色）、原生刘海切口磁吸文件暂存托盘（Drop Shelf）、`~/Downloads` 实时下载进度翼与完成定位卡、AirPods / Beats 3D 开盖悬浮旋转展台与降噪模式切换、专注模式与 Caps Lock 双翼 HUD、电量节点（20% / 10% / 达限充 / 充满）、USB 与外接屏、有线耳机、蓝牙键鼠/触控板/手柄、液态音量/静音与旋转太阳亮度 HUD、摄像头/麦克风隐私指示、个人热点与断网提示、可调频率与突变加推的天气提醒及多源通知堆叠。
 - **原生剪贴板历史 (`Clipboard History`)**
-  - 事件驱动剪贴板监控与本地 SQLite 去重持久化，按文本光标/鼠标就近弹出 Liquid Glass 搜索面板；支持文本、图片与文件条目、大文本延迟分段加载、常用文本转换、隐私应用自动忽略与一键自动粘贴。
+  - 剪贴板监控结合应用切换事件与定时检查（面板打开时 750 ms，关闭时 1.8 s），使用本地 SQLite 去重持久化，按文本光标/鼠标就近弹出 Liquid Glass 搜索面板，支持文本、图片与文件条目、大文本延迟分段加载、常用文本转换、隐私应用自动忽略与一键自动粘贴。
 - **原生截图、录屏、Vision OCR 与取色器 (`Screenshot & Recording`)**
   - 基于 ScreenCaptureKit 与 AppKit 提供区域/窗口/全屏/滚动长截屏、原生矢量标注工具栏、屏幕录制与 GIF 导出、Apple Vision 本地离线文字识别（OCR）及像素级放大镜取色器。
 - **键盘与触控板清洁模式 (`Cleaning Mode`)**
@@ -91,6 +91,13 @@
 - **全局快捷键、能效场景与版本更新 (`Hotkeys`, `Power Profiles` & `Updates`)**
   - 基于 Carbon `RegisterEventHotKey` 提供零辅助功能权限的全局热键（呼出主面板、开关扩展顶栏、剪贴板、截图、专注计时器及 `⌥⌘L` 收起态歌词）。
   - 内置「日常均衡 / 安静会议 / 性能散热 / 外出满电」一键情景；设置页按版本代号展示内置单色植物 SVG 徽章（`Primrose` / `Camellia`），支持按稳定版/测试版频道检查 GitHub Releases。
+- **最近 15 分钟的异常**
+  - 在「概览」展开回溯。CPU ≥ 85%、温度 ≥ 90°C 或系统内存压力达到警告时记录异常。只复用已有采样，最多保留 450 个点，退出即清空。未采到的温度和功耗不补值。
+  - CPU 峰值附近列出最多三个高占用进程，仍匹配的进程可以点击定位。悬停 CPU 或内存曲线可查看对应采样的高占用应用。进程采样超过 16 秒即省略，排名仅供定位。
+  - 同一渠道重复告警间隔 10 分钟，严重度升级时可以立即提醒。内存压力正常时，单凭较大的交换空间用量不会报警。快速增长警告要求一分钟内至少三个递增读数，跨度至少 12 秒，累计增长至少 512 MiB。
+- **自动静默与隐私**
+  - 在「设置 → 灵动半岛」按需开启。全屏和专注静默会减少普通提示，保留严重通知、低电量、隐私和计时器提醒。仅使用无刘海屏幕时，可让菜单栏在未接电源且电量 ≤ 20% 时补显电量。
+  - 通话或录屏隐私选项依赖隐私指示器。检测到相机、麦克风或录屏活动后，在半岛隐藏通知内容、歌词和下载。检测可能延迟，也可能由其他应用使用传感器触发。该设置不遮挡其他窗口和系统通知。
 - **应用归组进程树与精确能耗评估 (`Processes`)**
   - 按所属 `.app` 包聚合父子进程树，提取渲染器/脚本上下文并提供祖先链路、Finder 定位、从告警/端口跳转时的定位高光脉动与安全 `SIGTERM`。
   - 当前用户进程统一使用内核 `proc_pid_rusage(RUSAGE_INFO_V6)` 的 `ri_phys_footprint`（与「活动监视器」内存列口径一致）与 Mach timebase 真实周期增量计算 `%CPU`。
@@ -142,9 +149,15 @@ flowchart LR
 - **工具链**：Xcode 16+ / Swift 6.0+（Apple Silicon 原生支持）
 - **权限说明**：系统监控、菜单栏渲染、音量/网络/蓝牙外设与 USB 动效均免管理员权限零授权可用；日历、定位、屏幕录制、辅助功能与免密 SMC 助手仅在用户主动开启对应可选能力时按需引导。
 
-### 安装与编译
+### 安装与首次使用
 
-可直接从 [GitHub Releases](https://github.com/XiNian-dada/Saum/releases) 下载对应架构的 `Saum-1.1.0-macos-arm64.dmg`（Apple Silicon）或 `Saum-1.1.0-macos-x86_64.dmg`（Intel）拖入「应用程序」（**Camellia 1.1**，后续可在「设置 → 常规 → 软件更新」按稳定版/测试版频道检查更新），或从源码编译与打包：
+可从 [GitHub Releases](https://github.com/XiNian-dada/Saum/releases) 下载对应架构的镜像。已发布的 v1.1.0 与当前源码的安装界面有差异。
+
+打开磁盘映像，将 Saum 拖到「应用程序」，弹出磁盘后从「应用程序」启动。首次引导可以切换语言、选择菜单栏指标、预览灵动半岛或启用快捷键。预览使用示例事件，无需授权。可跳过引导，之后在设置里调整。
+
+当前源码的 DMG 打包需要 Xcode 命令行工具和 Python 3。脚本直接在 HFS+ 临时卷中写入 Finder 布局，无界面构建也会保留双语拖放指引。
+
+### 源码编译
 
 ```bash
 # 1. 克隆仓库
@@ -195,7 +208,7 @@ sudo /bin/sh -eu -c '
 
 ## 性能基准
 
-仓库内置基于真实系统负载（非 Mock 数据）的自动化 Release UI 压测器 `UIBenchmarkRunner`，使用独立 Bundle ID（`dist/SaumBench.app`）运行，不污染日常偏好或触发 macOS 顶栏隐藏保护：
+仓库内置基于真实系统负载并配有受控事件的自动化 Release UI 压测器 `UIBenchmarkRunner`，使用独立 Bundle ID（`dist/SaumBench.app`）运行，不污染日常偏好或触发 macOS 顶栏隐藏保护：
 
 ```bash
 # 构建独立基准测试包
@@ -210,7 +223,15 @@ grep -qx 'UI_BENCH_RESULT exitStatus=0' "$bench_log"
 reclaim_log="$(mktemp -t saum-reclaim)"
 open -n -g -W --stdout "$reclaim_log" dist/SaumBench.app --args --ui-bench=natural_reclaim
 grep -qx 'UI_BENCH_RESULT exitStatus=0' "$reclaim_log"
+
+# 3. 长时空闲采样，保存输出便于跨版本比较
+dist/SaumBench.app/Contents/MacOS/Saum --ui-bench=idle_profile > candidate.log
+python3 scripts/compare-idle.py candidate.log reference-1.log reference-2.log reference-3.log
 ```
+
+在同一台 Mac、同一系统与显示配置、相近负载下，先用参考版本执行同一条采样命令保存一份或多份日志。基础模式和增强模式各测 60 秒，增强模式打开半岛及网速、GPU、温度和功耗指标。基准环境隔离了实际监听和联网，结果仅适合对比同类测试。
+
+每段主进程和子进程 CPU 上限分别为 3%，采样内存峰值上限 180 MB。对照脚本另取各指标历史中位数，允许 CPU 和每秒中断唤醒数增加 35%，内存增加 20%。低基数时分别保留 0.5 个百分点、每秒 1 次、12 MB 的噪声余量，取两种余量中较大者。超出任一指标返回 1，日志不完整或环境字段不匹配返回 2。
 
 以下为 **Apple Silicon MacBook Pro（120Hz ProMotion）· macOS 26 · 实时 ~965 个活跃进程** 下的 `v1.1.0`（`Camellia 1.1`）Release 实测数据：
 
@@ -230,7 +251,7 @@ grep -qx 'UI_BENCH_RESULT exitStatus=0' "$reclaim_log"
 
 | 能力 | 默认状态 | 所需权限 | 隐私与资源约束 |
 |:---|:---|:---|:---|
-| 系统监控、USB/显示器、蓝牙键鼠、电量节点、音量与亮度 HUD、隐私提示、文件暂存托盘、网络/热点、计时器、全局快捷键 | 免权限直接可用 | 无 | 纯本地事件回调，零轮询、零联网 |
+| 系统监控、USB/显示器、蓝牙键鼠、电量节点、音量与亮度 HUD、隐私提示、文件暂存托盘、网络/热点、计时器、全局快捷键 | 免权限直接可用 | 无 | 本地事件与按需采样，启用隐私指示器后在亮屏时约每 2.5 秒检测一次录屏 |
 | Apple Music / Spotify 播放卡片 | 默认开启 | 获取封面、进度与播放控制可触发自动化授权 | 监听播放器通知 |
 | QQ 音乐 / 网易云音乐播放卡片 | 随音乐卡片启用 | 辅助功能 | 从运行中的客户端窗口读取歌曲和歌手，通过该客户端菜单控制播放；请保留可读取的播放器窗口 |
 | 在线专辑封面 | 默认关闭 | 无需额外系统权限 | QQ 音乐和网易云音乐换歌时，按歌名和歌手从当前平台匹配专辑封面 |
@@ -241,7 +262,7 @@ grep -qx 'UI_BENCH_RESULT exitStatus=0' "$reclaim_log"
 | 原生剪贴板历史 | 可选开启 | 复制记录免权限；自动粘贴与光标定位需辅助功能 | 纯本地 SQLite 存储，自动跳过密码管理器与隐蔽剪贴板标记 |
 | 原生截图、录屏、OCR 与取色 | 按需触发 | 屏幕录制（窗口与区域采集）；滚动截屏需辅助功能 | Vision OCR 完全离线本地识别，无云端上传 |
 | 键盘与触控板清洁模式 | 按需触发 | 辅助功能（事件拦截锁） | 仅在清洁护盾开启期间临时拦截误触，退出立即释放 |
-| 灵动半岛下载监控 (`~/Downloads`) | 可选开启 | 文件夹访问（`~/Downloads`） | 基于内核目录事件零轮询，不扫描下载目录外文件 |
+| 灵动半岛下载监控 (`~/Downloads`) | 可选开启 | 文件夹访问（`~/Downloads`） | 目录事件触发扫描，需要跟踪进度时约每 800 ms 采样，仅限下载目录 |
 | 灵动半岛 AirPods 3D 开盖展台 | 可选开启 | 蓝牙（仅启用时监听近场广播） | 纯本地 BLE 广播解析，3D 资源完全内嵌离线渲染 |
 | 灵动半岛系统通知接管 | 可选关闭 | 辅助功能（横幅模式）或完全磁盘访问（数据库模式） | 纯本地解析，支持预览隐藏与隐私防窥模式 |
 | AppleSMC 电池限充与风扇写入 | 默认关闭 | 按次授权或可选 `saum-smc` 助手 | `launchd` Socket 按需拉起，空闲 0% CPU / 0 KB RAM |
