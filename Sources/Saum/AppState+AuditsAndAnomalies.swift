@@ -148,6 +148,7 @@ extension AppState {
         cachedTelemetryAnomalies = AnomalyEngine.evaluateTelemetryAnomalies(
             vitals: latestSampledVitals ?? vitals,
             processes: procsForEval,
+            rapidSwapGrowth: swapGrowth.isRapid,
             runawayThresholdSeconds: prefs.runawayThresholdSeconds,
             highDiskWriteAlertMBPerSec: prefs.highDiskWriteAlertMBPerSec,
             language: language
@@ -241,12 +242,7 @@ extension AppState {
     }
 
     func forwardNotchAlertsIfNeeded(anomalies: [Anomaly], cooldownSeconds: TimeInterval = 600, now: Date = Date()) {
-        lastNotchAlertAt = lastNotchAlertAt.filter { now.timeIntervalSince($0.value) < max(cooldownSeconds, 60) }
-        for anomaly in anomalies where anomaly.severity >= .warning {
-            if let prev = lastNotchAlertAt[anomaly.id], now.timeIntervalSince(prev) < cooldownSeconds {
-                continue
-            }
-            lastNotchAlertAt[anomaly.id] = now
+        for anomaly in notchDelivery.due(anomalies, now: now, cooldown: cooldownSeconds) {
             onNotchAlertNotification?(anomaly)
         }
     }

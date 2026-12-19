@@ -319,7 +319,8 @@ public final class AppState {
     @ObservationIgnored var onMusicSamplingTick: (() -> Void)?
     @ObservationIgnored public var onRefreshNotchStatus: (() -> Void)?
     @ObservationIgnored public var onShowOnboarding: (() -> Void)?
-    @ObservationIgnored var lastNotchAlertAt: [String: Date] = [:]
+    @ObservationIgnored var notchDelivery = AlertDelivery()
+    @ObservationIgnored var swapGrowth = SwapGrowth()
     let vitalsSampler = VitalsSampler()
     let processMonitor = ProcessMonitor(cpuThresholdPercent: 85.0)
     let smcClient = SMCClient()

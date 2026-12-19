@@ -1547,3 +1547,4 @@
 "settings.notch.unpin_tool" = "取消固定";
 "settings.notch.add_tool" = "固定第四个工具";
 "notch.drop.space_preview" = "空格键快速查看";
+"anomaly.swap.growing" = "交换空间用量快速增长";

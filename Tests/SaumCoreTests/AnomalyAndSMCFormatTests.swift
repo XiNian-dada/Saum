@@ -431,8 +431,12 @@ final class AnomalyAndSMCFormatTests: XCTestCase {
             uptimeSeconds: 3600
         )
 
+        XCTAssertTrue(AnomalyEngine.evaluateTelemetryAnomalies(vitals: swapVitals, processes: []).isEmpty)
+        let rising = AnomalyEngine.evaluateTelemetryAnomalies(vitals: swapVitals, processes: [], rapidSwapGrowth: true, language: .zhHans)
+        XCTAssertEqual(rising.first?.title, L10n.string("anomaly.swap.growing", language: .zhHans))
         let raw = AnomalyEngine.evaluate(
             vitals: swapVitals,
+            rapidSwapGrowth: true,
             processes: [],
             startupItems: [critStartup],
             listeningPorts: [portV4, portV6],

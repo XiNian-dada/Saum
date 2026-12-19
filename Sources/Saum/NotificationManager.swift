@@ -9,7 +9,7 @@ import UserNotifications
 final class NotificationManager {
     static let shared = NotificationManager()
 
-    private var lastNotifiedAt: [String: Date] = [:]
+    private var delivery = AlertDelivery()
 
     private init() {}
 
@@ -30,15 +30,8 @@ final class NotificationManager {
     }
 
     func notifyIfNeeded(anomalies: [Anomaly], cooldownSeconds: TimeInterval = 600, now: Date = Date()) {
-        pruneExpiredCooldowns(now: now, cooldownSeconds: cooldownSeconds)
-        guard isBundledApp, !anomalies.isEmpty else { return }
-
-        for anomaly in anomalies where anomaly.severity >= .warning {
-            if let previous = lastNotifiedAt[anomaly.id], now.timeIntervalSince(previous) < cooldownSeconds {
-                continue
-            }
-            lastNotifiedAt[anomaly.id] = now
-
+        guard isBundledApp else { return }
+        for anomaly in delivery.due(anomalies, now: now, cooldown: cooldownSeconds) {
             send(
                 identifier: "saum-\(anomaly.id)",
                 title: anomaly.title,
@@ -70,13 +63,5 @@ final class NotificationManager {
         content.sound = sound
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request)
-    }
-
-    private func pruneExpiredCooldowns(now: Date, cooldownSeconds: TimeInterval) {
-        guard !lastNotifiedAt.isEmpty else { return }
-        let expiry = max(cooldownSeconds, 60)
-        lastNotifiedAt = lastNotifiedAt.filter { _, sentAt in
-            now.timeIntervalSince(sentAt) < expiry
-        }
     }
 }

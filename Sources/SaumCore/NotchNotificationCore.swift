@@ -193,7 +193,9 @@ public struct NotchNotificationQueue: Sendable, Equatable {
     public mutating func enqueue(_ rawItem: NotchNotificationItem, now: Date = Date()) -> Bool {
         pruneRecentFingerprints(now: now)
         let candidateKeys = rawItem.dedupeFingerprints
-        for key in candidateKeys {
+        let escalating = rawItem.source == .saum && rawItem.severity == .critical
+            && items.contains { $0.id == rawItem.id && $0.severity == .warning }
+        for key in candidateKeys where !escalating {
             if let lastSeen = recentFingerprints[key],
                now.timeIntervalSince(lastSeen) < Self.dedupeWindow {
                 return false
@@ -207,6 +209,7 @@ public struct NotchNotificationQueue: Sendable, Equatable {
             _ = pruneExpired(now: now)
         }
 
+        if rawItem.source == .saum { items.removeAll { $0.id == rawItem.id } }
         let resultingCount = items.count + 1
         let newLifetime: TimeInterval = {
             if resultingCount <= 1 { return Self.singleItemLifetime }

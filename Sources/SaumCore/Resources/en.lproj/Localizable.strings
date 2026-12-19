@@ -1547,3 +1547,4 @@
 "settings.notch.unpin_tool" = "Unpin";
 "settings.notch.add_tool" = "Pin a fourth tool";
 "notch.drop.space_preview" = "Space to Quick Look";
+"anomaly.swap.growing" = "Swap usage is rising quickly";

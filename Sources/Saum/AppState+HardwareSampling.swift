@@ -128,6 +128,7 @@ extension AppState {
             lastVitalsSampleAt = now
             lastCompletedVitalsProbePlan = plan
             latestSampledVitals = sampled
+            swapGrowth.observe(sampled.swapUsedBytes, at: sampled.timestamp)
             if isPopoverOpen || shouldPublishClosedVitals(from: self.vitals, to: sampled) {
                 self.vitals = sampled
             }

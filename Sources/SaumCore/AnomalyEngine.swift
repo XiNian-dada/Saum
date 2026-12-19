@@ -93,6 +93,7 @@ public enum AnomalyEngine {
     public static func evaluateTelemetryAnomalies(
         vitals: SystemVitals?,
         processes: [ProcessEntry],
+        rapidSwapGrowth: Bool = false,
         runawayThresholdSeconds: TimeInterval = 180,
         highDiskWriteAlertMBPerSec: Double = 120,
         language: AppLanguage = .system
@@ -108,7 +109,7 @@ public enum AnomalyEngine {
                     id: "cpu-\(proc.pid)",
                     muteKey: cpuMuteKey(processName: proc.name),
                     severity: severity,
-                    title: L10n.format("anomaly.cpu.title_fmt", language: language, proc.name, proc.pid),
+                    title: L10n.format("anomaly.cpu.title_fmt", language: language, proc.appGroupName ?? proc.name, proc.pid),
                     detail: L10n.format("anomaly.cpu.detail_fmt", language: language, proc.cpuPercent, dur),
                     advice: L10n.string("anomaly.advice.cpu", language: language),
                     category: .cpu,
@@ -132,7 +133,7 @@ public enum AnomalyEngine {
                         target: .memory
                     )
                 )
-            } else if vitals.memoryPressure == .warning || vitals.swapUsedBytes >= 4 * 1024 * 1024 * 1024 {
+            } else if vitals.memoryPressure == .warning || (vitals.memoryPressure == .normal && rapidSwapGrowth) {
                 let adviceKey = vitals.memoryPressure == .normal
                     ? "anomaly.advice.mem_swap_normal"
                     : "anomaly.advice.mem_pressure"
@@ -141,7 +142,7 @@ public enum AnomalyEngine {
                         id: "mem-pressure",
                         muteKey: memoryMuteKey,
                         severity: .warning,
-                        title: L10n.string("anomaly.mem.warn.title", language: language),
+                        title: L10n.string(vitals.memoryPressure == .normal ? "anomaly.swap.growing" : "anomaly.mem.warn.title", language: language),
                         detail: L10n.format(
                             "anomaly.mem.warn.detail_fmt",
                             language: language,
@@ -411,6 +412,7 @@ public enum AnomalyEngine {
 
     public static func evaluate(
         vitals: SystemVitals?,
+        rapidSwapGrowth: Bool = false,
         processes: [ProcessEntry],
         startupItems: [StartupItem],
         listeningPorts: [ListeningPort],
@@ -422,6 +424,7 @@ public enum AnomalyEngine {
         let telemetry = evaluateTelemetryAnomalies(
             vitals: vitals,
             processes: processes,
+            rapidSwapGrowth: rapidSwapGrowth,
             runawayThresholdSeconds: runawayThresholdSeconds,
             highDiskWriteAlertMBPerSec: highDiskWriteAlertMBPerSec,
             language: language
