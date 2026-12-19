@@ -1,5 +1,8 @@
 import Foundation
 
+/// Architecture: derives memory fractions, filters reclaim candidates, and records before-and-after outcomes.
+/// Invariants: protected system processes and active user processes are excluded, and fractions remain bounded.
+/// Troubleshooting: inspect process ancestry, app context, and memory totals when candidates are missing or misranked.
 public struct MemoryBreakdown: Sendable, Equatable {
     public let totalBytes: UInt64
     public let usedBytes: UInt64

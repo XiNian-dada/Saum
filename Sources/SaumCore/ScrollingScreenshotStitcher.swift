@@ -1,6 +1,9 @@
 import CoreGraphics
 import Foundation
 
+/// Architecture: matches overlapping screenshot frames and incrementally commits detached image slices.
+/// Invariants: width remains fixed, overlap is required, and total height and frame count stay bounded.
+/// Troubleshooting: inspect frame dimensions, scrollbar masking, texture, and seam rows when overlaps are rejected.
 public enum ScrollingStitchStatus: Sendable, Equatable {
     case initial(pixelWidth: Int, pixelHeight: Int)
     case appended(deltaPixels: Int, totalWidth: Int, totalHeight: Int, frameCount: Int)

@@ -1,5 +1,8 @@
 import Foundation
 
+/// Architecture: combines a key map with a doubly linked recency list for constant-time cache operations.
+/// Invariants: head is most recent, tail is least recent, and links are cleared before eviction or teardown.
+/// Troubleshooting: check list endpoints and map count when eviction order or retained nodes look incorrect.
 /// O(1) bounded Least-Recently-Used cache with per-item eviction (avoids whole-table cache cliffs).
 public final class LRUCache<Key: Hashable, Value> {
     private final class Node {

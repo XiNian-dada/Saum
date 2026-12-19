@@ -37,6 +37,8 @@ struct NetworkRateAccumulator: Sendable {
 }
 
 /// Stateful native sampler for CPU, Mach memory pressure, APFS disk space/I-O, network throughput, and thermal/power.
+/// Invariant: VM counts use the host page size. Used bytes sum app, wired, and compressed pages, while cache is external plus purgeable.
+/// Troubleshooting: failed kernel reads return empty or unknown samples without changing previous-rate baselines.
 public actor VitalsSampler {
     private struct CPUTicks {
         let user: UInt64
@@ -264,16 +266,8 @@ public actor VitalsSampler {
     }
 
     private static func readCPUTicks() -> CPUTicks? {
-        var count = mach_msg_type_number_t(
-            MemoryLayout<host_cpu_load_info_data_t>.stride / MemoryLayout<integer_t>.stride
-        )
         var info = host_cpu_load_info_data_t()
-        let kr = withUnsafeMutablePointer(to: &info) { ptr in
-            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
-                host_statistics64(Self.hostPort, HOST_CPU_LOAD_INFO, intPtr, &count)
-            }
-        }
-        guard kr == KERN_SUCCESS else { return nil }
+        guard readHostStatistics(HOST_CPU_LOAD_INFO, into: &info) == KERN_SUCCESS else { return nil }
         return CPUTicks(
             user: UInt64(info.cpu_ticks.0),
             system: UInt64(info.cpu_ticks.1),
@@ -284,8 +278,7 @@ public actor VitalsSampler {
 
     private static func readTotalMemoryBytes() -> UInt64 {
         var memSize: UInt64 = 0
-        var size = MemoryLayout<UInt64>.stride
-        if sysctlbyname("hw.memsize", &memSize, &size, nil, 0) == 0 {
+        if readSysctl("hw.memsize", into: &memSize) {
             return memSize
         }
         return ProcessInfo.processInfo.physicalMemory
@@ -296,16 +289,8 @@ public actor VitalsSampler {
     ) -> (usedBytes: UInt64, appBytes: UInt64, wiredBytes: UInt64, compressedBytes: UInt64, cachedBytes: UInt64) {
         let pageBytes = cachedPageBytes
 
-        var count = mach_msg_type_number_t(
-            MemoryLayout<vm_statistics64_data_t>.stride / MemoryLayout<integer_t>.stride
-        )
         var vm = vm_statistics64_data_t()
-        let kr = withUnsafeMutablePointer(to: &vm) { ptr in
-            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
-                host_statistics64(Self.hostPort, HOST_VM_INFO64, intPtr, &count)
-            }
-        }
-        guard kr == KERN_SUCCESS else {
+        guard readHostStatistics(HOST_VM_INFO64, into: &vm) == KERN_SUCCESS else {
             return (0, 0, 0, 0, 0)
         }
 
@@ -325,8 +310,7 @@ public actor VitalsSampler {
 
     private static func readSwapUsage() -> (used: UInt64, total: UInt64) {
         var xsw = xsw_usage()
-        var size = MemoryLayout<xsw_usage>.stride
-        if sysctlbyname("vm.swapusage", &xsw, &size, nil, 0) == 0 {
+        if readSysctl("vm.swapusage", into: &xsw) {
             return (xsw.xsu_used, xsw.xsu_total)
         }
         return (0, 0)
@@ -348,11 +332,28 @@ public actor VitalsSampler {
 
     private static func readMemoryPressure() -> MemoryPressureLevel {
         var level: Int32 = 0
-        var size = MemoryLayout<Int32>.stride
-        if sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0 {
+        if readSysctl("kern.memorystatus_vm_pressure_level", into: &level) {
             return MemoryPressureLevel(rawKernelValue: level)
         }
         return .unknown
+    }
+
+    private static func readSysctl<Value>(_ name: String, into value: inout Value) -> Bool {
+        var size = MemoryLayout<Value>.stride
+        return withUnsafeMutableBytes(of: &value) { buffer in
+            sysctlbyname(name, buffer.baseAddress, &size, nil, 0) == 0
+        }
+    }
+
+    private static func readHostStatistics<Value>(_ flavor: Int32, into value: inout Value) -> kern_return_t {
+        var count = mach_msg_type_number_t(
+            MemoryLayout<Value>.stride / MemoryLayout<integer_t>.stride
+        )
+        return withUnsafeMutablePointer(to: &value) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { words in
+                host_statistics64(Self.hostPort, host_flavor_t(flavor), words, &count)
+            }
+        }
     }
 
     private static func readLoadAverages() -> (Double, Double, Double) {

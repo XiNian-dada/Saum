@@ -1,5 +1,8 @@
 import Foundation
 
+/// Architecture: maps Apple Bluetooth identifiers and CoreAudio names to audio accessory models and placement notices.
+/// Invariants: specific model names win before generic families, and absent HAL sensor values remain unknown.
+/// Troubleshooting: verify product IDs and HAL primary-side ordering when accessory placement is incorrect.
 /// Exact Apple AirPods & Beats audio hardware family derived from Bluetooth Product ID or HAL model metadata.
 public enum AirPodsModel: String, Sendable, Equatable, Hashable, CaseIterable {
     case airPodsGen1_2

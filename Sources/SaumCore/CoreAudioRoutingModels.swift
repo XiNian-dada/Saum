@@ -1,5 +1,8 @@
 import Foundation
 
+/// Architecture: represents audio routes and applies stable visibility and ordering to CoreAudio snapshots.
+/// Invariants: aggregate virtual devices are hidden unless default, and identity uses the HAL device ID.
+/// Troubleshooting: inspect transport, UID, and default-device ID when a route is filtered or sorted unexpectedly.
 public enum AudioDeviceTransportKind: String, Sendable, Equatable, Hashable {
     case builtIn
     case bluetooth

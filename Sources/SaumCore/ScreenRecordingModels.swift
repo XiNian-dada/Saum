@@ -2,6 +2,9 @@ import CoreGraphics
 import Darwin
 import Foundation
 
+/// Architecture: defines recording geometry, filenames, copy policy, and bounded GIF export planning.
+/// Invariants: regions clamp to display bounds and encoded dimensions remain positive and even.
+/// Troubleshooting: check backing scale and display dimensions when capture regions differ by a pixel.
 public enum ScreenRecordingStatus: String, Sendable, Equatable {
     case idle
     case recording

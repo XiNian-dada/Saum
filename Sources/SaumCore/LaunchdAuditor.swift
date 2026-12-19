@@ -1,6 +1,9 @@
 import Darwin
 import Foundation
 
+/// Architecture: merges launchctl runtime state with parsed launchd plist metadata into startup audit records.
+/// Invariants: plist values remain typed, malformed fields stay unknown, and filesystem probes never follow symlinks.
+/// Troubleshooting: inspect launchctl domains and plist ownership, then check symlink and special-file edge cases.
 /// Runtime fields for a service listed by launchctl.
 public struct LaunchctlListEntry: Sendable, Equatable {
     public let pid: Int32?
@@ -433,7 +436,7 @@ public enum LaunchdAuditor {
     private static let maximumPlistBytes = 1024 * 1024
 
     /// Opens only regular, non-symlink files and reads at most the configured cap.
-    /// O_NONBLOCK prevents special files from stalling the audit; O_NOFOLLOW rejects symlinks.
+    /// O_NONBLOCK prevents special files from stalling the audit. O_NOFOLLOW rejects symlinks.
     static func readPlistData(path: String) -> Data? {
         let fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW)
         guard fd >= 0 else { return nil }

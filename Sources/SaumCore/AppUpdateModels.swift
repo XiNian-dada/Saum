@@ -1,5 +1,8 @@
 import Foundation
 
+/// Architecture: parses semantic versions and evaluates release candidates, assets, URLs, and notes without I/O.
+/// Invariants: stable releases outrank prereleases at equal versions, and downloads require trusted HTTPS hosts.
+/// Troubleshooting: compare tag parsing, channel flags, architecture suffixes, and URL hosts when selection fails.
 // MARK: - Release Version & Update Channels
 
 /// Release update channel selectable in General settings.
@@ -124,9 +127,7 @@ public struct AppVersionInfo: Equatable, Hashable, Comparable, Sendable {
             let token = String(rawToken).trimmingCharacters(in: CharacterSet(charactersIn: "()[]·•:,"))
             guard token.count >= 3 else { continue }
             let lower = token.lowercased()
-            if lower == "saum" || lower == "release" || lower == "version" || lower == "macos" {
-                continue
-            }
+            if ["saum", "release", "version", "macos"].contains(lower) { continue }
             if lower.hasPrefix("v"), lower.dropFirst().first?.isNumber == true {
                 continue
             }
@@ -143,31 +144,18 @@ public struct AppVersionInfo: Equatable, Hashable, Comparable, Sendable {
         if lhs.minor != rhs.minor { return lhs.minor < rhs.minor }
         if lhs.patch != rhs.patch { return lhs.patch < rhs.patch }
 
-        switch (lhs.prerelease, rhs.prerelease) {
-        case (nil, nil):
-            return false
-        case (nil, .some):
-            // Stable release is newer than any pre-release of the same major.minor.patch.
-            return false
-        case (.some, nil):
-            return true
-        case (.some(let lPre), .some(let rPre)):
-            let lParts = lPre.split(separator: ".")
-            let rParts = rPre.split(separator: ".")
-            let count = min(lParts.count, rParts.count)
-            for idx in 0..<count {
-                let lp = lParts[idx]
-                let rp = rParts[idx]
-                if lp == rp { continue }
-                if let li = Int(lp), let ri = Int(rp) {
-                    return li < ri
-                }
-                if Int(lp) != nil { return true }
-                if Int(rp) != nil { return false }
-                return lp.localizedStandardCompare(rp) == .orderedAscending
-            }
-            return lParts.count < rParts.count
+        guard let leftPrerelease = lhs.prerelease else { return false }
+        guard let rightPrerelease = rhs.prerelease else { return true }
+        let leftParts = leftPrerelease.split(separator: ".")
+        let rightParts = rightPrerelease.split(separator: ".")
+        for (left, right) in zip(leftParts, rightParts) {
+            if left == right { continue }
+            if let leftNumber = Int(left), let rightNumber = Int(right) { return leftNumber < rightNumber }
+            if Int(left) != nil { return true }
+            if Int(right) != nil { return false }
+            return left.localizedStandardCompare(right) == .orderedAscending
         }
+        return leftParts.count < rightParts.count
     }
 }
 

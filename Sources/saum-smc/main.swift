@@ -9,6 +9,8 @@ private func launch_activate_socket(
     _ cnt: UnsafeMutablePointer<Int>
 ) -> Int32
 
+/// CLI entry point validates arguments before privileged SMC writes and preserves line-based helper replies.
+/// Troubleshooting: client errors go to stderr. Daemon commands pass peer identity checks before parsing.
 private func printUsage() {
     let usage = """
     Usage:
@@ -83,6 +85,28 @@ private func parseFanTarget(_ raw: String) -> Int?? {
     return nil
 }
 
+private func requireRoot(_ command: String) {
+    guard geteuid() == 0 else {
+        printError("Error: 'saum-smc \(command)' requires root privileges (use sudo or administrator prompt).")
+        exit(1)
+    }
+}
+
+private func requireFanTarget(_ raw: String) -> Int? {
+    guard let target = parseFanTarget(raw) else {
+        printError("Error: invalid fan target '\(raw)'. Expected integer index or 'all'.")
+        exit(1)
+    }
+    return target
+}
+
+private func reportFanMutation(_ message: String, client: SMCClient) {
+    print(message)
+    if let updated = try? client.readFans() {
+        print(formatFans(updated, json: false))
+    }
+}
+
 private func writeReply(_ fd: Int32, _ message: String) {
     let bytes = Array((message + "\n").utf8)
     _ = bytes.withUnsafeBytes { buf in
@@ -91,6 +115,25 @@ private func writeReply(_ fd: Int32, _ message: String) {
     }
 }
 
+private func applyPrivilegedCommand(_ command: SMCHelperProtocol.Command, client: SMCClient) throws {
+    switch command {
+    case .ping:
+        return
+    case .auto(let fanIndex):
+        try client.setFanAuto(fanIndex: fanIndex)
+    case .set(let fanIndex, let rpm):
+        _ = try client.setFanTargetRPM(fanIndex: fanIndex, rpm: Double(rpm), readBack: false)
+    case .batch(let targets):
+        _ = try client.setFanTargetsBatch(targets.map { ($0.fanIndex, Double($0.rpm)) }, readBack: false)
+    case .charge(let allowed):
+        try client.setChargingAllowed(allowed)
+    case .discharge(let enabled):
+        try client.setDischargeMode(enabled)
+    }
+}
+
+/// Launchd daemon validates each authorized socket request and holds the install lock during hardware writes.
+/// Troubleshooting: timeout, malformed command, authorization, and lock failures retain distinct wire errors.
 private func runDaemon(identity: SMCHelperIdentity, client: SMCClient) -> Int32 {
     guard geteuid() == 0 else {
         printError("Error: 'saum-smc daemon' must be run as root by launchd.")
@@ -179,24 +222,10 @@ private func runDaemon(identity: SMCHelperIdentity, client: SMCClient) -> Int32 
         }
 
         do {
-            switch cmd {
-            case .ping:
+            if case .ping = cmd {
                 writeReply(clientFD, "OK \(SMCHelperProtocol.currentProtocolVersion)")
-            case .auto(let fanIndex):
-                try client.setFanAuto(fanIndex: fanIndex)
-                writeReply(clientFD, "OK")
-            case .set(let fanIndex, let rpm):
-                _ = try client.setFanTargetRPM(fanIndex: fanIndex, rpm: Double(rpm), readBack: false)
-                writeReply(clientFD, "OK")
-            case .batch(let targets):
-                let batchTargets = targets.map { (fanIndex: $0.fanIndex, rpm: Double($0.rpm)) }
-                _ = try client.setFanTargetsBatch(batchTargets, readBack: false)
-                writeReply(clientFD, "OK")
-            case .charge(let allowed):
-                try client.setChargingAllowed(allowed)
-                writeReply(clientFD, "OK")
-            case .discharge(let enabled):
-                try client.setDischargeMode(enabled)
+            } else {
+                try applyPrivilegedCommand(cmd, client: client)
                 writeReply(clientFD, "OK")
             }
         } catch {
@@ -223,40 +252,26 @@ do {
         exit(0)
 
     case "auto":
-        guard geteuid() == 0 else {
-            printError("Error: 'saum-smc auto' requires root privileges (use sudo or administrator prompt).")
-            exit(1)
-        }
+        requireRoot("auto")
         let targetArg = args.count >= 2 ? args[1] : "all"
-        guard let target = parseFanTarget(targetArg) else {
-            printError("Error: invalid fan target '\(targetArg)'. Expected integer index or 'all'.")
-            exit(1)
-        }
-        try client.setFanAuto(fanIndex: target)
-        print("Restored automatic thermal control.")
-        if let updated = try? client.readFans() { print(formatFans(updated, json: false)) }
+        let target = requireFanTarget(targetArg)
+        try applyPrivilegedCommand(.auto(fanIndex: target), client: client)
+        reportFanMutation("Restored automatic thermal control.", client: client)
         exit(0)
 
     case "set":
-        guard geteuid() == 0 else {
-            printError("Error: 'saum-smc set' requires root privileges (use sudo or administrator prompt).")
-            exit(1)
-        }
+        requireRoot("set")
         guard args.count == 3 else {
             printUsage()
             exit(1)
         }
-        guard let target = parseFanTarget(args[1]) else {
-            printError("Error: invalid fan target '\(args[1])'. Expected integer index or 'all'.")
-            exit(1)
-        }
+        let target = requireFanTarget(args[1])
         guard let rpm = Double(args[2]), rpm.isFinite else {
             printError("Error: invalid RPM '\(args[2])'.")
             exit(1)
         }
         _ = try client.setFanTargetRPM(fanIndex: target, rpm: rpm, readBack: false)
-        print("Applied manual fan target.")
-        if let updated = try? client.readFans() { print(formatFans(updated, json: false)) }
+        reportFanMutation("Applied manual fan target.", client: client)
         exit(0)
 
     case "batch":
@@ -265,35 +280,29 @@ do {
             printError("Usage (requires root): saum-smc batch <fanIndex:rpm>...")
             exit(1)
         }
-        _ = try client.setFanTargetsBatch(pairs.map { ($0.fanIndex, Double($0.rpm)) }, readBack: false)
+        try applyPrivilegedCommand(.batch(pairs), client: client)
         print("Applied manual fan targets.")
         exit(0)
 
     case "charge":
-        guard geteuid() == 0 else {
-            printError("Error: 'saum-smc charge' requires root privileges (use sudo or administrator prompt).")
-            exit(1)
-        }
+        requireRoot("charge")
         guard args.count == 2, args[1] == "allow" || args[1] == "pause" else {
             printUsage()
             exit(1)
         }
         let allowed = (args[1] == "allow")
-        try client.setChargingAllowed(allowed)
+        try applyPrivilegedCommand(.charge(allowed: allowed), client: client)
         print(allowed ? "Charging allowed." : "Charging paused.")
         exit(0)
 
     case "discharge":
-        guard geteuid() == 0 else {
-            printError("Error: 'saum-smc discharge' requires root privileges (use sudo or administrator prompt).")
-            exit(1)
-        }
+        requireRoot("discharge")
         guard args.count == 2, args[1] == "on" || args[1] == "off" else {
             printUsage()
             exit(1)
         }
         let enabled = (args[1] == "on")
-        try client.setDischargeMode(enabled)
+        try applyPrivilegedCommand(.discharge(enabled: enabled), client: client)
         print(enabled ? "Discharge mode enabled." : "Discharge mode disabled.")
         exit(0)
 

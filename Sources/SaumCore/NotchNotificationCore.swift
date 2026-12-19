@@ -1,5 +1,8 @@
 import Foundation
 
+/// Architecture: normalizes notification sources, parses imported records, and manages the bounded island queue.
+/// Invariants: deduplication uses canonical aliases, while hover pauses expiration without losing queued items.
+/// Troubleshooting: compare source fingerprints, AX payloads, and database fields when parsing or expiry is wrong.
 /// Origin channel of a Notch Island notification item.
 public enum NotchNotificationSource: String, Sendable, Equatable {
     case saum
@@ -373,39 +376,15 @@ public enum NotificationCenterAXParser {
 
             let appHint = normalizeText(banner.appHint)
             let validAppHint = appHint.flatMap { isChromeOrTimestamp($0) ? nil : $0 }
-            if cleaned.count == 1 {
-                appName = validAppHint ?? cleaned[0]
-                title = cleaned[0]
-                subtitle = nil
-                body = ""
-            } else if cleaned.count == 2 {
-                appName = validAppHint ?? cleaned[0]
-                title = cleaned[0]
-                subtitle = nil
-                body = cleaned[1]
-            } else if cleaned.count == 3 {
-                if let hint = validAppHint, hint.caseInsensitiveCompare(cleaned[0]) != .orderedSame {
-                    appName = hint
-                    title = cleaned[0]
-                    subtitle = cleaned[1]
-                    body = cleaned[2]
-                } else {
-                    appName = cleaned[0]
-                    title = cleaned[1]
-                    subtitle = nil
-                    body = cleaned[2]
-                }
-            } else if let hint = validAppHint, hint.caseInsensitiveCompare(cleaned[0]) != .orderedSame {
-                appName = hint
-                title = cleaned[0]
-                subtitle = cleaned[1]
-                body = cleaned.dropFirst(2).joined(separator: " ")
-            } else {
-                appName = cleaned[0]
-                title = cleaned[1]
-                subtitle = cleaned[2]
-                body = cleaned.dropFirst(3).joined(separator: " ")
-            }
+            let hintDiffersFromFirstText = validAppHint.map {
+                $0.caseInsensitiveCompare(cleaned[0]) != .orderedSame
+            } ?? false
+            let hasSeparateAppHint = cleaned.count > 2 && hintDiffersFromFirstText
+            appName = hasSeparateAppHint || cleaned.count < 3 ? validAppHint ?? cleaned[0] : cleaned[0]
+            let content = cleaned.count < 3 || hasSeparateAppHint ? cleaned : Array(cleaned.dropFirst())
+            title = content[0]
+            subtitle = content.count > 2 ? content[1] : nil
+            body = content.dropFirst(subtitle == nil ? 1 : 2).joined(separator: " ")
         }
 
         guard !title.isEmpty || !body.isEmpty else { return nil }
@@ -493,20 +472,12 @@ public enum NotificationCenterAXParser {
 
     private static func detectPhoneMirroring(texts: [String], descriptions: [String]) -> Bool {
         let haystack = (texts + descriptions).joined(separator: " ").lowercased()
-        if haystack.contains("from iphone")
-            || haystack.contains("from ipad")
-            || haystack.contains("from another device")
-            || haystack.contains("来自 iphone")
-            || haystack.contains("来自iphone")
-            || haystack.contains("来自 ipad")
-            || haystack.contains("来自ipad")
-            || haystack.contains("来自其他设备")
-            || haystack.contains("iphone mirroring")
-            || haystack.contains("iphone 镜像")
-            || haystack.contains("continuitynotification") {
-            return true
-        }
-        return false
+        let indicators = [
+            "from iphone", "from ipad", "from another device", "来自 iphone", "来自iphone",
+            "来自 ipad", "来自ipad", "来自其他设备", "iphone mirroring", "iphone 镜像",
+            "continuitynotification"
+        ]
+        return indicators.contains { haystack.contains($0) }
     }
 }
 

@@ -1,7 +1,10 @@
 import Foundation
 
+/// Architecture: parses timed and plain lyrics, calculates display frames, and matches recording metadata.
+/// Invariants: timestamps are ordered, malformed cues are ignored, and instrumental gaps do not invent active words.
+/// Troubleshooting: inspect timestamp parsing and adjacent cue boundaries when highlights start early or linger.
 public struct SongLyrics: Sendable, Equatable {
-    public struct Word: Sendable, Equatable {
+    public struct Word: Sendable, Equatable, Hashable {
         public let text: String
         public let start: TimeInterval
         public let end: TimeInterval
@@ -69,7 +72,7 @@ public struct SongLyrics: Sendable, Equatable {
                 return Motion(fill: fill, lift: lift, glow: glow)
             }
 
-            // After syllable ends: stays cleanly illuminated & elevated; glow dissolves continuously from 0.85 into a subtle sheen.
+            // After a syllable ends, illumination holds while the glow fades into a subtle sheen.
             let afterEnd = time - end
             let glowDecay: TimeInterval = isSustained ? 0.62 : 0.52
             let residualSheen = 0.16
@@ -241,6 +244,20 @@ public struct SongLyrics: Sendable, Equatable {
     }
 
     /// QRC puts absolute millisecond timestamps *after* each sung token in a multiline XML attribute.
+    private static func decodeHTMLEntities(_ text: String) -> String {
+        let terminator = "\u{3B}"
+        let entities = [
+            ("&lt" + terminator, "<"),
+            ("&gt" + terminator, ">"),
+            ("&quot" + terminator, "\""),
+            ("&apos" + terminator, "'"),
+            ("&amp" + terminator, "&")
+        ]
+        return entities.reduce(text) { value, entity in
+            value.replacingOccurrences(of: entity.0, with: entity.1)
+        }
+    }
+
     package init?(qqXML xml: String) {
         guard let start = xml.range(of: "LyricContent=\""),
               let end = xml.range(of: "\"/>", range: start.upperBound..<xml.endIndex) else { return nil }
@@ -265,12 +282,7 @@ public struct SongLyrics: Sendable, Equatable {
             for match in content.matches(of: timing).prefix(512) {
                 guard let onset = Int(match.1), let length = Int(match.2), onset >= ms, onset + length <= 86_400_000,
                       Double(onset) / 1000 >= (words.last?.start ?? 0) else { break }
-                let token = String(content[cursor..<match.range.lowerBound])
-                    .replacingOccurrences(of: "&lt;", with: "<")
-                    .replacingOccurrences(of: "&gt;", with: ">")
-                    .replacingOccurrences(of: "&quot;", with: "\"")
-                    .replacingOccurrences(of: "&apos;", with: "'")
-                    .replacingOccurrences(of: "&amp;", with: "&")
+                let token = Self.decodeHTMLEntities(String(content[cursor..<match.range.lowerBound]))
                 if !token.isEmpty {
                     words.append(Word(text: token, start: Double(onset) / 1000, end: Double(onset + length) / 1000))
                 }

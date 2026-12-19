@@ -1,5 +1,8 @@
 import Foundation
 
+/// Architecture: issues revision tokens for asynchronous process samples, sorting, and display derivation.
+/// Invariants: commits must match lifecycle and input epochs, and reclaim invalidates outstanding work.
+/// Troubleshooting: compare token and current revisions when stale results are rejected after cache cleanup.
 /// Orders commits by full-request generation, snapshot generation, sort revision, and display-input revision.
 /// Reclaim advances the lifecycle epoch first, so stale async work cannot restore trimmed caches.
 public struct ProcessSnapshotCommitGuard: Sendable, Equatable {

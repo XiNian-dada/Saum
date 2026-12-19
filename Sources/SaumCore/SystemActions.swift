@@ -2,6 +2,9 @@ import AppKit
 import Darwin
 import Foundation
 
+/// Architecture: exposes bounded user actions for AppKit, process control, launchd, and the privileged SMC helper.
+/// Invariants: process actions revalidate PID, UID, and start time immediately before signaling.
+/// Troubleshooting: check launchctl domain targets and helper signature or socket state when authorization fails.
 public enum ActionError: Error, LocalizedError, Sendable {
     case permissionDenied(String)
     case processError(String)
@@ -495,7 +498,7 @@ public enum SystemActions {
         return error
     }
 
-    /// Formats a Markdown snapshot; redacted mode returns counts before rendering identifying sections.
+    /// Formats a Markdown snapshot. Redacted mode returns counts before identifying sections.
     public static func buildDiagnosticReport(
         vitals: SystemVitals?,
         healthLevel: HealthLevel,

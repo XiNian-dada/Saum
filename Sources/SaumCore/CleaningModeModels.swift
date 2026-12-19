@@ -1,5 +1,8 @@
 import Foundation
 
+/// Architecture: models the input-driven unlock state machine for keyboard, modifier, and pointer events.
+/// Invariants: Escape must be held alone for the configured duration, while the emergency chord unlocks immediately.
+/// Troubleshooting: inspect repeated key-down events and modifier changes when holds cancel or the emergency chord fails.
 public enum CleaningLockLevel: Equatable, Sendable {
     case fullHardwareLock
     case screenAndLocalLock

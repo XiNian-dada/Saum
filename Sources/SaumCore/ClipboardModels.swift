@@ -2,6 +2,9 @@ import CoreGraphics
 import CryptoKit
 import Foundation
 
+/// Architecture: defines clipboard payloads, content classification, privacy filters, and search ordering.
+/// Invariants: image bytes stay external, rich representations are size-bounded, and file paths are canonicalized.
+/// Troubleshooting: validate URL schemes, color ranges, and deferred text sizes when captures are omitted.
 public enum ClipboardItemKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case text, link, color, image, file
     public var id: String { rawValue }

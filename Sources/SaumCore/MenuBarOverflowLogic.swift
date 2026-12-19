@@ -1,7 +1,10 @@
 import CoreGraphics
 import Foundation
 
-/// Metadata snapshot for a menu bar window. WindowServer reports status items at layer 25;
+/// Architecture: applies geometry and metadata rules to menu bar item identification and overflow planning.
+/// Invariants: positions must be finite and visible, and Control Center proxy ownership requires title inspection.
+/// Troubleshooting: inspect WindowServer layers, bounds, and preference visibility keys when items appear misplaced.
+/// Metadata snapshot for a menu bar window. WindowServer reports status items at layer 25.
 /// macOS 26 may report third-party proxies hosted by Control Center rather than their owning app.
 public struct StatusBarWindowSnapshot: Sendable, Equatable, Identifiable {
     public var id: UInt32 { windowID }
@@ -52,10 +55,7 @@ public enum MenuBarOverflowPlanner {
 
     /// Matches Saum's hide-barrier status item title (plus legacy titles retained for compatibility).
     public static func isHideBarrierWindowTitle(_ title: String) -> Bool {
-        title == "Saum.Barrier"
-            || title == "Saum.HideBarrier"
-            || title == "SysPulse.Barrier"
-            || title == "SysPulse.HideBarrier"
+        ["Saum.Barrier", "Saum.HideBarrier", "SysPulse.Barrier", "SysPulse.HideBarrier"].contains(title)
     }
 
     /// Ensures the hide barrier is left of Saum's primary item before it expands and pushes Saum off-screen.
@@ -96,11 +96,11 @@ public enum MenuBarOverflowPlanner {
         return (Double(clamped) / 10.0).rounded() * 10.0
     }
 
-    /// Maximum plausible system preference position; hide barriers can temporarily shift items above `10,000pt`.
+    /// Maximum plausible system preference position. Hide barriers can shift items above 10,000 points.
     /// Lower limits strand previously displaced icons.
     public static let maxPlausiblePreferredPosition: Double = 25_000.0
 
-    /// Default offset past a system icon's right edge when its live width is unknown; keeps the primary clear of typical icons.
+    /// Default offset past a system icon's right edge when its live width is unknown.
     public static let defaultSystemItemPrimaryOffset: Double = 24.0
 
     private static func isStatusItemGeometry(_ bounds: CGRect) -> Bool {
@@ -173,7 +173,7 @@ public enum MenuBarOverflowPlanner {
         if let bundleID = resolvedBundleID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
            !bundleID.isEmpty {
             if bundleID == "com.apple.controlcenter" {
-                // On macOS 26 Control Center proxies both built-in items and third-party apps;
+                // On macOS 26 Control Center proxies both built-in items and third-party apps.
                 // fall through to inspect `windowTitle` below.
             } else {
                 return bundleID.hasPrefix("com.apple.")
@@ -499,7 +499,7 @@ public enum MenuBarOverflowPlanner {
         snapshots.filter { !$0.isOnscreen && $0.layer == statusWindowLayer }
     }
 
-    /// Finds items still outside visible bounds; WindowServer may mark notch-clipped windows onscreen.
+    /// Finds items still outside visible bounds. WindowServer may mark notch-clipped windows onscreen.
     public static func unrevealedStatusItemIDs(
         expected: [StatusBarWindowSnapshot],
         current: [StatusBarWindowSnapshot],

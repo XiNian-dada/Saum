@@ -1,5 +1,8 @@
 import Foundation
 
+/// Architecture: applies bounded JSON, line, URL, Base64, and case transforms to clipboard text.
+/// Invariants: oversized input is rejected and Base64 output must be valid UTF-8 without control characters.
+/// Troubleshooting: inspect input byte counts, percent escapes, and JSON container shape when transforms are unavailable.
 public enum ClipboardTextTransform: String, CaseIterable, Identifiable, Sendable {
     case formatJSON
     case minifyJSON

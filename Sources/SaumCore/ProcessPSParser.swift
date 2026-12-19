@@ -1,5 +1,8 @@
 import Foundation
 
+/// Architecture: scans ps output as UTF-8 and shares prefix parsing between compact and full process snapshots.
+/// Invariants: six fixed columns precede the preserved command tail, and cached identities require instance checks.
+/// Troubleshooting: verify ps column order and line endings when rows disappear or identities refresh repeatedly.
 /// Shares UTF-8 line scanning and six-column ps-prefix parsing for compact and full snapshots.
 enum ProcessPSParser {
     private struct Prefix {

@@ -2,7 +2,8 @@ import Darwin
 import Foundation
 import Security
 
-/// Audits active TCP listening sockets and oversized log files.
+/// Audits TCP listeners and bounded-depth log trees. Expected Apple services require path and signature verification.
+/// Troubleshooting: incomplete lsof output stays marked incomplete, and unreadable directories never imply a clean scan.
 public enum NetworkLogAuditor {
     private static let expectedSystemExecutables: Set<String> = [
         "/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter",
@@ -409,7 +410,7 @@ public enum NetworkLogAuditor {
         }
     }
 
-    /// Classifies numeric IPv4/IPv6 literals only; hostnames and malformed zone IDs remain unknown.
+    /// Classifies numeric IPv4/IPv6 literals only. Hostnames and malformed zone IDs remain unknown.
     static func bindingScope(for address: String) -> TCPListenerBindingScope {
         if address == "*" { return .wildcard }
 

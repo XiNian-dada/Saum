@@ -1,5 +1,8 @@
 import Foundation
 
+/// Architecture: coordinates actor-backed clipboard mutations with UI-facing state and retry intent.
+/// Invariants: mutation errors survive refreshes, and verified contents can remain after a failed reload.
+/// Troubleshooting: inspect mutation and reload results separately because a committed change can outlive a failed refresh.
 public protocol ClipboardHistoryStoring: Sendable {
     func loadRecentSummaries(limit: Int) async throws -> [ClipboardItem]
     func delete(id: UUID) async throws
@@ -86,6 +89,14 @@ public final class ClipboardOperationCoordinator {
         case delete(UUID)
         case clearUnpinned
         case clearAll
+
+        var failure: ClipboardStoreFailure {
+            switch self {
+            case .delete: .deleteFailed
+            case .clearUnpinned: .clearUnpinnedFailed
+            case .clearAll: .clearAllFailed
+            }
+        }
     }
 
     private let store: any ClipboardHistoryStoring
@@ -120,50 +131,17 @@ public final class ClipboardOperationCoordinator {
 
     @discardableResult
     public func delete(id: UUID, limit: Int = 500) async -> ClipboardHistoryOperationResult {
-        do {
-            try await store.delete(id: id)
-            lastFailedMutation = nil
-            state.deleteSucceeded(id: id)
-            return ClipboardHistoryOperationResult(
-                mutationSucceeded: true,
-                loadSucceeded: await load(limit: limit, preservingVerifiedContentsOnFailure: true)
-            )
-        } catch {
-            lastFailedMutation = .delete(id)
-            return await mutationFailed(.deleteFailed, limit: limit)
-        }
+        await performMutation(.delete(id), limit: limit)
     }
 
     @discardableResult
     public func clearUnpinned(limit: Int = 500) async -> ClipboardHistoryOperationResult {
-        do {
-            try await store.clearUnpinned()
-            lastFailedMutation = nil
-            state.clearUnpinnedSucceeded()
-            return ClipboardHistoryOperationResult(
-                mutationSucceeded: true,
-                loadSucceeded: await load(limit: limit, preservingVerifiedContentsOnFailure: true)
-            )
-        } catch {
-            lastFailedMutation = .clearUnpinned
-            return await mutationFailed(.clearUnpinnedFailed, limit: limit)
-        }
+        await performMutation(.clearUnpinned, limit: limit)
     }
 
     @discardableResult
     public func clearAll(limit: Int = 500) async -> ClipboardHistoryOperationResult {
-        do {
-            try await store.clearAll()
-            lastFailedMutation = nil
-            state.clearAllSucceeded()
-            return ClipboardHistoryOperationResult(
-                mutationSucceeded: true,
-                loadSucceeded: await load(limit: limit, preservingVerifiedContentsOnFailure: true)
-            )
-        } catch {
-            lastFailedMutation = .clearAll
-            return await mutationFailed(.clearAllFailed, limit: limit)
-        }
+        await performMutation(.clearAll, limit: limit)
     }
 
     @discardableResult
@@ -195,6 +173,31 @@ public final class ClipboardOperationCoordinator {
         state.mutationFailed(failure)
         let loadSucceeded = await load(limit: limit, preservingErrorOnSuccess: true)
         return ClipboardHistoryOperationResult(mutationSucceeded: false, loadSucceeded: loadSucceeded)
+    }
+
+    private func performMutation(
+        _ mutation: FailedMutation,
+        limit: Int
+    ) async -> ClipboardHistoryOperationResult {
+        do {
+            switch mutation {
+            case .delete(let id):
+                try await store.delete(id: id)
+                state.deleteSucceeded(id: id)
+            case .clearUnpinned:
+                try await store.clearUnpinned()
+                state.clearUnpinnedSucceeded()
+            case .clearAll:
+                try await store.clearAll()
+                state.clearAllSucceeded()
+            }
+            lastFailedMutation = nil
+            let loadSucceeded = await load(limit: limit, preservingVerifiedContentsOnFailure: true)
+            return ClipboardHistoryOperationResult(mutationSucceeded: true, loadSucceeded: loadSucceeded)
+        } catch {
+            lastFailedMutation = mutation
+            return await mutationFailed(mutation.failure, limit: limit)
+        }
     }
 }
 

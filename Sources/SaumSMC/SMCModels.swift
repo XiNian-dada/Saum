@@ -1,6 +1,9 @@
 import Foundation
 import IOKit
 
+/// Architecture: contains Foundation and IOKit value types shared by selective AppleSMC sampling and control.
+/// Invariants: unsupported readings remain optional, and option bits select only requested sensor domains.
+/// Troubleshooting: distinguish missing service, permission failures, and unsupported key types using typed errors.
 public enum SMCError: Error, LocalizedError, Sendable, Equatable {
     case serviceNotFound
     case openFailed(kern_return_t)

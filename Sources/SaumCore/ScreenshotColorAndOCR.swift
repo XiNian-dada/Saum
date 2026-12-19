@@ -1,6 +1,10 @@
 import Foundation
+
 import CoreGraphics
 
+/// Architecture: samples screenshot pixels, formats colors, and groups OCR boxes into reading order.
+/// Invariants: sampling stays within image bounds, alpha is safely unpremultiplied, and OCR rows use geometric overlap.
+/// Troubleshooting: check image scale and color space, then inspect OCR coordinates and punctuation spacing.
 public enum PickedColorFormat: String, CaseIterable, Identifiable, Sendable {
     case hex, rgb, hsl, swiftUI
 
@@ -225,7 +229,9 @@ public enum ScreenshotOCRFormatter {
                     || (0xAC00...0xD7AF).contains($0.value) || (0xFF00...0xFFEF).contains($0.value)
             }
         }
+        let isClosingPunctuation = ",.!?)]}".contains(right)
+            || right.unicodeScalars.contains { $0.value == 59 }
         return !left.isWhitespace && !right.isWhitespace && !isCJK(left) && !isCJK(right)
-            && !",.!?:;)]}".contains(right) && !"([{\"".contains(left)
+            && !isClosingPunctuation && !"([{\"".contains(left)
     }
 }

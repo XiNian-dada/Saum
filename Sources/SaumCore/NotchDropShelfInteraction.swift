@@ -1,5 +1,8 @@
 import Foundation
 
+/// Architecture: computes shelf selection, removal, undo restoration, and deferred file deletion decisions.
+/// Invariants: duplicate paths and content hashes are not restored, queue capacity is respected, and readers protect files.
+/// Troubleshooting: inspect reader counts and undo snapshots when a removed file cannot yet be deleted.
 public struct NotchDropShelfSelection: Equatable, Sendable {
     public private(set) var selectedIDs: Set<UUID> = []
 

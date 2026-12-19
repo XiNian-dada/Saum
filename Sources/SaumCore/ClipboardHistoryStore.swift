@@ -1,7 +1,11 @@
 import Foundation
+
 import CryptoKit
 import SQLite3
 
+/// Architecture: provides actor-isolated SQLite history with WAL protection and content-addressed image blobs.
+/// Invariants: mutations use transactions, blob names are validated, and unreferenced files are removed after commit.
+/// Troubleshooting: check SQLite errors and WAL permissions, then compare item references with the blob directory.
 private final class SQLiteConnectionBox {
     var pointer: OpaquePointer?
     init(_ pointer: OpaquePointer) { self.pointer = pointer }

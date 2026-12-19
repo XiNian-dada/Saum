@@ -1,6 +1,9 @@
 import Darwin
 import Foundation
 
+/// Architecture: precomputes process search terms for ASCII-fast and Unicode-aware matching.
+/// Invariants: pid queries compare exact numeric PIDs, while ordinary terms match names and process context.
+/// Troubleshooting: check whitespace and numeric suffix parsing when PID filters return no matches.
 struct ProcessSearchQuery {
     private let text: String
     private let pid: Int32?

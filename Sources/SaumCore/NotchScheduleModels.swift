@@ -1,6 +1,9 @@
 import CoreGraphics
 import Foundation
 
+/// Architecture: stores calendar summaries and computes the island agenda, reminders, countdowns, and next wakeup.
+/// Invariants: alarms retain trigger dates, all-day intervals use calendar boundaries, and wakeups are explicit.
+/// Troubleshooting: inspect time zones and all-day end dates when DST or empty EventKit intervals misbehave.
 /// Sizes both USB wings from the cutout to the nearest visible top-bar item on this display.
 public struct CalendarEventSummary: Sendable, Equatable, Identifiable {
     public let id: String
@@ -105,7 +108,7 @@ public struct CalendarEventSummary: Sendable, Equatable, Identifiable {
         1.0 - elapsedFraction(at: now)
     }
 
-    /// Compact countdown text suited for expanded notch rings (e.g. `1h12`, `42m`, `<1m` in EN; `1时12`, `42分`, `<1分` in ZH).
+    /// Compact countdown text suited for expanded notch rings, such as 1h12 or 42m.
     public func compactRemainingLabel(at now: Date, language: AppLanguage = .en) -> String {
         let secs = Int(ceil(remainingSeconds(at: now)))
         if secs <= 60 {
@@ -325,14 +328,14 @@ public enum NotchSchedulePlanner {
         let todayStart = calendar.startOfDay(for: now)
 
         return dayRange.map { offset in
-            // Calendar-day arithmetic preserves DST boundaries; fixed seconds are only a fallback.
+            // Calendar-day arithmetic preserves DST boundaries, with fixed seconds as a fallback.
             let dayStart = calendar.date(byAdding: .day, value: offset, to: todayStart)
                 ?? todayStart.addingTimeInterval(TimeInterval(offset) * 86_400)
             let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart)
                 ?? dayStart.addingTimeInterval(86_400)
 
             let overlapping = events.filter { ev in
-                // EventKit all-day end dates can be empty; retain a minimum overlap interval.
+                // Empty EventKit all-day end dates still need a minimum overlap interval.
                 let effectiveEnd = ev.isAllDay ? max(ev.endDate, ev.startDate.addingTimeInterval(60)) : ev.endDate
                 return ev.startDate < dayEnd && effectiveEnd > dayStart
             }
