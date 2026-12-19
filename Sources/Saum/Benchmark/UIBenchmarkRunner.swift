@@ -181,6 +181,7 @@ final class UIBenchmarkRunner {
         }
 
         await runPopoverAndSettingsScenarios(filter: filter, pid: pid)
+        if filter == "idle_profile" { await runIdleProfile() }
         await runMenuBarAndNotchScenarios(filter: filter)
         await runExtraTabsAndReclaimScenarios(filter: filter)
         let skippedNames = Set(scenarioResults.map(\.name))
@@ -248,7 +249,7 @@ final class UIBenchmarkRunner {
 
         let peakTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(150))
+                try? await Task.sleep(for: name.hasPrefix("idle_profile_") ? .seconds(5) : .milliseconds(150))
                 guard !Task.isCancelled, let self else { break }
                 let cur = self.currentFootprintMB()
                 if cur > fpPeak {

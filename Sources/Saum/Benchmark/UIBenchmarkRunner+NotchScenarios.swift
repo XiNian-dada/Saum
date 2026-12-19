@@ -635,8 +635,8 @@ extension UIBenchmarkRunner {
 
             // Collapsed idle CPU verification (must stay near-zero with no timer churn)
             await measure("11b_notch_island_collapsed_idle") {
-                try? await Task.sleep(for: .seconds(2))
-                return "collapsed_idle_2s"
+                try? await Task.sleep(for: .seconds(13))
+                return "collapsed_idle_13s"
             }
 
             await measure("11c_notch_island_teardown") {

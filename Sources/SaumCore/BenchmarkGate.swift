@@ -3,7 +3,7 @@ import Foundation
 public enum BenchmarkGate {
     public static let knownFilters: Set<String> = [
         "", "all",
-        "open_idle", "overview_steady", "hover_overview", "hover_calayer", "hover_glass_chrome",
+        "idle_profile", "open_idle", "overview_steady", "hover_overview", "hover_calayer", "hover_glass_chrome",
         "tab_switch", "battery_flow", "processes_stress", "popover_open_close", "self_tree_check",
         "alerts_settings", "all_tabs_interactive", "cache_scan_restart", "onboarding",
         "menubar_readouts", "menubar_appearance", "shelf_idle", "shelf_motion", "menubar_shelf",
@@ -94,8 +94,12 @@ public enum BenchmarkGate {
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> Budget {
         let base: Budget
-        if phaseName.contains("idle") || phaseName.contains("overview_steady") {
-            base = Budget(tier: "idle", maxWallSeconds: 20, maxCPUPercent: 80, maxFootprintMB: 512, maxChildCPUPercent: 25)
+        if phaseName.hasPrefix("idle_profile_") {
+            base = Budget(tier: "profile", maxWallSeconds: 66, maxCPUPercent: 3, maxFootprintMB: 180, maxChildCPUPercent: 3)
+        } else if phaseName.contains("collapsed_idle") {
+            base = Budget(tier: "collapsed", maxWallSeconds: 20, maxCPUPercent: 6, maxFootprintMB: 240, maxChildCPUPercent: 10)
+        } else if phaseName.contains("idle") || phaseName.contains("overview_steady") {
+            base = Budget(tier: "idle", maxWallSeconds: 20, maxCPUPercent: 12, maxFootprintMB: 200, maxChildCPUPercent: 25)
         } else if phaseName.contains("natural_reclaim") {
             base = Budget(tier: "reclaim", maxWallSeconds: 30, maxCPUPercent: 100, maxFootprintMB: 512, maxChildCPUPercent: 25)
         } else if phaseName.contains("hover") || phaseName.contains("shelf") || phaseName.contains("menubar")

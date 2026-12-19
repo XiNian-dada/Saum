@@ -19,6 +19,7 @@ extension UIBenchmarkRunner {
             openAction()
             try? await Task.sleep(for: .milliseconds(350))
             await capturePopoverSnapshot(filename: "01_overview_alerts.png")
+            if captureDirectory != nil { await captureRecentActivity() }
 
             await measure("9_alerts_and_settings_ui") {
                 // Exercise alert mute -> snooze -> restore round-trip without persisting to UserDefaults

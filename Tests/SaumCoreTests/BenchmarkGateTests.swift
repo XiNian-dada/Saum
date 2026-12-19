@@ -69,6 +69,16 @@ final class BenchmarkGateTests: XCTestCase {
         XCTAssertFalse(leakedPopover.verified)
     }
 
+    func testIdleProfileAndCollapsedBudgets() {
+        XCTAssertTrue(BenchmarkGate.validFilter("idle_profile"))
+        let profile = BenchmarkGate.budget(for: "idle_profile_base", environment: [:])
+        XCTAssertTrue(BenchmarkGate.withinBudget(wallSeconds: 60, cpuPercent: 1, footprintMB: 110, budget: profile, environment: [:]))
+        XCTAssertFalse(BenchmarkGate.withinBudget(wallSeconds: 60, cpuPercent: 5, footprintMB: 110, budget: profile, environment: [:]))
+        let island = BenchmarkGate.budget(for: "11b_notch_island_collapsed_idle", environment: [:])
+        XCTAssertLessThan(island.maxCPUPercent, 10)
+        XCTAssertLessThan(island.maxFootprintMB, 256)
+    }
+
     func testBudgetBoundariesAndEnvOverrides() {
         let idle = BenchmarkGate.budget(for: "01_open_idle", environment: [:])
         XCTAssertEqual(idle.tier, "idle")
