@@ -66,7 +66,9 @@ struct WelcomeExperienceView: View {
 
     private var backdrop: some View {
         ZStack {
-            LinearGradient(colors: [Color(red: 0.64, green: 0.77, blue: 0.96), Color(red: 0.86, green: 0.91, blue: 1)],
+            LinearGradient(colors: scheme == .dark
+                           ? [Color(red: 0.07, green: 0.14, blue: 0.27), Color(red: 0.25, green: 0.43, blue: 0.68)]
+                           : [Color(red: 0.64, green: 0.77, blue: 0.96), Color(red: 0.86, green: 0.91, blue: 1)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
             Canvas { context, size in
                 for layer in 0..<5 {
@@ -78,20 +80,36 @@ struct WelcomeExperienceView: View {
                                    control2: CGPoint(x: size.width - 90, y: 40 + y))
                     curve.addLine(to: CGPoint(x: size.width, y: size.height))
                     curve.addLine(to: CGPoint(x: 0, y: size.height))
-                    context.fill(curve, with: .color(.white.opacity(0.22)))
+                    context.fill(curve, with: .color(.white.opacity(scheme == .dark ? 0.09 : 0.22)))
                 }
             }
         }
-        .overlay(Color.black.opacity(scheme == .dark ? 0.58 : 0))
     }
 
     @ViewBuilder private var preview: some View {
         switch model.experience {
         case .monitor:
             HStack(spacing: 30) {
-                metric("cpu", "overview.cpu", state.vitals?.cpuTotalPercent)
-                Divider().frame(height: 36)
-                metric("memorychip", "overview.memory", state.vitals?.memoryUsedPercent)
+                let prefs = state.prefs
+                if prefs.menuBarDotOnly || !(prefs.showMenuBarCPU || prefs.showMenuBarMemory || prefs.showMenuBarNetwork) {
+                    Label(state.t("app.title"), systemImage: "waveform.path.ecg").font(.headline)
+                } else {
+                    if prefs.showMenuBarCPU {
+                        metric("cpu", "overview.cpu", state.vitals?.cpuTotalPercent)
+                    }
+                    if prefs.showMenuBarMemory {
+                        if prefs.showMenuBarCPU { Divider().frame(height: 36) }
+                        metric("memorychip", "overview.memory", state.vitals?.memoryUsedPercent)
+                    }
+                    if prefs.showMenuBarNetwork {
+                        if prefs.showMenuBarCPU || prefs.showMenuBarMemory { Divider().frame(height: 36) }
+                        VStack(alignment: .leading, spacing: 5) {
+                            Label(state.vitals.map { SaumFormat.rate($0.netRxBytesPerSec) } ?? "—", systemImage: "arrow.down")
+                            Label(state.vitals.map { SaumFormat.rate($0.netTxBytesPerSec) } ?? "—", systemImage: "arrow.up")
+                        }
+                        .font(.headline).monospacedDigit().lineLimit(1)
+                    }
+                }
             }
             .padding(.horizontal, 26).padding(.vertical, 14)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))

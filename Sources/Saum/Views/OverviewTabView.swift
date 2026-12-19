@@ -17,8 +17,6 @@ struct OverviewTabView: View {
                 OverviewNetAndFansSection(state: state)
             }
 
-            RecentActivityView(state: state)
-
             if state.prefs.showOverviewTopGroups {
                 OverviewTopGroupsSection(state: state)
             }
@@ -60,6 +58,7 @@ private struct OverviewPrimaryVitalsSection: View {
             }
             .buttonStyle(OverviewMetricButtonStyle())
         }
+        RecentActivityView(state: state)
         let battery = state.prefs.showOverviewBattery ? state.battery : nil
         if state.prefs.showOverviewDisk || battery != nil {
             SurfaceCard(padding: 4) {

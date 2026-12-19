@@ -99,6 +99,7 @@ extension UIBenchmarkRunner {
                 }
 
                 appState.language = .en
+                appState.prefs.showMenuBarNetwork = true
                 try? await Task.sleep(for: .milliseconds(250))
                 if let win = hooks.onboardingWindowProvider() {
                     await captureWindowSnapshot(win, filename: "onboarding_01_welcome_en.png")
@@ -114,7 +115,7 @@ extension UIBenchmarkRunner {
                 }
                 appState.language = .zhHans
                 checkBenchmark(!hooks.selectOnboardingStep(.permissions) && hooks.selectOnboardingStep(.ready), "default onboarding should proceed directly to Ready")
-                try? await Task.sleep(for: .milliseconds(320))
+                try? await Task.sleep(for: .milliseconds(600))
                 if let win = hooks.onboardingWindowProvider() {
                     await captureWindowSnapshot(win, filename: "onboarding_03_ready.png")
                 }

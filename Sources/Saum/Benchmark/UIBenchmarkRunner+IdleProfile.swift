@@ -1,3 +1,4 @@
+import AppKit
 import Darwin
 import Foundation
 import SaumCore
@@ -71,7 +72,14 @@ extension UIBenchmarkRunner {
         appState.recentActivity.record(at: now, cpu: 12, memory: 60, pressure: .normal)
         appState.activityExpanded = true
         try? await Task.sleep(for: .milliseconds(350))
-        await capturePopoverSnapshot(filename: "01_recent_activity.png")
+        if let root = currentPopoverSurface()?.contentView, let host = tabDeck(in: root)?.hosts[.overview] {
+            _ = scrollActiveScrollViewToFraction(0.42, in: host)
+            try? await Task.sleep(for: .milliseconds(180))
+            await capturePopoverSnapshot(filename: "01_recent_activity.png")
+            _ = scrollActiveScrollViewToFraction(0, in: host)
+        } else {
+            recordAssertionFailure("missing activity overview")
+        }
         appState.activityExpanded = false
         appState.recentActivity = saved
     }

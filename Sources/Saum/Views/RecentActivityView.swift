@@ -8,7 +8,9 @@ struct RecentActivityView: View {
     var body: some View {
         DisclosureGroup(isExpanded: Bindable(state).activityExpanded) {
             if state.activityExpanded {
-                let episodes = state.recentActivity.episodes(at: max(state.cpuHistory.last?.timestamp ?? .now, .now))
+                // Refresh on the existing visible chart cadence. The buffer itself is observation-ignored.
+                let _ = state.cpuHistory.last
+                let episodes = state.recentActivity.episodes(at: .now)
                 VStack(alignment: .leading, spacing: 8) {
                     if episodes.isEmpty {
                         Text(state.t("activity.empty")).foregroundStyle(.secondary)
