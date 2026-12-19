@@ -126,8 +126,9 @@ private final class ProcessExecution: @unchecked Sendable {
         }
 
         mutating func finish(errorMessage: String? = nil) -> Completion? {
-            guard !finished else { return nil }
+            guard !finished, let continuation else { return nil }
             finished = true
+            self.continuation = nil
             deadlineTimer?.cancel()
             deadlineTimer = nil
             drainGraceTimer?.cancel()
@@ -147,8 +148,6 @@ private final class ProcessExecution: @unchecked Sendable {
             stdoutPipe = nil
             stderrPipe = nil
             processID = nil
-            guard let continuation else { return nil }
-            self.continuation = nil
             return (continuation, result)
         }
     }
@@ -239,26 +238,35 @@ private final class ProcessExecution: @unchecked Sendable {
     }
 
     func cancelFromTask() {
-        let immediate = state.withLock { st -> Completion? in
-            if st.finished { return nil }
+        enum CancelDisposition {
+            case noop
+            case complete(Completion)
+            case abortOnIOQueue
+        }
+
+        let disposition = state.withLock { st -> CancelDisposition in
+            if st.finished { return .noop }
             st.cancelled = true
             if !st.started {
-                return nil
+                // `start(continuation:)` has not entered the lock yet; it will observe `st.cancelled` and finish immediately.
+                return .noop
             }
-            if st.processID == nil && !st.launching {
+            if st.processID == nil && !st.launching, let completion = st.finish() {
                 // Not launched yet on ioQueue; complete immediately and cancel shared deadline timer.
-                return st.finish()
+                return .complete(completion)
             }
-            return nil
+            return .abortOnIOQueue
         }
 
-        if let immediate {
-            immediate.continuation.resume(returning: immediate.result)
+        switch disposition {
+        case .noop:
             return
-        }
-
-        ioQueue.async { [self] in
-            abortExecution(timedOut: false, cancelled: true)
+        case .complete(let immediate):
+            immediate.continuation.resume(returning: immediate.result)
+        case .abortOnIOQueue:
+            ioQueue.async { [self] in
+                abortExecution(timedOut: false, cancelled: true)
+            }
         }
     }
 
