@@ -19,6 +19,18 @@ final class DiskTelemetryTests: XCTestCase {
         XCTAssertEqual(DiskVolume.capacity(0), "0 B")
     }
 
+    @MainActor
+    func testStartupDiskCanReopenSMARTClientAfterSuccessfulRead() async throws {
+        let inventory = DiskInventory()
+        let disks = await inventory.mountedVolumes()
+        guard let startup = disks.first(where: \.isSystem),
+              await inventory.health(for: startup).hasWarning != nil else {
+            throw XCTSkip("The startup disk does not expose readable SMART data on this host")
+        }
+        let refreshed = await inventory.health(for: startup)
+        XCTAssertNotNil(refreshed.hasWarning, "Reopening the SMART client lost access to the disk")
+    }
+
     func testNVMeHealthAndLittleEndianCounters() throws {
         var log = [UInt8](repeating: 0, count: 512)
         log[1] = 49
