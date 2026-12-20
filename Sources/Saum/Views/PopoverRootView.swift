@@ -31,9 +31,14 @@ struct PopoverRootView: View {
         }
     }
 
+    private var showsDisks: Bool {
+        state.isPopoverOpen && state.selectedTab == .overview && state.prefs.showOverviewDisk
+            && !showingReport && !state.memoryReclaim.isPresented
+    }
+
     private var canClosePopoverOnEscape: Bool {
         state.isPopoverOpen && isNonSearchTabSelected && !showingReport
-            && !state.memoryReclaim.isPresented && !state.showQuitFanGuard
+            && !state.memoryReclaim.isPresented && state.disks.selection == nil && !state.showQuitFanGuard
     }
 
     var body: some View {
@@ -60,11 +65,25 @@ struct PopoverRootView: View {
                     .background(Color(nsColor: .windowBackgroundColor))
                     .zIndex(1)
                     .transition(overlayTransition)
+            } else if let volume = state.disks.selection {
+                DiskDetailView(state: state, volume: volume)
+                    .id(volume.id)
+                    .background(Color(nsColor: .windowBackgroundColor))
+                    .zIndex(1)
+                    .transition(overlayTransition)
             } else {
                 mainBody.transition(mainTransition)
             }
         }
         .clipped()
+        .background {
+            if showsDisks { DiskOverviewSampling(disks: state.disks) }
+        }
+        // A change in appearance can remount the background while the disk is still selected.
+        .onChange(of: showsDisks) { _, visible in
+            if !visible { state.disks.update([]) }
+        }
+        .animation(modalAnimation, value: state.disks.selection?.id)
         .animation(modalAnimation, value: showingReport)
         .animation(modalAnimation, value: state.memoryReclaim.isPresented)
         .onChange(of: showingReport) { _, visible in if visible { state.closeMemoryReclaim() } }

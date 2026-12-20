@@ -5,7 +5,7 @@ public enum BenchmarkGate {
         "", "all",
         "idle_profile", "open_idle", "overview_steady", "hover_overview", "hover_calayer", "hover_glass_chrome",
         "tab_switch", "battery_flow", "processes_stress", "popover_open_close", "self_tree_check",
-        "alerts_settings", "all_tabs_interactive", "cache_scan_restart", "onboarding",
+        "alerts_settings", "all_tabs_interactive", "cache_scan_restart", "onboarding", "disk_details",
         "menubar_readouts", "menubar_appearance", "shelf_idle", "shelf_motion", "menubar_shelf",
         "usb_handoff", "audio_connection", "notch_symmetry", "notch_island",
         "gif_music_airpods", "gif_showcase", "natural_reclaim", "settings_reclaim", "visual_audit", "full_surface_audit", "motion_audit",

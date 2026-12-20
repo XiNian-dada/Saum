@@ -10,6 +10,10 @@ extension UIBenchmarkRunner {
     func runPopoverAndSettingsScenarios(filter: String?, pid: pid_t) async {
         await runPopoverInteractionScenarios(filter: filter, pid: pid)
 
+        if shouldRun(filter: filter, "disk_details") {
+            await recordScenario("disk_details") { await verifyDiskNavigation() }
+        }
+
         // 9. Alerts & Settings UI (alert mute/snooze/restore + language hot-switch + settings cards)
         if shouldRun(filter: filter, "alerts_settings") {
             let savedPrefs = appState.prefs

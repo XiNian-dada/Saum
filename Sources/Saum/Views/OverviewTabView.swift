@@ -64,12 +64,11 @@ private struct OverviewPrimaryVitalsSection: View {
             SurfaceCard(padding: 4) {
                 VStack(spacing: 0) {
                     if state.prefs.showOverviewDisk {
-                        Button {
-                            state.temporarilyRevealedTabs.insert(.ports)
-                            state.selectedPortsSection = .logs
-                            state.selectedTab = .ports
-                        } label: {
-                            diskCard
+                        let volumes = state.disks.volumes
+                        diskCard(volumes.first(where: \.isSystem))
+                        ForEach(volumes.filter { !$0.isSystem }) { volume in
+                            Divider().padding(.leading, 58).padding(.trailing, 12)
+                            diskCard(volume)
                         }
                     }
                     if let battery {
@@ -198,18 +197,31 @@ private struct OverviewPrimaryVitalsSection: View {
         }
     }
 
-    private var diskCard: some View {
+    private func diskCard(_ volume: DiskVolume?) -> some View {
         let vitals = state.vitals
-        let percent = vitals?.diskUsedPercent ?? 0
-        return OverviewCapacityRow(
-            symbol: "internaldrive.fill",
-            percent: percent,
-            tint: percent > 90 ? SaumPalette.warning : .accentColor,
-            title: state.t("overview.disk"),
-            detail: vitals.map { state.f("overview.used_of_fmt", $0.diskUsedPercent, SaumFormat.bytes($0.diskTotalBytes)) },
-            value: vitals.map { state.f("overview.free_fmt", SaumFormat.bytes($0.diskFreeBytes)) },
-            caption: vitals.map { state.f("overview.disk_io_fmt", SaumFormat.rate($0.diskReadBytesPerSec), SaumFormat.rate($0.diskWriteBytesPerSec)) }
-        )
+        let percent = volume?.usedPercent ?? vitals?.diskUsedPercent ?? 0
+        let total = volume?.totalBytes ?? vitals?.diskTotalBytes
+        let free = volume?.freeBytes ?? vitals?.diskFreeBytes
+        let external = volume?.isSystem == false
+        let title = external ? (volume?.name ?? "") : state.t("disk.system")
+        let rate = volume?.rate(in: vitals)
+        return Button {
+            state.disks.selection = volume
+        } label: {
+            OverviewCapacityRow(
+                symbol: external ? "externaldrive.fill" : "internaldrive.fill",
+                percent: percent,
+                tint: percent > 90 ? SaumPalette.warning : .accentColor,
+                title: title,
+                detail: total.map { state.f("overview.used_of_fmt", percent, DiskVolume.capacity($0)) },
+                value: free.map { state.f("overview.free_fmt", DiskVolume.capacity($0)) },
+                caption: rate.map { state.f("overview.disk_io_fmt", SaumFormat.rate($0.readPerSec), SaumFormat.rate($0.writePerSec)) }
+                    ?? volume?.fileSystem
+            )
+        }
+        .disabled(volume == nil)
+        .help(state.f("disk.open_fmt", volume?.name ?? title))
+        .accessibilityHint(state.t("disk.title"))
     }
 
     private func vitalFooterCaption(_ text: String?) -> some View {

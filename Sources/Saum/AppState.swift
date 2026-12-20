@@ -216,6 +216,7 @@ public final class AppState {
             onSettingsSectionChanged?(selectedSettingsSection)
         }
     }
+    let disks = DiskOverviewState()
     public var memoryReclaim = MemoryReclaimUIState()
     public var showSettings = false {
         didSet {
@@ -504,6 +505,7 @@ public final class AppState {
 
             triggerForegroundVitalsRefreshIfNeeded(delayMs: 180)
         } else {
+            disks.update([])
             memoryReclaim.resetForPopoverClose()
             cancelPendingForegroundRefreshTasks()
             rescheduleProcessLoop()
