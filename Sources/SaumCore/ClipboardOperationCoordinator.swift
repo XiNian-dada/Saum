@@ -30,6 +30,34 @@ public struct ClipboardHistoryOperationState: Equatable, Sendable {
     public private(set) var storeError: ClipboardStoreFailure?
     public private(set) var hasVerifiedStoreContents = false
 
+    // Keep a contiguous prefix so a pinned or oversized row can never be silently
+    // skipped and replaced by a different keyboard shortcut target during opening.
+    static let residentCount = 12
+    static let residentByteLimit = 64 * 1024
+
+    mutating func retainFirstPage() {
+        var remaining = Self.residentByteLimit
+        var page: [ClipboardItem] = []
+        for item in items.prefix(Self.residentCount) {
+            let summary = item.lightweightSummary()
+            let strings = [summary.textContent, summary.normalizedSearchText, summary.previewText,
+                           summary.sourceAppName, summary.sourceAppBundleID, summary.contentHash,
+                           summary.imageBlobFilename, summary.colorHex]
+            let bytes = strings.reduce(MemoryLayout<ClipboardItem>.stride) { $0 + ($1?.utf8.count ?? 0) }
+                + summary.filePaths.reduce(0) { $0 + MemoryLayout<String>.stride + $1.utf8.count }
+            guard bytes <= remaining else { break }
+            remaining -= bytes
+            page.append(summary)
+        }
+        if page.count != items.count { hasVerifiedStoreContents = false }
+        items = page
+    }
+
+    mutating func discardItems() {
+        items = []
+        hasVerifiedStoreContents = false
+    }
+
     mutating func loadSucceeded(_ items: [ClipboardItem], preservingError: Bool = false) {
         self.items = items
         if !preservingError {
@@ -85,6 +113,8 @@ public struct ClipboardHistoryOperationResult: Equatable, Sendable {
 
 @MainActor
 public final class ClipboardOperationCoordinator {
+    public enum HistoryScope { case stopped, firstPage, panel }
+
     private enum FailedMutation: Equatable {
         case delete(UUID)
         case clearUnpinned
@@ -101,10 +131,26 @@ public final class ClipboardOperationCoordinator {
 
     private let store: any ClipboardHistoryStoring
     private var lastFailedMutation: FailedMutation?
+    private var scope: HistoryScope = .panel
+    private var loadGeneration: UInt64 = 0
     public private(set) var state = ClipboardHistoryOperationState()
 
     public init(store: any ClipboardHistoryStoring) {
         self.store = store
+    }
+
+    public func setHistoryScope(_ next: HistoryScope) {
+        guard scope != next else { return }
+        scope = next
+        switch next {
+        case .stopped:
+            loadGeneration &+= 1
+            state.discardItems()
+        case .firstPage:
+            state.retainFirstPage()
+        case .panel:
+            break
+        }
     }
 
     @discardableResult
@@ -113,13 +159,22 @@ public final class ClipboardOperationCoordinator {
         preservingVerifiedContentsOnFailure: Bool = false,
         preservingErrorOnSuccess: Bool = false
     ) async -> Bool {
+        guard scope != .stopped else {
+            state.discardItems()
+            return false
+        }
+        loadGeneration &+= 1
+        let generation = loadGeneration
+        // One lookahead row distinguishes a complete short history from a prefix.
+        let requested = scope == .firstPage ? min(limit, ClipboardHistoryOperationState.residentCount + 1) : limit
         do {
-            state.loadSucceeded(
-                try await store.loadRecentSummaries(limit: limit),
-                preservingError: preservingErrorOnSuccess
-            )
+            let rows = try await store.loadRecentSummaries(limit: requested)
+            guard generation == loadGeneration else { return false }
+            state.loadSucceeded(rows, preservingError: preservingErrorOnSuccess || lastFailedMutation != nil)
+            if scope == .firstPage || requested < limit { state.retainFirstPage() }
             return true
         } catch {
+            guard generation == loadGeneration else { return false }
             state.loadFailed(preservingVerifiedContents: preservingVerifiedContentsOnFailure)
             return false
         }

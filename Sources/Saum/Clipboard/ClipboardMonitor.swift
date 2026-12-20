@@ -20,14 +20,15 @@ final class ClipboardMonitor {
     private(set) var storeError: ClipboardStoreFailure?
     private(set) var hasVerifiedStoreContents = false
     private(set) var isMonitoring = false
-    private(set) var diskUsageBytes: Int64 = 0
+    private(set) var isLoadingHistory = false
 
     private var currentPrefs = UserPreferences()
     private let store: ClipboardHistoryStore
     private let operationCoordinator: ClipboardOperationCoordinator
     private let thumbnailCache = LRUCache<String, NSImage>(capacity: 24)
     private let previewCache = LRUCache<String, NSImage>(capacity: 6)
-    private let panelPayloadCache = LRUCache<UUID, ClipboardItem>(capacity: 16)
+    private let panelPayloadCache = LRUCache<UUID, ClipboardItem>(capacity: 2)
+    private var previewGeneration: UInt64 = 0
     private var timer: DispatchSourceTimer?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var startTask: Task<Void, Never>?
@@ -46,6 +47,7 @@ final class ClipboardMonitor {
         self.pasteboard = pasteboard
         self.store = store
         operationCoordinator = ClipboardOperationCoordinator(store: store)
+        operationCoordinator.setHistoryScope(.stopped)
     }
 
     func sync(prefs: UserPreferences, isBenchMode: Bool) {
@@ -53,8 +55,6 @@ final class ClipboardMonitor {
         currentPrefs = prefs
         guard prefs.clipboardHistoryEnabled, !isBenchMode else {
             stop()
-            releaseThumbnailCache()
-            releasePanelPayloadCache()
             return
         }
         guard !isMonitoring else {
@@ -64,12 +64,14 @@ final class ClipboardMonitor {
                     try? await store.pruneToLimits(maxUnpinnedCount: prefs.clipboardMaxItems)
                     await refreshFromStore()
                 }
-            } else {
+            } else if prefs.clipboardMaxItems != previousMaxItems {
                 reload()
             }
             return
         }
         isMonitoring = true
+        operationCoordinator.setHistoryScope(isPanelVisible ? .panel : .firstPage)
+        isLoadingHistory = isPanelVisible
         monitorGeneration &+= 1
         let generation = monitorGeneration
         startTask?.cancel()
@@ -85,11 +87,9 @@ final class ClipboardMonitor {
                 startTimer()
                 startTask = nil
             } catch {
+                guard self.monitorGeneration == generation else { return }
                 operationCoordinator.recordLoadFailure()
-                applyOperationState()
-                if self.monitorGeneration == generation {
-                    stop()
-                }
+                stop()
             }
         }
     }
@@ -107,7 +107,11 @@ final class ClipboardMonitor {
         resumeTask = nil
         recording = ClipboardRecordingState()
         isMonitoring = false
-        releasePanelPayloadCache()
+        storeOpened = false
+        isLoadingHistory = false
+        operationCoordinator.setHistoryScope(.stopped)
+        applyOperationState()
+        releasePreviewCaches()
     }
 
     func recordExternalCopy(
@@ -190,8 +194,7 @@ final class ClipboardMonitor {
                 imageData = nil
             }
             let result = await operationCoordinator.delete(id: id, limit: fetchLimit)
-            applyOperationState()
-            if result.loadSucceeded { diskUsageBytes = await store.diskUsageBytes() }
+            applyMutationResult(result)
             if result.mutationSucceeded, let item,
                item.imageBlobFilename == nil || imageData != nil {
                 undoManager?.registerUndo(withTarget: self) { monitor in monitor.restoreDeletedItem(item, imageData: imageData) }
@@ -203,10 +206,7 @@ final class ClipboardMonitor {
         Task { [weak self] in
             guard let self else { return }
             do {
-                let stored = try await store.upsert(item, imageData: imageData, maxUnpinnedCount: currentPrefs.clipboardMaxItems)
-                if stored.lightweightSummary().isPayloadDeferred || stored.hasRichFormatting {
-                    panelPayloadCache.set(stored.id, value: stored)
-                }
+                try await store.upsert(item, imageData: imageData, maxUnpinnedCount: currentPrefs.clipboardMaxItems)
                 await refreshFromStore()
             } catch {
                 return
@@ -218,7 +218,7 @@ final class ClipboardMonitor {
         Task { [weak self] in
             guard let self else { return }
             let result = await operationCoordinator.clearUnpinned(limit: fetchLimit)
-            await applyMutationResult(result)
+            applyMutationResult(result)
         }
     }
 
@@ -226,7 +226,7 @@ final class ClipboardMonitor {
         Task { [weak self] in
             guard let self else { return }
             let result = await operationCoordinator.clearAll(limit: fetchLimit)
-            await applyMutationResult(result)
+            applyMutationResult(result)
         }
     }
 
@@ -238,9 +238,8 @@ final class ClipboardMonitor {
 
     func refreshFromStore() async {
         guard storeOpened else { return }
-        let succeeded = await operationCoordinator.load(limit: fetchLimit)
+        await operationCoordinator.load(limit: fetchLimit)
         applyOperationState()
-        if succeeded { diskUsageBytes = await store.diskUsageBytes() }
     }
 
     func retryStoreOperation() {
@@ -248,7 +247,7 @@ final class ClipboardMonitor {
             Task { [weak self] in
                 guard let self else { return }
                 let result = await operationCoordinator.retryFailedOperation(limit: fetchLimit)
-                await applyMutationResult(result)
+                applyMutationResult(result)
             }
         } else {
             sync(prefs: currentPrefs, isBenchMode: false)
@@ -269,12 +268,12 @@ final class ClipboardMonitor {
         items = state.items
         storeError = state.storeError
         hasVerifiedStoreContents = state.hasVerifiedStoreContents
+        if hasVerifiedStoreContents || storeError != nil { isLoadingHistory = false }
     }
 
-    private func applyMutationResult(_ result: ClipboardHistoryOperationResult) async {
-        if result.mutationSucceeded { releaseThumbnailCache() }
+    private func applyMutationResult(_ result: ClipboardHistoryOperationResult) {
+        if result.mutationSucceeded { releasePreviewCaches() }
         applyOperationState()
-        if result.loadSucceeded { diskUsageBytes = await store.diskUsageBytes() }
     }
 
     func imageData(filename: String) async -> Data? {
@@ -285,8 +284,11 @@ final class ClipboardMonitor {
         await fullItem(for: item).textContent
     }
 
-    func releasePanelPayloadCache() {
+    private func releasePreviewCaches() {
+        previewGeneration &+= 1
         panelPayloadCache.removeAll()
+        thumbnailCache.removeAll()
+        previewCache.removeAll()
     }
 
     private func fullItem(for item: ClipboardItem) async -> ClipboardItem {
@@ -294,8 +296,11 @@ final class ClipboardMonitor {
             (item.hasRichFormatting && item.rtfData == nil && item.htmlData == nil)
         guard needsFullItem else { return item }
         if let cached = panelPayloadCache.get(item.id) { return cached }
+        let generation = previewGeneration
         guard let fullItem = try? await store.loadFullItem(id: item.id) else { return item }
-        panelPayloadCache.set(item.id, value: fullItem)
+        if isPanelVisible, isMonitoring, generation == previewGeneration, !Task.isCancelled {
+            panelPayloadCache.set(item.id, value: fullItem)
+        }
         return fullItem
     }
 
@@ -306,7 +311,10 @@ final class ClipboardMonitor {
         if let cached = cache.get(filename) {
             return cached
         }
-        guard let data = await store.loadImageData(blobFilename: filename) else { return nil }
+        let generation = previewGeneration
+        guard isPanelVisible, isMonitoring, !Task.isCancelled,
+              let data = await store.loadImageData(blobFilename: filename),
+              generation == previewGeneration, !Task.isCancelled else { return nil }
         let cgImage = await Task.detached(priority: .utility) { () -> CGImage? in
             guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
             let options: [CFString: Any] = [
@@ -316,15 +324,10 @@ final class ClipboardMonitor {
             ]
             return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
         }.value
-        guard let cgImage else { return nil }
+        guard let cgImage, generation == previewGeneration, !Task.isCancelled else { return nil }
         let result = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
         cache.set(filename, value: result)
         return result
-    }
-
-    func releaseThumbnailCache() {
-        thumbnailCache.removeAll()
-        previewCache.removeAll()
     }
 
     private func persist(_ item: ClipboardItem, imageData: Data?) {
@@ -332,15 +335,12 @@ final class ClipboardMonitor {
         ingestTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let stored = try await store.upsert(
+                try await store.upsert(
                     item,
                     imageData: imageData,
                     maxUnpinnedCount: currentPrefs.clipboardMaxItems,
                     maxImageDiskBytes: ClipboardCaptureLimits.maxTotalImageDiskBytes
                 )
-                if stored.lightweightSummary().isPayloadDeferred || stored.hasRichFormatting {
-                    panelPayloadCache.set(stored.id, value: stored)
-                }
                 await refreshFromStore()
             } catch {
                 // Ignore transient store errors without disrupting foreground work.
@@ -351,6 +351,12 @@ final class ClipboardMonitor {
     func setPanelVisible(_ visible: Bool) {
         guard isPanelVisible != visible else { return }
         isPanelVisible = visible
+        if !visible { releasePreviewCaches() }
+        guard isMonitoring else { return }
+        operationCoordinator.setHistoryScope(visible ? .panel : .firstPage)
+        applyOperationState()
+        isLoadingHistory = visible && !hasVerifiedStoreContents && storeError == nil
+        if visible, storeOpened { reload() }
         guard timer != nil else { return }
         if visible {
             checkPasteboard()

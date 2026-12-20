@@ -60,16 +60,21 @@ struct ClipboardPanelView: View {
             if !appState.prefs.clipboardHistoryEnabled {
                 disabledView
             } else {
-                if monitor.items.isEmpty, !monitor.hasVerifiedStoreContents {
+                if monitor.items.isEmpty, !monitor.hasVerifiedStoreContents, !monitor.isLoadingHistory {
                     storeErrorEmptyState
                 } else {
                     searchField
                     filters
-                    HStack(spacing: 12) {
-                        itemList
-                        preview
+                    if monitor.items.isEmpty && monitor.isLoadingHistory {
+                        ProgressView().controlSize(.small)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        HStack(spacing: 12) {
+                            itemList
+                            preview
+                        }
+                        footer
                     }
-                    footer
                 }
             }
         }

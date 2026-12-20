@@ -115,6 +115,7 @@ extension UIBenchmarkRunner {
                 }
             }
             appState.prefs.clipboardHistoryEnabled = true
+            monitor.setPanelVisible(true)
             monitor.sync(prefs: appState.prefs, isBenchMode: false)
             for _ in 0..<40 where !monitor.hasVerifiedStoreContents { await motionPause(25) }
             let panel = motionClipboardPanel(monitor)

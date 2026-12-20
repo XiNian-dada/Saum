@@ -91,6 +91,8 @@ public actor ClipboardHistoryStore: ClipboardHistoryStoring {
                 if !exists { try execute("ALTER TABLE items ADD COLUMN \(column) BLOB") }
             }
             try execute("CREATE INDEX IF NOT EXISTS items_last_used_at ON items(last_used_at DESC)")
+            // Let background reads stop at the first page without sorting the entire history.
+            try execute("CREATE INDEX IF NOT EXISTS items_panel_order ON items(pinned DESC, last_used_at DESC, id)")
             hardenDatabasePermissions()
             try removeOrphanBlobsAndMeasure()
         } catch {

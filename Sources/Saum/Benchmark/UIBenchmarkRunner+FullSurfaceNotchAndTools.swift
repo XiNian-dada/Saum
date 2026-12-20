@@ -278,6 +278,7 @@ extension UIBenchmarkRunner {
         enabledPrefs.clipboardHistoryEnabled = true
         enabledPrefs.clipboardExcludedBundleIDs = []
         appState.prefs = enabledPrefs
+        monitor.setPanelVisible(true)
         monitor.sync(prefs: enabledPrefs, isBenchMode: false)
         for _ in 0..<40 where !monitor.hasVerifiedStoreContents {
             try? await Task.sleep(for: .milliseconds(25))
@@ -317,6 +318,7 @@ extension UIBenchmarkRunner {
         if monitor.items.count != texts.count + 1 || !monitor.items.contains(where: { $0.textContent == "Resumed copy" }) {
             recordAssertionFailure("Clipboard did not capture exactly the first new copy after resume")
         }
+        await verifyClipboardPaging(monitor, store: store)
         var disabledPrefs = enabledPrefs
         disabledPrefs.clipboardHistoryEnabled = false
         appState.prefs = disabledPrefs
@@ -388,6 +390,54 @@ extension UIBenchmarkRunner {
         }
         panel.close()
         try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func verifyClipboardPaging(_ monitor: ClipboardMonitor, store: ClipboardHistoryStore) async {
+        monitor.setPanelVisible(false)
+        do {
+            try await store.clearAll()
+            for index in 1...24 {
+                guard let item = ClipboardItem.makeText("Meeting notes · \(index)", sourceAppName: "Saum") else {
+                    recordAssertionFailure("Could not create clipboard fixture")
+                    return
+                }
+                try await store.upsert(item)
+                if index == 1 { _ = try await store.togglePin(id: item.id) }
+            }
+            let text = String(repeating: "Project review\n", count: 600)
+            monitor.recordExternalCopy(text: text)
+            for _ in 0..<80 where monitor.items.count != 12 {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            let page = monitor.items
+            guard checkBenchmark(page.count == 12 && page[0].isPinned && page[1].isPayloadDeferred
+                                 && !monitor.hasVerifiedStoreContents, "background clipboard page incorrect") else { return }
+            monitor.setPanelVisible(true)
+            await Task.yield()
+            monitor.setPanelVisible(false)
+            try await Task.sleep(for: .milliseconds(100))
+            checkBenchmark(monitor.items == page, "closed panel retained full history")
+            monitor.setPanelVisible(true)
+            for _ in 0..<80 where !monitor.hasVerifiedStoreContents {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            let restored = await monitor.loadFullText(for: page[1])
+            checkBenchmark(monitor.items.count == 25 && monitor.items.starts(with: page) && restored == text,
+                           "clipboard reopened with stale ordering or missing payload")
+            let view = ClipboardPanelView(monitor: monitor, appState: appState, onSelect: { _, _ in },
+                onCopyOnly: { _ in }, onSendToDropShelf: { _ in }, onEnable: {}, onSettings: {}, onClose: {})
+            await captureMountedSwiftUIPanel(view, size: NSSize(width: 580, height: 440),
+                                            appearance: NSAppearance(named: .aqua), background: .white,
+                                            filename: "fs_07_clipboard_reopened.png")
+            monitor.setPanelVisible(false)
+            monitor.clearUnpinned()
+            for _ in 0..<80 where monitor.items.count != 1 {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            checkBenchmark(monitor.items == [page[0]], "background clear did not preserve the pinned row")
+        } catch {
+            recordAssertionFailure("clipboard paging fixture failed: \(error)")
+        }
     }
 
     func captureMountedSwiftUIPanel<V: View>(

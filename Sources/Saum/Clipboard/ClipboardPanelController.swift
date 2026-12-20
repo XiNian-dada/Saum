@@ -101,12 +101,10 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
         presentationGeneration &+= 1
         activeSelectionToken = nil
         monitor.setPanelVisible(false)
-        monitor.releasePanelPayloadCache()
         guard let panel, panel.isVisible || panel.contentViewController != nil else { return }
         panel.orderOut(nil)
         panel.contentViewController = nil
         previousApp = nil
-        monitor.releaseThumbnailCache()
     }
 
     func tearDown() {

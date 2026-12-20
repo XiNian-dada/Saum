@@ -3,6 +3,79 @@ import XCTest
 
 @MainActor
 final class ClipboardErrorHandlingTests: XCTestCase {
+    func testFirstPageKeepsOnlyBoundedSummariesAndRestoresKeyboardOrder() async throws {
+        let small = try makeItems()
+        let long = try XCTUnwrap(ClipboardItem.makeText(String(repeating: "a", count: 4097)))
+        let rich = try XCTUnwrap(ClipboardItem.makeText("formatted", rtfData: Data([1, 2])))
+        let rest = try (0..<16).map { try XCTUnwrap(ClipboardItem.makeText("next \($0)")) }
+        let items = small + [long, rich] + rest
+        let store = MockClipboardHistoryStore(items: items)
+        let coordinator = ClipboardOperationCoordinator(store: store)
+        coordinator.setHistoryScope(.firstPage)
+        await coordinator.load()
+        let limit = await store.lastRequestedLimit
+        XCTAssertEqual(limit, 13)
+        XCTAssertEqual(coordinator.state.items, items.prefix(12).map { $0.lightweightSummary() })
+        XCTAssertEqual(coordinator.state.items.first?.textContent, small.first?.textContent)
+        XCTAssertTrue(coordinator.state.items[2].isPayloadDeferred)
+        XCTAssertNil(coordinator.state.items[3].rtfData)
+        XCTAssertFalse(coordinator.state.hasVerifiedStoreContents)
+
+        coordinator.setHistoryScope(.panel)
+        await loadInitial(items, into: coordinator)
+        coordinator.setHistoryScope(.firstPage)
+        XCTAssertEqual(coordinator.state.items.map(\.id), items.prefix(12).map(\.id))
+        coordinator.setHistoryScope(.stopped)
+        await coordinator.load()
+        XCTAssertTrue(coordinator.state.items.isEmpty)
+        XCTAssertFalse(coordinator.state.hasVerifiedStoreContents)
+    }
+
+    func testFirstPageEnforcesByteBudgetWithoutSkippingOversizeRow() async throws {
+        let small = try makeItems()
+        let paths = (0..<400).map { "/item-\($0)-" + String(repeating: "x", count: 180) }
+        let oversized = try XCTUnwrap(ClipboardItem.makeFiles(paths))
+        let store = MockClipboardHistoryStore(items: [small[0], oversized, small[1]])
+        let coordinator = ClipboardOperationCoordinator(store: store)
+        coordinator.setHistoryScope(.firstPage)
+        await coordinator.load()
+        XCTAssertEqual(coordinator.state.items, [small[0].lightweightSummary()])
+        XCTAssertFalse(coordinator.state.hasVerifiedStoreContents)
+        await coordinator.clearUnpinned()
+        XCTAssertEqual(coordinator.state.items, [small[0].lightweightSummary()])
+        XCTAssertTrue(coordinator.state.hasVerifiedStoreContents)
+        await coordinator.clearAll()
+        XCTAssertTrue(coordinator.state.items.isEmpty)
+        XCTAssertTrue(coordinator.state.hasVerifiedStoreContents)
+    }
+
+    func testReopeningAfterBackgroundLoadPreservesFailedMutationAndRetry() async throws {
+        let store = MockClipboardHistoryStore(items: try makeItems(), clearAllShouldFail: true)
+        let coordinator = ClipboardOperationCoordinator(store: store)
+        coordinator.setHistoryScope(.firstPage)
+        await coordinator.clearAll()
+        coordinator.setHistoryScope(.panel)
+        await coordinator.load()
+        XCTAssertEqual(coordinator.state.storeError, .clearAllFailed)
+        let retry = await coordinator.retryFailedOperation()
+        XCTAssertFalse(retry.mutationSucceeded)
+    }
+
+    func testClosingOrStoppingDuringReadCannotRefillFullHistory() async throws {
+        let items = try (0..<32).map { try XCTUnwrap(ClipboardItem.makeText("entry-\($0)")) }
+        let store = MockClipboardHistoryStore(items: items)
+        let coordinator = ClipboardOperationCoordinator(store: store)
+        await store.beforeNextResult { coordinator.setHistoryScope(.firstPage) }
+        await coordinator.load()
+        XCTAssertEqual(coordinator.state.items.map(\.id), items.prefix(12).map(\.id))
+        XCTAssertFalse(coordinator.state.hasVerifiedStoreContents)
+        coordinator.setHistoryScope(.panel)
+        await store.beforeNextResult { coordinator.setHistoryScope(.stopped) }
+        await coordinator.load()
+        XCTAssertTrue(coordinator.state.items.isEmpty)
+        XCTAssertFalse(coordinator.state.hasVerifiedStoreContents)
+    }
+
     func testFailedDeleteAndReloadPreserveItemsAndWarnThatDeletionMayRemainOnDisk() async throws {
         let items = try makeItems()
         let store = MockClipboardHistoryStore(items: items, deleteShouldFail: true)
@@ -142,6 +215,12 @@ final class ClipboardErrorHandlingTests: XCTestCase {
 }
 
 private actor MockClipboardHistoryStore: ClipboardHistoryStoring {
+    private(set) var lastRequestedLimit: Int?
+    private var nextResultHook: (@MainActor @Sendable () -> Void)?
+
+    func beforeNextResult(_ hook: @escaping @MainActor @Sendable () -> Void) {
+        nextResultHook = hook
+    }
     private var items: [ClipboardItem]
     private var loadFailuresRemaining: Int
     private let deleteShouldFail: Bool
@@ -163,6 +242,10 @@ private actor MockClipboardHistoryStore: ClipboardHistoryStoring {
     }
 
     func loadRecentSummaries(limit: Int) async throws -> [ClipboardItem] {
+        lastRequestedLimit = limit
+        let hook = nextResultHook
+        nextResultHook = nil
+        await hook?()
         if loadFailuresRemaining > 0 {
             loadFailuresRemaining -= 1
             throw MockStoreError.failure
