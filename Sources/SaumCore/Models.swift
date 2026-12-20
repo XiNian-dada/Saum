@@ -92,6 +92,7 @@ public struct SystemVitals: Sendable, Equatable {
     public let diskMountPath: String
     public let diskReadBytesPerSec: Double
     public let diskWriteBytesPerSec: Double
+    public let diskRatesByDriver: [UInt64: DiskRate]
 
     public let netRxBytesPerSec: Double
     public let netTxBytesPerSec: Double
@@ -123,6 +124,7 @@ public struct SystemVitals: Sendable, Equatable {
         diskMountPath: String,
         diskReadBytesPerSec: Double = 0,
         diskWriteBytesPerSec: Double = 0,
+        diskRatesByDriver: [UInt64: DiskRate] = [:],
         netRxBytesPerSec: Double,
         netTxBytesPerSec: Double,
         uptimeSeconds: TimeInterval,
@@ -154,6 +156,7 @@ public struct SystemVitals: Sendable, Equatable {
         self.diskMountPath = diskMountPath
         self.diskReadBytesPerSec = diskReadBytesPerSec
         self.diskWriteBytesPerSec = diskWriteBytesPerSec
+        self.diskRatesByDriver = diskRatesByDriver
         self.netRxBytesPerSec = netRxBytesPerSec
         self.netTxBytesPerSec = netTxBytesPerSec
         self.uptimeSeconds = uptimeSeconds

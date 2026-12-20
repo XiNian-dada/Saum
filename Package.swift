@@ -23,13 +23,18 @@ let package = Package(
             ]
         ),
         .target(
+            name: "SaumSMART",
+            linkerSettings: [.linkedFramework("IOKit"), .linkedFramework("CoreFoundation")]
+        ),
+        .target(
             name: "SaumCore",
-            dependencies: ["SaumSMC"],
+            dependencies: ["SaumSMC", "SaumSMART"],
             resources: [
                 .process("Resources")
             ],
             linkerSettings: [
                 .linkedLibrary("sqlite3"),
+                .linkedFramework("DiskArbitration"),
                 .linkedFramework("IOKit"),
                 .linkedFramework("AppKit")
             ]

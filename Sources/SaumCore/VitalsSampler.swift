@@ -47,13 +47,6 @@ public actor VitalsSampler {
         let nice: UInt64
     }
 
-
-    private struct DiskIOTotals {
-        let readBytes: UInt64
-        let writeBytes: UInt64
-        let timestamp: Date
-    }
-
     private struct DiskUsageCache {
         let total: UInt64
         let free: UInt64
@@ -65,11 +58,11 @@ public actor VitalsSampler {
     private var previousCPU: CPUTicks?
     private var networkRates = NetworkRateAccumulator()
     private let networkStatsProvider: @Sendable () -> [NetworkInterfaceCounter]
-    private var previousDiskIO: DiskIOTotals?
+    private var diskIOAccumulator = DiskRateAccumulator()
     private var cachedDiskUsage: DiskUsageCache?
     private var closedTickCounter: UInt64 = 0
     private var lastClosedSwap: (used: UInt64, total: UInt64) = (0, 0)
-    private var lastClosedDiskIO: (readPerSec: Double, writePerSec: Double) = (0, 0)
+    private var lastClosedDiskIO = DiskActivity()
     private let cachedTotalMemoryBytes: UInt64
     private let cachedLogicalCores: Int
     private static let hostPort: host_t = mach_host_self()
@@ -110,7 +103,7 @@ public actor VitalsSampler {
 
         let loads: (Double, Double, Double)
         let swap: (used: UInt64, total: UInt64)
-        let diskIO: (readPerSec: Double, writePerSec: Double)
+        let diskIO: DiskActivity
         let net: (rxPerSec: Double, txPerSec: Double)
 
         if lightweightClosedMode {
@@ -120,7 +113,7 @@ public actor VitalsSampler {
             if closedTickCounter % 3 == 1 {
                 swap = Self.readSwapUsage()
                 lastClosedSwap = swap
-                diskIO = sampleDiskIO(now: now)
+                diskIO = diskIOAccumulator.sample(DiskCounter.readAll(), at: now)
                 lastClosedDiskIO = diskIO
             } else {
                 swap = lastClosedSwap
@@ -135,7 +128,7 @@ public actor VitalsSampler {
         } else {
             loads = Self.readLoadAverages()
             swap = Self.readSwapUsage()
-            diskIO = sampleDiskIO(now: now)
+            diskIO = diskIOAccumulator.sample(DiskCounter.readAll(), at: now)
             net = sampleNetwork(now: now)
         }
         let thermalPower: SMCThermalPowerSnapshot
@@ -171,6 +164,7 @@ public actor VitalsSampler {
             diskMountPath: disk.mountPath,
             diskReadBytesPerSec: diskIO.readPerSec,
             diskWriteBytesPerSec: diskIO.writePerSec,
+            diskRatesByDriver: diskIO.byDriver,
             netRxBytesPerSec: net.rxPerSec,
             netTxBytesPerSec: net.txPerSec,
             uptimeSeconds: uptime,
@@ -223,46 +217,6 @@ public actor VitalsSampler {
 
     private func sampleNetwork(now: Date) -> (rxPerSec: Double, txPerSec: Double) {
         networkRates.sample(networkStatsProvider(), at: now)
-    }
-
-    private func sampleDiskIO(now: Date) -> (readPerSec: Double, writePerSec: Double) {
-        let totals = Self.readDiskIOByteTotals()
-        defer {
-            previousDiskIO = DiskIOTotals(readBytes: totals.read, writeBytes: totals.write, timestamp: now)
-        }
-
-        guard let prev = previousDiskIO else {
-            return (0, 0)
-        }
-
-        let dt = now.timeIntervalSince(prev.timestamp)
-        guard dt > 0.05 else { return (0, 0) }
-
-        let dRead = totals.read >= prev.readBytes ? totals.read - prev.readBytes : 0
-        let dWrite = totals.write >= prev.writeBytes ? totals.write - prev.writeBytes : 0
-        return (Double(dRead) / dt, Double(dWrite) / dt)
-    }
-
-    private static func readDiskIOByteTotals() -> (read: UInt64, write: UInt64) {
-        var iter: io_iterator_t = 0
-        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOBlockStorageDriver"), &iter) == kIOReturnSuccess else {
-            return (0, 0)
-        }
-        defer { IOObjectRelease(iter) }
-
-        var totalRead: UInt64 = 0
-        var totalWrite: UInt64 = 0
-
-        var entry = IOIteratorNext(iter)
-        while entry != 0 {
-            if let stats = IORegistryEntryCreateCFProperty(entry, "Statistics" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any] {
-                totalRead &+= (stats["Bytes (Read)"] as? UInt64) ?? 0
-                totalWrite &+= (stats["Bytes (Write)"] as? UInt64) ?? 0
-            }
-            IOObjectRelease(entry)
-            entry = IOIteratorNext(iter)
-        }
-        return (totalRead, totalWrite)
     }
 
     private static func readCPUTicks() -> CPUTicks? {
