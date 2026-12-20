@@ -198,6 +198,8 @@ extension UIBenchmarkRunner {
             await recordScenario("gif_showcase") { await runGifShowcase() }
         } else if filter == "gif_music_airpods" {
             await recordScenario("gif_music_airpods") { await runGifMusicAndAirPods() }
+        } else if filter == "settings_reclaim" {
+            await recordScenario("settings_reclaim") { await runSettingsReclaim() }
         } else if filter == "natural_reclaim" {
             for tab in appState.visibleTabs {
                 await selectBenchmarkTab(tab, settlingFor: 250)
@@ -265,5 +267,43 @@ extension UIBenchmarkRunner {
             log(String(format: "UI_BENCH_DONE forced_reclaim pre_reclaim_mb=%.1f post_reclaim_mb=%.1f", preReclaimMB, finalMB))
         }
 
+    }
+    /// Isolate settings from the popover's 12-second reclaim. Each round starts without a warm popover.
+    private func runSettingsReclaim() async {
+        guard let hooks = featureHooks else {
+            recordAssertionFailure("settings reclaim needs window hooks")
+            return
+        }
+        let original = appState.selectedSettingsSection
+        defer {
+            appState.showSettings = false
+            appState.selectedSettingsSection = original
+        }
+        for tab in appState.visibleTabs {
+            await selectBenchmarkTab(tab, settlingFor: 250)
+        }
+        closeAction()
+        try? await Task.sleep(for: .seconds(14))
+        guard checkBenchmark(popoverProvider() == nil && appState.processTreeRoots.isEmpty, "popover still warm") else { return }
+        for round in 1...2 {
+            let baseline = currentFootprintMB()
+            appState.openSettings(section: .general)
+            for section: AppState.SettingsSection in [.general, .monitoring, .menuBar, .appearance, .notch, .clipboard] {
+                appState.selectedSettingsSection = section
+                try? await Task.sleep(for: .milliseconds(450))
+                checkBenchmark(hooks.settingsWindowProvider()?.isVisible == true && appState.selectedSettingsSection == section,
+                               "missing settings section \(section)")
+            }
+            let open = currentFootprintMB()
+            appState.showSettings = false
+            try? await Task.sleep(for: .seconds(1))
+            let closed = currentFootprintMB()
+            try? await Task.sleep(for: .seconds(13))
+            let idle = currentFootprintMB()
+            checkBenchmark(!hooks.isSettingsWindowAlive() && popoverProvider() == nil && appState.processTreeRoots.isEmpty,
+                           "settings or popover retained after round \(round)")
+            log(String(format: "SETTINGS_RECLAIM round=%d baseline=%.1f open=%.1f closed1s=%.1f idle14s=%.1f",
+                       round, baseline, open, closed, idle))
+        }
     }
 }

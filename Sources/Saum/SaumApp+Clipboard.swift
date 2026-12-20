@@ -7,6 +7,7 @@ extension AppDelegate {
         let monitor = ClipboardMonitor()
         clipboardMonitor = monitor
         let panel = ClipboardPanelController(monitor: monitor, appState: state)
+        panel.onClose = { [weak self] in self?.scheduleAuxiliaryWindowReclaim() }
         panel.onSendToDropShelf = { [weak self] urls in
             self?.notchIslandController?.handleDroppedFiles(urls)
         }

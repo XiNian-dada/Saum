@@ -188,8 +188,6 @@ extension AppDelegate {
         screenshotCoordinator.tearDown()
         appState?.restoreTransientHardwareOverridesOnQuit()
         appState?.flushPendingPreferencesSave()
-        unmountPopoverTask?.cancel()
-        unmountPopoverTask = nil
         yieldRestoreTask?.cancel()
         yieldRestoreTask = nil
         overflowController?.tearDown()
@@ -202,6 +200,8 @@ extension AppDelegate {
         onboardingController = nil
         hotkeyManager.stop()
         tearDownClipboard()
+        unmountPopoverTask?.cancel()
+        unmountPopoverTask = nil
         // Remove both status items cleanly while preserving their `Preferred Position` defaults
         // so ControlCenter on macOS 26 does not retain orphaned proxy or barrier windows across restarts.
         removeHideBarrier()

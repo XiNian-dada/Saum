@@ -304,6 +304,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             created.onClose = { [weak self] in
                 self?.settingsWindowController = nil
                 self?.notchIslandController?.endSettingsPreview()
+                self?.scheduleAuxiliaryWindowReclaim()
             }
             settingsWindowController = created
             controller = created
@@ -329,6 +330,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 guard let self else { return }
                 self.onboardingController = nil
                 self.notchIslandController?.endSettingsPreview()
+                self.scheduleAuxiliaryWindowReclaim()
                 if completedNormally,
                    !self.isBenchMode,
                    let st = self.appState,

@@ -13,6 +13,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
     var onSendToDropShelf: (([URL]) -> Void)?
     var onEnableClipboard: (() -> Void)?
     var onOpenSettings: (() -> Void)?
+    var onClose: (() -> Void)?
 
     private let monitor: ClipboardMonitor
     private let appState: AppState
@@ -105,6 +106,13 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
         panel.orderOut(nil)
         panel.contentViewController = nil
         previousApp = nil
+        onClose?()
+    }
+
+    func releaseIdlePanel() {
+        guard let panel, !panel.isVisible, panel.contentViewController == nil else { return }
+        panel.delegate = nil
+        self.panel = nil
     }
 
     func tearDown() {

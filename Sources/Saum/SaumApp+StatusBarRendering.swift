@@ -15,6 +15,7 @@ extension AppDelegate {
                 self.popover = nil
             }
             appState?.releaseClosedUICaches()
+            clipboardPanelController?.releaseIdlePanel()
             overflowController?.releaseIdleResources()
             notchIslandController?.releaseIdleCaches()
             MenuBarRenderer.releaseIdleCaches()
@@ -23,6 +24,7 @@ extension AppDelegate {
         // Let RunLoop & CoreAnimation release deferred window/IOSurface/AttributeGraph backing stores,
         // then return freed malloc pages to the kernel.
         try? await Task.sleep(for: .milliseconds(180))
+        guard !Task.isCancelled, popover?.isShown != true else { return }
         malloc_zone_pressure_relief(nil, 0)
     }
 
