@@ -6,6 +6,20 @@ import ScreenCaptureKit
 import SwiftUI
 import SaumCore
 
+/// Observe both objects across suspension without retaining the dismissed SwiftUI tree.
+@MainActor
+private final class WeakPopoverContentProbe {
+    private weak var content: NSViewController?
+    private weak var root: NSView?
+
+    init(content: NSViewController?, root: NSView?) {
+        self.content = content
+        self.root = root
+    }
+
+    var isAlive: Bool { content != nil || root != nil }
+}
+
 /// Exercises extra tab interactions, cache-scan restart, onboarding, and reclaim.
 /// Compare scenario result tags with lifecycle samples before diagnosing a failure.
 extension UIBenchmarkRunner {
@@ -59,9 +73,7 @@ extension UIBenchmarkRunner {
     }
 
     func runExtraTabsAndReclaimScenarios(filter: String?) async {
-        if shouldRun(filter: filter, "pointer_tracking") {
-            await recordScenario("pointer_tracking") { await runPointerTracking() }
-        } else if shouldRun(filter: filter, "all_tabs_interactive") {
+        if shouldRun(filter: filter, "all_tabs_interactive") {
             let restorePrefs = benchmarkRestoration(appState, \.prefs)
             openAction()
             await measure("12_startup_ports_fans_battery_stress") {
@@ -200,6 +212,9 @@ extension UIBenchmarkRunner {
             await recordScenario("gif_showcase") { await runGifShowcase() }
         } else if filter == "gif_music_airpods" {
             await recordScenario("gif_music_airpods") { await runGifMusicAndAirPods() }
+        } else if filter == "pointer_tracking" {
+            // Explicit opt-in only: this scenario moves the system pointer.
+            await recordScenario("pointer_tracking") { await runPointerTracking() }
         } else if filter == "settings_reclaim" {
             await recordScenario("settings_reclaim") { await runSettingsReclaim() }
         } else if filter == "airpods_reclaim" {
@@ -214,7 +229,7 @@ extension UIBenchmarkRunner {
                 let preCloseMB = currentFootprintMB()
                 let preCloseRoots = appState.processTreeRoots.count
                 let wasMounted = currentPopoverRootView?.window?.isVisible == true
-                let contentAlive = trackPopoverContent()
+                let probe = trackPopoverContent()
                 closeAction()
                 var structuredSamples: [NaturalReclaimSample] = []
                 var textSamples: [String] = []
@@ -230,7 +245,7 @@ extension UIBenchmarkRunner {
                             footprintMB: fp,
                             processTreeRoots: roots,
                             popoverAlive: popAlive,
-                            contentAlive: contentAlive() || !isPopoverUnmounted
+                            contentAlive: probe.isAlive || !isPopoverUnmounted
                         )
                     )
                     textSamples.append(String(format: "t%ds=%.1fMB(roots=%d,pop=%@)", sec, fp, roots, popAlive ? "Y" : "N"))
@@ -321,10 +336,8 @@ extension UIBenchmarkRunner {
         log(String(format: "AIRPODS_RECLAIM baseline=%.2f warm=%.2f idle=%.2f", baseline, warm, currentFootprintMB()))
     }
 
-    private func trackPopoverContent() -> () -> Bool {
-        { [weak content = popoverProvider()?.contentViewController, weak root = currentPopoverRootView] in
-            content != nil || root != nil
-        }
+    private func trackPopoverContent() -> WeakPopoverContentProbe {
+        WeakPopoverContentProbe(content: popoverProvider()?.contentViewController, root: currentPopoverRootView)
     }
 
     private func runPointerTracking() async {
@@ -377,6 +390,7 @@ extension UIBenchmarkRunner {
         await walk(from: outside, to: CGPoint(x: outside.x + 180, y: outside.y), samples: 240)
         let outsideDuration = max(0.001, monotonicSeconds() - outsideTime)
         let outsideEnd = currentRUsage()
+        let outsideCount = CGEventSource.counterForEventType(.combinedSessionState, eventType: .mouseMoved) &- outsideEvents
         moveTo(inside)
         try? await Task.sleep(for: .milliseconds(100))
         let subscribed = controller.globalMouseMoveMonitor != nil
@@ -386,6 +400,7 @@ extension UIBenchmarkRunner {
         await walk(from: inside, to: CGPoint(x: inside.x + 160, y: inside.y), samples: 360)
         let insideDuration = max(0.001, monotonicSeconds() - insideTime)
         let insideEnd = currentRUsage()
+        let insideCount = CGEventSource.counterForEventType(.combinedSessionState, eventType: .mouseMoved) &- insideEvents
         moveTo(outside)
         try? await Task.sleep(for: .milliseconds(150))
         let removed = controller.globalMouseMoveMonitor == nil
@@ -393,10 +408,8 @@ extension UIBenchmarkRunner {
             / outsideDuration * 100
         let insideCPU = (insideEnd.selfUser + insideEnd.selfSys - insideStart.selfUser - insideStart.selfSys)
             / insideDuration * 100
-        let outsideCount = CGEventSource.counterForEventType(.combinedSessionState, eventType: .mouseMoved) - outsideEvents
-        let insideCount = CGEventSource.counterForEventType(.combinedSessionState, eventType: .mouseMoved) - insideEvents
         checkBenchmark(removedAtStart && subscribed && removed,
-                       "global cursor monitor did not follow canvas boundaries start=(removedAtStart) in=(subscribed) exit=(removed)")
+                       "global cursor monitor did not follow canvas boundaries start=\(removedAtStart) in=\(subscribed) exit=\(removed)")
         log(String(format: "POINTER_TRACKING outside=%.2f%%/%lld events in=%.2f%%/%lld events start=%@ subscribed=%@ removed=%@ actual=(%.0f,%.0f) " +
                     "canvas=(%.0f,%.0f,%.0f,%.0f) panel=(%.0f,%.0f)",
                     outsideCPU, outsideCount, insideCPU, insideCount, String(removedAtStart), String(subscribed), String(removed),
@@ -422,7 +435,7 @@ extension UIBenchmarkRunner {
             try? await Task.sleep(for: .milliseconds(400))
             let after = currentRUsage()
             let childMs = (after.childUser + after.childSys - before.childUser - before.childSys) * 1000
-            let contentAlive = trackPopoverContent()
+            let probe = trackPopoverContent()
             guard checkBenchmark(original == popoverProvider().map(ObjectIdentifier.init) && currentPopoverRootView?.window?.isVisible == true
                                  && currentPopoverRootView?.window?.windowNumber == windowNumber && !appState.processTreeRoots.isEmpty,
                                  "popover failed to remount in shared window, round \(round)") else { return }
@@ -430,7 +443,7 @@ extension UIBenchmarkRunner {
             closeAction()
             try? await Task.sleep(for: .seconds(14))
             let idle = currentFootprintMB()
-            checkBenchmark(!contentAlive() && isPopoverUnmounted && appState.processTreeRoots.isEmpty,
+            checkBenchmark(!probe.isAlive && isPopoverUnmounted && appState.processTreeRoots.isEmpty,
                            "popover content retained after round \(round)")
             log(String(format: "POPOVER_RECLAIM round=%d window=%d open=%.2f idle14s=%.2f reopenChildMs=%.2f",
                        round, windowNumber ?? -1, open, idle, childMs))
