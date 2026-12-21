@@ -352,9 +352,8 @@ extension UIBenchmarkRunner {
             restorePrefs()
             hooks.syncNotchState()
         }
-        guard let controller = hooks.notchController(), appState.hasHardwareNotchScreen,
-              let window = hooks.notchPanelViewProvider()?.window,
-              let screen = window.screen else {
+        guard let controller = hooks.notchController(), let window = hooks.notchPanelViewProvider()?.window,
+              let primary = NSScreen.screens.first else {
             recordAssertionFailure("pointer tracking needs a hardware notch and panel")
             return
         }
@@ -364,57 +363,35 @@ extension UIBenchmarkRunner {
         }
         let initial = NSEvent.mouseLocation
         let bounds = window.frame
-        let outside = CGPoint(x: bounds.midX, y: bounds.minY - 2)
+        let outside = CGPoint(x: bounds.midX, y: bounds.minY - 8)
         let inside = CGPoint(x: bounds.midX, y: bounds.midY)
         func moveTo(_ position: CGPoint) {
-            let quartzY = screen.frame.maxY - position.y
-            CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
-                    mouseCursorPosition: CGPoint(x: position.x, y: quartzY), mouseButton: .left)?.post(tap: .cghidEventTap)
+            // Quartz always uses the top of the primary display, even when the notch is on another screen.
+            let point = CGPoint(x: position.x, y: primary.frame.maxY - position.y)
+            CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?
+                .post(tap: .cghidEventTap)
         }
-        func walk(from start: CGPoint, to end: CGPoint, samples: Int) async {
-            for index in 0..<samples {
-                let fraction = CGFloat(index % 120) / 119
-                moveTo(CGPoint(x: start.x + (end.x - start.x) * fraction, y: start.y + (end.y - start.y) * fraction))
-                try? await Task.sleep(for: .milliseconds(8))
-            }
-        }
-        defer { moveTo(initial) }
 
         controller.previewCollapse()
-        moveTo(outside)
-        try? await Task.sleep(for: .milliseconds(150))
-        let removedAtStart = controller.globalMouseMoveMonitor == nil
-        let outsideStart = currentRUsage()
-        let outsideEvents = CGEventSource.counterForEventType(.combinedSessionState, eventType: .mouseMoved)
-        let outsideTime = monotonicSeconds()
-        await walk(from: outside, to: CGPoint(x: outside.x + 180, y: outside.y), samples: 240)
-        let outsideDuration = max(0.001, monotonicSeconds() - outsideTime)
-        let outsideEnd = currentRUsage()
-        let outsideCount = CGEventSource.counterForEventType(.combinedSessionState, eventType: .mouseMoved) &- outsideEvents
-        moveTo(inside)
-        try? await Task.sleep(for: .milliseconds(100))
-        let subscribed = controller.globalMouseMoveMonitor != nil
-        let insideStart = currentRUsage()
-        let insideEvents = CGEventSource.counterForEventType(.combinedSessionState, eventType: .mouseMoved)
-        let insideTime = monotonicSeconds()
-        await walk(from: inside, to: CGPoint(x: inside.x + 160, y: inside.y), samples: 360)
-        let insideDuration = max(0.001, monotonicSeconds() - insideTime)
-        let insideEnd = currentRUsage()
-        let insideCount = CGEventSource.counterForEventType(.combinedSessionState, eventType: .mouseMoved) &- insideEvents
-        moveTo(outside)
-        try? await Task.sleep(for: .milliseconds(150))
-        let removed = controller.globalMouseMoveMonitor == nil
-        let outsideCPU = (outsideEnd.selfUser + outsideEnd.selfSys - outsideStart.selfUser - outsideStart.selfSys)
-            / outsideDuration * 100
-        let insideCPU = (insideEnd.selfUser + insideEnd.selfSys - insideStart.selfUser - insideStart.selfSys)
-            / insideDuration * 100
-        checkBenchmark(removedAtStart && subscribed && removed,
-                       "global cursor monitor did not follow canvas boundaries start=\(removedAtStart) in=\(subscribed) exit=\(removed)")
-        log(String(format: "POINTER_TRACKING outside=%.2f%%/%lld events in=%.2f%%/%lld events start=%@ subscribed=%@ removed=%@ actual=(%.0f,%.0f) " +
-                    "canvas=(%.0f,%.0f,%.0f,%.0f) panel=(%.0f,%.0f)",
-                    outsideCPU, outsideCount, insideCPU, insideCount, String(removedAtStart), String(subscribed), String(removed),
-                    NSEvent.mouseLocation.x, NSEvent.mouseLocation.y, bounds.minX, bounds.minY, bounds.width, bounds.height,
-                    controller.cachedPanelMidX, controller.cachedPanelTopY))
+        var lastTarget = initial
+        defer {
+            if NSEvent.pressedMouseButtons == 0 && NSEvent.mouseLocation == lastTarget { moveTo(initial) }
+        }
+        for target in [outside, inside, outside] {
+            guard NSEvent.pressedMouseButtons == 0 else {
+                recordAssertionFailure("pointer tracking interrupted by mouse input")
+                return
+            }
+            lastTarget = target
+            moveTo(target)
+            try? await Task.sleep(for: .milliseconds(150))
+            let actual = NSEvent.mouseLocation
+            let subscribed = controller.globalMouseMoveMonitor != nil
+            log("POINTER_TRACKING target=\(target) actual=\(actual) subscribed=\(subscribed)")
+            guard checkBenchmark(hypot(actual.x - target.x, actual.y - target.y) < 2,
+                                 "pointer did not reach the requested position") else { return }
+            checkBenchmark(subscribed == bounds.contains(target), "global cursor monitor did not follow canvas boundaries")
+        }
     }
 
     private var isPopoverUnmounted: Bool {
