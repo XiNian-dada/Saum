@@ -220,6 +220,8 @@ final class AirPods3DSceneRig {
 enum AirPodsSceneKitBuilder {
     @MainActor private static var templateByModel: [AirPodsModel: DetachedRigComponents] = [:]
     @MainActor private static var templateOrder: [AirPodsModel] = []
+    @MainActor private static var activeStages: Set<ObjectIdentifier> = []
+    @MainActor private static var idleRelease: Task<Void, Never>?
 
     struct DetachedRigComponents {
         let model: AirPodsModel
@@ -339,10 +341,33 @@ enum AirPodsSceneKitBuilder {
     }
 
     @MainActor
+    static func mountStage(_ view: NSView) {
+        idleRelease?.cancel()
+        idleRelease = nil
+        activeStages.insert(ObjectIdentifier(view))
+    }
+
+    @MainActor
+    static func unmountStage(_ view: NSView) {
+        guard activeStages.remove(ObjectIdentifier(view)) != nil, activeStages.isEmpty else { return }
+        // A preview and the live island can overlap or swap renderers during a handoff.
+        idleRelease = Task {
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            idleRelease = nil
+            releaseIdleCaches()
+        }
+    }
+
+    @MainActor
     static func releaseIdleCaches() {
+        guard activeStages.isEmpty else { return }
+        idleRelease?.cancel()
+        idleRelease = nil
         templateByModel.removeAll(keepingCapacity: false)
         templateOrder.removeAll(keepingCapacity: false)
         AirPodsSceneKitMaterials.releaseIdleCaches()
+        AirPodsAlphaVideoView.posterCache.removeAllObjects()
     }
 
     @MainActor

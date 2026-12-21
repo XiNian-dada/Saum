@@ -10,15 +10,18 @@ extension NotchIslandController {
         guard appState.motionBindings == nil else { return }
         dragPasteboardChangeCountAtMouseDown = NSPasteboard(name: .drag).changeCount
         // NSEvent global monitors always invoke on the main thread; assumeIsolated avoids 120Hz Task heap churn.
-        globalMouseMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] event in
-            MainActor.assumeIsolated {
-                self?.evaluatePointerLocation(isDragging: event.type == .leftMouseDragged)
-            }
+        // CoreDrag can suppress tracking-area transitions during an external file drag.
+        globalMouseDragMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDragged) { [weak self] _ in
+            MainActor.assumeIsolated { self?.evaluatePointerLocation(isDragging: true) }
+        }
+        if let container = panel?.contentView as? NotchDropHostingContainerView {
+            container.onPointerBoundary = { [weak self] in self?.syncPointerTracking() }
         }
         localMouseMoveMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] event in
             if event.type == .leftMouseDragged, let self, self.model.phase == .nowPlaying,
                let panel = self.panel, event.window === panel { return event }
             self?.evaluatePointerLocation(isDragging: event.type == .leftMouseDragged)
+            self?.syncPointerTracking(evaluatePointer: false)
             return event
         }
         // Fallback for clicks pinned at the absolute top bezel row (y == screen.maxY) if WindowServer routes to menu bar.
@@ -60,11 +63,40 @@ extension NotchIslandController {
         }
     }
 
+    // AppKit delivers boundary events even while the transparent panel passes clicks through.
+    // Only subscribe to other apps' mouse moves while the pointer is over our canvas.
+    func syncPointerTracking(evaluatePointer: Bool = true) {
+        let mouse = NSEvent.mouseLocation
+        let visible = isSurfaceActive && !isSuppressedForCleaningMode && settingsPreview == nil
+            && panel?.isVisible == true && localMouseMoveMonitor != nil
+        let inside = visible && abs(mouse.x - cachedPanelMidX) <= Self.canvasWidth * 0.5
+            && mouse.y >= cachedPanelTopY - Self.canvasHeight && mouse.y <= cachedPanelTopY + 16
+            && !cachedOtherScreenFrames.contains { $0.contains(mouse) }
+        if inside && globalMouseMoveMonitor == nil {
+            globalMouseMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.evaluatePointerLocation()
+                    self.syncPointerTracking(evaluatePointer: false)
+                }
+            }
+        } else if !inside, let monitor = globalMouseMoveMonitor {
+            NSEvent.removeMonitor(monitor)
+            globalMouseMoveMonitor = nil
+        }
+        if evaluatePointer, visible { evaluatePointerLocation(isDragging: NSEvent.pressedMouseButtons & 1 != 0) }
+    }
+
     func removePointerMonitors() {
         pointerApproach = IslandPointerApproach()
+        (panel?.contentView as? NotchDropHostingContainerView)?.onPointerBoundary = nil
         if let g = globalMouseMoveMonitor {
             NSEvent.removeMonitor(g)
             globalMouseMoveMonitor = nil
+        }
+        if let monitor = globalMouseDragMonitor {
+            NSEvent.removeMonitor(monitor)
+            globalMouseDragMonitor = nil
         }
         if let l = localMouseMoveMonitor {
             NSEvent.removeMonitor(l)

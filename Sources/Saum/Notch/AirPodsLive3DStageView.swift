@@ -347,6 +347,7 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
             ]
         }
         let view = SCNView(frame: .zero, options: options)
+        AirPodsSceneKitBuilder.mountStage(view)
         view.backgroundColor = .clear
         view.wantsLayer = true
         view.layer?.isOpaque = false
@@ -431,6 +432,7 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ nsView: SCNView, coordinator: Coordinator) {
+        AirPodsSceneKitBuilder.unmountStage(nsView)
         coordinator.stopTimers()
         coordinator.isAligningToFront = false
         coordinator.hasAlignedToFront = false

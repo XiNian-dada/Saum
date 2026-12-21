@@ -6,6 +6,22 @@ import SaumCore
 /// directly over the notch peninsula with zero idle CPU overhead.
 @MainActor
 final class NotchDropHostingContainerView: NSView {
+    private var pointerArea: NSTrackingArea?
+    var onPointerBoundary: (() -> Void)? {
+        didSet {
+            if let pointerArea { removeTrackingArea(pointerArea) }
+            pointerArea = nil
+            guard onPointerBoundary != nil else { return }
+            let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect, .enabledDuringMouseDrag],
+                                      owner: self, userInfo: nil)
+            addTrackingArea(area)
+            pointerArea = area
+        }
+    }
+
+    override func mouseEntered(with event: NSEvent) { onPointerBoundary?() }
+    override func mouseExited(with event: NSEvent) { onPointerBoundary?() }
+
     var isDropEnabled: () -> Bool = { false }
     var isDropPointAccepted: (CGPoint) -> Bool = { _ in true }
     var onDragHoverChanged: ((Bool) -> Void)?

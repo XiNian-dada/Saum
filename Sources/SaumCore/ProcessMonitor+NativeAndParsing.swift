@@ -138,17 +138,13 @@ extension ProcessMonitor {
                 nonUserSeen += 1
                 if let sysCached = cachedSystemMetricsByPID[pid],
                    sysCached.uid == kp.uid,
-                   (sysCached.startTimeSec == 0 || (sysCached.startTimeSec == kp.startTimeSec && sysCached.startTimeUsec == kp.startTimeUsec)) {
+                   sysCached.startTimeSec != 0,
+                   sysCached.startTimeSec == kp.startTimeSec,
+                   sysCached.startTimeUsec == kp.startTimeUsec {
                     cpuPercent = sysCached.cpuPercent
                     energyImpact = sysCached.cpuPercent
                     memoryBytes = sysCached.rssBytes
-                    nextSystemMetrics[pid] = CachedSystemMetrics(
-                        uid: kp.uid,
-                        startTimeSec: kp.startTimeSec,
-                        startTimeUsec: kp.startTimeUsec,
-                        cpuPercent: sysCached.cpuPercent,
-                        rssBytes: sysCached.rssBytes
-                    )
+                    nextSystemMetrics[pid] = sysCached
                 }
             }
 

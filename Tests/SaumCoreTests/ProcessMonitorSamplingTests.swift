@@ -204,9 +204,21 @@ final class ProcessMonitorSamplingTests: XCTestCase {
         let wsRow = warmEntries.first(where: { $0.pid == 415 })
         XCTAssertEqual(wsRow?.rssBytes, 200_000 * 1024, "Should preserve seeded RSS for unchanged non-user PID")
 
+        // A real idle trim happens after 12s, before the 30s system metrics expire.
+        await monitor.trimIdleCaches(now: t0.addingTimeInterval(16))
+        let reopened = await monitor.sampleFullProcessesOutcome(
+            now: t0.addingTimeInterval(18), psRunner: runner, nativeOverrides: nil,
+            kinfoProvider: { seedKInfo }, pathProvider: seedPathProvider, rusageProvider: fakeRusage
+        )
+        guard case .complete(let rows) = reopened else { return XCTFail("Expected a complete snapshot after trim") }
+        XCTAssertEqual(rows.first { $0.pid == 415 }?.rssBytes, 200_000 * 1024)
+        let reopenedBackend = await monitor.lastFullSampleBackend
+        XCTAssertEqual(reopenedBackend, .nativeHotPath)
+        XCTAssertEqual(counter.withLock { $0.psCalls }, 1)
+
         // 3. If KERN_PROC_ALL fails (returns nil), falls back cleanly to `/bin/ps`.
         let fallbackOutcome = await monitor.sampleFullProcessesOutcome(
-            now: t0.addingTimeInterval(8),
+            now: t0.addingTimeInterval(22),
             psRunner: runner,
             nativeOverrides: nil,
             kinfoProvider: { nil },
@@ -218,9 +230,10 @@ final class ProcessMonitorSamplingTests: XCTestCase {
         XCTAssertEqual(fallbackBackend, .psFallback)
         XCTAssertEqual(counter.withLock { $0.psCalls }, 2)
 
-        // 4. Past systemPSRefreshInterval (+45s), runs periodic compact `/bin/ps` refresh for system metrics.
+        // 4. Reclaim after the new baseline expires, then run a periodic system refresh.
+        await monitor.trimIdleCaches(now: t0.addingTimeInterval(52))
         let periodicOutcome = await monitor.sampleFullProcessesOutcome(
-            now: t0.addingTimeInterval(45),
+            now: t0.addingTimeInterval(53),
             psRunner: runner,
             nativeOverrides: nil,
             kinfoProvider: { seedKInfo },
@@ -230,6 +243,17 @@ final class ProcessMonitorSamplingTests: XCTestCase {
         guard case .complete = periodicOutcome else { return XCTFail("Expected .complete on periodic refresh") }
         let periodicBackend = await monitor.lastFullSampleBackend
         XCTAssertEqual(periodicBackend, .psPeriodicSystemRefresh)
+        XCTAssertEqual(counter.withLock { $0.psCalls }, 3)
+
+        // The same PID and UID with a different birth microsecond must not inherit RSS.
+        let reused = ProcessMonitor.NativeKInfoProc(pid: 415, ppid: 1, uid: 88, startTimeSec: 1_699_990_000,
+                                                   startTimeUsec: 457, comm: "WindowServer")
+        let replaced = await monitor.sampleFullProcessesOutcome(
+            now: t0.addingTimeInterval(55), psRunner: runner, nativeOverrides: nil,
+            kinfoProvider: { [seedKInfo[0], reused] }, pathProvider: seedPathProvider, rusageProvider: fakeRusage
+        )
+        guard case .complete(let newRows) = replaced else { return XCTFail("Expected a complete snapshot after PID reuse") }
+        XCTAssertEqual(newRows.first { $0.pid == 415 }?.rssBytes, 0)
         XCTAssertEqual(counter.withLock { $0.psCalls }, 3)
     }
 

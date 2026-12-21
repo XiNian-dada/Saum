@@ -470,9 +470,10 @@ final class NotchPrivacySensorMonitor {
         cachedNegativeFingerprint: StatusBarFingerprint?
     ) -> (ScreenRecordingDetectionResult, StatusBarFingerprint) {
         var statusWindows: [ScreenRecordingWindowSample] = []
-        if let rawList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+        if let rawList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) {
             statusWindows.reserveCapacity(24)
-            for dict in rawList {
+            // Filter by layer before bridging fields from unrelated windows into Swift.
+            for case let dict as NSDictionary in rawList as NSArray {
                 guard let layer = dict[kCGWindowLayer as String] as? Int,
                       layer == MenuBarOverflowPlanner.statusWindowLayer,
                       let boundsDict = dict[kCGWindowBounds as String] as? NSDictionary,

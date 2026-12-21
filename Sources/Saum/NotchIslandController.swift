@@ -143,6 +143,7 @@ final class NotchIslandController {
     var presentationObservation: NSKeyValueObservation?
     var screenObserver: NSObjectProtocol?
     var globalMouseMoveMonitor: Any?
+    var globalMouseDragMonitor: Any?
     var localMouseMoveMonitor: Any?
     var globalNotchClickMonitor: Any?
     var globalFlagsMonitor: Any?
@@ -558,7 +559,6 @@ final class NotchIslandController {
         settingsPreview = nil
         if model.phase != .airPodsShowcase {
             AirPodsSceneKitBuilder.releaseIdleCaches()
-            AirPodsAlphaVideoView.posterCache.removeAllObjects()
         }
         return true
     }
@@ -574,7 +574,6 @@ final class NotchIslandController {
         }
         if model.phase != .airPodsShowcase && settingsPreview?.model.phase != .airPodsShowcase {
             AirPodsSceneKitBuilder.releaseIdleCaches()
-            AirPodsAlphaVideoView.posterCache.removeAllObjects()
         }
         if model.phase != .nowPlaying && !model.hasCollapsedLyricContent
             && settingsPreview?.model.phase != .nowPlaying
@@ -604,6 +603,7 @@ final class NotchIslandController {
     }
 
     func syncPanelVisibility() {
+        defer { syncPointerTracking(evaluatePointer: false) }
         if isSuppressedForCleaningMode {
             if panel?.isVisible == true { panel?.orderOut(nil) }
             panel?.ignoresMouseEvents = true

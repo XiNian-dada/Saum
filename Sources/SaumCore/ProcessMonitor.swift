@@ -185,15 +185,10 @@ public actor ProcessMonitor {
         rusageProvider: (@Sendable (Int32) -> (ok: Int32, err: Int32, info: rusage_info_v6))? = nil
     ) async -> FullProcessSampleOutcome {
         let isInitialSeed = !hasCompletedFullSeed || cachedIdentityByPID.isEmpty
-        let systemBaselineFresh: Bool = {
-            guard let last = lastSystemPSRefreshAt else { return false }
-            let age = now.timeIntervalSince(last)
-            return age >= 0 && age < systemPSRefreshInterval
-        }()
         let canAttemptNativeHotPath = enableNativeHotPath
             && nativeOverrides == nil
             && !isInitialSeed
-            && systemBaselineFresh
+            && systemBaselineIsFresh(at: now)
             && !previousRusage.isEmpty
 
         let fetchedKInfo: [NativeKInfoProc]?

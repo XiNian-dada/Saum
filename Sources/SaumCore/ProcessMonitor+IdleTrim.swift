@@ -1,8 +1,21 @@
 import Foundation
 
 extension ProcessMonitor {
+    func systemBaselineIsFresh(at now: Date) -> Bool {
+        guard let last = lastSystemPSRefreshAt else { return false }
+        let age = now.timeIntervalSince(last)
+        return age >= 0 && age < systemPSRefreshInterval
+    }
+
+    private func discardExpiredSystemMetrics(at now: Date) {
+        guard lastSystemPSRefreshAt != nil, !systemBaselineIsFresh(at: now) else { return }
+        cachedSystemMetricsByPID.removeAll(keepingCapacity: false)
+        lastSystemPSRefreshAt = nil
+    }
+
     /// Samples current-UID processes with Darwin `proc_pid_rusage` for low-cost anomaly detection.
     public func sampleLightweightUserProcesses(now: Date = Date()) -> [ProcessEntry] {
+        discardExpiredSystemMetrics(at: now)
         let pids = Self.collectUserPIDs(uid: currentUID)
         let hotThreshold = min(20.0, tracker.cpuThresholdPercent)
         var nextRusage: [Int32: RusageSample] = [:]
@@ -107,11 +120,9 @@ extension ProcessMonitor {
         return activeEntries
     }
 
-    /// Drops full argv strings and system metric caches while retaining hot-path baselines.
-    /// Compact identities reuse immutable strings through Swift copy-on-write storage.
-    public func trimIdleCaches() {
-        cachedSystemMetricsByPID.removeAll(keepingCapacity: false)
-        lastSystemPSRefreshAt = nil
+    /// Drop full argv strings but keep unexpired numeric baselines so reopening needn't launch ps.
+    public func trimIdleCaches(now: Date = Date()) {
+        discardExpiredSystemMetrics(at: now)
 
         guard !cachedIdentityByPID.isEmpty else {
             cachedIdentityByPID.removeAll(keepingCapacity: false)

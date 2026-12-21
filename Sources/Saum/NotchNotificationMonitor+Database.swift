@@ -252,9 +252,6 @@ extension NotchNotificationMonitor {
             return lookup.load(bundleIdentifier: nil, appName: fallbackAppName)
         }
 
-        func trimIdleCaches() {
-            lookup.trimIdleCaches()
-        }
     }
 
     nonisolated static let dbPageSize = 8
@@ -426,11 +423,8 @@ extension NotchNotificationMonitor {
 
 /// Owns app discovery and icon loading on a dedicated utility executor, never the UI or database executor.
 struct LocalAppIconLookup {
+    /// Retain the small URL/name index to avoid rescanning installed apps after idle cleanup.
     var localizedAppURLIndex: [String: URL]?
-
-    mutating func trimIdleCaches() {
-        localizedAppURLIndex = nil
-    }
 
     nonisolated static func normalizedBundleIdentifier(_ raw: String?) -> String? {
         guard var id = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else { return nil }
@@ -500,6 +494,36 @@ struct LocalAppIconLookup {
         return nil
     }
 
+    // Bundle(url:) registers every application in the process-wide bundle cache. Read only
+    // the name metadata and let each app's property lists drain before scanning the next one.
+    private static func registerInfoNames(of url: URL, in index: inout [String: URL]) {
+        let contents = url.appendingPathComponent("Contents", isDirectory: true)
+        let resources = contents.appendingPathComponent("Resources", isDirectory: true)
+        let localized: NSDictionary?
+        if let table = NSDictionary(contentsOf: resources.appendingPathComponent("InfoPlist.loctable", isDirectory: false)),
+           let locales = table.allKeys as? [String],
+           let preferred = Bundle.preferredLocalizations(from: locales).first {
+            localized = table[preferred] as? NSDictionary
+        } else if let strings = CFBundleCopyResourceURLInDirectory(url as CFURL, "InfoPlist" as CFString, "strings" as CFString, nil) {
+            localized = NSDictionary(contentsOf: strings as URL)
+        } else {
+            localized = nil
+        }
+        var info: NSDictionary?
+        let keys = ["CFBundleDisplayName", "CFBundleName"]
+        if keys.contains(where: { localized?[$0] as? String == nil }) {
+            info = NSDictionary(contentsOf: contents.appendingPathComponent("Info.plist", isDirectory: false))
+                ?? CFBundleCopyInfoDictionaryForURL(url as CFURL) as NSDictionary?
+        }
+        for key in keys {
+            if let name = (localized?[key] as? String ?? info?[key] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+               !name.isEmpty, index[name] == nil {
+                index[name] = url
+            }
+        }
+    }
+
     /// Lazily indexes localized display names of installed `.app` bundles (e.g. `"脚本编辑器"` -> `Script Editor.app`,
     /// `"访达"` -> `Finder.app`) so non-running localized macOS apps and system services resolve their native icons.
     private mutating func lookupLocalizedAppURL(named lowercasedName: String) -> URL? {
@@ -516,15 +540,8 @@ struct LocalAppIconLookup {
                 if !display.isEmpty && index[display] == nil { index[display] = url }
                 let stem = url.deletingPathExtension().lastPathComponent.lowercased()
                 if !stem.isEmpty && index[stem] == nil { index[stem] = url }
-                if let bundle = Bundle(url: url) {
-                    for key in ["CFBundleDisplayName", "CFBundleName"] {
-                        if let name = (bundle.localizedInfoDictionary?[key] as? String
-                            ?? bundle.object(forInfoDictionaryKey: key) as? String)?
-                            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-                           !name.isEmpty, index[name] == nil {
-                            index[name] = url
-                        }
-                    }
+                autoreleasepool {
+                    Self.registerInfoNames(of: url, in: &index)
                 }
             }
             for dir in rootDirs {

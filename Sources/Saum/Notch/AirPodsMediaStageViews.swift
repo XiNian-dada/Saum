@@ -193,6 +193,7 @@ struct AirPodsAlphaVideoView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> PlayerHostView {
         let host = PlayerHostView(frame: .zero)
+        AirPodsSceneKitBuilder.mountStage(host)
         context.coordinator.progressStore = progressStore
         context.coordinator.onAlignedToFront = onAlignedToFront
         configure(host: host, coordinator: context.coordinator)
@@ -224,6 +225,7 @@ struct AirPodsAlphaVideoView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ nsView: PlayerHostView, coordinator: Coordinator) {
+        AirPodsSceneKitBuilder.unmountStage(nsView)
         coordinator.resetAlignment()
         coordinator.onAlignedToFront = nil
         coordinator.readyObservation?.invalidate()
@@ -343,6 +345,7 @@ struct AirPodsUSDZStageView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> SCNView {
         let view = SCNView(frame: .zero)
+        AirPodsSceneKitBuilder.mountStage(view)
         view.backgroundColor = .clear
         view.allowsCameraControl = false
         view.antialiasingMode = .multisampling4X
@@ -415,6 +418,7 @@ struct AirPodsUSDZStageView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ nsView: SCNView, coordinator: Coordinator) {
+        AirPodsSceneKitBuilder.unmountStage(nsView)
         coordinator.isAligningToFront = false
         coordinator.hasAlignedToFront = false
         coordinator.onAlignedToFront = nil

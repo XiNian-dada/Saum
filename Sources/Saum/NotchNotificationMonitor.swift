@@ -137,12 +137,6 @@ final class NotchNotificationMonitor {
                 seenBannerUUIDs.removeAll(keepingCapacity: false)
             }
         }
-        if let loader = notificationIconLoader {
-            if pendingNotificationIcons.isEmpty {
-                notificationIconLoader = nil
-            }
-            Task { await loader.trimIdleCaches() }
-        }
     }
 
     func updateAccessStatus(ax: Bool?, db: Bool) {

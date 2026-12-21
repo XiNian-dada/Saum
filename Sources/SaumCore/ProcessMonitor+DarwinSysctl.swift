@@ -113,7 +113,14 @@ extension ProcessMonitor {
 
     package static func commandLines(matchingProcessNames names: Set<String>) -> [String] {
         guard !names.isEmpty else { return [] }
-        let pids = collectAllPIDs()
+        // For short names one KERN_PROC_ALL snapshot can rule out most PIDs. Confirm each
+        // candidate with proc_name before reading argv, including processes with a missing comm.
+        let pids: [pid_t]
+        if names.allSatisfy({ $0.utf8.count < Int(MAXCOMLEN) }), let snapshot = listAllKInfoProcs(), !snapshot.isEmpty {
+            pids = snapshot.compactMap { $0.comm.isEmpty || names.contains($0.comm) ? $0.pid : nil }
+        } else {
+            pids = collectAllPIDs()
+        }
         guard !pids.isEmpty else { return [] }
         var nameBuf = [CChar](repeating: 0, count: Int(MAXPATHLEN) + 1)
         var scratch: [UInt8] = []
