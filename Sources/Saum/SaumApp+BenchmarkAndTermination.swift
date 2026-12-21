@@ -20,9 +20,10 @@ extension AppDelegate {
                 openAction: { [weak self] in self?.openPopoverProgrammatically() },
                 closeAction: { [weak self] in
                     guard let pop = self?.popover else { return }
+                    let animates = pop.animates
                     pop.animates = false
                     pop.close()
-                    pop.animates = true
+                    pop.animates = animates
                 },
                 reclaimAction: { [weak self] in await self?.performIdleMemoryReclaimNow() },
                 beforeExit: { [weak self] in

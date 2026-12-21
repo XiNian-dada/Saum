@@ -31,6 +31,7 @@ final class UIBenchmarkRunner {
         let footprintMB: Double
         let processTreeRoots: Int
         let popoverAlive: Bool
+        let contentAlive: Bool
     }
 
     struct NaturalReclaimReport: Encodable {
@@ -39,6 +40,7 @@ final class UIBenchmarkRunner {
         let samples: [NaturalReclaimSample]
         let rootsClearedAt13s: Bool
         let popoverReleasedAt13s: Bool
+        let contentReleasedAt13s: Bool
         let reclaimVerified: Bool
         let footprintVerified: Bool
         let lifecycleVerified: Bool

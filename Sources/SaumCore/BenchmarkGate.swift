@@ -9,6 +9,7 @@ public enum BenchmarkGate {
         "menubar_readouts", "menubar_appearance", "shelf_idle", "shelf_motion", "menubar_shelf",
         "usb_handoff", "audio_connection", "notch_symmetry", "notch_island",
         "gif_music_airpods", "gif_showcase", "natural_reclaim", "settings_reclaim", "visual_audit", "full_surface_audit", "motion_audit",
+        "airpods_reclaim", "popover_reclaim_cycles", "pointer_tracking",
     ]
 
     public static func validFilter(_ filter: String?) -> Bool {
@@ -51,13 +52,13 @@ public enum BenchmarkGate {
         samples: [(seconds: Int, footprintMB: Double)],
         preCloseRoots: Int,
         rootsCleared: Bool,
-        popoverReleased: Bool,
+        popoverReleased contentReleased: Bool,
         minReclaimMB: Double = 3.0
     ) -> ReclaimEvaluation {
         let later = samples.filter { $0.seconds == 13 || $0.seconds == 16 }.map(\.footprintMB)
         let bestDrop = later.map { preCloseMB - $0 }.max() ?? 0
         let footprintPassed = !later.isEmpty && bestDrop >= minReclaimMB
-        let lifecyclePassed = preCloseRoots > 0 && rootsCleared && popoverReleased
+        let lifecyclePassed = preCloseRoots > 0 && rootsCleared && contentReleased
         return ReclaimEvaluation(
             footprintPassed: footprintPassed,
             lifecyclePassed: lifecyclePassed,

@@ -600,14 +600,14 @@ extension AppDelegate {
     func scheduleAuxiliaryWindowReclaim() {
         // Do not postpone an already scheduled popover teardown. A visible
         // popover owns its own deadline when it closes.
-        guard popover == nil, settingsWindowController == nil, onboardingController == nil,
+        guard popover?.isShown != true, popover?.contentViewController == nil,
+              settingsWindowController == nil, onboardingController == nil,
               clipboardPanelController?.isVisible != true else { return }
         scheduleIdleMemoryReclaim()
     }
 
     private func scheduleIdleMemoryReclaim() {
-        // Keep popover warm for 12s for quick re-opens, then destroy `_NSPopoverWindow` (reclaiming ~5MB IOSurfaces),
-        // release UI process/icon caches, and return freed malloc pages to macOS.
+        // Keep the content warm for quick reopens, then detach it and clear UI caches.
         unmountPopoverTask?.cancel()
         unmountPopoverTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(12))

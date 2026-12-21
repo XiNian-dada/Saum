@@ -10,9 +10,8 @@ extension AppDelegate {
         autoreleasepool {
             if let pop = popover {
                 (pop.contentViewController as? PopoverContentViewController)?.tearDown()
-                pop.delegate = nil
+                // Recreating the window leaves another full-size RenderBox surface in the shared pool.
                 pop.contentViewController = nil
-                self.popover = nil
             }
             appState?.releaseClosedUICaches()
             clipboardPanelController?.releaseIdlePanel()
