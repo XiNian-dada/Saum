@@ -1,6 +1,5 @@
 import AppKit
 import Foundation
-import ScreenCaptureKit
 import SwiftUI
 import SaumCore
 
@@ -203,33 +202,30 @@ extension UIBenchmarkRunner {
         captureOverflowState(items: items, recording: false, accessibility: false,
                              feedback: String(format: appState.t("overflow.feedback.native_click_unavailable"), "Sample"),
                              name: "fs_02_overflow_banners_dark.png", appearance: dark)
-        guard CGPreflightScreenCaptureAccess() else {
-            log("OVERFLOW_WINDOW_CAPTURE_SKIPPED reason=screen_recording_permission_unavailable")
+        guard let hooks = featureHooks, captureDirectory != nil else {
+            recordAssertionFailure("Full surface audit requires window hooks and a capture directory")
             return
         }
-        if let hooks = featureHooks {
-            appState.onPreviewOverflowBar?()
-            if await waitForShelfScan(hooks), let view = hooks.overflowPanelViewProvider(),
-               let window = view.window, window.isVisible {
-                try? await Task.sleep(for: .milliseconds(240))
-                if let target = await windowCapture(for: window),
-                   let image = try? await SCScreenshotManager.captureImage(
-                       contentFilter: target.filter, configuration: target.configuration
-                   ) {
-                    let name = "fs_02_overflow_live_panel.png"
-                    if saveBitmap(NSBitmapImageRep(cgImage: image), name: name, event: "CAPTURE_SAVED_WINDOW_SERVER",
-                                  size: NSSize(width: image.width, height: image.height), failureName: name) {
-                        assertCaptureContainsVisiblePixels(name)
-                    } else {
-                        recordAssertionFailure("Live overflow screenshot could not be saved")
-                    }
-                } else {
-                    log("OVERFLOW_WINDOW_CAPTURE_SKIPPED reason=current_process_window_unavailable")
-                }
-                hooks.toggleOverflowBar()
-            } else {
-                recordAssertionFailure("Live overflow screenshot did not reach a visible, settled window")
-            }
+        let previousMode = appState.prefs.menuBarShelfMode
+        defer { appState.prefs.menuBarShelfMode = previousMode }
+        appState.prefs.menuBarShelfMode = .bartenderBar
+        appState.onPreviewOverflowBar?()
+        guard await waitForShelfScan(hooks), let view = hooks.overflowPanelViewProvider(),
+              let window = view.window, window.isVisible else {
+            recordAssertionFailure("Live overflow screenshot did not reach a visible, settled window")
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(350))
+        guard view.window === window, window.isVisible else {
+            recordAssertionFailure("Live overflow panel closed during presentation")
+            return
+        }
+        let name = "fs_02_overflow_live_panel.png"
+        await captureWindowSnapshot(window, filename: name)
+        assertCaptureContainsVisiblePixels(name)
+        hooks.toggleOverflowBar()
+        if !(await waitForShelfRelease(hooks)) {
+            recordAssertionFailure("Live overflow panel did not release after capture")
         }
     }
 
