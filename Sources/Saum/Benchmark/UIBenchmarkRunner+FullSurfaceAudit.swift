@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ScreenCaptureKit
 import SwiftUI
 import SaumCore
 
@@ -10,11 +11,16 @@ extension UIBenchmarkRunner {
         let savedPrefs = appState.prefs
         let savedLanguage = appState.language
         let savedAppearance = NSApp.appearance
+        let savedAlerts = FilteredAnomalies(
+            level: appState.healthLevel, active: appState.anomalies, suppressed: appState.suppressedAnomalies,
+            criticalCount: appState.criticalAnomalyCount, warningCount: appState.warningAnomalyCount
+        )
         let restoreState = [
             benchmarkRestoration(appState, \.selectedSettingsSection),
             benchmarkRestoration(appState, \.selectedTab),
             benchmarkRestoration(appState, \.selectedPortsSection),
-            benchmarkRestoration(appState, \.anomalies),
+            benchmarkRestoration(appState, \.battery),
+            benchmarkRestoration(appState, \.pendingVitalsRefresh),
             benchmarkRestoration(appState, \.fans),
             benchmarkRestoration(appState, \.startupItems),
             benchmarkRestoration(appState, \.largeLogs),
@@ -29,6 +35,7 @@ extension UIBenchmarkRunner {
             featureHooks?.closeOnboarding()
             appState.showSettings = false
             restoreState.forEach { $0() }
+            appState.applyAnomalySnapshot(savedAlerts)
             appState.closeMemoryReclaim()
             appState.memoryReclaim.lastOutcome = nil
             appState.memoryReclaim.lastErrorMessage = nil
@@ -37,6 +44,7 @@ extension UIBenchmarkRunner {
             NSApp.appearance = savedAppearance
         }
 
+        appState.prefs.menuBarOverflowIdleSeconds = 0
         await captureMenuBarAudit(dark: dark, light: light)
         await captureOverflowAudit(dark: dark, light: light)
         await capturePopoverAudit(dark: dark, light: light)
@@ -195,12 +203,32 @@ extension UIBenchmarkRunner {
         captureOverflowState(items: items, recording: false, accessibility: false,
                              feedback: String(format: appState.t("overflow.feedback.native_click_unavailable"), "Sample"),
                              name: "fs_02_overflow_banners_dark.png", appearance: dark)
+        guard CGPreflightScreenCaptureAccess() else {
+            log("OVERFLOW_WINDOW_CAPTURE_SKIPPED reason=screen_recording_permission_unavailable")
+            return
+        }
         if let hooks = featureHooks {
             appState.onPreviewOverflowBar?()
-            try? await Task.sleep(for: .milliseconds(450))
-            if let view = hooks.overflowPanelViewProvider() {
-                captureViewSnapshot(view, filename: "fs_02_overflow_live_panel.png")
+            if await waitForShelfScan(hooks), let view = hooks.overflowPanelViewProvider(),
+               let window = view.window, window.isVisible {
+                try? await Task.sleep(for: .milliseconds(240))
+                if let target = await windowCapture(for: window),
+                   let image = try? await SCScreenshotManager.captureImage(
+                       contentFilter: target.filter, configuration: target.configuration
+                   ) {
+                    let name = "fs_02_overflow_live_panel.png"
+                    if saveBitmap(NSBitmapImageRep(cgImage: image), name: name, event: "CAPTURE_SAVED_WINDOW_SERVER",
+                                  size: NSSize(width: image.width, height: image.height), failureName: name) {
+                        assertCaptureContainsVisiblePixels(name)
+                    } else {
+                        recordAssertionFailure("Live overflow screenshot could not be saved")
+                    }
+                } else {
+                    log("OVERFLOW_WINDOW_CAPTURE_SKIPPED reason=current_process_window_unavailable")
+                }
                 hooks.toggleOverflowBar()
+            } else {
+                recordAssertionFailure("Live overflow screenshot did not reach a visible, settled window")
             }
         }
     }
@@ -215,9 +243,13 @@ extension UIBenchmarkRunner {
     func capturePopoverAudit(dark: NSAppearance?, light: NSAppearance?) async {
         openAction()
         try? await Task.sleep(for: .milliseconds(300))
+        guard await stopBenchmarkSamplers() else { return }
+        // Tab changes can request a foreground sample even after the periodic loops have stopped.
+        appState.isSamplingVitals = true
+        defer { appState.isSamplingVitals = false }
         appState.language = .en
         setBenchmarkAppearance(dark)
-        appState.anomalies = [
+        let auditAnomalies = [
             Anomaly(
                 id: "fs-crit-cpu",
                 muteKey: "cpu:webkit",
@@ -239,10 +271,25 @@ extension UIBenchmarkRunner {
                 target: .listeningPort(id: "fs-port-1", command: "node", pid: 6182, port: 3000, address: "*", user: NSUserName())
             )
         ]
-        await selectBenchmarkTab(.overview, settlingFor: 220)
+        appState.applyAnomalySnapshot(AnomalyEngine.filter(
+            anomalies: auditAnomalies,
+            mutedKeys: [],
+            snoozedUntil: [:]
+        ))
+        await selectBenchmarkTab(.overview, settlingFor: 450)
         await capturePopoverSnapshot(filename: "fs_03_overview_dark_en.png", fallbackBackground: .black)
+        captureHostedView(
+            PopoverTabBar(state: appState),
+            size: NSSize(width: 350, height: 46),
+            appearance: dark,
+            background: .windowBackgroundColor,
+            filename: "fs_03_tabs_narrow_dark_en.png"
+        )
         setBenchmarkAppearance(light)
-        await capturePopoverSnapshot(filename: "fs_03_overview_light_en.png", settlingFor: 200, fallbackBackground: .white)
+        await capturePopoverSnapshot(filename: "fs_03_overview_light_en.png", settlingFor: 350, fallbackBackground: .white)
+        if appState.criticalAnomalyCount != 1 || appState.warningAnomalyCount != 1 || appState.anomalies != auditAnomalies {
+            recordAssertionFailure("Overview audit expected one critical and one warning throughout both captures")
+        }
         setBenchmarkAppearance(dark)
         appState.showQuitFanGuard = true
         appState.actionFeedback = "Sample feedback"
@@ -281,10 +328,15 @@ extension UIBenchmarkRunner {
         }
         appState.selectedTab = .battery
         appState.prefs.batteryShowDetailedStats = true
+        let pausedBattery = benchmarkBattery(percent: 80, plugged: true, charging: false, power: 15, isChargingInhibitedSMC: true, supportsControl: true)
+        appState.battery = pausedBattery
         for (appearance, suffix) in [(light, "light"), (dark, "dark")] {
             setBenchmarkAppearance(appearance)
-            await capturePopoverSnapshot(filename: "fs_03_battery_single_circuit_\(suffix).png", settlingFor: 200, fallbackBackground: .black)
+            await capturePopoverSnapshot(filename: "fs_03_battery_single_circuit_\(suffix).png", settlingFor: 450, fallbackBackground: .black)
+            if appState.battery != pausedBattery { recordAssertionFailure("Single-circuit battery fixture changed during capture") }
         }
+        appState.battery = benchmarkBattery(percent: 72, plugged: true, charging: true, power: 15, supportsControl: true)
+        await capturePopoverSnapshot(filename: "fs_03_battery_dual_circuit_dark.png", settlingFor: 550, fallbackBackground: .black)
         appState.selectedTab = .fans
         appState.prefs.fanAutoCurveEnabled = true
         appState.fans = (appState.fans.isEmpty ? [
@@ -295,7 +347,14 @@ extension UIBenchmarkRunner {
                     maxRPM: fan.maxRPM, targetRPM: max(fan.minRPM, fan.actualRPM), mode: .manual,
                     rpmDataType: fan.rpmDataType)
         })
-        await capturePopoverSnapshot(filename: "fs_03_fans_curve_and_manual_en.png", settlingFor: 240, fallbackBackground: .black)
+        await capturePopoverSnapshot(filename: "fs_03_fans_curve_and_manual_en.png", settlingFor: 550, fallbackBackground: .black)
+        let fansReadyForCapture = appState.selectedTab == .fans
+            && !appState.fans.isEmpty
+            && appState.fans.allSatisfy { $0.mode == .manual }
+        if !fansReadyForCapture {
+            recordAssertionFailure("Full-surface fan capture did not reach the manual state")
+        }
+        assertCaptureContainsVisiblePixels("fs_03_fans_curve_and_manual_en.png")
         appState.selectedTab = .startup
         appState.focusedStartupItemID = appState.startupItems.first?.id
         await capturePopoverSnapshot(filename: "fs_03_startup_expanded_en.png", settlingFor: 220, fallbackBackground: .black)
@@ -325,14 +384,32 @@ extension UIBenchmarkRunner {
             (.appearance, "appearance"), (.notch, "notch"), (.clipboard, "clipboard")
         ]
         appState.showSettings = true
+        let preferencesBeforeProfileFixture = appState.prefs
         for (section, name) in sections {
             appState.selectedSettingsSection = section
+            let preferencesBeforeNotchPreview = appState.prefs
+            if section == .notch {
+                var previewPreferences = appState.prefs
+                previewPreferences.notchIslandEnabled = true
+                previewPreferences.notchHoverToExpand = true
+                previewPreferences.notchDropShelfEnabled = true
+                previewPreferences.notchShowCalendar = true
+                previewPreferences.notchShowSystemPulse = true
+                appState.prefs = previewPreferences
+            }
             try? await Task.sleep(for: .milliseconds(260))
             guard let window = featureHooks?.settingsWindowProvider() else { continue }
+            if section == .general {
+                var profilePreferences = appState.prefs
+                SystemProfilePlanner.apply(.balanced, to: &profilePreferences)
+                appState.prefs = profilePreferences
+            }
             await captureWindowSnapshot(window, filename: "fs_04_settings_\(name)_top.png")
             if let root = window.contentView { _ = scrollActiveScrollViewToBottom(in: root) }
             try? await Task.sleep(for: .milliseconds(100))
             await captureWindowSnapshot(window, filename: "fs_04_settings_\(name)_bottom.png")
+            if section == .general { appState.prefs = preferencesBeforeProfileFixture }
+            if section == .notch { appState.prefs = preferencesBeforeNotchPreview }
             if section == .notch, let root = window.contentView {
                 _ = scrollActiveScrollViewToFraction(0.5, in: root)
                 await captureWindowSnapshot(window, filename: "fs_04_settings_notch_middle.png")

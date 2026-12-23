@@ -267,7 +267,8 @@ extension UIBenchmarkRunner {
         appState.prefs.menuBarOverflowIdleSeconds = 0
         hooks.toggleOverflowBar()
         try? await Task.sleep(for: .milliseconds(900))
-        return (hooks.overflowPanelViewProvider() != nil, "hoverHeld=true exitDelay=true manualReopen=true")
+        let reopened = hooks.overflowPanelViewProvider() != nil
+        return (reopened, "hoverHeld=true exitDelay=true manualReopen=\(reopened)")
     }
 
     func verifyMenuBarAppearance(_ hooks: FeatureHooks) async -> (Bool, String) {

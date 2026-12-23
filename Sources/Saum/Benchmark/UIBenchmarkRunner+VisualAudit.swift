@@ -6,12 +6,18 @@ import ScreenCaptureKit
 import SwiftUI
 import SaumCore
 
+/// Exercises visual states across tabs, settings, language, appearance, and the
+/// notch. Diagnose layout regressions from the matching va_* capture and scroll log.
 extension UIBenchmarkRunner {
     func runVisualAudit() async {
-        let savedPrefs = appState.prefs
-        let savedLang = appState.language
+        let restoreState = [
+            benchmarkRestoration(appState, \.fans),
+            benchmarkRestoration(appState, \.listeningPorts),
+            benchmarkRestoration(appState, \.startupItems)
+        ]
+        let restoreLanguage = benchmarkRestoration(appState, \.language)
+        let restorePrefs = benchmarkRestoration(appState, \.prefs)
         let savedAppearance = NSApp.appearance
-        let savedFans = appState.fans
         let savedPorts = appState.listeningPorts
         let savedStartup = appState.startupItems
         let savedAnomalies = FilteredAnomalies(
@@ -24,21 +30,6 @@ extension UIBenchmarkRunner {
         let darkApp = NSAppearance(named: .darkAqua)
         let lightApp = NSAppearance(named: .aqua)
         let hcDarkApp = NSAppearance(named: .accessibilityHighContrastDarkAqua)
-
-        func setAppearance(_ app: NSAppearance?) {
-            NSApp.appearance = app
-            if let pop = popoverProvider() {
-                pop.appearance = app
-                currentPopoverWindow?.appearance = app
-            }
-        }
-
-        func capturePopover(_ name: String, bg: NSColor, grayName: String? = nil, delayMs: Int = 280, beforeCapture: (() -> Void)? = nil) async {
-            try? await Task.sleep(for: .milliseconds(delayMs))
-            beforeCapture?()
-            try? await Task.sleep(for: .milliseconds(60))
-            await capturePopoverSnapshot(filename: name, fallbackBackground: bg, grayscaleFilename: grayName)
-        }
 
         openAction()
         try? await Task.sleep(for: .milliseconds(300))
@@ -68,18 +59,21 @@ extension UIBenchmarkRunner {
         appState.showSettings = false
         appState.selectedTab = .overview
         appState.language = .zhHans
-        setAppearance(darkApp)
-        await capturePopover("va_01_overview_quiet_zh.png", bg: darkBg) {
+        setBenchmarkAppearance(darkApp)
+        await captureAuditPopoverSnapshot(filename: "va_01_overview_quiet_zh.png", fallbackBackground: darkBg) {
             self.appState.applyAnomalySnapshot(AnomalyEngine.filter(anomalies: [], mutedKeys: [], snoozedUntil: [:]))
         }
-        await capturePopover("va_01_overview_dark_zh.png", bg: darkBg, grayName: "va_01_overview_dark_zh_gray.png", beforeCapture: injectAlerts)
-        setAppearance(lightApp)
-        await capturePopover("va_01_overview_light_zh.png", bg: lightBg, beforeCapture: injectAlerts)
-        setAppearance(hcDarkApp)
-        await capturePopover("va_01_overview_hc_dark_zh.png", bg: darkBg, beforeCapture: injectAlerts)
+        await captureAuditPopoverSnapshot(
+            filename: "va_01_overview_dark_zh.png", fallbackBackground: darkBg,
+            grayscaleFilename: "va_01_overview_dark_zh_gray.png", beforeCapture: injectAlerts
+        )
+        setBenchmarkAppearance(lightApp)
+        await captureAuditPopoverSnapshot(filename: "va_01_overview_light_zh.png", fallbackBackground: lightBg, beforeCapture: injectAlerts)
+        setBenchmarkAppearance(hcDarkApp)
+        await captureAuditPopoverSnapshot(filename: "va_01_overview_hc_dark_zh.png", fallbackBackground: darkBg, beforeCapture: injectAlerts)
         appState.language = .en
-        setAppearance(darkApp)
-        await capturePopover("va_01_overview_dark_en.png", bg: darkBg, beforeCapture: injectAlerts)
+        setBenchmarkAppearance(darkApp)
+        await captureAuditPopoverSnapshot(filename: "va_01_overview_dark_en.png", fallbackBackground: darkBg, beforeCapture: injectAlerts)
         appState.applyAnomalySnapshot(savedAnomalies)
 
         // 2. Battery: Dark ZH (+ Grayscale), Light ZH, Dark EN (charge limit active at 80%)
@@ -87,13 +81,16 @@ extension UIBenchmarkRunner {
         appState.prefs.chargeLimitPercent = 80
         appState.selectedTab = .battery
         appState.language = .zhHans
-        setAppearance(darkApp)
-        await capturePopover("va_02_battery_dark_zh.png", bg: darkBg, grayName: "va_02_battery_dark_zh_gray.png")
-        setAppearance(lightApp)
-        await capturePopover("va_02_battery_light_zh.png", bg: lightBg)
+        setBenchmarkAppearance(darkApp)
+        await captureAuditPopoverSnapshot(
+            filename: "va_02_battery_dark_zh.png", fallbackBackground: darkBg,
+            grayscaleFilename: "va_02_battery_dark_zh_gray.png"
+        )
+        setBenchmarkAppearance(lightApp)
+        await captureAuditPopoverSnapshot(filename: "va_02_battery_light_zh.png", fallbackBackground: lightBg)
         appState.language = .en
-        setAppearance(darkApp)
-        await capturePopover("va_02_battery_dark_en.png", bg: darkBg)
+        setBenchmarkAppearance(darkApp)
+        await captureAuditPopoverSnapshot(filename: "va_02_battery_dark_en.png", fallbackBackground: darkBg)
 
         // 3. Fans: 4-digit RPM stress with real asymmetric MBP ranges (1499–4296 & 1499–4744 RPM)
         // in System Auto (ZH & EN) AND Manual Active (ZH)
@@ -108,32 +105,39 @@ extension UIBenchmarkRunner {
         appState.fans = stressFansAuto
         appState.selectedTab = .fans
         appState.language = .zhHans
-        setAppearance(darkApp)
-        await capturePopover("va_03_fans_stress_zh.png", bg: darkBg) {
+        setBenchmarkAppearance(darkApp)
+        await captureAuditPopoverSnapshot(filename: "va_03_fans_stress_zh.png", fallbackBackground: darkBg) {
             self.appState.fans = stressFansAuto
         }
         appState.language = .en
-        await capturePopover("va_03_fans_stress_en.png", bg: darkBg) {
+        await captureAuditPopoverSnapshot(filename: "va_03_fans_stress_en.png", fallbackBackground: darkBg) {
             self.appState.fans = stressFansAuto
         }
         appState.language = .zhHans
         appState.fans = stressFansManual
         try? await Task.sleep(for: .milliseconds(550))
-        await capturePopover("va_03_fans_manual_zh.png", bg: darkBg) {
+        let manualFansReady = appState.selectedTab == .fans
+            && !appState.fans.isEmpty
+            && appState.fans.allSatisfy { $0.mode == .manual }
+        if !manualFansReady {
+            recordAssertionFailure("Visual-audit fan capture did not reach the manual state")
+        }
+        await captureAuditPopoverSnapshot(filename: "va_03_fans_manual_zh.png", fallbackBackground: darkBg) {
             self.appState.fans = stressFansManual
         }
+        assertCaptureContainsVisiblePixels("va_03_fans_manual_zh.png")
         appState.fans = stressFansAuto
 
         // 4. Processes: EN top + scrolled to bottom
         appState.selectedTab = .processes
         appState.language = .en
-        setAppearance(darkApp)
-        await capturePopover("va_04_processes_en.png", bg: darkBg)
+        setBenchmarkAppearance(darkApp)
+        await captureAuditPopoverSnapshot(filename: "va_04_processes_en.png", fallbackBackground: darkBg)
         if let rootView = currentPopoverRootView {
             let scrolled = scrollActiveScrollViewToBottom(in: rootView)
             log("AUDIT_SCROLL tab=processes scrolled=\(scrolled)")
         }
-        await capturePopover("va_04_processes_bottom.png", bg: darkBg)
+        await captureAuditPopoverSnapshot(filename: "va_04_processes_bottom.png", fallbackBackground: darkBg)
 
         // 5. Startup: long labels, independent runtime/enablement states, top + scrolled to bottom.
         let savedStartupIncomplete = appState.startupAuditIncomplete
@@ -226,12 +230,12 @@ extension UIBenchmarkRunner {
         appState.applyStartupAudit(AuditSnapshot(entries: stressStartup, isComplete: false))
         appState.selectedTab = .startup
         appState.language = .en
-        await capturePopover("va_05_startup_en.png", bg: darkBg)
+        await captureAuditPopoverSnapshot(filename: "va_05_startup_en.png", fallbackBackground: darkBg)
         if let rootView = currentPopoverRootView {
             let scrolled = scrollActiveScrollViewToBottom(in: rootView)
             log("AUDIT_SCROLL tab=startup scrolled=\(scrolled)")
         }
-        await capturePopover("va_05_startup_bottom.png", bg: darkBg)
+        await captureAuditPopoverSnapshot(filename: "va_05_startup_bottom.png", fallbackBackground: darkBg)
         appState.applyStartupAudit(AuditSnapshot(entries: savedStartup, isComplete: !savedStartupIncomplete))
 
         // 6. Ports: wildcard, specific interface, loopback and unknown bindings.
@@ -252,31 +256,27 @@ extension UIBenchmarkRunner {
         appState.selectedTab = .ports
         appState.selectedPortsSection = .ports
         appState.language = .en
-        await capturePopover("va_06_ports_en.png", bg: darkBg)
+        await captureAuditPopoverSnapshot(filename: "va_06_ports_en.png", fallbackBackground: darkBg)
         if let rootView = currentPopoverRootView {
             let scrolled = scrollActiveScrollViewToBottom(in: rootView)
             log("AUDIT_SCROLL tab=ports scrolled=\(scrolled)")
         }
-        await capturePopover("va_06_ports_bottom.png", bg: darkBg)
+        await captureAuditPopoverSnapshot(filename: "va_06_ports_bottom.png", fallbackBackground: darkBg)
         // 7. Settings: Light ZH, Dark EN, and scrolled to absolute bottom
         appState.showSettings = true
         appState.prefs.notchIslandEnabled = true
         appState.prefs.menuBarShelfMode = .yieldSpace
         appState.language = .zhHans
         appState.selectedSettingsSection = .general
-        setAppearance(lightApp)
-        try? await Task.sleep(for: .milliseconds(480))
-        if let settingsWin = featureHooks?.settingsWindowProvider() {
-            settingsWin.appearance = lightApp
-            await captureWindowSnapshot(settingsWin, filename: "va_07_settings_light_zh.png")
-        }
+        setBenchmarkAppearance(lightApp)
+        await captureSettingsWindowSnapshot(
+            filename: "va_07_settings_light_zh.png", appearance: lightApp, settlingFor: 480
+        )
         appState.language = .en
-        setAppearance(darkApp)
-        try? await Task.sleep(for: .milliseconds(280))
-        if let settingsWin = featureHooks?.settingsWindowProvider() {
-            settingsWin.appearance = darkApp
-            await captureWindowSnapshot(settingsWin, filename: "va_07_settings_dark_en.png")
-        }
+        setBenchmarkAppearance(darkApp)
+        await captureSettingsWindowSnapshot(
+            filename: "va_07_settings_dark_en.png", appearance: darkApp, settlingFor: 280
+        )
         for (section, filename) in [
             (AppState.SettingsSection.monitoring, "va_07_settings_monitoring_en.png"),
             (.menuBar, "va_07_settings_menubar_en.png"),
@@ -284,10 +284,7 @@ extension UIBenchmarkRunner {
             (.clipboard, "va_07_settings_clipboard_en.png"),
         ] {
             appState.selectedSettingsSection = section
-            try? await Task.sleep(for: .milliseconds(280))
-            if let settingsWin = featureHooks?.settingsWindowProvider() {
-                await captureWindowSnapshot(settingsWin, filename: filename)
-            }
+            await captureSettingsWindowSnapshot(filename: filename, settlingFor: 280)
         }
         appState.selectedSettingsSection = .notch
         try? await Task.sleep(for: .milliseconds(280))
@@ -443,20 +440,12 @@ extension UIBenchmarkRunner {
             hooks.injectNotchSample(true, stressEvents)
             hooks.collapseNotch()
             try? await Task.sleep(for: .milliseconds(420))
-            if let notchView = hooks.notchPanelViewProvider() {
-                notchView.window?.layoutIfNeeded()
-                notchView.window?.displayIfNeeded()
-                captureViewSnapshot(notchView, filename: "va_08_notch_collapsed_57m_zh.png")
-            }
+            capturePanelSnapshot(hooks.notchPanelViewProvider(), filename: "va_08_notch_collapsed_57m_zh.png")
 
             appState.language = .en
             hooks.injectNotchSample(true, stressEvents)
             try? await Task.sleep(for: .milliseconds(300))
-            if let notchView = hooks.notchPanelViewProvider() {
-                notchView.window?.layoutIfNeeded()
-                notchView.window?.displayIfNeeded()
-                captureViewSnapshot(notchView, filename: "va_08_notch_collapsed_57m_en.png")
-            }
+            capturePanelSnapshot(hooks.notchPanelViewProvider(), filename: "va_08_notch_collapsed_57m_en.png")
 
             // Isolate the calendar preview from live hover, click-outside and EventKit updates.
             appState.language = .zhHans
@@ -465,40 +454,23 @@ extension UIBenchmarkRunner {
             preview?.injectBenchSampleData(focusActive: true, sampleEvents: stressEvents)
             try? await Task.sleep(for: .milliseconds(480))
             if let notchView = preview?.panelContentViewForBench {
-                notchView.window?.layoutIfNeeded()
-                notchView.window?.displayIfNeeded()
-                captureCompositedSnapshot(
-                    notchView,
-                    filename: "va_08_notch_expanded_long_loc.png",
-                    background: nil,
-                    grayscaleFilename: "va_08_notch_expanded_gray.png"
-                )
+                capturePanelSnapshot(notchView, filename: "va_08_notch_expanded_long_loc.png", grayscaleFilename: "va_08_notch_expanded_gray.png")
                 let scrolled = scrollActiveScrollViewToBottom(in: notchView)
                 log("AUDIT_SCROLL tab=notch_today scrolled=\(scrolled)")
                 try? await Task.sleep(for: .milliseconds(160))
-                notchView.window?.layoutIfNeeded()
-                notchView.window?.displayIfNeeded()
-                captureViewSnapshot(notchView, filename: "va_08_notch_expanded_today_bottom.png")
+                capturePanelSnapshot(notchView, filename: "va_08_notch_expanded_today_bottom.png")
                 if let preview { await auditBusyNotchFooter(preview, view: notchView) }
             }
 
             // Switch horizontally to Tomorrow (+1)
             preview?.previewSelectDayOffset(1)
             try? await Task.sleep(for: .milliseconds(420))
-            if let notchView = preview?.panelContentViewForBench {
-                notchView.window?.layoutIfNeeded()
-                notchView.window?.displayIfNeeded()
-                captureViewSnapshot(notchView, filename: "va_08_notch_expanded_tomorrow.png")
-            }
+            capturePanelSnapshot(preview?.panelContentViewForBench, filename: "va_08_notch_expanded_tomorrow.png")
 
             // Switch horizontally to Yesterday (-1)
             preview?.previewSelectDayOffset(-1)
             try? await Task.sleep(for: .milliseconds(420))
-            if let notchView = preview?.panelContentViewForBench {
-                notchView.window?.layoutIfNeeded()
-                notchView.window?.displayIfNeeded()
-                captureViewSnapshot(notchView, filename: "va_08_notch_expanded_yesterday.png")
-            }
+            capturePanelSnapshot(preview?.panelContentViewForBench, filename: "va_08_notch_expanded_yesterday.png")
 
             // Single notification toast & 3-row vertically expanded burst stack (+ grayscale)
             hooks.endSettingsPreview()
@@ -506,24 +478,14 @@ extension UIBenchmarkRunner {
             try? await Task.sleep(for: .milliseconds(320))
             hooks.previewNotchNotificationStack(1)
             try? await Task.sleep(for: .milliseconds(420))
-            if let notchView = hooks.notchPanelViewProvider() {
-                notchView.window?.layoutIfNeeded()
-                notchView.window?.displayIfNeeded()
-                captureViewSnapshot(notchView, filename: "va_08_notch_notif_single.png")
-            }
+            capturePanelSnapshot(hooks.notchPanelViewProvider(), filename: "va_08_notch_notif_single.png")
 
             hooks.previewNotchNotificationStack(4)
             try? await Task.sleep(for: .milliseconds(420))
-            if let notchView = hooks.notchPanelViewProvider() {
-                notchView.window?.layoutIfNeeded()
-                notchView.window?.displayIfNeeded()
-                captureCompositedSnapshot(
-                    notchView,
-                    filename: "va_08_notch_notif_stack.png",
-                    background: nil,
-                    grayscaleFilename: "va_08_notch_notif_stack_gray.png"
-                )
-            }
+            capturePanelSnapshot(
+                hooks.notchPanelViewProvider(), filename: "va_08_notch_notif_stack.png",
+                grayscaleFilename: "va_08_notch_notif_stack_gray.png"
+            )
 
             hooks.collapseNotch()
             appState.prefs.notchIslandEnabled = false
@@ -531,14 +493,12 @@ extension UIBenchmarkRunner {
         }
 
         // Restore all live state & preferences
-        setAppearance(savedAppearance)
+        setBenchmarkAppearance(savedAppearance)
         appState.showSettings = false
-        appState.fans = savedFans
-        appState.listeningPorts = savedPorts
-        appState.startupItems = savedStartup
+        restoreState.forEach { $0() }
         appState.applyAnomalySnapshot(savedAnomalies)
-        appState.language = savedLang
-        appState.prefs = savedPrefs
+        restoreLanguage()
+        restorePrefs()
         log("VISUAL_AUDIT_DONE")
     }
 

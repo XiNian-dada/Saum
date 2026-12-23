@@ -182,6 +182,9 @@ final class UIBenchmarkRunner {
             exit(exitStatus)
         }
 
+        if filter == "interaction_polish" {
+            await runInteractionPolishScenarios()
+        }
         await runPopoverAndSettingsScenarios(filter: filter, pid: pid)
         if filter == "idle_profile" { await runIdleProfile() }
         await runMenuBarAndNotchScenarios(filter: filter)

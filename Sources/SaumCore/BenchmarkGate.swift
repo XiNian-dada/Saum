@@ -3,8 +3,8 @@ import Foundation
 public enum BenchmarkGate {
     public static let knownFilters: Set<String> = [
         "", "all",
-        "idle_profile", "open_idle", "overview_steady", "hover_overview", "hover_calayer", "hover_glass_chrome",
-        "tab_switch", "battery_flow", "processes_stress", "popover_open_close", "self_tree_check",
+        "idle_profile", "open_idle", "overview_steady", "trusted_apple_devices", "hover_overview", "hover_calayer", "hover_glass_chrome",
+        "tab_switch", "battery_flow", "processes_stress", "popover_open_close", "self_tree_check", "interaction_polish",
         "alerts_settings", "all_tabs_interactive", "cache_scan_restart", "onboarding", "disk_details",
         "menubar_readouts", "menubar_appearance", "shelf_idle", "shelf_motion", "menubar_shelf",
         "usb_handoff", "audio_connection", "notch_symmetry", "notch_island",

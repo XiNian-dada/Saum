@@ -10,6 +10,10 @@ extension UIBenchmarkRunner {
     func runPopoverAndSettingsScenarios(filter: String?, pid: pid_t) async {
         await runPopoverInteractionScenarios(filter: filter, pid: pid)
 
+        if shouldRun(filter: filter, "trusted_apple_devices") {
+            await verifyTrustedAppleDevices()
+        }
+
         if shouldRun(filter: filter, "disk_details") {
             await recordScenario("disk_details") { await verifyDiskNavigation() }
         }
@@ -22,6 +26,7 @@ extension UIBenchmarkRunner {
             appState.showSettings = false
             openAction()
             try? await Task.sleep(for: .milliseconds(350))
+            await verifyPopoverNavigation()
             await capturePopoverSnapshot(filename: "01_overview_alerts.png")
             if captureDirectory != nil { await captureRecentActivity() }
 
@@ -211,13 +216,9 @@ extension UIBenchmarkRunner {
                                 recordAssertionFailure("preview=\(effect) collapsed into crowded below-notch layout")
                             }
                             if effect == .usbDrive {
-                                guard preview.model.usbNotice?.kind == .storageConnected else {
-                                    recordAssertionFailure("USB storage preview notice kind mismatch")
+                                guard preview.model.usbNotice?.kind == .volumeReady else {
+                                    recordAssertionFailure("Synchronous USB preview did not present the mounted volume")
                                     continue
-                                }
-                                let readyDeadline = ContinuousClock.now.advanced(by: .seconds(2))
-                                while preview.model.usbNotice?.isVolume != true, ContinuousClock.now < readyDeadline {
-                                    try? await Task.sleep(for: .milliseconds(25))
                                 }
                             }
                             guard preview.model.usbNotice?.isVolume == (effect == .usbDrive) else {

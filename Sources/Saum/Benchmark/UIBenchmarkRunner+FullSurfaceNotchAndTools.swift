@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SceneKit
 import SwiftUI
 import SaumCore
 
@@ -34,7 +35,7 @@ extension UIBenchmarkRunner {
         controller.previewCollapse()
         try? await Task.sleep(for: .milliseconds(360))
         if let view = controller.panelContentViewForBench {
-            captureNotchComposite(view, controller: controller, name: "collapsed")
+            await captureNotchComposite(view, controller: controller, name: "collapsed")
         }
 
         let now = Date()
@@ -55,7 +56,7 @@ extension UIBenchmarkRunner {
         controller.previewCollapse()
         try? await Task.sleep(for: .milliseconds(360))
         if let view = controller.panelContentViewForBench {
-            captureNotchComposite(view, controller: controller, name: "collapsed_schedule_focus")
+            await captureNotchComposite(view, controller: controller, name: "collapsed_schedule_focus")
         }
 
         let savedClearance = controller.model.restingSideClearance
@@ -70,12 +71,12 @@ extension UIBenchmarkRunner {
         )
         try? await Task.sleep(for: .milliseconds(260))
         if let view = controller.panelContentViewForBench {
-            captureNotchComposite(view, controller: controller, name: "collapsed_crowded_focus")
+            await captureNotchComposite(view, controller: controller, name: "collapsed_crowded_focus")
         }
         controller.injectBenchSampleData(focusActive: true, sampleEvents: [activeEvent])
         try? await Task.sleep(for: .milliseconds(260))
         if let view = controller.panelContentViewForBench {
-            captureNotchComposite(view, controller: controller, name: "collapsed_crowded_schedule_focus")
+            await captureNotchComposite(view, controller: controller, name: "collapsed_crowded_schedule_focus")
         }
         controller.model.restingSideClearance = savedClearance
 
@@ -83,7 +84,7 @@ extension UIBenchmarkRunner {
         controller.model.privacySensorSnapshot = PrivacySensorSnapshot(cameraActive: true, microphoneActive: true)
         try? await Task.sleep(for: .milliseconds(260))
         if let view = controller.panelContentViewForBench {
-            captureNotchComposite(view, controller: controller, name: "collapsed_privacy_dots")
+            await captureNotchComposite(view, controller: controller, name: "collapsed_privacy_dots")
         }
         controller.model.privacySensorSnapshot = PrivacySensorSnapshot()
 
@@ -105,7 +106,7 @@ extension UIBenchmarkRunner {
         controller.previewCollapse()
         try? await Task.sleep(for: .milliseconds(420))
         if let view = controller.panelContentViewForBench {
-            captureNotchComposite(view, controller: controller, name: "chin_lyrics")
+            await captureNotchComposite(view, controller: controller, name: "chin_lyrics")
         }
         controller.injectBenchNowPlaying(track: nil, artwork: nil, accent: nil, lyrics: nil)
 
@@ -116,7 +117,8 @@ extension UIBenchmarkRunner {
             (.brightnessDisplay, "brightness", 450), (.schedule, "schedule", 450), (.countdown, "countdown", 450),
             (.notification, "notif_single", 450), (.notificationPair, "notif_pair", 450),
             (.notificationBurst, "notif_stack", 450), (.alert, "alert", 450),
-            (.powerConnected, "power_connected", 450), (.batteryLimitReached, "battery_limit", 450),
+            (.powerConnected, "power_connected", 450), (.powerDisconnected, "power_disconnected", 450),
+            (.batteryLimitReached, "battery_limit", 450),
             (.batteryLow, "battery_low", 450), (.keepAwakeLowBattery, "keep_awake_low_battery", 450),
             (.usbIPhone, "usb_iphone", 450), (.usbIPad, "usb_ipad", 450),
             (.usbUnsafeRemoval, "usb_unsafe", 450), (.usbEject, "usb_eject", 450),
@@ -137,7 +139,7 @@ extension UIBenchmarkRunner {
             try? await Task.sleep(for: .milliseconds(wait))
             let target = hooks.settingsPreviewController() ?? controller
             if let view = target.panelContentViewForBench {
-                captureNotchComposite(view, controller: target, name: name)
+                await captureNotchComposite(view, controller: target, name: name)
             }
         }
 
@@ -145,11 +147,11 @@ extension UIBenchmarkRunner {
         controller.playSettingsPreview(.usbDrive)
         try? await Task.sleep(for: .milliseconds(210))
         if let target = hooks.settingsPreviewController(), let view = target.panelContentViewForBench {
-            captureNotchComposite(view, controller: target, name: "usb_drive_connecting")
+            await captureNotchComposite(view, controller: target, name: "usb_drive_connecting")
         }
         try? await Task.sleep(for: .milliseconds(760))
         if let target = hooks.settingsPreviewController(), let view = target.panelContentViewForBench {
-            captureNotchComposite(view, controller: target, name: "usb_drive_mounted")
+            await captureNotchComposite(view, controller: target, name: "usb_drive_mounted")
         }
 
         // Now Playing card: controls view vs synced lyrics view
@@ -157,7 +159,7 @@ extension UIBenchmarkRunner {
         controller.playSettingsPreview(.nowPlaying)
         try? await Task.sleep(for: .milliseconds(450))
         if let target = hooks.settingsPreviewController(), let view = target.panelContentViewForBench {
-            captureNotchComposite(view, controller: target, name: "nowplaying_controls")
+            await captureNotchComposite(view, controller: target, name: "nowplaying_controls")
         }
         appState.prefs.notchShowLyrics = true
         controller.playSettingsPreview(.nowPlaying)
@@ -168,30 +170,35 @@ extension UIBenchmarkRunner {
         }
         try? await Task.sleep(for: .milliseconds(450))
         if let target = hooks.settingsPreviewController(), let view = target.panelContentViewForBench {
-            captureNotchComposite(view, controller: target, name: "nowplaying_lyrics")
+            await captureNotchComposite(view, controller: target, name: "nowplaying_lyrics")
         }
 
         // Expanded EN, Expanded ZH, and Mirror
+        let originalBattery = appState.battery
+        appState.prefs.notchShowSystemPulse = true
+        appState.battery = benchmarkBattery(percent: 99, plugged: true, charging: false, power: 12, isChargingInhibitedSMC: true)
         appState.language = .en
         controller.playSettingsPreview(.expand)
         hooks.settingsPreviewController()?.injectBenchSampleData(focusActive: true, sampleEvents: [activeEvent])
         try? await Task.sleep(for: .milliseconds(450))
         if let target = hooks.settingsPreviewController(), let view = target.panelContentViewForBench {
-            captureNotchComposite(view, controller: target, name: "expanded_en")
+            await captureNotchComposite(view, controller: target, name: "expanded_en")
         }
         hooks.endSettingsPreview()
 
+        appState.battery = benchmarkBattery(percent: 100, plugged: true, charging: false, power: 12)
         appState.language = .zhHans
         controller.injectBenchSampleData(focusActive: true, sampleEvents: [activeEvent])
         controller.previewExpand()
         try? await Task.sleep(for: .milliseconds(450))
         if let view = controller.panelContentViewForBench {
-            captureNotchComposite(view, controller: controller, name: "expanded_zh")
+            await captureNotchComposite(view, controller: controller, name: "expanded_zh")
         }
+        appState.battery = originalBattery
         controller.model.phase = .mirror
         try? await Task.sleep(for: .milliseconds(450))
         if let view = controller.panelContentViewForBench {
-            captureNotchComposite(view, controller: controller, name: "mirror")
+            await captureNotchComposite(view, controller: controller, name: "mirror")
         }
 
         controller.previewCollapse()
@@ -200,14 +207,78 @@ extension UIBenchmarkRunner {
         hooks.syncNotchState()
     }
 
-    func captureNotchComposite(_ view: NSView, controller: NotchIslandController, name: String) {
-        guard let directory = captureDirectory else { return }
-        view.window?.layoutIfNeeded()
-        view.window?.displayIfNeeded()
-        view.layoutSubtreeIfNeeded()
-        guard let raw = view.bitmapImageRepForCachingDisplay(in: view.bounds),
-              let output = makeBitmap(width: CGFloat(raw.pixelsWide), height: CGFloat(raw.pixelsHigh)) else { return }
-        view.cacheDisplay(in: view.bounds, to: raw)
+    func captureNotchComposite(_ view: NSView, controller: NotchIslandController, name: String) async {
+        guard captureDirectory != nil else { return }
+        guard let window = view.window, window.isVisible else {
+            recordAssertionFailure("Notch capture has no visible window name=\(name)")
+            return
+        }
+        guard view.bounds.width > 1, view.bounds.height > 1 else {
+            recordAssertionFailure("Notch capture view has empty bounds name=\(name)")
+            return
+        }
+        prepareBenchmarkCapture(view)
+
+        var sceneViews = benchmarkViews(SCNView.self, in: view, pruningHidden: true)
+            .filter { $0.window === window && $0.alphaValue > 0.01 }
+        let sceneDeadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while ContinuousClock.now < sceneDeadline {
+            let hasRenderedScene = sceneViews.contains(where: { $0.scene != nil })
+            if hasRenderedScene || (name != "airpods_case" && sceneViews.isEmpty) { break }
+            try? await Task.sleep(for: .milliseconds(40))
+            prepareBenchmarkCapture(view)
+            sceneViews = benchmarkViews(SCNView.self, in: view, pruningHidden: true)
+                .filter { $0.window === window && $0.alphaValue > 0.01 }
+        }
+        if name == "airpods_case", sceneViews.contains(where: { $0.scene != nil }) {
+            try? await Task.sleep(for: .milliseconds(80))
+        }
+
+        let windowImage = await captureWindowServerImage(window)
+        if !sceneViews.isEmpty, windowImage == nil {
+            recordAssertionFailure("SceneKit notch capture requires WindowServer image name=\(name)")
+        }
+        let raw: NSBitmapImageRep
+        if let windowImage {
+            raw = NSBitmapImageRep(cgImage: windowImage)
+            log("NOTCH_CAPTURE_SOURCE window_server name=\(name)")
+        } else {
+            guard let fallback = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+                recordAssertionFailure("Notch capture bitmap unavailable name=\(name)")
+                return
+            }
+            view.cacheDisplay(in: view.bounds, to: fallback)
+            raw = fallback
+            log("NOTCH_CAPTURE_SOURCE appkit_fallback name=\(name)")
+        }
+        guard raw.pixelsWide > 1, raw.pixelsHigh > 1,
+              let output = makeBitmap(width: CGFloat(raw.pixelsWide), height: CGFloat(raw.pixelsHigh)) else {
+            recordAssertionFailure("Notch capture bitmap is empty name=\(name)")
+            return
+        }
+
+        if name == "airpods_case" {
+            let hasExpectedState = controller.model.phase == .airPodsShowcase
+                && controller.model.airPodsShowcase?.packet.model == .airPodsPro2
+            if !hasExpectedState {
+                recordAssertionFailure("AirPods Pro 2 capture state mismatch name=\(name)")
+            }
+            let modelPixels: Int
+            if let sceneView = sceneViews.first(where: { $0.scene != nil }),
+               let image = sceneView.snapshot().cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                let snapshot = NSBitmapImageRep(cgImage: image)
+                modelPixels = countNonBlackPixels(
+                    snapshot,
+                    rect: NSRect(x: 0, y: 0, width: snapshot.pixelsWide, height: snapshot.pixelsHigh)
+                )
+            } else {
+                modelPixels = 0
+            }
+            if modelPixels == 0 {
+                recordAssertionFailure("AirPods Pro 2 SceneKit snapshot has no visible model pixels")
+            }
+        }
+
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: output)
         NSColor(calibratedRed: 0.16, green: 0.18, blue: 0.22, alpha: 1).setFill()
@@ -215,19 +286,43 @@ extension UIBenchmarkRunner {
         NSImage(size: view.bounds.size).alsoAdd(raw).draw(in: NSRect(x: 0, y: 0, width: output.pixelsWide, height: output.pixelsHigh))
         NSGraphicsContext.restoreGraphicsState()
 
-        let scale = view.window?.backingScaleFactor ?? 2
+        let scale = CGFloat(raw.pixelsWide) / view.bounds.width
         let notchWidth = controller.model.notchWidth * scale
         let notchHeight = controller.model.notchHeight * scale
         let rawMidX = CGFloat(raw.pixelsWide) / 2 + controller.model.hardwareNotchCenterOffset * scale
+        // Cropping uses top-left image coordinates. The AppKit overlay below uses a bottom-left origin.
+        let cutout = NSRect(x: rawMidX - notchWidth / 2, y: 0, width: notchWidth, height: notchHeight)
         if controller.model.hasHardwareNotch {
-            let topDownCutout = NSRect(x: rawMidX - notchWidth / 2, y: 0, width: notchWidth, height: notchHeight)
-                .insetBy(dx: 3 * scale, dy: 3 * scale)
-            let count = countNonBlackPixels(raw, rect: topDownCutout)
-            if count > 0 { log("NOTCH_OCCLUSION_WARN card=\(name) nonBlackPixels=\(count)") }
+            let count = countNonBlackPixels(raw, rect: cutout.insetBy(dx: 3 * scale, dy: 3 * scale))
+            let tolerance = max(8, Int((notchWidth * notchHeight * 0.001).rounded()))
+            if count > tolerance {
+                log("NOTCH_OCCLUSION_FAIL card=\(name) nonBlackPixels=\(count) tolerance=\(tolerance)")
+                recordAssertionFailure("Notch cutout is occluded name=\(name) nonBlackPixels=\(count) tolerance=\(tolerance)")
+            } else if count > 0 {
+                log("NOTCH_OCCLUSION_TOLERATED card=\(name) nonBlackPixels=\(count) tolerance=\(tolerance)")
+            }
         }
 
-        let boundary = NSRect(x: rawMidX - notchWidth / 2, y: CGFloat(output.pixelsHigh) - notchHeight,
-                              width: notchWidth, height: notchHeight)
+        let contentCheckedNames: Set<String> = [
+            "usb_drive_connecting", "usb_drive_mounted", "airpods_case",
+            "nowplaying_controls", "nowplaying_lyrics", "expanded_en", "expanded_zh", "mirror"
+        ]
+        if contentCheckedNames.contains(name) {
+            let cardWidth = controller.model.currentWidth * scale
+            let cardHeight = controller.model.currentHeight * scale
+            let cardRect = NSRect(
+                x: rawMidX - cardWidth / 2, y: 0, width: cardWidth, height: cardHeight
+            ).intersection(NSRect(x: 0, y: 0, width: raw.pixelsWide, height: raw.pixelsHigh))
+            let contentRect = cardRect.insetBy(dx: min(12 * scale, cardRect.width / 5), dy: min(5 * scale, cardRect.height / 5))
+            let contentPixels = countPixels(raw, rect: contentRect, minimumChannel: 72)
+            if contentPixels < 24 {
+                recordAssertionFailure("Notch capture content is blank name=\(name) brightPixels=\(contentPixels)")
+            } else {
+                log("NOTCH_CONTENT_VALIDATED card=\(name) brightPixels=\(contentPixels)")
+            }
+        }
+
+        let boundary = cutout.offsetBy(dx: 0, dy: CGFloat(output.pixelsHigh) - cutout.maxY)
 
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: output)
@@ -239,26 +334,57 @@ extension UIBenchmarkRunner {
         NSGraphicsContext.restoreGraphicsState()
 
         let filename = "fs_06_notch_\(name).png"
-        guard let png = output.representation(using: .png, properties: [:]) else { return }
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try? png.write(to: directory.appendingPathComponent(filename))
-        log("CAPTURE_SAVED \(directory.appendingPathComponent(filename).path)")
+        guard saveBitmap(output, name: filename, size: view.bounds.size, failureName: filename) else {
+            recordAssertionFailure("Notch capture could not be saved name=\(name)")
+            return
+        }
     }
 
     func countNonBlackPixels(_ bitmap: NSBitmapImageRep, rect: NSRect) -> Int {
-        guard let bytes = bitmap.bitmapData else { return 0 }
-        let minX = max(0, Int(rect.minX))
-        let maxX = min(bitmap.pixelsWide, Int(rect.maxX))
-        let minY = max(0, Int(rect.minY))
-        let maxY = min(bitmap.pixelsHigh, Int(rect.maxY))
+        countPixels(bitmap, rect: rect, minimumChannel: 18)
+    }
+
+    func countPixels(_ bitmap: NSBitmapImageRep, rect: NSRect, minimumChannel: UInt8) -> Int {
+        // ScreenCaptureKit, SceneKit and decoded PNGs can differ in channel order and pixel stride.
+        guard let image = bitmap.cgImage?.cropping(to: rect),
+              let rgb = CGContext(
+                  data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                  space: CGColorSpaceCreateDeviceRGB(),
+                  bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+              ), let data = rgb.data else {
+            recordAssertionFailure("Cannot read benchmark screenshot pixels")
+            return 0
+        }
+        rgb.setBlendMode(.copy)
+        rgb.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let bytes = data.assumingMemoryBound(to: UInt8.self)
         var count = 0
-        for y in minY..<maxY {
-            for x in minX..<maxX {
-                let offset = y * bitmap.bytesPerRow + x * 4
-                if bytes[offset] > 18 || bytes[offset + 1] > 18 || bytes[offset + 2] > 18 { count += 1 }
+        for y in 0..<image.height {
+            for x in 0..<image.width {
+                let offset = y * rgb.bytesPerRow + x * 4
+                if bytes[offset] > minimumChannel || bytes[offset + 1] > minimumChannel || bytes[offset + 2] > minimumChannel { count += 1 }
             }
         }
         return count
+    }
+
+    func assertCaptureContainsVisiblePixels(_ filename: String) {
+        guard let directory = captureDirectory else { return }
+        let path = directory.appendingPathComponent(filename)
+        guard let data = try? Data(contentsOf: path),
+              let bitmap = NSBitmapImageRep(data: data), bitmap.pixelsWide > 1, bitmap.pixelsHigh > 1 else {
+            recordAssertionFailure("Screenshot missing or empty name=\(filename)")
+            return
+        }
+        let visiblePixels = countNonBlackPixels(
+            bitmap,
+            rect: NSRect(x: 0, y: 0, width: bitmap.pixelsWide, height: bitmap.pixelsHigh)
+        )
+        if visiblePixels == 0 {
+            recordAssertionFailure("Screenshot contains no visible pixels name=\(filename)")
+            return
+        }
+        log("CAPTURE_CONTENT_VALIDATED name=\(filename) visiblePixels=\(visiblePixels)")
     }
 
     func captureToolsAudit() async {
@@ -317,6 +443,27 @@ extension UIBenchmarkRunner {
         }
         if monitor.items.count != texts.count + 1 || !monitor.items.contains(where: { $0.textContent == "Resumed copy" }) {
             recordAssertionFailure("Clipboard did not capture exactly the first new copy after resume")
+        }
+        // Use a private pasteboard to exercise the interval between a copy and the next poll.
+        for clearAll in [false, true] {
+            pasteboard.clearContents()
+            pasteboard.setString("Before clearing", forType: .string)
+            if clearAll { monitor.clearAll() } else { monitor.clearUnpinned() }
+            workspace.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+            for _ in 0..<40 where !monitor.items.isEmpty {
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+            try? await Task.sleep(for: .milliseconds(150))
+            if !monitor.items.isEmpty { recordAssertionFailure("Clipboard recaptured stale copy after clearAll=\(clearAll)") }
+            pasteboard.clearContents()
+            pasteboard.setString("After clearing", forType: .string)
+            workspace.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+            for _ in 0..<40 where monitor.items.isEmpty {
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+            if monitor.items.count != 1 || monitor.items.first?.textContent != "After clearing" {
+                recordAssertionFailure("Clipboard lost new copy after clearAll=\(clearAll)")
+            }
         }
         await verifyClipboardPaging(monitor, store: store)
         var disabledPrefs = enabledPrefs

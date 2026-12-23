@@ -78,6 +78,24 @@ func benchmarkBattery(
 }
 
 extension UIBenchmarkRunner {
+    /// Dedicated benchmark processes only. A scheduled live sample can replace a fixture mid-capture.
+    func stopBenchmarkSamplers() async -> Bool {
+        appState.vitalsTask?.cancel()
+        appState.processTask?.cancel()
+        appState.auditTask?.cancel()
+        appState.pendingTabRefreshTask?.cancel()
+        appState.pendingVitalsRefreshTask?.cancel()
+        let deadline = monotonicSeconds() + 5
+        while appState.isSamplingVitals || appState.isSamplingProcesses || appState.isSamplingAudits || appState.inFlightFullProcessTask != nil {
+            guard !Task.isCancelled, monotonicSeconds() < deadline else {
+                recordAssertionFailure("Samplers did not settle before installing benchmark fixtures")
+                return false
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return !Task.isCancelled
+    }
+
     func currentPopoverSurface() -> (window: NSWindow, contentView: NSView)? {
         guard let popover = popoverProvider(),
               let contentView = popover.contentViewController?.view,

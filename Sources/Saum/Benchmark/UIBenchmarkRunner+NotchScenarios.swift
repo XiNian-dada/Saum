@@ -53,7 +53,6 @@ extension UIBenchmarkRunner {
         // 10. Menu Bar Shelf: Force-Touch yield width reduction, hide barrier lifecycle, and Bartender-style bar
         if shouldRun(filter: filter, "menubar_shelf"), let hooks = featureHooks {
             let savedPrefs = appState.prefs
-            var yieldVerified = false
             var fallbackVerified = false
             var toggleVerified = true
             await measure("10_menubar_shelf_yield_and_bar") {
@@ -64,27 +63,41 @@ extension UIBenchmarkRunner {
                 appState.prefs.showMenuBarMemory = true
                 appState.prefs.menuBarShelfMode = .yieldSpace
                 try? await Task.sleep(for: .milliseconds(220))
-                let normalWidth = hooks.statusBarWidthProvider()
-
+                // A new alert badge can change the normal width during the initial audit.
+                var normalWidth = hooks.statusBarWidthProvider()
                 var minYieldWidth = normalWidth
+                var restoredWidth = normalWidth
+                var compared = 0
+                var yieldVerified = true
                 for _ in 0..<6 {
+                    let counts = (appState.warningAnomalyCount, appState.criticalAnomalyCount)
+                    normalWidth = hooks.statusBarWidthProvider()
                     hooks.setYieldSpace(true)
                     try? await Task.sleep(for: .milliseconds(90))
-                    minYieldWidth = min(minYieldWidth, hooks.statusBarWidthProvider())
+                    let yielded = hooks.statusBarWidthProvider()
+                    minYieldWidth = min(minYieldWidth, yielded)
                     hooks.setYieldSpace(false)
                     try? await Task.sleep(for: .milliseconds(90))
+                    restoredWidth = hooks.statusBarWidthProvider()
+                    guard counts == (appState.warningAnomalyCount, appState.criticalAnomalyCount) else { continue }
+                    compared += 1
+                    yieldVerified = yieldVerified && yielded < normalWidth - 20 && abs(restoredWidth - normalWidth) <= 24
                 }
-                let restoredWidth = hooks.statusBarWidthProvider()
-                yieldVerified = (minYieldWidth < normalWidth - 20.0) && (abs(restoredWidth - normalWidth) <= 24.0)
+                yieldVerified = yieldVerified && compared > 0
 
-                // Exercise hide barrier mount/unmount
                 appState.prefs.menuBarUseHideBarrier = true
                 try? await Task.sleep(for: .milliseconds(150))
                 appState.prefs.menuBarUseHideBarrier = false
                 try? await Task.sleep(for: .milliseconds(120))
 
-                // Exercise Bartender-style floating overflow panel open/close cycles + snapshot
                 appState.prefs.menuBarShelfMode = .bartenderBar
+                openAction()
+                try? await Task.sleep(for: .milliseconds(260))
+                guard popoverProvider()?.isShown == true else {
+                    recordAssertionFailure("menubar_shelf missing initial popover")
+                    appState.prefs = savedPrefs
+                    return "missing popover"
+                }
                 var barOpen = false
                 for cycle in 0..<3 {
                     hooks.toggleOverflowBar()
@@ -101,10 +114,18 @@ extension UIBenchmarkRunner {
                             }
                         }
                     }
+                    if popoverProvider()?.isShown == true || hooks.statusBarButton()?.isHighlighted != true {
+                        recordAssertionFailure("menubar_shelf expected exclusive highlighted shelf")
+                    }
                     toggleVerified = toggleVerified && hooks.overflowPanelViewProvider() != nil
-                    hooks.toggleOverflowBar()
+                    if cycle == 1 { openAction() } else { hooks.toggleOverflowBar() }
                     let released = await waitForShelfRelease(hooks)
                     toggleVerified = toggleVerified && released
+                    if cycle == 1 { try? await Task.sleep(for: .milliseconds(260)) }
+                    let visible = popoverProvider()?.contentViewController?.viewIfLoaded?.window?.isVisible == true
+                    if visible != (cycle == 1) || (popoverProvider()?.isShown == true) != visible || hooks.statusBarButton()?.isHighlighted != visible {
+                        recordAssertionFailure("menubar_shelf popover or highlight mismatch after cycle \(cycle)")
+                    }
                 }
                 let barReleased = hooks.overflowPanelViewProvider() == nil
 
@@ -164,7 +185,8 @@ extension UIBenchmarkRunner {
                 controller.receiveUSBEvent(ready)
                 let queued = controller.model.phase == .notificationStack
                 controller.previewCollapse()
-                let introduced = controller.model.phase == .usbConnection && controller.model.usbNotice == connected
+                // The mount was confirmed while the notification was still visible.
+                let introduced = controller.model.phase == .usbConnection && controller.model.usbNotice == ready
                 try? await Task.sleep(for: .milliseconds(1100))
                 let handedOff = controller.model.phase == .usbConnection && controller.model.usbNotice == ready
                 let ejected = USBConnectionNotice(id: id, name: ready.name, kind: .ejected, port: port)
@@ -193,7 +215,12 @@ extension UIBenchmarkRunner {
                 controller.receiveUSBEvent(ready)
                 let directMount = controller.model.phase == .usbConnection && controller.model.usbNotice == ready
                 controller.previewCollapse()
-                // Replaying the settings button before the first mount must start a fresh attachment.
+                controller.receiveUSBEvent(connected)
+                try? await Task.sleep(for: .milliseconds(70))
+                controller.receiveUSBEvent(ready)
+                let fastMounted = controller.model.phase == .usbConnection && controller.model.usbNotice == ready
+                controller.previewCollapse()
+                // Replaying a preview must start a fresh attachment, even for synchronous mounts.
                 appState.onPreviewNotchEffect?(.usbDrive)
                 let firstPreviewID = hooks.settingsPreviewController()?.model.usbNotice?.id
                 appState.onPreviewNotchEffect?(.usbDrive)
@@ -202,15 +229,15 @@ extension UIBenchmarkRunner {
                     return "missing_preview"
                 }
                 let previewConnected = preview.model.usbNotice
-                let replayed = previewConnected?.kind == .storageConnected && firstPreviewID != nil && previewConnected?.id != firstPreviewID
+                let replayed = previewConnected?.kind == .volumeReady && firstPreviewID != nil && previewConnected?.id != firstPreviewID
                 try? await Task.sleep(for: .milliseconds(320))
-                if let view = preview.panelContentViewForBench { captureViewSnapshot(view, filename: "04_preview_connected.png") }
+                if let view = preview.panelContentViewForBench { captureViewSnapshot(view, filename: "04_preview_fast_mount.png") }
                 await observeUSBMount(preview, prefix: "04_preview")
                 let previewMounted = preview.model.usbNotice?.id == previewConnected?.id && preview.model.usbNotice?.kind == .volumeReady
                 if let view = preview.panelContentViewForBench { captureViewSnapshot(view, filename: "04_preview_ready.png") }
                 controller.endSettingsPreview()
                 let checks = [reconnected, centered, held, mounted, readable, notificationShown, queued, introduced, handedOff,
-                              ejectionShown, removed, serialShown, warningShown, cancelled, directMount, replayed, previewMounted]
+                              ejectionShown, removed, serialShown, warningShown, cancelled, directMount, fastMounted, replayed, previewMounted]
                 if checks.contains(false) { recordAssertionFailure("usb_handoff state checks failed") }
                 return "reconnected=\(reconnected) wing=\(wing) centered=\(centered) held=\(held) " +
                     "mounted=\(mounted) readable=\(readable) notification=\(notificationShown) queued=\(queued) introduced=\(introduced) handedOff=\(handedOff) " +

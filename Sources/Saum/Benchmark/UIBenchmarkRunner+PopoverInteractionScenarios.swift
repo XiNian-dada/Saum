@@ -154,9 +154,16 @@ extension UIBenchmarkRunner {
             appState.processViewMode = .tree
             try? await Task.sleep(for: .milliseconds(500))
             await measure("5a_processes_expand_collapse_hover") {
-                guard let (popWin, contentView) = currentPopoverSurface() else { return "no_window" }
+                guard let (popWin, contentView) = currentPopoverSurface() else {
+                    checkBenchmark(false, "5a missing popover window")
+                    return "no_window"
+                }
                 let roots = appState.processTreeRoots
                 let multiRoot = roots.prefix(8).first(where: { !$0.children.isEmpty })
+                checkBenchmark(
+                    multiRoot != nil,
+                    "5a missing expandable process root roots=\(roots.count)"
+                )
                 let targetPID = multiRoot?.entry.pid ?? 0
                 let multiName = multiRoot?.entry.name ?? "none"
                 let multiChildren = multiRoot?.children.count ?? 0
@@ -182,73 +189,151 @@ extension UIBenchmarkRunner {
                         NSPoint(x: 220, y: 90.0 + 320.0 * Double(j) / 10.0)
                     }
                 }
+                checkBenchmark(
+                    flips == 20,
+                    "5a process expansion state flips=\(flips)/20 target=\(multiName)(\(multiChildren)ch)"
+                )
                 return "verifiedFlips=\(flips)/20 target=\(multiName)(\(multiChildren)ch) rows=\(minRows)..\(maxRows) roots=\(roots.count)"
             }
 
             // 5b. Processes search input & mode switch off-main-thread latency (revision-verified commit + presentation)
             await measure("5b_processes_search_and_flat_mode") {
+                guard let (popWin, _) = currentPopoverSurface() else {
+                    checkBenchmark(false, "5b missing popover window")
+                    return "no_window"
+                }
                 let queries = ["a", "ap", "app", "helper", "sys", ""]
+                let modes: [AppState.ProcessViewMode] = [.tree, .flat]
+                let rounds = 3
                 var debouncedModelMs: [Double] = []
                 var debouncedFrameMs: [Double] = []
                 var clearModelMs: [Double] = []
                 var clearFrameMs: [Double] = []
+                var debouncedModelByMode: [String: [Double]] = [:]
+                var debouncedFrameByMode: [String: [Double]] = [:]
+                var clearModelByMode: [String: [Double]] = [:]
+                var clearFrameByMode: [String: [Double]] = [:]
                 var timeouts = 0
+                var modeTimeouts: [String] = []
+                var queryTimeouts: [String] = []
 
-                for mode in [AppState.ProcessViewMode.tree, .flat] {
+                for mode in modes {
                     appState.processViewMode = mode
                     let modeTarget = appState.currentDisplayInputRevision
                     let modeDeadline = monotonicSeconds() + 0.5
-                    while monotonicSeconds() < modeDeadline && appState.committedDisplayInputRevision < modeTarget {
+                    var modeCommitted = false
+                    while monotonicSeconds() < modeDeadline {
+                        if appState.committedDisplayInputRevision >= modeTarget {
+                            modeCommitted = true
+                            break
+                        }
                         try? await Task.sleep(for: .milliseconds(2))
                     }
-                    for q in queries {
-                        let t0 = monotonicSeconds()
-                        appState.processSearchQuery = q
-                        let targetRev = appState.currentDisplayInputRevision
-                        let deadline = t0 + 0.5
-                        var committed = false
-                        while monotonicSeconds() < deadline {
-                            if appState.committedDisplayInputRevision >= targetRev {
-                                committed = true
-                                break
-                            }
+                    if !modeCommitted {
+                        modeTimeouts.append("\(mode.rawValue):revision=\(modeTarget) committed=\(appState.committedDisplayInputRevision)")
+                    }
+                    // Warm both the non-empty debounce path and the clear path before collecting samples.
+                    for warmupQuery in ["saum", ""] {
+                        appState.processSearchQuery = warmupQuery
+                        let warmupTarget = appState.currentDisplayInputRevision
+                        let warmupDeadline = monotonicSeconds() + 0.5
+                        while monotonicSeconds() < warmupDeadline &&
+                              appState.committedDisplayInputRevision < warmupTarget {
                             try? await Task.sleep(for: .milliseconds(2))
                         }
-                        let modelMs = (monotonicSeconds() - t0) * 1000.0
-                        if !committed {
-                            timeouts += 1
-                        }
-                        // Force AppKit/CoreAnimation layout + commit pass to capture presentation work separately.
-                        if let popWin = currentPopoverWindow {
+                    }
+                    for _ in 0..<rounds {
+                        for q in queries {
+                            let t0 = monotonicSeconds()
+                            appState.processSearchQuery = q
+                            let targetRev = appState.currentDisplayInputRevision
+                            let deadline = t0 + 0.5
+                            var committed = false
+                            while monotonicSeconds() < deadline {
+                                if appState.committedDisplayInputRevision >= targetRev {
+                                    committed = true
+                                    break
+                                }
+                                try? await Task.sleep(for: .milliseconds(2))
+                            }
+                            let modelMs = (monotonicSeconds() - t0) * 1000.0
+                            if !committed {
+                                timeouts += 1
+                                queryTimeouts.append(
+                                    "mode=\(mode.rawValue) query=\(q.isEmpty ? "<clear>" : q) revision=\(targetRev) committed=\(appState.committedDisplayInputRevision)"
+                                )
+                            }
+                            // Force AppKit/CoreAnimation layout + commit pass to capture presentation work separately.
                             popWin.layoutIfNeeded()
                             popWin.displayIfNeeded()
-                        }
-                        CATransaction.flush()
-                        let frameMs = (monotonicSeconds() - t0) * 1000.0
+                            CATransaction.flush()
+                            let frameMs = (monotonicSeconds() - t0) * 1000.0
 
-                        if q.isEmpty {
-                            clearModelMs.append(modelMs)
-                            clearFrameMs.append(frameMs)
-                        } else {
-                            debouncedModelMs.append(modelMs)
-                            debouncedFrameMs.append(frameMs)
+                            if modeCommitted && committed {
+                                if q.isEmpty {
+                                    clearModelMs.append(modelMs)
+                                    clearFrameMs.append(frameMs)
+                                    clearModelByMode[mode.rawValue, default: []].append(modelMs)
+                                    clearFrameByMode[mode.rawValue, default: []].append(frameMs)
+                                } else {
+                                    debouncedModelMs.append(modelMs)
+                                    debouncedFrameMs.append(frameMs)
+                                    debouncedModelByMode[mode.rawValue, default: []].append(modelMs)
+                                    debouncedFrameByMode[mode.rawValue, default: []].append(frameMs)
+                                }
+                            }
                         }
                     }
                 }
                 appState.processSearchQuery = ""
                 appState.processViewMode = .tree
+                checkBenchmark(
+                    modeTimeouts.isEmpty,
+                    "5b process search mode commit exceeded 500ms: \(modeTimeouts.joined(separator: ", "))"
+                )
+                checkBenchmark(
+                    timeouts == 0,
+                    "5b process search query timeout count=\(timeouts) exceeded 500ms: \(queryTimeouts.joined(separator: ", "))"
+                )
+                let expectedDebouncedSamples = modes.count * rounds * (queries.count - 1)
+                let expectedClearSamples = modes.count * rounds
+                checkBenchmark(
+                    debouncedModelMs.count == expectedDebouncedSamples &&
+                        debouncedFrameMs.count == expectedDebouncedSamples &&
+                        clearModelMs.count == expectedClearSamples &&
+                        clearFrameMs.count == expectedClearSamples,
+                    "5b insufficient committed samples debouncedModel=\(debouncedModelMs.count)/\(expectedDebouncedSamples) "
+                        + "debouncedFrame=\(debouncedFrameMs.count)/\(expectedDebouncedSamples) "
+                        + "clearModel=\(clearModelMs.count)/\(expectedClearSamples) "
+                        + "clearFrame=\(clearFrameMs.count)/\(expectedClearSamples)"
+                )
                 let debModelSorted = debouncedModelMs.sorted()
                 let debFrameSorted = debouncedFrameMs.sorted()
                 let clrModelSorted = clearModelMs.sorted()
-                let p50Model = debModelSorted[debModelSorted.count / 2]
-                let p95Model = debModelSorted[min(debModelSorted.count - 1, Int(Double(debModelSorted.count - 1) * 0.95))]
+                func percentile(_ values: [Double], _ probability: Double) -> Double {
+                    guard !values.isEmpty else { return 0 }
+                    let rank = max(1, min(values.count, Int(ceil(probability * Double(values.count)))))
+                    return values.sorted()[rank - 1]
+                }
+                let p50Model = debModelSorted.isEmpty ? 0 : debModelSorted[debModelSorted.count / 2]
+                let p95Model = percentile(debModelSorted, 0.95)
                 let maxModel = debModelSorted.last ?? 0
-                let p50Frame = debFrameSorted[debFrameSorted.count / 2]
-                let p95Frame = debFrameSorted[min(debFrameSorted.count - 1, Int(Double(debFrameSorted.count - 1) * 0.95))]
+                let p50Frame = debFrameSorted.isEmpty ? 0 : debFrameSorted[debFrameSorted.count / 2]
+                let p95Frame = percentile(debFrameSorted, 0.95)
                 let clearMax = clrModelSorted.last ?? 0
+                let modeSummary = modes.map { mode in
+                    let key = mode.rawValue
+                    return String(
+                        format: "%@ model(p95=%.1fms) frame(p95=%.1fms) clearMax=%.1fms n=%d",
+                        key, percentile(debouncedModelByMode[key] ?? [], 0.95),
+                        percentile(debouncedFrameByMode[key] ?? [], 0.95),
+                        (clearModelByMode[key] ?? []).max() ?? 0,
+                        debouncedModelByMode[key]?.count ?? 0
+                    )
+                }.joined(separator: " | ")
                 return String(
-                    format: "debounced=%d model(p50=%.1f p95=%.1f max=%.1fms) frame(p50=%.1f p95=%.1fms) clear(n=%d max=%.1fms) timeouts=%d",
-                    debouncedModelMs.count, p50Model, p95Model, maxModel, p50Frame, p95Frame, clearModelMs.count, clearMax, timeouts
+                    format: "debounced=%d model(p50=%.1f p95=%.1f max=%.1fms) frame(p50=%.1f p95=%.1fms) clear(n=%d max=%.1fms) timeouts=%d modes=[%@]",
+                    debouncedModelMs.count, p50Model, p95Model, maxModel, p50Frame, p95Frame, clearModelMs.count, clearMax, timeouts, modeSummary
                 )
             }
 

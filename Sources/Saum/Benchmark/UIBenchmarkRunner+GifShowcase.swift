@@ -47,7 +47,7 @@ extension UIBenchmarkRunner {
         try? FileManager.default.removeItem(at: folder)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
-        let capture = compositeSceneKit ? await windowCapture(for: view.window) : nil
+        let capture = await windowCapture(for: view.window)
         let start = ContinuousClock.now
         for frame in 0..<totalFrames {
             if let trigger = events[frame] { trigger() }
