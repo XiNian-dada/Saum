@@ -60,46 +60,41 @@ struct NotchDownloadCardView: View {
                         .frame(width: 30, height: 30)
                 }
                 Button(action: onOpenFolder) {
-                    Image(systemName: "folder").font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(NotchInk.secondary).frame(width: 30, height: 30, alignment: .trailing).contentShape(Rectangle())
+                    Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(NotchInk.secondary).frame(width: 30, height: 30, alignment: .trailing)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!allowsFileAccess || item.isPreview)
                 .accessibilityLabel(L10n.string("notch.download.open_folder", language: language))
+                .help(L10n.string("notch.download.open_folder", language: language))
             }
+            progressBar
             if !isCompleted {
-                VStack(spacing: 12) {
-                    GeometryReader { geometry in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Color.white.opacity(0.12))
-                            if let fraction = item.fraction {
-                                Capsule().fill(Color.white.opacity(0.88)).frame(width: geometry.size.width * fraction)
-                                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: fraction)
-                            } else {
-                                Capsule().fill(Color.white.opacity(0.45)).frame(width: geometry.size.width * 0.34)
-                                    .offset(x: reduceMotion ? geometry.size.width * 0.33 : (shimmer ? geometry.size.width * 0.66 : 0))
-                            }
-                        }
-                        .clipShape(Capsule())
-                    }
-                    .frame(height: 3)
-                    HStack {
-                        Text(item.formattedSizeSummary)
-                        Spacer()
-                        Text(item.formattedSpeed ?? "")
-                    }
-                    .font(NotchType.caption.monospacedDigit())
-                    .foregroundStyle(NotchInk.tertiary)
+                HStack {
+                    Text(item.formattedSizeSummary)
+                    Spacer()
+                    Text(item.formattedSpeed ?? "")
                 }
+                .font(NotchType.caption.monospacedDigit())
+                .foregroundStyle(NotchInk.tertiary)
                 .transition(.identity)
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, earRadius + 16)
         .padding(.top, notchHeight + 14)
         .padding(.bottom, 15)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(reduceMotion ? nil : SaumMotion.Notch.content, value: isCompleted)
         .contentShape(Rectangle())
+        .visualEffect { content, proxy in
+            let bounds = proxy.bounds(of: .named("notch.surface")) ?? CGRect(origin: .zero, size: proxy.size)
+            let inset = max(0, (proxy.size.width - bounds.width) / 2)
+            let room = bounds.height - notchHeight - 42
+            let opacity = min(max(0, 1 - inset / 36), max(0, min(1, room / 16)))
+            return content.opacity(reduceMotion ? 1 : opacity)
+        }
         .task(id: animatesIndeterminateProgress) {
             var transaction = Transaction()
             transaction.disablesAnimations = true
@@ -107,6 +102,30 @@ struct NotchDownloadCardView: View {
             guard animatesIndeterminateProgress else { return }
             withAnimation(.easeInOut(duration: 1.5).repeatForever(autoreverses: true)) { shimmer = true }
         }
+    }
+
+    // Keep the bar in place while the enclosing island shortens. Independent animations let
+    // the same fill reach the right edge before it fades, even for an unknown total size.
+    private var progressBar: some View {
+        let fraction = isCompleted ? 1 : item.fraction
+        let fade = Animation.easeOut(duration: 0.09).delay(isCompleted && !reduceMotion ? 0.12 : 0)
+        return GeometryReader { geometry in
+            let width = geometry.size.width
+            let offset = reduceMotion ? 0.33 : (shimmer ? 0.66 : 0)
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.12))
+                Capsule().fill(Color.white.opacity(fraction == nil ? 0.45 : 0.88))
+                    .frame(width: width * (fraction ?? 0.34))
+                    .offset(x: fraction == nil ? width * offset : 0)
+                    .animation(reduceMotion ? nil : .easeOut(duration: isCompleted ? 0.105 : 0.2), value: fraction)
+            }
+            .clipShape(Capsule())
+        }
+        .frame(height: 3)
+        .opacity(isCompleted ? 0 : 1)
+        .animation(reduceMotion ? nil : fade, value: isCompleted)
+        .frame(height: isCompleted ? 0 : 3)
+        .accessibilityHidden(true)
     }
 
     private var animatesIndeterminateProgress: Bool {

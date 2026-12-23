@@ -66,7 +66,7 @@ struct NotchVolumeHUDStrip: View {
     static func titleText(for state: NotchVolumeState, language: AppLanguage) -> String {
         switch state.kind {
         case .volume:
-            let muted = state.isMuted || state.level <= 0.005
+            let muted = state.boundary == .minimum
             return L10n.string(muted ? "notch.volume.muted" : "notch.volume.title", language: language)
         case .displayBrightness:
             return L10n.string("notch.brightness.display_title", language: language)
@@ -83,7 +83,7 @@ struct NotchVolumeHUDStrip: View {
     }
 
     var body: some View {
-        let isMuted = state.kind == .volume && (state.isMuted || state.level <= 0.005)
+        let isMuted = state.kind == .volume && state.boundary == .minimum
         let isWarmSun = state.kind == .displayBrightness
         let topBandHeight: CGFloat = hasHardwareNotch
             ? (totalHeight == 38 ? 32 : max(32, totalHeight - 4))
@@ -199,7 +199,7 @@ struct NotchVolumeHUDStrip: View {
             }
         }
         .onChange(of: state.effectiveLevel) { _, _ in
-            guard !reduceMotion, !state.isMuted, state.level > 0.005, state.level < 0.995 else { return }
+            guard !reduceMotion, state.boundary == nil else { return }
             withAnimation(.spring(duration: 0.16, bounce: 0.18)) {
                 barThicknessBoost = 0.85
             }

@@ -36,21 +36,6 @@ extension NotchIslandSurfaceView {
             return "\(timeRange) · \(appState.f("notch.calendar.starts_in_duration_fmt", lead))"
         }()
 
-        let badgeText: String = {
-            if event.isAllDay {
-                return appState.t("notch.calendar.alarm_badge")
-            }
-            if isFinalCountdown {
-                let m = remainingSeconds / 60
-                let s = remainingSeconds % 60
-                return String(format: "%d:%02d", m, s)
-            }
-            if event.isInProgress(at: now) || mins <= 1 {
-                return appState.t("notch.calendar.now_short")
-            }
-            return SaumFormat.compactCountdown(minutes: mins, language: appState.language)
-        }()
-
         let topBarHeight: CGFloat = model.hasHardwareNotch ? max(model.notchHeight, 32) : 0
         return VStack(spacing: 0) {
             if model.hasHardwareNotch {
@@ -105,9 +90,9 @@ extension NotchIslandSurfaceView {
                         .truncationMode(.tail)
                     HStack(spacing: 4) {
                         if displayLoc != nil && !event.isAllDay {
-                            Image(systemName: "mappin.and.ellipse")
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(color.opacity(0.85))
+                            Image(systemName: "mappin")
+                                .font(.caption2)
+                                .foregroundStyle(.white.opacity(0.62))
                         }
                         Text(compactSubtitle)
                             .font(NotchType.caption)
@@ -122,16 +107,11 @@ extension NotchIslandSurfaceView {
 
                 HStack(spacing: 6) {
                     if isFinalCountdown {
-                        scheduleBadgeLabel(badgeText, color: color, size: 12, weight: .bold)
-                            .appleNumericRoll(value: Double(remainingSeconds))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3.5)
-                            .background(color.opacity(0.20))
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(color.opacity(0.38), lineWidth: 0.5)
-                            )
-                            .clipShape(Capsule())
+                        Text(String(format: "%d:%02d", remainingSeconds / 60, remainingSeconds % 60))
+                            .font(NotchType.headline.monospacedDigit())
+                            .foregroundStyle(remainingSeconds <= 60 ? SaumPalette.warning : NotchInk.secondary)
+                            .contentTransition(.numericText(value: Double(remainingSeconds)))
+                            .lineLimit(1)
                     }
 
                     if let url = event.meetingURL {
@@ -151,12 +131,6 @@ extension NotchIslandSurfaceView {
                         )
                         .clipShape(Capsule())
                         .buttonStyle(NotchTactileButtonStyle())
-                    } else if !isFinalCountdown {
-                        scheduleBadgeLabel(badgeText, color: color, size: 11, weight: .semibold)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3.5)
-                            .background(color.opacity(0.18))
-                            .clipShape(Capsule())
                     }
                 }
             }
@@ -171,12 +145,4 @@ extension NotchIslandSurfaceView {
         }
     }
 
-    private func scheduleBadgeLabel(_ text: String, color: Color, size: CGFloat, weight: Font.Weight) -> some View {
-        Text(verbatim: text)
-            .font(.system(size: size, weight: weight, design: .rounded))
-            .foregroundStyle(color)
-            .monospacedDigit()
-            .lineLimit(1)
-            .fixedSize()
-    }
 }

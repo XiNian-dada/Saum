@@ -72,11 +72,13 @@ struct NotchAudioConnectionCard: View {
                         glyph
                             .frame(width: 54, height: 28)
                             .scaleEffect(min(1, max(0.60, (wingWidth - 10) / 54)))
-                            .frame(width: wingWidth, height: notchHeight)
+                            .padding(.leading, 10)
+                            .frame(width: wingWidth, height: notchHeight, alignment: .leading)
                         Color.clear.frame(width: notchWidth)
                         indicator
                             .airPodsReadout(.indicator, in: handoffNamespace, isSource: handoffNamespace != nil)
-                            .frame(width: wingWidth)
+                            .padding(.trailing, 10)
+                            .frame(width: wingWidth, alignment: .trailing)
                     }
                     .frame(height: notchHeight)
                     HStack(alignment: .firstTextBaseline, spacing: 0) {

@@ -55,8 +55,10 @@ public enum NotchElevation: Sendable, Equatable {
     public var shadowOpacity: Double {
         switch self {
         case .flush: 0.0
-        case .resting: 0.24
-        case .peek, .card, .sheet: 0.46
+        case .resting: 0.18
+        case .peek: 0.30
+        case .card: 0.34
+        case .sheet: 0.38
         }
     }
 

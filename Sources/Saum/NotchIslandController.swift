@@ -219,6 +219,7 @@ final class NotchIslandController {
         self.weatherMonitor = NotchWeatherMonitor(language: appState.language)
         self.isPreviewSurface = isPreviewSurface || isEmbeddedShowcase
         self.isEmbeddedShowcase = isEmbeddedShowcase
+        model.onLeaveInteractiveCard = { [weak self] in self?.removeDismissMonitors() }
         model.onDownloadInteractionChanged = { [weak self] active in
             guard let self, model.phase == .downloadProgress else { return }
             model.isDownloadInteractionActive = active

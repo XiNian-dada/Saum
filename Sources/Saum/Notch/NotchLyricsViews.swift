@@ -155,7 +155,7 @@ struct NotchAppleMusicLyricsStage: View {
     }
     private static let railMotionDuration: TimeInterval = 0.30
 
-    private var lyricHighlightColor: Color { Color(nsColor: NotchLyricHighlightColor.resolve(accentNSColor)) }
+    private var lyricHighlightColor: Color { .white }
     private var railAnimation: Animation {
         if externalScrubElapsed != nil {
             return .easeOut(duration: 0.14)
@@ -416,7 +416,7 @@ private struct NotchRailLyricRow: View {
                             words: words,
                             track: track,
                             scrub: scrub,
-                            accentNSColor: accentNSColor,
+                            accentNSColor: .white,
                             reduceMotion: reduceMotion,
                             availableWidth: availableWidth
                         )
@@ -476,26 +476,9 @@ struct NotchCollapsedLyricStripView: View {
 
     @State private var syncNow = Date()
 
-    private var calmAccentNSColor: NSColor { Self.calmChinAccentColor(from: accentNSColor) }
-    private var lyricHighlightColor: Color { Color(nsColor: calmAccentNSColor) }
+    private var lyricHighlightColor: Color { .white }
     private var lineAnimation: Animation {
         reduceMotion ? .easeOut(duration: 0.14) : SaumMotion.Notch.content
-    }
-
-    /// Blends ~72% warm white with 28% resolved album accent (clamped to high brightness and low saturation <= 0.26)
-    /// so resting collapsed-chin lyrics stay calm in peripheral vision during long coding or reading sessions.
-    private static func calmChinAccentColor(from accent: NSColor) -> NSColor {
-        let resolved = NotchLyricHighlightColor.resolve(accent)
-        guard let rgb = resolved.usingColorSpace(.deviceRGB) ?? accent.usingColorSpace(.deviceRGB) else {
-            return NSColor(calibratedWhite: 0.97, alpha: 1.0)
-        }
-        let r = min(max(0.72 * 1.000 + 0.28 * rgb.redComponent, 0), 1)
-        let g = min(max(0.72 * 0.992 + 0.28 * rgb.greenComponent, 0), 1)
-        let b = min(max(0.72 * 0.980 + 0.28 * rgb.blueComponent, 0), 1)
-        let blended = NSColor(deviceRed: r, green: g, blue: b, alpha: 1.0)
-        var hue: CGFloat = 0, sat: CGFloat = 0, bri: CGFloat = 0, alpha: CGFloat = 0
-        blended.getHue(&hue, saturation: &sat, brightness: &bri, alpha: &alpha)
-        return NSColor(deviceHue: hue, saturation: min(sat, 0.26), brightness: max(bri, 0.94), alpha: 1.0)
     }
 
     private var currentElapsed: TimeInterval { track.estimatedElapsed(at: syncNow) }
@@ -555,7 +538,7 @@ struct NotchCollapsedLyricStripView: View {
 
     private var compactInterlude: some View {
         lyricInterludeDots(
-            tint: calmAccentNSColor, isPlaying: track.isPlaying, reduceMotion: reduceMotion,
+            tint: .white, isPlaying: track.isPlaying, reduceMotion: reduceMotion,
             dotSize: 4.2, spacing: 4.5, frame: CGSize(width: 24, height: 12), bottomPadding: 3
         )
     }
@@ -571,7 +554,7 @@ struct NotchCollapsedLyricStripView: View {
                 NotchCompactTimedLyricLine(
                     words: words,
                     track: track,
-                    accentNSColor: calmAccentNSColor,
+                    accentNSColor: .white,
                     reduceMotion: reduceMotion
                 )
             } else {

@@ -2,6 +2,44 @@ import XCTest
 @testable import SaumCore
 
 final class NotchInteractionPrecisionTests: XCTestCase {
+    func testRestingTapsPreferVisibleWingsOnlyInsideBadgeBand() {
+        func target(_ x: CGFloat, _ y: CGFloat, clearance: CGFloat = 60, left: IslandTapTarget? = .overview) -> IslandTapTarget {
+            let layout = NotchRestingLayout(notchWidth: 180, hasSchedule: true, hasSystemHint: true,
+                                            isHovering: true, sideClearance: clearance)
+            return IslandTapTarget.resolve(offset: CGPoint(x: x, y: y), notchWidth: 180, bandHeight: 32,
+                                           layout: layout, left: left, right: .music, center: .music)
+        }
+        XCTAssertEqual(target(-110, 15), .overview)
+        XCTAssertEqual(target(110, 15), .music)
+        XCTAssertEqual(target(-110, 15, left: .download), .download)
+        XCTAssertEqual(target(-110, 15, left: nil), .music)
+        XCTAssertEqual(target(0, 15), .music)
+        XCTAssertEqual(target(-110, 41), .music)
+        XCTAssertEqual(target(-93, 15, clearance: 24), .music)
+    }
+
+    func testDiagonalSwipeCannotChangeTracksAndDismissInOneGesture() {
+        var gesture = IslandScrollGesture()
+        func move(_ x: CGFloat, _ y: CGFloat) -> IslandScrollGesture.Action? {
+            gesture.update(dx: x, dy: y, horizontalEnabled: true, precise: true, continuous: true)
+        }
+        XCTAssertNil(move(-15, 4))
+        XCTAssertEqual(move(-13, 3), .horizontal(1))
+        XCTAssertNil(move(1, -20))
+        XCTAssertNil(move(30, 0))
+        gesture = IslandScrollGesture()
+        XCTAssertEqual(move(0, -18), .vertical(-18))
+        XCTAssertNil(move(29, 1))
+    }
+
+    func testDiscreteWheelCanStepAgainAndRespectsHorizontalOptOut() {
+        var gesture = IslandScrollGesture()
+        XCTAssertNil(gesture.update(dx: -3, dy: 0, horizontalEnabled: false, precise: false, continuous: false))
+        for _ in 0..<2 {
+            XCTAssertEqual(gesture.update(dx: 3, dy: 0, horizontalEnabled: true, precise: false, continuous: false), .horizontal(-1))
+        }
+    }
+
     func testSpeedChangePreservesPositionAndClampsAtEdges() {
         var scrub = MusicScrubPosition()
         func move(_ position: Double, down: Double = 0, option: Bool = false) -> Double {

@@ -7,25 +7,11 @@ struct PrivacyStatusDot: View {
     let tint: Color
     let isActive: Bool
     let reduceMotion: Bool
-    @State private var pulseProgress: CGFloat = 0
-
     var body: some View {
-        ZStack {
-            if isActive && !reduceMotion {
-                TwinSonarRipples(progress: pulseProgress, tint: tint, maxDiameter: 14)
-            }
-            Circle()
-                .fill(isActive ? tint : Color.white.opacity(0.32))
-                .frame(width: 6, height: 6)
-                .shadow(color: isActive ? tint.opacity(0.55) : .clear, radius: 2.5, x: 0, y: 0)
-        }
+        Circle()
+            .fill(isActive ? tint : Color.white.opacity(0.32))
+            .frame(width: 6, height: 6)
         .frame(width: 12, height: 12)
-        .onAppear {
-            guard isActive, !reduceMotion else { return }
-            withAnimation(.linear(duration: 0.65).delay(0.10)) {
-                pulseProgress = 1.0
-            }
-        }
     }
 }
 
@@ -34,7 +20,6 @@ struct NotchPrivacySensorGlyph: View {
     let compact: Bool
     let reduceMotion: Bool
     @State private var settled = false
-    @State private var cadenceProgress: CGFloat = 0
 
     var activeTint: Color {
         switch notice.kind {
@@ -56,17 +41,6 @@ struct NotchPrivacySensorGlyph: View {
         }
 
         ZStack {
-            if notice.isActive && (notice.kind == .camera || notice.kind == .screenRecording) && !reduceMotion {
-                TwinSonarRipples(progress: cadenceProgress, tint: activeTint, maxDiameter: 21)
-            }
-
-            if notice.isActive && notice.kind == .microphone && !compact {
-                PrivacyMicCadenceBars(
-                    progress: reduceMotion ? 1.0 : cadenceProgress,
-                    tint: activeTint
-                )
-            }
-
             Image(systemName: symbol)
                 .symbolRenderingMode(.monochrome)
                 .font(.system(size: compact ? 13 : 15, weight: .semibold))
@@ -78,16 +52,10 @@ struct NotchPrivacySensorGlyph: View {
         .onAppear {
             guard !reduceMotion else {
                 settled = true
-                cadenceProgress = 1.0
                 return
             }
-            withAnimation(.spring(duration: 0.38, bounce: 0.16).delay(0.08)) {
+            withAnimation(.spring(duration: 0.26, bounce: 0.12).delay(0.05)) {
                 settled = true
-            }
-            if notice.isActive {
-                withAnimation(.linear(duration: notice.kind == .microphone ? 0.78 : 0.66).delay(0.10)) {
-                    cadenceProgress = 1.0
-                }
             }
         }
     }

@@ -247,6 +247,43 @@ final class NotchSystemEventTests: XCTestCase {
         XCTAssertEqual(legacy.primaryFocusTimerMinutes, 25)
     }
 
+    func testVolumeBoundaryChangesSurviveNoiseFilterAndSuppressRouteJumps() {
+        func volume(_ level: Double) -> NotchVolumeState {
+            NotchVolumeState(level: level, isMuted: false)
+        }
+
+        for (near, edge) in [(0.993, 1.0), (0.994, 0.995), (0.007, 0.0), (0.006, 0.005)] {
+            XCTAssertTrue(volume(edge).hasMeaningfulChange(from: volume(near)))
+            XCTAssertTrue(volume(near).hasMeaningfulChange(from: volume(edge)))
+            XCTAssertFalse(volume(edge).hasMeaningfulChange(from: volume(edge)))
+        }
+        XCTAssertEqual(volume(0.005).percent, 0)
+        XCTAssertEqual(volume(0.995).percent, 100)
+        XCTAssertEqual(volume(0.005).boundary, .minimum)
+        XCTAssertEqual(volume(0.995).boundary, .maximum)
+        XCTAssertEqual(NotchVolumeState(level: 1, isMuted: true).boundary, .minimum)
+
+        let start = ContinuousClock.now
+        var filter = VolumeChangeFilter()
+        XCTAssertFalse(filter.accept(volume(0.993), at: start))
+        XCTAssertTrue(filter.accept(volume(1), at: start))
+        filter.reset(baseline: volume(0.4), routeChangedAt: start)
+        XCTAssertFalse(filter.accept(volume(1), at: start.advanced(by: .milliseconds(449))))
+        XCTAssertFalse(filter.accept(volume(1), at: start.advanced(by: .milliseconds(450))))
+        XCTAssertTrue(filter.accept(volume(0.993), at: start.advanced(by: .milliseconds(450))))
+        XCTAssertFalse(filter.accept(volume(0.99), at: start.advanced(by: .milliseconds(500))))
+    }
+
+    func testBrightnessBoundarySubstepsOnlyAnimateDuringAnActiveRamp() {
+        var filter = BrightnessChangeFilter()
+        filter.reset(baseline: 0.994, at: 0)
+        XCTAssertNil(filter.accept(0.996, at: 2))
+        XCTAssertEqual(filter.accept(0.90, at: 3), 0.90)
+        XCTAssertEqual(filter.accept(0.994, at: 3.1), 0.994)
+        XCTAssertEqual(filter.accept(0.996, at: 3.2), 0.996)
+        XCTAssertEqual(filter.accept(0.994, at: 3.3), 0.994)
+    }
+
     func testBrightnessStateFilterIgnoresALSDriftAndDetectsUserSteps() {
         let lowBright = NotchVolumeState(kind: .displayBrightness, level: 0.25, isMuted: true)
         XCTAssertFalse(lowBright.isMuted)
@@ -282,6 +319,41 @@ final class NotchSystemEventTests: XCTestCase {
         }
         XCTAssertFalse(rampOutputs.isEmpty)
         XCTAssertEqual(rampOutputs.last ?? 0, 0.56, accuracy: 0.001)
+    }
+
+    func testHardwareCacheReusesListenerSnapshotsAndReconcilesMissedSignals() {
+        let start = ContinuousClock.now
+        var cache = PrivacyHardwareCache()
+        XCTAssertTrue(cache.needsReconciliation(at: start))
+        cache.record(.init(), listenersComplete: true, at: start)
+        for tick in 1..<12 {
+            XCTAssertFalse(cache.needsReconciliation(at: start.advanced(by: .milliseconds(2500 * tick))))
+        }
+        XCTAssertTrue(cache.needsReconciliation(at: start.advanced(by: .seconds(30))))
+        let retry = start.advanced(by: .seconds(30))
+        cache.record(.init(), listenersComplete: false, at: retry)
+        XCTAssertFalse(cache.needsReconciliation(at: retry.advanced(by: .milliseconds(2499))))
+        XCTAssertTrue(cache.needsReconciliation(at: retry.advanced(by: .milliseconds(2500))))
+    }
+
+    func testHardwareChangesInvalidateProbeAndGuardControlCenterFallback() {
+        let start = ContinuousClock.now
+        var cache = PrivacyHardwareCache()
+        cache.record(.init(), listenersComplete: true, at: start)
+        let probeRevision = cache.revision
+        XCTAssertTrue(cache.allowsAudioVideoFallback(at: start))
+        cache.deviceChanged()
+        XCTAssertNotEqual(cache.revision, probeRevision)
+        XCTAssertFalse(cache.allowsAudioVideoFallback(at: start))
+        cache.record(.init(cameraActive: true), listenersComplete: true, at: start)
+        XCTAssertFalse(cache.allowsAudioVideoFallback(at: start.advanced(by: .seconds(9))))
+        cache.deviceChanged()
+        cache.record(.init(microphoneActive: true), listenersComplete: true, at: start.advanced(by: .seconds(10)))
+        XCTAssertFalse(cache.allowsAudioVideoFallback(at: start.advanced(by: .seconds(17))))
+        cache.deviceChanged()
+        cache.record(.init(), listenersComplete: true, at: start.advanced(by: .seconds(20)))
+        XCTAssertFalse(cache.allowsAudioVideoFallback(at: start.advanced(by: .seconds(22))))
+        XCTAssertTrue(cache.allowsAudioVideoFallback(at: start.advanced(by: .seconds(23))))
     }
 
     func testPrivacySensorTrackerAbsorbsBaselineAndDeduplicatesTransitions() {

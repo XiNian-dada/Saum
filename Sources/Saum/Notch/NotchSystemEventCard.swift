@@ -44,13 +44,13 @@ struct NotchSystemEventCard: View {
                 VStack(spacing: 0) {
                     HStack(spacing: 0) {
                         leadingGlyph(compact: false)
-                            .padding(.horizontal, 10)
-                            .frame(width: wingWidth, alignment: .center)
+                            .padding(.leading, 10)
+                            .frame(width: wingWidth, alignment: .leading)
                         Color.clear
                             .frame(width: notchWidth)
                         trailingMetric(compact: false)
-                            .padding(.horizontal, 10)
-                            .frame(width: wingWidth, alignment: .center)
+                            .padding(.trailing, 10)
+                            .frame(width: wingWidth, alignment: .trailing)
                     }
                     .frame(height: notchHeight)
 
@@ -209,50 +209,22 @@ struct NotchSystemEventCard: View {
                 .accessibilityLabel(Text(verbatim: L10n.string(statusKey, language: language)))
             }
 
-        case .network(let notice):
-            let (badgeKey, tint): (String, Color) = switch notice.kind {
-            case .connectedHotspot: ("notch.network.hotspot_badge", SaumPalette.normal)
-            case .wentOffline: ("notch.network.offline_badge", SaumPalette.warning)
-            case .restoredOnline: ("notch.network.online_badge", SaumPalette.normal)
-            }
-            Text(verbatim: L10n.string(badgeKey, language: language))
-                .font(compact ? NotchType.micro : NotchType.caption.weight(.semibold))
-                .foregroundStyle(tint)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
+        case .network:
+            // The title already states the network transition. Leave the trailing wing quiet
+            // instead of repeating Hotspot, Offline, or Online a second time.
+            Color.clear.frame(width: compact ? 1 : 2)
 
-        case .privacy(let notice):
-            let activeTint: Color = switch notice.kind {
-            case .camera: SaumPalette.cameraInUse
-            case .microphone: SaumPalette.microphoneInUse
-            case .screenRecording: SaumPalette.screenRecordingInUse
-            }
-            let activeKey = notice.kind == .screenRecording ? "notch.privacy.state.recording" : "notch.privacy.state.active"
-            let status = L10n.string(notice.isActive ? activeKey : "notch.privacy.state.off", language: language)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 4) {
-                    PrivacyStatusDot(tint: activeTint, isActive: notice.isActive, reduceMotion: reduceMotion)
-                    Text(verbatim: status)
-                        .font(compact ? NotchType.micro : NotchType.caption.weight(.semibold))
-                        .foregroundStyle(notice.isActive ? activeTint : .white.opacity(0.58))
-                }
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-                PrivacyStatusDot(tint: activeTint, isActive: notice.isActive, reduceMotion: reduceMotion)
-            }
-            .accessibilityLabel(Text(verbatim: status))
+        case .privacy:
+            // The left glyph is the privacy indicator. The title supplies the explanation.
+            Color.clear.frame(width: compact ? 1 : 2)
 
-        case .timerComplete(_, _, let isBreak):
-            Text(verbatim: L10n.string("notch.timer.complete_badge", language: language))
-                .font(compact ? NotchType.micro : NotchType.caption.weight(.semibold))
-                .foregroundStyle(isBreak ? SaumPalette.normal : SaumPalette.warning)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
+        case .timerComplete:
+            Color.clear.frame(width: compact ? 1 : 2)
 
         case .processExited(let notice):
             Text(verbatim: SaumFormat.duration(notice.elapsedSeconds, language: language))
                 .font(.system(size: compact ? 11 : 13, weight: .bold, design: .rounded).monospacedDigit())
-                .foregroundStyle(SaumPalette.normal)
+                .foregroundStyle(NotchInk.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
 
@@ -277,7 +249,7 @@ struct NotchSystemEventCard: View {
             case .processExited(_, let elapsedSeconds, _, _):
                 Text(verbatim: SaumFormat.duration(elapsedSeconds, language: language))
                     .font(.system(size: compact ? 11 : 13, weight: .bold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(SaumPalette.normal)
+                    .foregroundStyle(NotchInk.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
             }
@@ -300,11 +272,22 @@ struct NotchSystemEventCard: View {
             case .off:
                 AnyShapeStyle(Color.white.opacity(0.62))
             }
-            Text(verbatim: L10n.string(notice.mode.titleKey, language: language))
+            let fullLabel = L10n.string(notice.mode.titleKey, language: language)
+            let shortKey = switch notice.mode {
+            case .noiseCancellation: "notch.audio.mode.anc_short"
+            case .transparency: "notch.audio.mode.transparency_short"
+            case .adaptive: "notch.audio.mode.adaptive_short"
+            case .off: notice.mode.titleKey
+            }
+            ViewThatFits(in: .horizontal) {
+                Text(verbatim: fullLabel).fixedSize()
+                Text(verbatim: L10n.string(shortKey, language: language))
+            }
                 .font(compact ? NotchType.micro : NotchType.caption.weight(.semibold))
                 .foregroundStyle(style)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
+                .accessibilityLabel(Text(verbatim: fullLabel))
                 .id(notice.mode)
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
                 .animation(reduceMotion ? SaumMotion.Notch.reducedFade : SaumMotion.Notch.content, value: notice.mode)
@@ -345,7 +328,6 @@ struct NotchSystemEventCard: View {
     func bottomRow(compact: Bool) -> some View {
         switch payload {
         case .timerComplete(_, let duration, let isBreak):
-            let accentTint = isBreak ? SaumPalette.normal : SaumPalette.warning
             HStack(spacing: 6) {
                 Text(verbatim: L10n.string(isBreak ? "notch.timer.break_complete_title" : "notch.timer.complete_title", language: language))
                     .font(compact ? NotchType.caption.weight(NotchType.titleWeight(for: language)) : NotchType.calloutTitle(for: language))
@@ -358,14 +340,14 @@ struct NotchSystemEventCard: View {
                     if isBreak {
                         eventActionPill(
                             L10n.format("notch.timer.focus_fmt", language: language, defaultFocusMinutes),
-                            fill: SaumPalette.warning.opacity(0.22),
-                            stroke: SaumPalette.warning.opacity(0.36)
+                            fill: Color.white.opacity(0.14),
+                            stroke: Color.white.opacity(0.10)
                         ) { onStartTimer?(TimeInterval(defaultFocusMinutes * 60), false) }
                     } else {
                         eventActionPill(
                             L10n.format("notch.timer.break_fmt", language: language, 5),
-                            fill: SaumPalette.normal.opacity(0.22),
-                            stroke: SaumPalette.normal.opacity(0.36)
+                            fill: Color.white.opacity(0.14),
+                            stroke: Color.white.opacity(0.10)
                         ) { onStartTimer?(5 * 60, true) }
                     }
 
@@ -379,7 +361,7 @@ struct NotchSystemEventCard: View {
                     eventActionPill(
                         L10n.string("notch.timer.done", language: language),
                         foreground: .black,
-                        fill: accentTint,
+                        fill: .white,
                         horizontalPadding: 8
                     ) { onDismiss?() }
                 }

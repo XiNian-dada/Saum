@@ -66,12 +66,14 @@ extension NotchIslandController {
         syncPanelMousePassThrough()
     }
 
-    func discardTransientBacklog() {
+    func discardTransientBacklog(preservePeripheralBacklog: Bool = false) {
         clearPendingSystemEvents()
         pendingWeather = nil
         pendingCompletedDownload = nil
-        pendingUSB = PendingUSBNotices()
-        pendingAudio = nil
+        if !preservePeripheralBacklog {
+            pendingUSB = PendingUSBNotices()
+            pendingAudio = nil
+        }
         clearDeferredEjections()
         delayedNotificationTask?.cancel()
         notificationQueue.clearAll()

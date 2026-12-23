@@ -18,13 +18,6 @@ import SaumCore
 final class NotchPrivacySensorMonitor {
     var onSnapshotChanged: ((PrivacySensorSnapshot, [PrivacySensorNotice]) -> Void)?
 
-    private struct HardwareSnapshot: Sendable {
-        var cameraActive = false
-        var cameraDeviceName: String?
-        var microphoneActive = false
-        var microphoneDeviceName: String?
-    }
-
     private struct StatusBarFingerprint: Equatable, Sendable {
         struct WindowEntry: Equatable, Sendable {
             let ownerName: String, bundleID: String, windowTitle: String
@@ -33,6 +26,10 @@ final class NotchPrivacySensorMonitor {
         let windows: [WindowEntry]
         let cameraActive: Bool, microphoneActive: Bool, allowAudioVideoModuleFallback: Bool, checkAXExtras: Bool
     }
+
+    private var hardware = PrivacyHardwareCache()
+    private var observingAudioDevices = false
+    private var observingCameraDevices = false
     private var isRunning = false
     private var generation = 0
     private var tracker = PrivacySensorTracker()
@@ -48,7 +45,6 @@ final class NotchPrivacySensorMonitor {
 
     private var screenRecordingProbeInFlight = false
     private var hasSeededScreenRecording = false
-    private var lastCamOrMicActiveAt: ContinuousClock.Instant?
     private var confirmedScreenRecordingActive = false
     private var confirmedScreenRecordingSourceName: String?
     private var pendingScreenRecordingActivation = false
@@ -74,7 +70,7 @@ final class NotchPrivacySensorMonitor {
         tracker.reset()
         hasSeededScreenRecording = false
         screenRecordingProbeInFlight = false
-        lastCamOrMicActiveAt = nil
+        hardware = PrivacyHardwareCache()
         confirmedScreenRecordingActive = false
         confirmedScreenRecordingSourceName = nil
         pendingScreenRecordingActivation = false
@@ -92,7 +88,6 @@ final class NotchPrivacySensorMonitor {
         audioDevicesBlock = { [weak self] _, _ in
             MainActor.assumeIsolated {
                 guard let self, self.isRunning, self.generation == gen else { return }
-                self.rebindAudioInputListeners()
                 self.scheduleEvaluation()
             }
         }
@@ -105,7 +100,6 @@ final class NotchPrivacySensorMonitor {
         cmioDevicesBlock = { [weak self] _, _ in
             MainActor.assumeIsolated {
                 guard let self, self.isRunning, self.generation == gen else { return }
-                self.rebindCameraListeners()
                 self.scheduleEvaluation()
             }
         }
@@ -122,7 +116,7 @@ final class NotchPrivacySensorMonitor {
                 mScope: kAudioObjectPropertyScopeGlobal,
                 mElement: kAudioObjectPropertyElementMain
             )
-            AudioObjectAddPropertyListenerBlock(Self.audioSystemObj, &addr, DispatchQueue.main, block)
+            observingAudioDevices = AudioObjectAddPropertyListenerBlock(Self.audioSystemObj, &addr, DispatchQueue.main, block) == noErr
         }
         if let block = cmioDevicesBlock {
             var addr = CMIOObjectPropertyAddress(
@@ -130,7 +124,7 @@ final class NotchPrivacySensorMonitor {
                 mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
                 mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain)
             )
-            CMIOObjectAddPropertyListenerBlock(Self.cmioSystemObj, &addr, DispatchQueue.main, block)
+            observingCameraDevices = CMIOObjectAddPropertyListenerBlock(Self.cmioSystemObj, &addr, DispatchQueue.main, block) == noErr
         }
 
         let wsCenter = NSWorkspace.shared.notificationCenter
@@ -161,7 +155,8 @@ final class NotchPrivacySensorMonitor {
         for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.willSleepNotification] {
             workspaceObservers.append(wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    if let self, self.isRunning, self.generation == gen { self.isDisplaySleeping = true }
+                    guard let self, self.isRunning, self.generation == gen else { return }
+                    self.isDisplaySleeping = true
                 }
             })
         }
@@ -176,23 +171,22 @@ final class NotchPrivacySensorMonitor {
             })
         }
 
-        rebindAudioInputListeners()
-        rebindCameraListeners()
-
-        // Seed initial state silently (still informs resting dot if a sensor is already active on start).
-        let hw = Self.readHardwareSnapshot()
-        if hw.cameraActive || hw.microphoneActive { lastCamOrMicActiveAt = .now }
-        let baseline = Self.composeSnapshot(hw: hw, screenActive: false, screenSource: nil)
+        // Seed active indicators silently, then reuse the snapshot in the initial screen probe.
+        refreshHardware()
+        let baseline = hardware.sample
         _ = tracker.update(baseline)
         onSnapshotChanged?(baseline, [])
 
         screenRecordingTask = Task { [weak self] in
             guard let self, self.isRunning, self.generation == gen else { return }
-            if !self.isDisplaySleeping { await self.performScreenRecordingProbe(isInitialBaseline: true, generation: gen) }
+            if !self.isDisplaySleeping {
+                await self.performScreenRecordingProbe(generation: gen)
+            }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(2500))
                 guard !Task.isCancelled, self.isRunning, self.generation == gen else { return }
-                if !self.isDisplaySleeping { await self.performScreenRecordingProbe(isInitialBaseline: false, generation: gen) }
+                guard !self.isDisplaySleeping else { continue }
+                await self.performScreenRecordingProbe(generation: gen)
             }
         }
     }
@@ -214,7 +208,7 @@ final class NotchPrivacySensorMonitor {
         pendingScreenRecordingActivation = false
         confirmedScreenRecordingActive = false
         confirmedScreenRecordingSourceName = nil
-        lastCamOrMicActiveAt = nil
+        hardware = PrivacyHardwareCache()
         pendingScreenRecordingDeactivation = false
         lastNegativeStatusFingerprint = nil
         isDisplaySleeping = false
@@ -227,12 +221,22 @@ final class NotchPrivacySensorMonitor {
         workspaceObservers.removeAll()
 
         if let block = audioDevicesBlock {
-            var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+            var addr = AudioObjectPropertyAddress(
+                mSelector: kAudioHardwarePropertyDevices,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
             AudioObjectRemovePropertyListenerBlock(Self.audioSystemObj, &addr, DispatchQueue.main, block)
         }
         if let block = audioRunningBlock {
-            var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-            for id in watchedAudioInputs { AudioObjectRemovePropertyListenerBlock(id, &addr, DispatchQueue.main, block) }
+            var addr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            for id in watchedAudioInputs {
+                AudioObjectRemovePropertyListenerBlock(id, &addr, DispatchQueue.main, block)
+            }
         }
         watchedAudioInputs.removeAll()
         audioDevicesBlock = nil
@@ -242,15 +246,19 @@ final class NotchPrivacySensorMonitor {
             var addr = CMIOObjectPropertyAddress(
                 mSelector: CMIOObjectPropertySelector(kCMIOHardwarePropertyDevices),
                 mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
-                mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain))
+                mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain)
+            )
             CMIOObjectRemovePropertyListenerBlock(Self.cmioSystemObj, &addr, DispatchQueue.main, block)
         }
         if let block = cmioRunningBlock {
             var addr = CMIOObjectPropertyAddress(
                 mSelector: CMIOObjectPropertySelector(kCMIODevicePropertyDeviceIsRunningSomewhere),
                 mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeWildcard),
-                mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementWildcard))
-            for id in watchedCameras { CMIOObjectRemovePropertyListenerBlock(id, &addr, DispatchQueue.main, block) }
+                mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementWildcard)
+            )
+            for id in watchedCameras {
+                CMIOObjectRemovePropertyListenerBlock(id, &addr, DispatchQueue.main, block)
+            }
         }
         watchedCameras.removeAll()
         cmioDevicesBlock = nil
@@ -259,21 +267,17 @@ final class NotchPrivacySensorMonitor {
     }
 
     private func scheduleEvaluation() {
+        hardware.deviceChanged()
         let gen = generation
         debounceTask?.cancel()
         debounceTask = Task { [weak self] in
             // Debounce brief camera/mic probe blips on app launch.
             try? await Task.sleep(for: .milliseconds(260))
             guard !Task.isCancelled, let self, self.isRunning, self.generation == gen else { return }
-            let hw = Self.readHardwareSnapshot()
-            if hw.cameraActive || hw.microphoneActive {
-                self.lastCamOrMicActiveAt = .now
-            }
-            let snap = Self.composeSnapshot(
-                hw: hw,
-                screenActive: self.confirmedScreenRecordingActive,
-                screenSource: self.confirmedScreenRecordingSourceName
-            )
+            let previous = self.hardware.sample
+            self.refreshHardware()
+            guard previous != self.hardware.sample else { return }
+            let snap = self.currentSnapshot()
             let notices = self.tracker.update(snap)
             self.onSnapshotChanged?(snap, notices)
         }
@@ -286,33 +290,20 @@ final class NotchPrivacySensorMonitor {
         fastProbeTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(180))
             guard !Task.isCancelled, let self, self.isRunning, self.generation == gen else { return }
-            await self.performScreenRecordingProbe(
-                isInitialBaseline: !self.hasSeededScreenRecording, generation: gen, forceProcessCommandScan: true
-            )
+            await self.performScreenRecordingProbe(generation: gen, forceProcessCommandScan: true)
         }
     }
 
-    private func performScreenRecordingProbe(
-        isInitialBaseline: Bool, generation gen: Int, forceProcessCommandScan: Bool = false
-    ) async {
+    private func performScreenRecordingProbe(generation gen: Int, forceProcessCommandScan: Bool = false) async {
         guard isRunning, self.generation == gen, !screenRecordingProbeInFlight else { return }
         screenRecordingProbeInFlight = true
         defer { if self.generation == gen { screenRecordingProbeInFlight = false } }
 
-        let hw = Self.readHardwareSnapshot()
-        if hw.cameraActive || hw.microphoneActive {
-            lastCamOrMicActiveAt = .now
-        }
-
-        let allowFallback: Bool
-        if hw.cameraActive || hw.microphoneActive {
-            allowFallback = false
-        } else if let lastCamOrMicActiveAt {
-            allowFallback = lastCamOrMicActiveAt.duration(to: .now) >= .seconds(3)
-        } else {
-            allowFallback = true
-        }
-
+        if hardware.needsReconciliation() { refreshHardware() }
+        let hw = hardware.sample
+        let revision = hardware.revision
+        let allowFallback = hardware.allowsAudioVideoFallback()
+        let isInitialBaseline = !hasSeededScreenRecording
         let origin = Self.targetDisplayOrigin()
         screenRecordingProbeCount &+= 1
         let isSafetyReconcile = screenRecordingProbeCount.isMultiple(of: 24)
@@ -336,28 +327,20 @@ final class NotchPrivacySensorMonitor {
 
         guard isRunning, self.generation == gen else { return }
 
-        let currentHW = Self.readHardwareSnapshot()
-        if currentHW.cameraActive || currentHW.microphoneActive {
-            lastCamOrMicActiveAt = .now
-        }
-        if currentHW.cameraActive != hw.cameraActive || currentHW.microphoneActive != hw.microphoneActive {
+        guard revision == hardware.revision else {
+            // The detached probe may have attributed a camera or mic indicator to recording.
             lastNegativeStatusFingerprint = nil
             requestFastScreenRecordingCheck()
             return
         }
-
-        if isInitialBaseline && !hasSeededScreenRecording {
+        if isInitialBaseline {
             hasSeededScreenRecording = true
             confirmedScreenRecordingActive = result.isActive
             confirmedScreenRecordingSourceName = result.sourceName
             pendingScreenRecordingActivation = false
             pendingScreenRecordingDeactivation = false
             lastNegativeStatusFingerprint = result.isActive ? nil : fingerprint
-            let snap = Self.composeSnapshot(
-                hw: currentHW,
-                screenActive: confirmedScreenRecordingActive,
-                screenSource: confirmedScreenRecordingSourceName
-            )
+            let snap = currentSnapshot()
             let notices = tracker.update(snap).filter { $0.kind != .screenRecording }
             if confirmedScreenRecordingActive || !notices.isEmpty {
                 onSnapshotChanged?(snap, notices)
@@ -381,9 +364,7 @@ final class NotchPrivacySensorMonitor {
                     screenRecordingConfirmTask = Task { [weak self] in
                         try? await Task.sleep(for: .milliseconds(700))
                         guard !Task.isCancelled, let self, self.isRunning, self.generation == gen else { return }
-                        await self.performScreenRecordingProbe(
-                            isInitialBaseline: false, generation: gen, forceProcessCommandScan: true
-                        )
+                        await self.performScreenRecordingProbe(generation: gen, forceProcessCommandScan: true)
                     }
                 }
             } else {
@@ -408,19 +389,13 @@ final class NotchPrivacySensorMonitor {
             screenRecordingConfirmTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(700))
                 guard !Task.isCancelled, let self, self.isRunning, self.generation == gen else { return }
-                await self.performScreenRecordingProbe(
-                    isInitialBaseline: false, generation: gen, forceProcessCommandScan: true
-                )
+                await self.performScreenRecordingProbe(generation: gen, forceProcessCommandScan: true)
             }
         }
         let clearNegative = result.isActive || confirmedScreenRecordingActive || pendingScreenRecordingActivation
         lastNegativeStatusFingerprint = clearNegative ? nil : fingerprint
 
-        let snap = Self.composeSnapshot(
-            hw: currentHW,
-            screenActive: confirmedScreenRecordingActive,
-            screenSource: confirmedScreenRecordingSourceName
-        )
+        let snap = currentSnapshot()
         let notices = tracker.update(snap)
         if !notices.isEmpty || prevActive != confirmedScreenRecordingActive || prevSource != confirmedScreenRecordingSourceName {
             onSnapshotChanged?(snap, notices)
@@ -444,18 +419,15 @@ final class NotchPrivacySensorMonitor {
         return CGDisplayBounds(CGMainDisplayID()).origin
     }
 
-    private static func composeSnapshot(
-        hw: HardwareSnapshot,
-        screenActive: Bool,
-        screenSource: String?
-    ) -> PrivacySensorSnapshot {
-        PrivacySensorSnapshot(
+    private func currentSnapshot() -> PrivacySensorSnapshot {
+        let hw = hardware.sample
+        return PrivacySensorSnapshot(
             cameraActive: hw.cameraActive,
             cameraDeviceName: hw.cameraDeviceName,
             microphoneActive: hw.microphoneActive,
             microphoneDeviceName: hw.microphoneDeviceName,
-            screenRecordingActive: screenActive,
-            screenRecordingSourceName: screenSource
+            screenRecordingActive: confirmedScreenRecordingActive,
+            screenRecordingSourceName: confirmedScreenRecordingSourceName
         )
     }
 
@@ -589,9 +561,8 @@ final class NotchPrivacySensorMonitor {
         return samples
     }
 
-    private func rebindAudioInputListeners() {
+    private func rebindAudioInputListeners(_ desired: Set<AudioObjectID>) {
         guard let block = audioRunningBlock else { return }
-        let desired = Set(Self.audioInputDeviceIDs())
         var addr = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -610,9 +581,8 @@ final class NotchPrivacySensorMonitor {
         watchedAudioInputs = active
     }
 
-    private func rebindCameraListeners() {
+    private func rebindCameraListeners(_ desired: Set<CMIODeviceID>) {
         guard let block = cmioRunningBlock else { return }
-        let desired = Set(Self.cameraDeviceIDs())
         var addr = CMIOObjectPropertyAddress(
             mSelector: CMIOObjectPropertySelector(kCMIODevicePropertyDeviceIsRunningSomewhere),
             mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeWildcard),
@@ -631,10 +601,21 @@ final class NotchPrivacySensorMonitor {
         watchedCameras = active
     }
 
-    private static func readHardwareSnapshot() -> HardwareSnapshot {
+    private func refreshHardware() {
+        let inputs = Self.audioInputDeviceIDs()
+        let cameras = Self.cameraDeviceIDs()
+        rebindAudioInputListeners(Set(inputs))
+        rebindCameraListeners(Set(cameras))
+        let complete = observingAudioDevices && observingCameraDevices
+            && watchedAudioInputs.count == inputs.count && watchedCameras.count == cameras.count
+        let sample = Self.readHardwareSnapshot(inputs: inputs, cameras: cameras)
+        hardware.record(sample, listenersComplete: complete)
+    }
+
+    private static func readHardwareSnapshot(inputs: [AudioObjectID], cameras: [CMIODeviceID]) -> PrivacySensorSnapshot {
         var activeMicName: String?
         var micRunning = false
-        for id in audioInputDeviceIDs() {
+        for id in inputs {
             var addr = AudioObjectPropertyAddress(
                 mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
                 mScope: kAudioObjectPropertyScopeGlobal,
@@ -651,7 +632,7 @@ final class NotchPrivacySensorMonitor {
 
         var activeCamName: String?
         var camRunning = false
-        for id in cameraDeviceIDs() {
+        for id in cameras {
             var addr = CMIOObjectPropertyAddress(
                 mSelector: CMIOObjectPropertySelector(kCMIODevicePropertyDeviceIsRunningSomewhere),
                 mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeWildcard),
@@ -667,7 +648,7 @@ final class NotchPrivacySensorMonitor {
             }
         }
 
-        return HardwareSnapshot(
+        return PrivacySensorSnapshot(
             cameraActive: camRunning,
             cameraDeviceName: activeCamName,
             microphoneActive: micRunning,

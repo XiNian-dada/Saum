@@ -186,26 +186,25 @@ extension NotchIslandController {
             }
         }
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
-            guard let self else { return event }
-            if event.keyCode == 53 { // Escape
+            guard let self, let panel = self.panel, event.window === panel, panel.isKeyWindow,
+                  !(panel.firstResponder is NSText), !self.isAudioOutputMenuPresented else { return event }
+            let modifiers = event.modifierFlags.intersection([.command, .control, .shift, .option])
+            if modifiers.isEmpty, event.keyCode == 53 { // Escape
                 if self.model.phase == .dropShelf && DropShelfTileActions.dismissPreview(in: self.panel) { return nil }
                 self.collapse(userInitiated: true)
                 return nil
             }
             if self.model.phase == .dropShelf && self.model.canUndoDropShelfClear,
-               event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-               event.charactersIgnoringModifiers?.lowercased() == "z", event.window === self.panel {
+               modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "z" {
                 self.undoClearDropShelf()
                 return nil
             }
-            if self.model.phase == .dropShelf && !self.dropShelfPasteHotkey.isRegistered {
-                let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-                if mods == .command && event.keyCode == 9 { // ⌘V
-                    self.pasteFromClipboardToDropShelf()
-                    return nil
-                }
+            if self.model.phase == .dropShelf, !self.dropShelfPasteHotkey.isRegistered,
+               modifiers == .command, event.keyCode == 9 { // ⌘V
+                self.pasteFromClipboardToDropShelf()
+                return nil
             }
-            if self.model.phase == .expanded && self.appState.prefs.notchShowCalendar {
+            if modifiers.isEmpty, self.model.phase == .expanded, self.appState.prefs.notchShowCalendar, self.model.calendarAccess == .authorized {
                 if event.keyCode == 123 { // Left arrow -> previous day
                     self.stepDay(by: -1)
                     return nil
@@ -458,7 +457,8 @@ extension NotchIslandController {
         axBannerByNotificationID.removeAll(keepingCapacity: false)
         notificationIcons.removeAll(keepingCapacity: false)
         if model.phase == .notificationStack {
-            collapse(userInitiated: userInitiated)
+            collapse(userInitiated: userInitiated, preservePeripheralBacklog: true)
+            if model.phase == .collapsed { _ = showNextPendingPeripheral() }
         } else {
             model.visibleNotifications = []
             model.notificationOverflowCount = 0

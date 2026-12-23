@@ -38,7 +38,7 @@ public struct DownloadSelectionState: Equatable, Sendable {
         if let latest = completed.last(where: { $0.phase == .completed && !$0.isPreview }) {
             recentCompletion = latest
         }
-        if let recentCompletion, activeItems.contains(where: { $0.id == recentCompletion.id }) {
+        if let recentCompletion, activeItems.contains(where: { $0.destinationURL == recentCompletion.destinationURL }) {
             self.recentCompletion = nil
         }
         if !activeItems.contains(where: { $0.id == selectedID }) {

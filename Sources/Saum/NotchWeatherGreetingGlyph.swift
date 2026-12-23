@@ -252,7 +252,7 @@ private struct NotchWeatherConditionGlyph: View {
                 settled = true
                 return
             }
-            withAnimation(.spring(duration: 0.38, bounce: 0.12).delay(0.08)) {
+            withAnimation(.spring(duration: 0.26, bounce: 0.10).delay(0.05)) {
                 settled = true
             }
         }

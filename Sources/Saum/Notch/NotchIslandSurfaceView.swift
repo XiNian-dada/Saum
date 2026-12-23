@@ -14,7 +14,6 @@ struct NotchIslandSurfaceView: View {
     @Environment(\.displayScale) var displayScale
     @Namespace var dayPillNamespace
     @Namespace var nowPlayingNamespace
-    @State private var completionSheenProgress: CGFloat = 0
     @State private var liquidBottomRadius: CGFloat?
     let configuration: NotchSurfaceConfiguration
     let services: NotchSurfaceServices
@@ -65,107 +64,6 @@ struct NotchIslandSurfaceView: View {
             return .sheet
         }
     }
-    var semanticAmbientTint: Color? {
-        switch model.phase {
-        case .nowPlaying:
-            return Color(nsColor: model.nowPlayingAccentColor)
-        case .downloadProgress:
-            return model.downloadCardItem?.phase == .completed ? SaumPalette.normal : nil
-        case .usbConnection:
-            guard let device = model.usbNotice else { return nil }
-            switch device.kind {
-            case .volumeReady: return SaumPalette.normal
-            case .unsafeRemoval: return SaumPalette.warning
-            case .displayConnected: return SaumPalette.info
-            case .accessory where device.category.isAppleMobileDevice: return SaumPalette.info
-            default: return nil
-            }
-        case .systemEvent:
-            guard let event = model.systemEvent else { return nil }
-            switch event {
-            case .battery(let notice):
-                switch notice.kind {
-                case .chargeLimitReached, .fullyCharged: return SaumPalette.normal
-                case .low20: return SaumPalette.warning
-                case .critical10: return SaumPalette.critical
-                }
-            case .privacy(let notice):
-                switch notice.kind {
-                case .camera: return SaumPalette.cameraInUse
-                case .microphone: return SaumPalette.microphoneInUse
-                case .screenRecording: return SaumPalette.screenRecordingInUse
-                }
-            case .network(let notice):
-                switch notice.kind {
-                case .connectedHotspot, .restoredOnline: return SaumPalette.normal
-                case .wentOffline: return SaumPalette.warning
-                }
-            case .bluetooth(let notice):
-                switch notice.event {
-                case .lowBattery: return SaumPalette.warning
-                case .connected: return SaumPalette.info
-                case .disconnected: return nil
-                }
-            case .timerComplete(_, _, let isBreak):
-                return isBreak ? SaumPalette.normal : SaumPalette.warning
-            case .processExited:
-                return SaumPalette.normal
-            case .keepAwakeReleased(let notice):
-                switch notice.reason {
-                case .lowBattery: return SaumPalette.warning
-                case .processExited: return SaumPalette.normal
-                case .manual, .timedCompleted: return Color(red: 0.96, green: 0.78, blue: 0.44)
-                }
-            case .listeningMode(let notice):
-                switch notice.mode {
-                case .noiseCancellation: return SaumPalette.info
-                case .transparency: return Color(red: 0.34, green: 0.80, blue: 0.98)
-                case .adaptive: return Color(red: 0.56, green: 0.62, blue: 1.0)
-                case .off: return nil
-                }
-            }
-        case .weatherGreeting:
-            guard let notice = model.weatherNotice else { return nil }
-            switch notice.tone {
-            case .pleasant, .hot: return Color(red: 1.0, green: 0.78, blue: 0.28)
-            case .rain, .cold: return Color(red: 0.42, green: 0.76, blue: 1.0)
-            case .swing, .calm: return nil
-            }
-        case .schedulePeek:
-            return model.previewEvent.map { Color(red: $0.colorRed, green: $0.colorGreen, blue: $0.colorBlue) }
-        case .notificationStack:
-            guard !model.notificationPrivacyMode,
-                  let severity = model.visibleNotifications.first?.item.severity else { return nil }
-            switch severity {
-            case .critical: return SaumPalette.critical
-            case .warning: return SaumPalette.warning
-            case .healthy: return nil
-            }
-        case .collapsed, .hoverPeek, .focusHUD, .volumeHUD, .expanded, .dropShelf, .mirror, .airPodsShowcase, .audioConnection:
-            return nil
-        }
-    }
-    var completionEventID: String? {
-        switch model.phase {
-        case .downloadProgress:
-            guard let item = model.downloadCardItem, item.phase == .completed else { return nil }
-            return "download-complete-\(item.id)"
-        case .usbConnection:
-            guard let device = model.usbNotice, device.kind == .volumeReady else { return nil }
-            return "usb-ready-\(device.id)"
-        case .systemEvent:
-            guard case .battery(let notice) = model.systemEvent else { return nil }
-            switch notice.kind {
-            case .chargeLimitReached, .fullyCharged: return "battery-done-\(notice.id.uuidString)"
-            case .low20, .critical10: return nil
-            }
-        case .audioConnection:
-            guard let sessionID = model.audioCardSessionID, !model.audioSeamlessFromShowcase else { return nil }
-            return "audio-ready-\(sessionID)"
-        default:
-            return nil
-        }
-    }
     func topAnchorTransition(offsetY: CGFloat) -> AnyTransition {
         guard !reduceMotion else { return .opacity }
         return .notchMorph(offsetY: offsetY, scale: 0.97, blurRadius: 3)
@@ -186,26 +84,10 @@ struct NotchIslandSurfaceView: View {
         let _ = (model.audioDetailsRevealed, model.audioWingWidth, model.audioCardSessionID)
         let rubberStretch: CGFloat = reduceMotion ? 0 : model.rubberBandStretch
         let renderedHeight = height + rubberStretch
-        let ambientTint = semanticAmbientTint
-
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
                 shape
                     .fill(Color.black)
-                    .overlay {
-                        if let ambientTint {
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .clear, location: 0.0),
-                                    .init(color: .clear, location: SaumEdgeLight.semanticWashStartY),
-                                    .init(color: ambientTint.opacity(SaumEdgeLight.semanticWashOpacity), location: 1.0)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            .allowsHitTesting(false)
-                        }
-                    }
                     .overlay(
                         shape
                             .stroke(
@@ -223,29 +105,6 @@ struct NotchIslandSurfaceView: View {
                             )
                             .allowsHitTesting(false)
                     )
-                    .overlay {
-                        if let ambientTint {
-                            shape
-                                .stroke(
-                                    LinearGradient(
-                                        stops: [
-                                            .init(color: .clear, location: 0.0),
-                                            .init(color: .clear, location: 0.62),
-                                            .init(color: ambientTint.opacity(SaumEdgeLight.semanticRimOpacity), location: 1.0)
-                                        ],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    ),
-                                    lineWidth: 1.0
-                                )
-                                .allowsHitTesting(false)
-                        }
-                    }
-                    .overlay {
-                        if !reduceMotion && completionEventID != nil {
-                            SaumSpecularSheen(progress: completionSheenProgress, peakOpacity: SaumEdgeLight.cardSheenOpacity, bandWidthFraction: 0.32)
-                        }
-                    }
                     // SwiftUI can reorder a departing sibling behind equal-z content during removal.
                     .zIndex(-1)
 
@@ -491,13 +350,6 @@ struct NotchIslandSurfaceView: View {
             .coordinateSpace(name: "notch.surface")
             .clipShape(shape)
             .shadow(color: .black.opacity(elevation.shadowOpacity), radius: elevation.shadowRadius, x: 0, y: elevation.shadowY)
-            .onChange(of: completionEventID) { _, newValue in
-                completionSheenProgress = 0
-                guard newValue != nil, !reduceMotion else { return }
-                withAnimation(.easeInOut(duration: SaumEdgeLight.cardSweepDuration).delay(SaumChoreography.completionSheenDelay)) {
-                    completionSheenProgress = 1.0
-                }
-            }
             .onAppear { liquidBottomRadius = bottomRadius }
             .onChange(of: bottomRadius) { oldValue, newValue in
                 if reduceMotion {

@@ -136,14 +136,22 @@ enum AirPodsGPUFrameBenchmark {
                 let qualityOrder = (round + modelIndex).isMultiple(of: 2) ? [2, 4] : [4, 2]
                 for msaa in qualityOrder {
                     try autoreleasepool {
+                        let measureStartup = round == 0 && msaa == qualityOrder[0]
+                        let loadStart = CACurrentMediaTime()
+                        if measureStartup {
+                            let template = AirPodsSceneKitBuilder.loadTemplate(for: model)
+                            AirPodsSceneKitBuilder.cacheTemplate(template, for: model)
+                        }
+                        let cloneStart = CACurrentMediaTime()
                         let rig = AirPodsSceneKitBuilder.buildRig(for: model)
+                        let cloneEnd = CACurrentMediaTime()
                         guard rig.usesBundledAsset else {
                             throw BenchmarkError.invalid("Model did not load bundled production asset: \(model.rawValue)")
                         }
                         let renderer = SCNRenderer(device: device, options: nil)
                         renderer.scene = rig.scene
                         renderer.autoenablesDefaultLighting = false
-                        renderer.pointOfView = rig.scene.rootNode.childNodes.first(where: { $0.camera != nil })
+                        renderer.pointOfView = rig.scene.rootNode.childNodes(passingTest: { node, _ in node.camera != nil }).first
                         guard renderer.pointOfView != nil else { throw BenchmarkError.invalid("Missing production camera for \(model.rawValue)") }
 
                         let resolvedDescriptor = MTLTextureDescriptor.texture2DDescriptor(
@@ -223,7 +231,14 @@ enum AirPodsGPUFrameBenchmark {
                         }
 
                         for index in 0..<warmupFrames {
-                            _ = try render(pose: index % poses.count, index: index, count: warmupFrames)
+                            let timing = try render(pose: index % poses.count, index: index, count: warmupFrames)
+                            if measureStartup && index == 0 {
+                                print(String(
+                                    format: "STARTUP %@ msaa=%dx template=%.2fms clone=%.2fms firstEncode=%.2fms firstGPU=%.2fms firstWall=%.2fms",
+                                    model.rawValue, msaa, (cloneStart - loadStart) * 1_000, (cloneEnd - cloneStart) * 1_000,
+                                    timing.cpuEncodeMS, timing.gpuMS, timing.wallMS
+                                ))
+                            }
                         }
                         for pose in poses.indices {
                             for frame in 0..<frames {

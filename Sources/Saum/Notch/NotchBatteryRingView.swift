@@ -21,7 +21,7 @@ struct NotchBatteryRingView<Center: View>: View {
         switch HealthLevel.battery(percent: percent, isCharging: isCharging) {
         case .critical: return SaumPalette.critical
         case .warning: return SaumPalette.warning
-        case .healthy: return SaumPalette.normal
+        case .healthy: return isCharging ? SaumPalette.normal : NotchInk.secondary
         }
     }
 

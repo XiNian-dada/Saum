@@ -42,8 +42,7 @@ final class NotchVolumeMonitor {
     private var listenerBlock: AudioObjectPropertyListenerBlock?
     private var watched: Set<WatchedProperty> = []
     private var activeDeviceID: AudioObjectID = kAudioObjectUnknown
-    private var lastState: NotchVolumeState?
-    private var suppressUntil: ContinuousClock.Instant?
+    private var volumeFilter = VolumeChangeFilter()
 
     func start() {
         guard !isRunning else { return }
@@ -56,7 +55,7 @@ final class NotchVolumeMonitor {
                 self.handleAudioPropertyChange()
             }
         }
-        rebindToCurrentDefaultOutput(isBaseline: true)
+        rebindOutput(Self.readDefaultOutputDeviceID())
     }
 
     func stop() {
@@ -66,33 +65,21 @@ final class NotchVolumeMonitor {
         updateRegistrations(to: [])
         listenerBlock = nil
         activeDeviceID = kAudioObjectUnknown
-        lastState = nil
-        suppressUntil = nil
+        volumeFilter.reset(baseline: nil)
     }
 
     private func handleAudioPropertyChange() {
         let currentDefault = Self.readDefaultOutputDeviceID()
         if currentDefault != activeDeviceID {
             // Suppress transient volume jump when switching output routes (e.g. AirPods connect).
-            suppressUntil = ContinuousClock.now.advanced(by: .milliseconds(450))
-            rebindToCurrentDefaultOutput(isBaseline: true)
+            rebindOutput(currentDefault, routeChangedAt: .now)
             return
         }
-        guard let next = readCurrentVolumeState(for: activeDeviceID) else { return }
-        guard let previous = lastState else {
-            lastState = next
-            return
-        }
-        guard next.hasMeaningfulChange(from: previous) else { return }
-        lastState = next
-        if let suppressUntil, ContinuousClock.now < suppressUntil {
-            return
-        }
+        guard let next = readCurrentVolumeState(for: activeDeviceID, previous: volumeFilter.lastState), volumeFilter.accept(next) else { return }
         onVolumeChanged?(next)
     }
 
-    private func rebindToCurrentDefaultOutput(isBaseline: Bool) {
-        let deviceID = Self.readDefaultOutputDeviceID()
+    private func rebindOutput(_ deviceID: AudioObjectID, routeChangedAt now: ContinuousClock.Instant? = nil) {
         activeDeviceID = deviceID
 
         var desired: Set<WatchedProperty> = [Self.defaultOutputProperty]
@@ -114,9 +101,8 @@ final class NotchVolumeMonitor {
             }
         }
         updateRegistrations(to: desired)
-        if isBaseline, deviceID != kAudioObjectUnknown {
-            lastState = readCurrentVolumeState(for: deviceID)
-        }
+        let baseline = deviceID == kAudioObjectUnknown ? nil : readCurrentVolumeState(for: deviceID)
+        volumeFilter.reset(baseline: baseline, routeChangedAt: now)
     }
 
     private func updateRegistrations(to desired: Set<WatchedProperty>) {
@@ -146,14 +132,14 @@ final class NotchVolumeMonitor {
         return status == noErr ? deviceID : AudioObjectID(kAudioObjectUnknown)
     }
 
-    private func readCurrentVolumeState(for deviceID: AudioObjectID) -> NotchVolumeState? {
+    private func readCurrentVolumeState(for deviceID: AudioObjectID, previous: NotchVolumeState? = nil) -> NotchVolumeState? {
         guard deviceID != kAudioObjectUnknown else { return nil }
         let level = Self.readVolumeScalar(deviceID: deviceID)
         let muted = Self.readMuteState(deviceID: deviceID)
         guard level != nil || muted != nil else { return nil }
         return NotchVolumeState(
-            level: level ?? (lastState?.level ?? 0),
-            isMuted: muted ?? false,
+            level: level ?? previous?.level ?? 0,
+            isMuted: muted ?? previous?.isMuted ?? false,
             deviceName: Self.readDeviceName(deviceID: deviceID)
         )
     }

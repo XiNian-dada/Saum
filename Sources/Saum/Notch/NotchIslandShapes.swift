@@ -17,16 +17,19 @@ final class NotchGesturePanel: NSPanel {
     var onRightClickDismiss: (() -> Void)?
     var onLocalEscape: (() -> Void)?
 
-    private var horizontalAccumulatedX: CGFloat = 0
-    private var horizontalConsumedInGesture = false
-    private var lastHorizontalStepAt: CFAbsoluteTime = 0
-    private var rubberBandAccumulatedPull: CGFloat = 0
-    private var verticalAccumulatedY: CGFloat = 0
-    private var verticalConsumedInGesture = false
+    var onKeyboardFocusLost: (() -> Void)?
+    private var scrollGesture = IslandScrollGesture()
     private var beganAtVerticalScrollTop = true
     private var interceptedVerticalGesture = false
+    private var lastHorizontalStepAt: CFAbsoluteTime = 0
+    private var rubberBandAccumulatedPull: CGFloat = 0
 
     override var canBecomeKey: Bool { allowsKeyboardFocus }
+
+    override func resignKey() {
+        super.resignKey()
+        onKeyboardFocusLost?()
+    }
 
     func resetRubberBand() {
         rubberBandAccumulatedPull = 0
@@ -66,6 +69,7 @@ final class NotchGesturePanel: NSPanel {
         let dx = event.scrollingDeltaX
         let dy = event.scrollingDeltaY
         let physicalDownDelta = event.isDirectionInvertedFromDevice ? dy : -dy
+        let physicalX = event.isDirectionInvertedFromDevice ? dx : -dx
         let activeScrollView = activeVerticalScrollView(at: event.locationInWindow)
         guard event.momentumPhase == [] else {
             if interceptedVerticalGesture {
@@ -77,72 +81,50 @@ final class NotchGesturePanel: NSPanel {
             if !interceptsHorizontal || abs(dy) >= abs(dx) { super.scrollWheel(with: event) }
             return
         }
-        if event.phase == .began || event.phase == .ended || event.phase == .cancelled {
-            horizontalAccumulatedX = 0
-            horizontalConsumedInGesture = false
-            verticalAccumulatedY = 0
-            verticalConsumedInGesture = false
-            if event.phase == .began {
-                interceptedVerticalGesture = false
-                beganAtVerticalScrollTop = activeScrollView.map(isScrollViewAtTop) ?? true
-            } else {
-                beganAtVerticalScrollTop = true
+        if event.phase == .ended || event.phase == .cancelled {
+            scrollGesture = IslandScrollGesture()
+            beganAtVerticalScrollTop = true
+            if rubberBandAccumulatedPull > 0 {
+                rubberBandAccumulatedPull = 0
+                onRubberBandChange?(0, false)
             }
+            super.scrollWheel(with: event)
+            return
+        }
+        if event.phase == .began {
+            scrollGesture = IslandScrollGesture()
+            interceptedVerticalGesture = false
+            beganAtVerticalScrollTop = activeScrollView.map(isScrollViewAtTop) ?? true
         }
         if abs(dy) >= abs(dx), let activeScrollView, activeScrollView.documentView != nil {
             let atTop = isScrollViewAtTop(activeScrollView)
             let mayCollapse = event.phase != [] && physicalDownDelta < 0 && atTop && beganAtVerticalScrollTop
             if !mayCollapse {
-                verticalAccumulatedY = 0
+                scrollGesture = IslandScrollGesture()
                 super.scrollWheel(with: event)
                 return
             }
         }
-        if event.phase != .ended && event.phase != .cancelled && abs(dy) > abs(dx) && !verticalConsumedInGesture {
-            verticalAccumulatedY += physicalDownDelta
-            if abs(verticalAccumulatedY) > 14 {
-                verticalConsumedInGesture = event.phase != []
-                interceptedVerticalGesture = true
-                onVerticalSwipeDelta?(verticalAccumulatedY)
-                verticalAccumulatedY = 0
-                return
-            }
-        }
-
-        if interceptsHorizontal && abs(dx) > abs(dy) && abs(dx) > 0.5 {
-            // Trackpad gesture phase handling: ignore inertia momentum so 1 swipe strictly steps 1 day.
-            if event.momentumPhase != [] {
-                return
-            }
-            if event.phase == .began {
-                horizontalAccumulatedX = 0
-                horizontalConsumedInGesture = false
-            }
-            if event.phase == .ended || event.phase == .cancelled {
-                horizontalAccumulatedX = 0
-                horizontalConsumedInGesture = false
-                return
-            }
-            if !horizontalConsumedInGesture {
-                horizontalAccumulatedX += dx
-                let threshold: CGFloat = event.hasPreciseScrollingDeltas ? 26 : 2.5
-                let now = CFAbsoluteTimeGetCurrent()
-                if abs(horizontalAccumulatedX) >= threshold && (now - lastHorizontalStepAt) > 0.22 {
-                    horizontalConsumedInGesture = event.phase != []
-                    horizontalAccumulatedX = 0
-                    lastHorizontalStepAt = now
-                    // Natural scrolling: swipe fingers left (dx < 0) advances to next day (+1); right (dx > 0) goes back (-1).
-                    let physicalX = event.isDirectionInvertedFromDevice ? dx : -dx
-                    onHorizontalDayStep?(physicalX < 0 ? 1 : -1)
-                }
+        switch scrollGesture.update(dx: physicalX, dy: physicalDownDelta, horizontalEnabled: interceptsHorizontal,
+                                    precise: event.hasPreciseScrollingDeltas, continuous: event.phase != []) {
+        case .horizontal(let step):
+            let now = CFAbsoluteTimeGetCurrent()
+            if now - lastHorizontalStepAt > 0.22 {
+                lastHorizontalStepAt = now
+                onHorizontalDayStep?(step)
             }
             return
+        case .vertical(let delta):
+            interceptedVerticalGesture = true
+            onVerticalSwipeDelta?(delta)
+            return
+        case nil:
+            if interceptsHorizontal && abs(dx) > abs(dy) && abs(dx) > 0.5 { return }
         }
 
-        // Elastic downward rubber-band stretch on expanded non-scrolling surfaces (trackpad pull & wheel downward nudge).
+        // Elastic downward rubber-band stretch on expanded non-scrolling surfaces.
         if abs(dy) >= abs(dx), canRubberBandProvider?() == true {
-            let physicalDownDelta: CGFloat = event.isDirectionInvertedFromDevice ? dy : -dy
-            let isDiscreteWheel = (event.phase == [] && event.momentumPhase == [])
+            let isDiscreteWheel = event.phase == []
             if isDiscreteWheel {
                 if physicalDownDelta > 0 {
                     rubberBandAccumulatedPull = min(220, rubberBandAccumulatedPull + physicalDownDelta * 12)
@@ -154,41 +136,17 @@ final class NotchGesturePanel: NSPanel {
                     return
                 }
             } else {
-                if event.momentumPhase != [] {
-                    if rubberBandAccumulatedPull > 0 {
-                        rubberBandAccumulatedPull = 0
-                        onRubberBandChange?(0, false)
-                    }
-                    return
+                if event.phase == .began { rubberBandAccumulatedPull = 0 }
+                let nextPull = max(0, min(260, rubberBandAccumulatedPull + physicalDownDelta))
+                if nextPull != rubberBandAccumulatedPull {
+                    rubberBandAccumulatedPull = nextPull
+                    onRubberBandChange?(NotchRubberBand.stretch(forAccumulatedPull: nextPull), false)
                 }
-                if event.phase == .began {
-                    rubberBandAccumulatedPull = 0
-                }
-                if event.phase == .ended || event.phase == .cancelled {
-                    if rubberBandAccumulatedPull > 0 {
-                        rubberBandAccumulatedPull = 0
-                        onRubberBandChange?(0, false)
-                        return
-                    }
-                } else {
-                    let nextPull = max(0, min(260, rubberBandAccumulatedPull + physicalDownDelta))
-                    if nextPull != rubberBandAccumulatedPull {
-                        rubberBandAccumulatedPull = nextPull
-                        onRubberBandChange?(NotchRubberBand.stretch(forAccumulatedPull: nextPull), false)
-                    }
-                    if nextPull > 0 {
-                        return
-                    }
-                }
+                if nextPull > 0 { return }
             }
         } else if rubberBandAccumulatedPull > 0 {
             rubberBandAccumulatedPull = 0
             onRubberBandChange?(0, false)
-        }
-
-        if event.phase == .ended || event.phase == .cancelled {
-            horizontalAccumulatedX = 0
-            horizontalConsumedInGesture = false
         }
 
         super.scrollWheel(with: event)
@@ -508,11 +466,12 @@ struct NotchCircleIconButton: View {
         Button(action: action) {
             let diameter: CGFloat = 22
             let hit = hitSize ?? max(diameter, 28)
-            Image(systemName: systemName)
+            let circle = Image(systemName: systemName)
                 .font(.system(size: fontSize, weight: fontWeight))
                 .foregroundStyle(NotchInk.secondary)
                 .frame(width: diameter, height: diameter)
                 .notchControlChrome(in: Circle())
+            circle
                 .frame(width: hit, height: hit)
                 .contentShape(Circle())
         }
@@ -533,7 +492,6 @@ struct NotchDetailsReveal: ViewModifier {
     func body(content: Content) -> some View {
         let visible = revealed || reduceMotion
         content
-            .blur(radius: visible ? 0 : 3)
             .scaleEffect(visible ? 1 : hiddenScale, anchor: .top)
             .offset(y: visible ? 0 : hiddenOffsetY)
             .opacity((fadeWhenReducedMotion ? revealed : visible) ? 1 : 0)

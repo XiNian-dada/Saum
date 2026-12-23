@@ -119,23 +119,26 @@ struct NotchUSBConnectionCardView: View {
                 let usableWing = max(0, layout.wing - earRadius)
                 let badgeStrings = reservesStorageWidth ? [status, appState.t("notch.usb.state.connected"), appState.t("notch.usb.state.ready")] : [status]
                 let maxCaptionWidth = badgeStrings.map { ($0 as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]).width }.max() ?? 0
-                let showsWingCaption = usableWing >= (16 + 4.5 + maxCaptionWidth * 0.85 + 8)
+                let showsWingCaption = device.kind != .ejected
+                    && usableWing >= (16 + 4.5 + maxCaptionWidth * 0.85 + 8)
                 HStack(spacing: 0) {
                     glyph
                         .frame(width: 42, height: device.category.isAppleMobileDevice ? 24 : 22)
                         .scaleEffect(min(1, max(0.55, (usableWing - 10) / 42)))
-                        .frame(width: usableWing)
+                        .padding(.leading, 10)
+                        .frame(width: usableWing, alignment: .leading)
                     Color.clear.frame(width: model.notchWidth)
                     if showsWingCaption {
                         HStack(spacing: 4.5) {
                             indicator
                             caption
                         }
-                        .padding(.horizontal, 4)
-                        .frame(width: usableWing)
+                        .padding(.trailing, 10)
+                        .frame(width: usableWing, alignment: .trailing)
                     } else {
                         indicator
-                            .frame(width: usableWing)
+                            .padding(.trailing, 10)
+                            .frame(width: usableWing, alignment: .trailing)
                     }
                 }
                 .padding(.horizontal, earRadius)

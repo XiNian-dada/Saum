@@ -83,6 +83,10 @@ enum NotchIslandPhase: Equatable {
     case mirror
     /// Full breathing-room minimalist expanded peninsula.
     case expanded
+
+    var acceptsKeyboardFocus: Bool {
+        self == .expanded || self == .nowPlaying || self == .dropShelf || self == .mirror
+    }
 }
 
 enum NotchPreviewEffect: String, CaseIterable {
@@ -147,7 +151,12 @@ final class NotchIslandModel {
     /// and the integer-aligned panel center (`cachedPanelMidX`), eliminating even 0.5pt Retina misalignment.
     var hardwareNotchCenterOffset: CGFloat = 0
     var restingSideClearance: CGFloat = .greatestFiniteMagnitude
-    var phase: NotchIslandPhase = .collapsed
+    @ObservationIgnored var onLeaveInteractiveCard: (() -> Void)?
+    var phase: NotchIslandPhase = .collapsed {
+        didSet {
+            if oldValue != phase, oldValue.acceptsKeyboardFocus { onLeaveInteractiveCard?() }
+        }
+    }
     /// Elastic downward pull (`0...5pt`) driven by trackpad/wheel rubber-banding on expanded sheets.
     var rubberBandStretch: CGFloat = 0
     var focusState: FocusModeState = .inactive

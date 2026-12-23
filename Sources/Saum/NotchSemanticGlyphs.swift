@@ -31,7 +31,6 @@ struct NotchBlurMorphModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .blur(radius: blurRadius)
             .scaleEffect(scale, anchor: .top)
             .offset(y: offsetY)
             .opacity(opacity)
@@ -272,7 +271,7 @@ struct NotchBellGlyph: View {
     private func triggerSwing(delay: Double) {
         guard shouldSwing && !reduceMotion else { return }
         // Linear driver so the analytical exponential pendulum decay provides the exact physical damping curve.
-        withAnimation(.linear(duration: 0.62).delay(delay)) {
+        withAnimation(.linear(duration: 0.24).delay(delay)) {
             swingCount += 1
         }
     }

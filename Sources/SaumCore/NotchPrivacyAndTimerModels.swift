@@ -38,6 +38,42 @@ public struct PrivacySensorSnapshot: Equatable, Sendable {
     }
 }
 
+/// CoreAudio and CMIO signal changes. The screen probe can reuse their last settled
+/// sample and occasionally reconcile missed signals without polling hardware twice.
+public struct PrivacyHardwareCache: Sendable {
+    public private(set) var sample = PrivacySensorSnapshot()
+    public private(set) var revision = 0
+    private var nextCheck: ContinuousClock.Instant?
+    private var fallbackAfter: ContinuousClock.Instant?
+    private var isSettling = false
+
+    public init() {}
+
+    public mutating func deviceChanged() {
+        revision &+= 1
+        isSettling = true
+    }
+
+    public func needsReconciliation(at now: ContinuousClock.Instant = .now) -> Bool {
+        !isSettling && (nextCheck.map { now >= $0 } ?? true)
+    }
+
+    public mutating func record(_ value: PrivacySensorSnapshot, listenersComplete: Bool, at now: ContinuousClock.Instant = .now) {
+        if sample.cameraActive || sample.microphoneActive {
+            // Control Center may leave AudioVideoModule visible briefly after capture stops.
+            fallbackAfter = now.advanced(by: .seconds(3))
+        }
+        sample = value
+        isSettling = false
+        nextCheck = now.advanced(by: listenersComplete ? .seconds(30) : .milliseconds(2500))
+    }
+
+    public func allowsAudioVideoFallback(at now: ContinuousClock.Instant = .now) -> Bool {
+        guard !isSettling, !sample.cameraActive, !sample.microphoneActive else { return false }
+        return fallbackAfter.map { now >= $0 } ?? true
+    }
+}
+
 public struct PrivacySensorNotice: Equatable, Sendable {
     public let id: UUID
     public let kind: PrivacySensorKind

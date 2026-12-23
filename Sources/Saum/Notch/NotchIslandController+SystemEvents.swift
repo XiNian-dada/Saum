@@ -228,19 +228,10 @@ extension NotchIslandController {
         let alreadyVisible = (model.phase == .volumeHUD)
         let sameKind = alreadyVisible && (model.volumeState?.kind == next.kind)
         let prevState = sameKind ? model.volumeState : nil
-        let wasAtMax = prevState.map { !$0.isMuted && $0.level >= 0.995 } ?? false
-        let wasAtMin = prevState.map { $0.isMuted || $0.level <= 0.005 } ?? false
-        let hitMax = !next.isMuted && next.level >= 0.995
-        let hitMin = next.isMuted || next.level <= 0.005
-        var nextImpulse = model.volumeBoundaryImpulse
-        if hitMax {
+        var nextImpulse = next.boundary == nil ? 0 : model.volumeBoundaryImpulse
+        if let boundary = next.boundary, boundary != prevState?.boundary {
             volumeBoundaryStep += 1
-            nextImpulse = volumeBoundaryStep
-        } else if hitMin {
-            volumeBoundaryStep += 1
-            nextImpulse = -volumeBoundaryStep
-        }
-        if (hitMax && !wasAtMax) || (hitMin && !wasAtMin) {
+            nextImpulse = boundary == .maximum ? volumeBoundaryStep : -volumeBoundaryStep
             performNotchHaptic(.levelChange)
         }
 

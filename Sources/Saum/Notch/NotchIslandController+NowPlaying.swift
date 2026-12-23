@@ -11,11 +11,23 @@ extension NotchIslandController {
         guard isSurfaceActive else { return }
         switch model.phase {
         case .collapsed, .hoverPeek:
-            if model.nowPlayingTrack?.isPlaying == true
-                || (model.nowPlayingTrack != nil && !model.hasScheduleBadge && !model.hasTimerBadge) {
-                openNowPlaying()
-            } else {
-                expand()
+            let mouse = NSEvent.mouseLocation
+            let offset = CGPoint(x: mouse.x - cachedPanelMidX - model.currentHorizontalOffset, y: cachedPanelTopY - mouse.y)
+            let defaultToMusic = model.nowPlayingTrack?.isPlaying == true
+                || (model.nowPlayingTrack != nil && !model.hasScheduleBadge && !model.hasTimerBadge)
+            let left: IslandTapTarget = model.showsNowPlayingArtworkOnLeftEar ? .music : .overview
+            let right: IslandTapTarget = model.showsNowPlayingSpectrumOnRightEar ? .music : .overview
+            let target = IslandTapTarget.resolve(
+                offset: offset, notchWidth: model.notchWidth, bandHeight: model.hasCollapsedChinContent ? model.notchHeight : model.currentHeight,
+                layout: model.restingLayout(isHovering: model.phase == .hoverPeek),
+                left: model.hasLeftEarContent ? (model.showsDownloadWings ? .download : left) : nil,
+                right: model.hasRightEarContent ? (model.showsDownloadWings ? .download : right) : nil,
+                center: defaultToMusic ? .music : .overview
+            )
+            switch target {
+            case .music: openNowPlaying()
+            case .overview: expand()
+            case .download: openActiveDownload()
             }
         case .focusHUD, .volumeHUD:
             expand()

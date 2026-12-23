@@ -131,6 +131,16 @@ final class NotchDownloadSelectionTests: XCTestCase {
         XCTAssertNil(state.recentCompletion)
     }
 
+    func testDifferentBrowserReusingSameDestinationInvalidatesRecall() {
+        var state = DownloadSelectionState()
+        let finished = item("file.zip", phase: .completed)
+        var sibling = item("file.zip.part", start: 3)
+        sibling.destinationURL = finished.destinationURL
+        state.update(active: [], completed: [finished], displayed: nil)
+        state.update(active: [sibling], completed: [], displayed: nil)
+        XCTAssertNil(state.recentCompletion)
+    }
+
     func testOnlyRealCompletedLocalFileCanBeExported() {
         let completed = item("real.zip", phase: .completed)
         XCTAssertEqual(DownloadFileAccess.completedFileURL(for: completed, allowsFileAccess: true, fileExists: { _ in true }), completed.destinationURL)

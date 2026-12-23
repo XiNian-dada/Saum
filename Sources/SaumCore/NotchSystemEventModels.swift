@@ -134,6 +134,10 @@ public enum NotchControlHUDKind: String, Equatable, Sendable {
 
 /// Read-only snapshot of output volume/mute or display/keyboard brightness for the Notch liquid HUD.
 public struct NotchVolumeState: Equatable, Sendable {
+    public enum Boundary: Equatable, Sendable {
+        case minimum, maximum
+    }
+
     public let kind: NotchControlHUDKind
     public let level: Double // 0.0 ... 1.0
     public let isMuted: Bool
@@ -152,17 +156,31 @@ public struct NotchVolumeState: Equatable, Sendable {
     }
 
     public var percent: Int {
-        isMuted ? 0 : Int((level * 100.0).rounded())
+        Int((effectiveLevel * 100.0).rounded())
     }
 
     public var effectiveLevel: Double {
-        isMuted ? 0 : level
+        switch boundary {
+        case .minimum: 0
+        case .maximum: 1
+        case nil: level
+        }
+    }
+
+    public var boundary: Boundary? {
+        isMuted ? .minimum : Self.boundary(at: level)
+    }
+
+    fileprivate static func boundary(at level: Double) -> Boundary? {
+        if level <= 0.005 { return .minimum }
+        if level >= 0.995 { return .maximum }
+        return nil
     }
 
     public var symbolName: String {
         switch kind {
         case .volume:
-            if isMuted || level <= 0.005 {
+            if boundary == .minimum {
                 return "speaker.slash.fill"
             }
             if level < 0.34 {
@@ -173,7 +191,7 @@ public struct NotchVolumeState: Equatable, Sendable {
             }
             return "speaker.wave.3.fill"
         case .displayBrightness:
-            if level <= 0.005 {
+            if boundary == .minimum {
                 return "sun.min"
             }
             if level < 0.50 {
@@ -186,9 +204,32 @@ public struct NotchVolumeState: Equatable, Sendable {
     }
 
     public func hasMeaningfulChange(from previous: NotchVolumeState) -> Bool {
-        if kind != previous.kind { return true }
+        if kind != previous.kind || boundary != previous.boundary { return true }
         let threshold = (kind == .volume) ? 0.008 : 0.014
         return isMuted != previous.isMuted || abs(level - previous.level) >= threshold
+    }
+}
+
+/// A new output can report several different levels while the route settles.
+public struct VolumeChangeFilter: Sendable {
+    public private(set) var lastState: NotchVolumeState?
+    private var suppressUntil: ContinuousClock.Instant?
+
+    public init() {}
+
+    public mutating func reset(baseline: NotchVolumeState?, routeChangedAt now: ContinuousClock.Instant? = nil) {
+        lastState = baseline
+        suppressUntil = now?.advanced(by: .milliseconds(450))
+    }
+
+    public mutating func accept(_ state: NotchVolumeState, at now: ContinuousClock.Instant = .now) -> Bool {
+        guard let previous = lastState, suppressUntil.map({ now >= $0 }) ?? true else {
+            lastState = state
+            return false
+        }
+        guard state.hasMeaningfulChange(from: previous) else { return false }
+        lastState = state
+        return true
     }
 }
 
@@ -242,7 +283,9 @@ public struct BrightnessChangeFilter: Sendable {
         let threshold = isActiveSession ? activeStep : minStep
         let delta = abs(clamped - anchor)
 
-        if delta >= threshold {
+        // Preserve the final sub-step of a user ramp without turning quiet ALS drift into HUD events.
+        let reachesBoundary = isActiveSession && NotchVolumeState.boundary(at: clamped) != NotchVolumeState.boundary(at: anchor)
+        if delta >= threshold || reachesBoundary {
             anchorLevel = clamped
             lastAcceptedTime = now
             return clamped

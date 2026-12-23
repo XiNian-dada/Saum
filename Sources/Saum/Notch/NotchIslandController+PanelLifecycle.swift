@@ -289,11 +289,11 @@ extension NotchIslandController {
         p.onRubberBandChange = { [weak self] stretch, isDiscreteWheel in
             self?.handleRubberBandChange(stretch, isDiscreteWheel: isDiscreteWheel)
         }
-        p.onDirectNotchClick = { [weak self] in
-            guard let self else { return }
-            if model.isResting, model.showsDownloadWings { openActiveDownload() }
-            else { handleDirectNotchTap() }
+        p.onKeyboardFocusLost = { [weak self] in
+            guard let self, self.isSurfaceActive, !self.isPointerInsideIsland, self.model.phase.acceptsKeyboardFocus else { return }
+            self.handlePointerExitedIsland()
         }
+        p.onDirectNotchClick = { [weak self] in self?.handleDirectNotchTap() }
         p.onLocalEscape = { [weak self] in self?.collapse(userInitiated: true) }
         p.onRightClickDismiss = { [weak self] in
             guard let self, self.isSurfaceActive else { return }

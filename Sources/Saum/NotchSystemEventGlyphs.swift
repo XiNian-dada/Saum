@@ -17,12 +17,10 @@ struct NotchBatteryGlyph: View {
     let percent: Int
     var startPercentOffset: CGFloat = 0
     let fillColor: Color
-    var showsSheen: Bool = false
     var badgeSymbol: String? = nil
     var badgeColor: Color = .white
     let reduceMotion: Bool
     @State private var settled = false
-    @State private var sheenProgress: CGFloat = 0
 
     var body: some View {
         let active = settled || reduceMotion
@@ -43,17 +41,6 @@ struct NotchBatteryGlyph: View {
 
                     RoundedRectangle(cornerRadius: 1.9, style: .continuous)
                         .fill(fillColor)
-                        .overlay {
-                            if showsSheen && !reduceMotion {
-                                SaumSpecularSheen(
-                                    progress: sheenProgress,
-                                    peakOpacity: SaumEdgeLight.glyphSheenOpacity,
-                                    bandWidthFraction: 0.45,
-                                    minBandWidth: 8,
-                                    maxBandWidth: 16
-                                )
-                            }
-                        }
                         .clipShape(RoundedRectangle(cornerRadius: 1.9, style: .continuous))
                         .scaleEffect(x: currentFill, y: 1.0, anchor: .leading)
                         .padding(2.3)
@@ -87,13 +74,8 @@ struct NotchBatteryGlyph: View {
         .scaleEffect(active ? 1.0 : 0.94)
         .opacity(active ? 1.0 : 0.72)
         .onAppear {
-            settleGlyph(reduceMotion: reduceMotion, animation: .spring(duration: 0.42, bounce: 0.14).delay(0.08)) {
+            settleGlyph(reduceMotion: reduceMotion, animation: .spring(duration: 0.26, bounce: 0.10).delay(0.05)) {
                 settled = true
-            }
-            if showsSheen {
-                withAnimation(.easeInOut(duration: 0.54).delay(0.24)) {
-                    sheenProgress = 1.0
-                }
             }
         }
     }
@@ -104,22 +86,21 @@ struct NotchBatteryMilestoneGlyph: View {
     let reduceMotion: Bool
 
     var body: some View {
-        let spec: (offset: CGFloat, fill: Color, sheen: Bool, badge: String?, badgeTint: Color) = switch notice.kind {
+        let spec: (offset: CGFloat, fill: Color, badge: String?, badgeTint: Color) = switch notice.kind {
         case .chargeLimitReached:
-            (-0.24, SaumPalette.normal, true, "pause.circle.fill", SaumPalette.normal)
+            (-0.24, SaumPalette.normal, "pause.circle.fill", SaumPalette.normal)
         case .fullyCharged:
-            (-0.24, SaumPalette.normal, true, "checkmark.circle.fill", SaumPalette.normal)
+            (-0.24, SaumPalette.normal, "checkmark.circle.fill", SaumPalette.normal)
         case .low20:
-            (0.18, SaumPalette.warning, false, nil, .white)
+            (0.18, SaumPalette.warning, nil, .white)
         case .critical10:
-            (0.18, SaumPalette.critical, false, "exclamationmark.circle.fill", SaumPalette.critical)
+            (0.18, SaumPalette.critical, "exclamationmark.circle.fill", SaumPalette.critical)
         }
 
         NotchBatteryGlyph(
             percent: notice.chargePercent,
             startPercentOffset: spec.offset,
             fillColor: spec.fill,
-            showsSheen: spec.sheen,
             badgeSymbol: spec.badge,
             badgeColor: spec.badgeTint,
             reduceMotion: reduceMotion
@@ -206,11 +187,11 @@ struct NotchBluetoothPeripheralGlyph: View {
         .frame(width: 42, height: 22)
         .scaleEffect(connected ? (active ? 1.0 : 0.94) : (active ? 0.94 : 1.0))
         .onAppear {
-            settleGlyph(reduceMotion: reduceMotion, animation: .spring(duration: 0.40, bounce: 0.16).delay(0.08)) {
+            settleGlyph(reduceMotion: reduceMotion, animation: .spring(duration: 0.26, bounce: 0.12).delay(0.05)) {
                 settled = true
             }
             if connected && !isLowBattery {
-                withAnimation(.linear(duration: 0.68).delay(0.10)) {
+                withAnimation(.linear(duration: 0.24).delay(0.05)) {
                     rippleProgress = 1.0
                 }
             }
@@ -244,7 +225,7 @@ struct NotchMiniBatteryRing: View {
         .frame(width: 24, height: 24)
         .scaleEffect((filled || reduceMotion) ? 1.0 : 0.94)
         .onAppear {
-            settleGlyph(reduceMotion: reduceMotion, animation: .spring(duration: 0.42, bounce: 0.14).delay(0.08)) {
+            settleGlyph(reduceMotion: reduceMotion, animation: .spring(duration: 0.26, bounce: 0.10).delay(0.05)) {
                 filled = true
             }
         }
@@ -292,7 +273,7 @@ struct NotchNetworkGlyph: View {
             }
             switch kind {
             case .connectedHotspot, .restoredOnline(.cellularHotspot):
-                withAnimation(.spring(duration: 0.46, bounce: 0.24).delay(0.08)) {
+                withAnimation(.spring(duration: 0.26, bounce: 0.16).delay(0.05)) {
                     phase = 1.0
                 }
             case .restoredOnline(.wifi), .restoredOnline(.other):
@@ -300,11 +281,11 @@ struct NotchNetworkGlyph: View {
                     phase = 1.0
                 }
             case .wentOffline:
-                withAnimation(.easeOut(duration: 0.40).delay(0.08)) {
+                withAnimation(.easeOut(duration: 0.24).delay(0.05)) {
                     phase = 1.0
                 }
             case .restoredOnline(.wiredEthernet):
-                withAnimation(.spring(duration: 0.38, bounce: 0.16).delay(0.08)) {
+                withAnimation(.spring(duration: 0.25, bounce: 0.12).delay(0.05)) {
                     phase = 1.0
                 }
             }

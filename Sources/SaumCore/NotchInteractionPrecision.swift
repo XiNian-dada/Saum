@@ -1,5 +1,54 @@
 import Foundation
 
+package enum IslandTapTarget: Equatable {
+    case overview, music, download
+
+    package static func resolve(
+        offset: CGPoint, notchWidth: CGFloat, bandHeight: CGFloat, layout: NotchRestingLayout,
+        left: Self?, right: Self?, center: Self
+    ) -> Self {
+        let x = abs(offset.x)
+        guard !layout.hidesEarBadges, offset.y <= bandHeight,
+              x > notchWidth / 2, x <= layout.bodyWidth / 2 else { return center }
+        return (offset.x < 0 ? left : right) ?? center
+    }
+}
+
+/// A continuous gesture owns one axis until lift or cancellation. Wheel detents have no gesture lifetime.
+package struct IslandScrollGesture {
+    package enum Action: Equatable {
+        case horizontal(Int)
+        case vertical(CGFloat)
+    }
+
+    private var accumulatedX: CGFloat = 0
+    private var accumulatedY: CGFloat = 0
+    private var consumed = false
+
+    package init() {}
+
+    package mutating func update(
+        dx: CGFloat, dy: CGFloat, horizontalEnabled: Bool, precise: Bool, continuous: Bool
+    ) -> Action? {
+        guard !consumed else { return nil }
+        if abs(dy) > abs(dx) {
+            accumulatedY += dy
+            guard abs(accumulatedY) > 14 else { return nil }
+            let delta = accumulatedY
+            accumulatedY = 0
+            consumed = continuous
+            return .vertical(delta)
+        }
+        guard horizontalEnabled, abs(dx) > abs(dy), abs(dx) > 0.5 else { return nil }
+        accumulatedX += dx
+        guard abs(accumulatedX) >= (precise ? 26 : 2.5) else { return nil }
+        let step = accumulatedX < 0 ? 1 : -1
+        accumulatedX = 0
+        consumed = continuous
+        return .horizontal(step)
+    }
+}
+
 package struct MusicScrubPosition {
     private var lastX: Double?
     package private(set) var fraction = 0.0

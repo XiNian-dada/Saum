@@ -470,8 +470,11 @@ extension NotchIslandController {
                 return
             }
             guard notice.isVolume else { return }
-            let earliest = (usbShownAt ?? .now).advanced(by: .milliseconds(1000))
-            if ContinuousClock.now < earliest {
+            // A volume already mounted during entry can replace the model before it settles.
+            let shown = usbShownAt ?? .now
+            let earliest = shown.advanced(by: .milliseconds(1000))
+            let now = ContinuousClock.now
+            if now >= shown.advanced(by: .milliseconds(250)), now < earliest {
                 usbUpdateTask = Task { [weak self] in
                     try? await Task.sleep(until: earliest, clock: .continuous)
                     guard !Task.isCancelled, let self else { return }

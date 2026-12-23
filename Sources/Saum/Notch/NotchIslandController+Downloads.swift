@@ -22,6 +22,9 @@ extension NotchIslandController {
             guard let self else { return }
             let current = model.phase == .downloadProgress ? model.downloadCardItem : nil
             let updated = model.downloadSelection.update(active: active, completed: completed, displayed: current)
+            if let pendingCompletedDownload, active.contains(where: { $0.destinationURL == pendingCompletedDownload.destinationURL }) {
+                self.pendingCompletedDownload = nil
+            }
             if let latest = completed.last(where: { $0.id != updated?.id || $0.startedAt != updated?.startedAt }) {
                 pendingCompletedDownload = latest
             }
@@ -81,7 +84,11 @@ extension NotchIslandController {
     func showDownload(_ item: DownloadProgressItem) {
         guard !presentationPolicy.hideDownloads else { return }
         downloadDismissTask?.cancel()
-        withAnimation(notchAnimation(Self.morphSpring)) {
+        let previous = model.downloadCardItem
+        let finishing = model.phase == .downloadProgress && previous?.phase == .downloading && item.phase == .completed
+            && previous?.id == item.id && previous?.startedAt == item.startedAt
+        let motion = finishing ? Animation.easeInOut(duration: 0.18).delay(0.07) : Self.morphSpring
+        withAnimation(notchAnimation(motion)) {
             model.clearTransientPayloads(.allTransients, preserving: .download)
             model.downloadCardItem = item
             model.phase = .downloadProgress

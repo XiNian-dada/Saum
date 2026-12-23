@@ -10,6 +10,9 @@ extension NotchIslandSurfaceView {
     var expandedContent: some View {
         let topBarHeight: CGFloat = model.hasHardwareNotch ? max(model.notchHeight, 32) : 30
         let allowWallFade = !reduceMotion
+        let horizontalInset = earRadius + 12
+        let notchClearanceWidth = model.hasHardwareNotch ? model.notchWidth + 16 : 8
+        let sideContentWidth = max(0, (model.currentWidth - 2 * horizontalInset - notchClearanceWidth) / 2)
 
         return VStack(alignment: .leading, spacing: 9) {
             // Tier 1: Flanking the hardware notch directly in the top-left & top-right ears (zero wasted top void)
@@ -42,17 +45,14 @@ extension NotchIslandSurfaceView {
 
                     expandedFocusStatus(isScreenRecording: privacySnap.screenRecordingActive)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(width: sideContentWidth, alignment: .leading)
 
-                if model.hasHardwareNotch {
-                    Spacer()
-                        .frame(width: model.notchWidth + 20)
-                } else {
-                    Spacer(minLength: 8)
-                }
+                Spacer()
+                    .frame(width: notchClearanceWidth)
 
                 // Top-Right Ear: Battery pill + Settings + Collapse
-                HStack(spacing: 5) {
+                // Each circular button already includes a 3 pt hit margin around its visible edge.
+                HStack(spacing: 1) {
                     if appState.prefs.notchShowSystemPulse, let bat = appState.battery {
                         let batteryState = MenuBarReading.batteryState(
                             for: bat,
@@ -63,21 +63,22 @@ extension NotchIslandSurfaceView {
                             .item(icon: appState.prefs.menuBarIcons[.battery])
                         let batteryGlyph = MenuBarRenderer.darkNotchGlyph(batteryItem, scale: displayScale)
                         Button(action: actions.handler(.openMainPopover)) {
-                            HStack(spacing: 3.5) {
+                            HStack(spacing: 2) {
                                 Image(nsImage: batteryGlyph)
                                     .interpolation(.high)
                                     .resizable()
                                     .scaledToFit()
-                                    .frame(height: 14)
+                                    .frame(width: 19, height: 14)
                                     .opacity(batteryItem.symbolTone == .monochrome ? 0.88 : 1.0)
                                 Text("\(bat.chargePercent)%")
                                     .font(NotchType.caption)
                                     .monospacedDigit()
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.86)
                                     .foregroundStyle(NotchInk.secondary)
                                     .appleNumericRoll(value: Double(bat.chargePercent))
                             }
-                            .fixedSize()
-                            .padding(.horizontal, 6.5)
+                            .padding(.horizontal, 5.5)
                             .padding(.vertical, 3)
                             .notchControlChrome(in: Capsule())
                         }
@@ -98,7 +99,7 @@ extension NotchIslandSurfaceView {
                         action: actions.handler(.collapse)
                     )
                 }
-                .frame(maxWidth: .infinity, alignment: .trailing)
+                .frame(width: sideContentWidth, alignment: .trailing)
             }
             .frame(height: topBarHeight)
             .padding(.top, model.hasHardwareNotch ? 0 : 6)
@@ -111,7 +112,7 @@ extension NotchIslandSurfaceView {
 
             // Tier 3: Clean Footer Strip (inline Alerts or Open Saum on left · Accented status pills + Unified Utility Rail on right)
             HStack(spacing: 6) {
-                footerStatusButton(appState.anomalies.first)
+                footerStatusButton()
 
                 Spacer(minLength: 4)
 
@@ -167,7 +168,7 @@ extension NotchIslandSurfaceView {
             .frame(minHeight: 28)
             .modifier(NotchTierReveal(delay: SaumChoreography.footerDelay, offsetY: 4))
         }
-        .padding(.horizontal, earRadius + 12)
+        .padding(.horizontal, horizontalInset)
         .padding(.bottom, 12)
         .frame(width: model.currentWidth, height: model.currentHeight, alignment: .topLeading)
         .visualEffect { content, proxy in
@@ -219,52 +220,27 @@ extension NotchIslandSurfaceView {
         }
     }
 
-    private func footerStatusButton(_ alert: Anomaly?) -> some View {
-        let isAlert = alert != nil
-        let alertColor = alert.map { $0.severity == .critical ? SaumPalette.critical : SaumPalette.warning }
-        let symbolName = alert.map {
-            $0.severity == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill"
-        } ?? "waveform.path.ecg"
-        let symbolColor = alertColor ?? NotchInk.secondary.opacity(0.85)
+    private func footerStatusButton() -> some View {
         return Button(action: actions.handler(.openMainPopover)) {
-            HStack(spacing: isAlert ? 4.5 : 5) {
-                footerStatusSymbol(alert, name: symbolName, color: symbolColor)
-                Text(isAlert ? alertSummaryText : appState.t("notch.action.open_saum"))
+            HStack(spacing: 5) {
+                Image(systemName: "waveform.path.ecg")
                     .font(NotchType.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(isAlert ? NotchInk.primary : NotchInk.secondary)
+                    .foregroundStyle(NotchInk.secondary.opacity(0.85))
+                Text(appState.t("notch.action.open_saum"))
+                    .font(NotchType.caption)
+                    .foregroundStyle(NotchInk.secondary)
                     .lineLimit(1)
                     .fixedSize()
             }
-            .padding(.horizontal, isAlert ? 8 : 6)
-            .padding(.vertical, isAlert ? 4 : 3.5)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3.5)
             .background {
-                ZStack {
-                    if let alertColor {
-                        Capsule().fill(alertColor.opacity(0.14))
-                    }
-                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: isAlert ? 0.12 : 0.10)
-                }
+                HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.10)
             }
             .clipShape(Capsule())
-            .fixedSize(horizontal: isAlert, vertical: isAlert)
+            .fixedSize()
         }
         .buttonStyle(NotchTactileButtonStyle())
-        .modifier(FooterCapsuleHitShape(isEnabled: !isAlert))
-    }
-
-    @ViewBuilder
-    private func footerStatusSymbol(_ alert: Anomaly?, name: String, color: Color) -> some View {
-        if let alert {
-            Image(systemName: name)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(color)
-                .symbolEffect(.bounce, value: reduceMotion ? 0 : alert.id.hashValue)
-        } else {
-            Image(systemName: name)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(color)
-        }
     }
 
     @ViewBuilder

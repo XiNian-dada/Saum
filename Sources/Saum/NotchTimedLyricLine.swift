@@ -121,7 +121,7 @@ struct NotchTimedLyricLine: View {
     var body: some View {
         let resolvedWidth = max(120, availableWidth ?? Self.defaultMaxWidth)
         let initialLayout = NotchLyricLayoutCache.lyric(words: words, width: resolvedWidth)
-        let highlightColor = NotchLyricHighlightColor.resolve(accentNSColor)
+        let highlightColor = NSColor.white
 
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !shouldRunDisplayLink)) { timeline in
             let elapsed = scrub ?? track.estimatedElapsed(at: timeline.date)
@@ -168,7 +168,7 @@ struct NotchCompactTimedLyricLine: View {
         track.isPlaying && !reduceMotion && !words.isEmpty
     }
     var body: some View {
-        let highlightColor = NotchLyricHighlightColor.resolve(accentNSColor)
+        let highlightColor = NSColor.white
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !shouldRunDisplayLink)) { timeline in
             let elapsed = track.estimatedElapsed(at: timeline.date)
             Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: false) { ctx, size in

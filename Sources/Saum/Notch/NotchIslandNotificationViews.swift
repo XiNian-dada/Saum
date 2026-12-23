@@ -13,12 +13,7 @@ extension NotchIslandSurfaceView {
         let topBarHeight: CGFloat = max(model.notchHeight, 32)
         let hidePreview = model.notificationPrivacyMode || (model.hideNotificationPreview && !model.isNotificationStackHovered)
         let allowWallFade = !reduceMotion
-        let headerBellColor: Color = {
-            if !model.notificationPrivacyMode, let sev = items.first?.item.severity {
-                return sev == .critical ? .red : (sev == .warning ? .orange : .accentColor)
-            }
-            return .white.opacity(0.84)
-        }()
+        let headerBellColor = NotchInk.secondary
 
         return VStack(spacing: 0) {
             HStack(spacing: 0) {
@@ -260,6 +255,11 @@ struct NotchNotificationRowView: View {
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.85))
                             .frame(width: 34, height: 34)
+                    } else if item.source == .saum {
+                        Image(systemName: item.severity == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(item.severity == .critical ? SaumPalette.critical : SaumPalette.warning)
+                            .frame(width: 34, height: 34)
                     } else if let icon {
                         // Native macOS `.icns` icons already carry Apple's squircle mask and margin. Render centered
                         // with `.fit` and no conflicting outer border box so icons align cleanly with text baselines.
@@ -334,7 +334,15 @@ struct NotchNotificationRowView: View {
                     Spacer(minLength: 4)
 
                     if privateTitle == nil {
-                        Text(item.secondaryAppTag ?? justNowLabel)
+                        if item.source == .saum {
+                            Text(L10n.string("notch.notif.view", language: language))
+                                .font(NotchType.micro.weight(.medium))
+                                .foregroundStyle(NotchInk.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                                .background(Color.white.opacity(0.12), in: Capsule())
+                        }
+                        Text(item.source == .saum ? justNowLabel : (item.secondaryAppTag ?? justNowLabel))
                             .font(NotchType.micro.weight(.medium))
                             .foregroundStyle(NotchInk.tertiary)
                             .lineLimit(1)

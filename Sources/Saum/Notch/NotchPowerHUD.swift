@@ -44,8 +44,12 @@ struct NotchPowerHUD: View {
         // before it moves up, even if available menu bar space reverses mid-flight.
         return ZStack(alignment: .top) {
             HStack(spacing: cutoutWidth) {
-                source.frame(width: wingWidth)
-                level().frame(width: wingWidth)
+                source
+                    .padding(.leading, 10)
+                    .frame(width: wingWidth, alignment: .leading)
+                level()
+                    .padding(.trailing, 10)
+                    .frame(width: wingWidth, alignment: .trailing)
             }
             .frame(height: layout.cutoutHeight)
             .visualEffect { content, proxy in

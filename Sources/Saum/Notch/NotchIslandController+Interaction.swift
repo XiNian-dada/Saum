@@ -9,10 +9,12 @@ extension NotchIslandController {
         removePointerMonitors()
         guard appState.motionBindings == nil else { return }
         dragPasteboardChangeCountAtMouseDown = NSPasteboard(name: .drag).changeCount
-        // NSEvent global monitors always invoke on the main thread; assumeIsolated avoids 120Hz Task heap churn.
+        // NSEvent global monitors always invoke on the main thread. assumeIsolated avoids 120Hz Task heap churn.
         // CoreDrag can suppress tracking-area transitions during an external file drag.
         globalMouseDragMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDragged) { [weak self] _ in
-            MainActor.assumeIsolated { self?.evaluatePointerLocation(isDragging: true) }
+            MainActor.assumeIsolated {
+                self?.evaluatePointerLocation(isDragging: true)
+            }
         }
         if let container = panel?.contentView as? NotchDropHostingContainerView {
             container.onPointerBoundary = { [weak self] in self?.syncPointerTracking() }
@@ -90,8 +92,8 @@ extension NotchIslandController {
     func removePointerMonitors() {
         pointerApproach = IslandPointerApproach()
         (panel?.contentView as? NotchDropHostingContainerView)?.onPointerBoundary = nil
-        if let g = globalMouseMoveMonitor {
-            NSEvent.removeMonitor(g)
+        if let monitor = globalMouseMoveMonitor {
+            NSEvent.removeMonitor(monitor)
             globalMouseMoveMonitor = nil
         }
         if let monitor = globalMouseDragMonitor {
@@ -174,7 +176,7 @@ extension NotchIslandController {
         guard !NotchDropShelfOutgoingDragState.isDraggingOut else { return false }
         let pb = NSPasteboard(name: .drag)
         let cc = pb.changeCount
-        // A real OS file drag always mutates `NSPasteboard(name: .drag)` after mouse-down;
+        // A real OS file drag always mutates `NSPasteboard(name: .drag)` after mouse-down.
         // moving a window title bar or selecting text leaves `changeCount` unchanged and never false-triggers.
         guard cc != dragPasteboardChangeCountAtMouseDown else { return false }
         if cc == cachedDragPasteboardChangeCount {
@@ -360,8 +362,7 @@ extension NotchIslandController {
 
     func syncPanelMousePassThrough() {
         if let gesturePanel = panel as? NotchGesturePanel {
-            let open = model.phase == .expanded || model.phase == .nowPlaying || model.phase == .dropShelf || model.phase == .mirror
-            let eligible = open && isSurfaceActive && !isPreviewSurface
+            let eligible = model.phase.acceptsKeyboardFocus && isSurfaceActive && !isPreviewSurface
                 && !appState.suppressPreferencesPersistence && settingsPreview == nil
             gesturePanel.allowsKeyboardFocus = eligible
             let pointerInside = isPointInsideIsland(NSEvent.mouseLocation, currentlyInside: isPointerInsideIsland)
@@ -390,7 +391,6 @@ extension NotchIslandController {
     // MARK: - Two-Stage Hover Peek -> Click Expand State Machine (Debounced & Anti-Jitter)
 
     func handlePointerEnteredIsland() {
-        if model.isResting, model.showsDownloadWings { openActiveDownload() }
         hoverLeaveTask?.cancel()
         hoverLeaveTask = nil
 
@@ -405,6 +405,17 @@ extension NotchIslandController {
             hoverEnterTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(70))
                 guard !Task.isCancelled, let self, self.isSurfaceActive, self.isPointerInsideIsland, self.model.phase == .collapsed else { return }
+                if self.model.showsDownloadWings, !self.model.restingLayout(isHovering: false).hidesEarBadges {
+                    self.openActiveDownload()
+                    return
+                }
+                if !self.appState.prefs.notchHoverToExpand {
+                    self.enterHoverPeek()
+                    try? await Task.sleep(for: .milliseconds(180))
+                    guard !Task.isCancelled, self.isSurfaceActive, self.isPointerInsideIsland, self.model.phase == .hoverPeek else { return }
+                    _ = self.recallDownloadOnHover()
+                    return
+                }
                 if self.recallDownloadOnHover() { return }
                 self.enterHoverPeek()
 
@@ -452,7 +463,7 @@ extension NotchIslandController {
                 self.collapse()
             }
         case .schedulePeek:
-            // Persistent final-3-minute countdown stays visible until start or explicit dismissal;
+            // Persistent final-3-minute countdown stays visible until start or explicit dismissal.
             // transient milestone toasts gently auto-dismiss after cursor leaves.
             if !model.isPersistentSchedulePeek {
                 schedulePreviewAutoDismiss(afterSeconds: 1.6)
@@ -475,13 +486,22 @@ extension NotchIslandController {
             hoverLeaveTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(targetPhase == .expanded ? 360 : 520))
                 guard !Task.isCancelled, let self, self.isSurfaceActive, !self.isPointerInsideIsland,
-                      !self.isAudioOutputMenuPresented, self.model.phase == targetPhase else { return }
+                      !self.isAudioOutputMenuPresented, self.model.phase == targetPhase, !self.hasIslandControlFocus else { return }
                 if targetPhase == .dropShelf && (self.model.isDropTargeted || DropShelfTileActions.isPreviewing(in: self.panel)) { return }
                 self.collapse()
             }
         case .collapsed, .focusHUD, .volumeHUD, .airPodsShowcase, .mirror:
             break
         }
+    }
+
+    private var hasIslandControlFocus: Bool {
+        guard let panel, panel.isVisible else { return false }
+        if panel.isKeyWindow, let selection = panel.firstResponder as? DropShelfTileActions, !selection.selectedURLs.isEmpty { return true }
+        guard panel.isKeyWindow || NSWorkspace.shared.isVoiceOverEnabled,
+              let focused = NSApp.accessibilityFocusedUIElement as? any NSAccessibilityProtocol,
+              focused.accessibilityWindow() as? NSWindow === panel else { return false }
+        return focused.accessibilityRole() != .window && focused.accessibilityRole() != .group
     }
 
     func enterHoverPeek() {
@@ -527,11 +547,15 @@ extension NotchIslandController {
         collapse(userInitiated: true)
     }
 
-    func collapse(userInitiated: Bool = false, allowCountdownRestore: Bool = true) {
+    func collapse(
+        userInitiated: Bool = false,
+        allowCountdownRestore: Bool = true,
+        preservePeripheralBacklog: Bool = false
+    ) {
         pointerApproach = IslandPointerApproach()
         downloadDismissTask?.cancel()
         if userInitiated {
-            discardTransientBacklog()
+            discardTransientBacklog(preservePeripheralBacklog: preservePeripheralBacklog)
             if model.downloadSelection.recentCompletion != nil {
                 model.downloadSelection.dismissRecentCompletion()
             }
@@ -560,7 +584,6 @@ extension NotchIslandController {
             return
         }
         cancelTransientPhaseTasks(includeDelayedNotifications: false, includeNowPlayingTick: true)
-        removeDismissMonitors()
 
         if userInitiated {
             suppressHoverUntil = CFAbsoluteTimeGetCurrent() + 0.35

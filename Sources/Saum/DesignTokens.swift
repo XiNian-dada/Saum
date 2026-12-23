@@ -45,6 +45,18 @@ enum SaumPalette {
     }
 }
 
+/// Shared spacing for popover groups. Inset rows follow the outer card's curvature.
+enum SaumSpace {
+    static let section: CGFloat = 12
+    static let content: CGFloat = 14
+    static let list: CGFloat = SaumRadius.card - SaumRadius.row
+}
+
+enum SaumStroke {
+    static let hairline: CGFloat = 0.5
+    static let increased: CGFloat = 1
+}
+
 /// Corner radius scale. Inner shapes use a smaller step than the container they sit in.
 enum SaumRadius {
     /// Popover cards and grouped sections.
