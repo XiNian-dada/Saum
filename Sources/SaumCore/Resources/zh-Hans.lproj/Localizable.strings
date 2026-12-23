@@ -1447,6 +1447,11 @@
 "screenshot.recording.resume" = "继续";
 "screenshot.recording.stop" = "停止";
 "screenshot.recording.cancel" = "取消";
+"screenshot.recording.discard.title" = "要放弃这段录屏吗？";
+"screenshot.recording.discard.detail" = "放弃后将永久删除这段录屏。如需保存，请返回并点按“停止”。";
+"screenshot.recording.keep" = "返回";
+"screenshot.recording.discard" = "放弃录屏";
+"screenshot.recording.discard.quit" = "放弃并退出";
 "screenshot.recording.saved" = "录屏已保存（%@）";
 "screenshot.recording.save_as" = "另存为…";
 "screenshot.recording.reveal" = "在访达中显示";

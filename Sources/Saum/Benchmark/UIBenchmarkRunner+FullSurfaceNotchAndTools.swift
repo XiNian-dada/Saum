@@ -504,25 +504,7 @@ extension UIBenchmarkRunner {
                 captureViewSnapshot(toolbar, filename: "fs_07_screenshot_toolbar_\(code)\(suffix).png")
             }
         }
-        let recHUD = ScreenRecordingHUDController()
-        let recRect = CGRect(x: 320, y: 320, width: 420, height: 320)
-        let recRegion = ScreenRecordingRegion(
-            displayID: CGMainDisplayID(),
-            displayLocalPointRect: recRect,
-            globalAppKitRect: recRect,
-            backingScale: 2
-        )
-        recHUD.start(region: recRegion, language: .en, captureAudio: true)
-        try? await Task.sleep(for: .milliseconds(180))
-        for win in NSApp.windows where win.level == .statusBar && win.isVisible {
-            if win.frame.height >= 120 {
-                await captureWindowSnapshot(win, filename: "fs_07_recording_countdown.png")
-            } else if win.frame.height >= 28 && win.frame.height < 100 {
-                await captureWindowSnapshot(win, filename: "fs_07_recording_hud.png")
-            }
-        }
-        recHUD.cancelRecording()
-        try? await Task.sleep(for: .milliseconds(80))
+        await captureRecordingControls()
 
         let panel = ScreenshotOCRResultPanel()
         let result = ScreenshotRecognitionResult(text: "Saum UI Audit\nCPU usage 42%\nMemory pressure normal\nhttps://example.com/report", barcodes: [])
@@ -537,6 +519,57 @@ extension UIBenchmarkRunner {
         }
         panel.close()
         try? FileManager.default.removeItem(at: directory)
+    }
+
+    /// Build the real panels with inert controls. A benchmark must never start an SCStream.
+    private func captureRecordingControls() async {
+        let coordinator = ScreenshotCoordinator()
+        weak var recording: ScreenRecordingHUDController?
+        weak var scrolling: ScrollingCaptureHUDController?
+        do {
+            let hud = coordinator.makeRecordingHUD()
+            let scroll = coordinator.makeScrollingHUD()
+            recording = hud
+            scrolling = scroll
+            let rect = CGRect(x: 320, y: 320, width: 420, height: 320)
+            let region = ScreenRecordingRegion(displayID: CGMainDisplayID(), displayLocalPointRect: rect, globalAppKitRect: rect, backingScale: 2)
+            let countdown = ScreenRecordingCountdown()
+            let (panel, button) = countdown.makePanel(in: rect, language: .en)
+            button.title = "3"
+            button.action = nil
+            panel.orderFrontRegardless()
+            try? await Task.sleep(for: .milliseconds(180))
+            await captureWindowSnapshot(panel, filename: "fs_07_recording_countdown.png")
+            ScreenshotHUDChrome.closePanel(panel)
+
+            guard let window = hud.presentMotionBenchmark(region: region, language: .en), let root = window.contentView else {
+                recordAssertionFailure("Recording controls did not mount")
+                hud.closeMotionBenchmark()
+                return
+            }
+            for (status, name) in [(ScreenRecordingStatus.recording, "hud"), (.paused, "paused"), (.finalizing, "saving")] {
+                hud.updateMotionBenchmark(status: status, elapsedSeconds: 65, audioMuted: false)
+                try? await Task.sleep(for: .milliseconds(160))
+                let controls = benchmarkViews(NSButton.self, in: root, pruningHidden: true).sorted {
+                    $0.convert($0.bounds, to: root).midX < $1.convert($1.bounds, to: root).midX
+                }
+                if controls.count != 4 || controls.last?.title != L10n.string("screenshot.recording.stop", language: .en)
+                    || controls.contains(where: { $0.isEnabled == (status == .finalizing) })
+                    || (status.hasUnsavedRecording && controls.first?.toolTip != L10n.string("screenshot.recording.discard", language: .en)) {
+                    recordAssertionFailure("Unexpected recording control order or state for \(name)")
+                }
+                await captureWindowSnapshot(window, filename: "fs_07_recording_\(name).png")
+            }
+            hud.closeMotionBenchmark()
+            hud.onFinished?()
+            scroll.onFinished?()
+        }
+        await Task.yield()
+        if recording != nil || scrolling != nil {
+            recordAssertionFailure("Recording or scrolling controller retained by completion callback")
+        } else {
+            log("CAPTURE_CONTROLLERS_RELEASED recording=true scrolling=true")
+        }
     }
 
     private func verifyClipboardPaging(_ monitor: ClipboardMonitor, store: ClipboardHistoryStore) async {

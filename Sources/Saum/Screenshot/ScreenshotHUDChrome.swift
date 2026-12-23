@@ -7,7 +7,7 @@ import SaumCore
 enum ScreenshotHUDChrome {
     static func makeDarkHUDContainer() -> NSVisualEffectView {
         let view = NSVisualEffectView(frame: .zero)
-        styleHUDSurface(view, cornerRadius: SaumRadius.card)
+        styleHUDSurface(view, cornerRadius: SaumRadius.card, masksToBounds: true)
         return view
     }
 
@@ -27,9 +27,9 @@ enum ScreenshotHUDChrome {
         styleLayer(
             view,
             cornerRadius: cornerRadius,
-            backgroundColor: reduceTransparency ? NSColor(calibratedWhite: 0.14, alpha: 1.0) : nil,
+            backgroundColor: NSColor(calibratedWhite: 0.10, alpha: reduceTransparency ? 1 : 0.76),
             borderColor: .white.withAlphaComponent(borderAlpha),
-            borderWidth: 1,
+            borderWidth: SaumStroke.hairline,
             masksToBounds: masksToBounds
         )
     }
@@ -38,7 +38,7 @@ enum ScreenshotHUDChrome {
         size: NSSize, anchorRect: NSRect, movableByWindowBackground: Bool = false
     ) -> NSPanel {
         let origin = makePanelOrigin(size: size, anchorRect: anchorRect)
-        let panel = NSPanel(
+        let panel = CaptureHUDPanel(
             contentRect: NSRect(origin: origin, size: size),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
@@ -173,7 +173,8 @@ enum ScreenshotHUDChrome {
     static func presentFloatingPanel(
         containing contentView: NSView,
         anchorRect: NSRect,
-        movableByWindowBackground: Bool = false
+        movableByWindowBackground: Bool = false,
+        onEscape: (() -> Void)? = nil
     ) -> NSPanel {
         contentView.layoutSubtreeIfNeeded()
         let panel = makeFloatingPanel(
@@ -181,6 +182,7 @@ enum ScreenshotHUDChrome {
             anchorRect: anchorRect,
             movableByWindowBackground: movableByWindowBackground
         )
+        (panel as? CaptureHUDPanel)?.onEscape = onEscape
         panel.contentView = contentView
         panel.orderFrontRegardless()
         return panel
@@ -415,7 +417,8 @@ enum ScreenshotHUDChrome {
             symbolName: "stop.fill",
             symbolPointSize: 10,
             font: NSFont.systemFont(ofSize: 12, weight: .semibold),
-            backgroundColor: .systemRed,
+            foregroundColor: .black,
+            backgroundColor: .white,
             target: target,
             action: action
         )
@@ -453,6 +456,7 @@ enum ScreenshotHUDChrome {
         symbolPointSize: CGFloat = 12,
         symbolWeight: NSFont.Weight = .semibold,
         font: NSFont,
+        foregroundColor: NSColor = .white,
         backgroundColor: NSColor,
         target: AnyObject,
         action: Selector,
@@ -464,6 +468,7 @@ enum ScreenshotHUDChrome {
             symbolPointSize: symbolPointSize,
             symbolWeight: symbolWeight,
             font: font,
+            foregroundColor: foregroundColor,
             backgroundColor: backgroundColor,
             cornerRadius: 6,
             horizontalPadding: 10,
@@ -483,5 +488,16 @@ enum ScreenshotHUDChrome {
             .withSymbolConfiguration(.init(pointSize: pointSize, weight: weight))
         image?.isTemplate = true
         return image
+    }
+}
+
+/// Only a focused recording panel handles Escape. Never intercept keys in the recorded app.
+private final class CaptureHUDPanel: NSPanel {
+    var onEscape: (() -> Void)?
+    override var canBecomeKey: Bool { onEscape != nil }
+
+    override func cancelOperation(_ sender: Any?) {
+        guard let onEscape else { return super.cancelOperation(sender) }
+        onEscape()
     }
 }

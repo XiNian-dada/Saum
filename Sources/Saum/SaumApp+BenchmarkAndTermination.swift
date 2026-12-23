@@ -116,6 +116,10 @@ extension AppDelegate {
         if isFinalizingTermination {
             return .terminateLater
         }
+        guard screenshotCoordinator.canTerminate() else {
+            appState?.keepOverridesOnTermination = false
+            return .terminateCancel
+        }
         if barrierStatusItem == nil && statusItem == nil {
             return .terminateNow
         }

@@ -16,8 +16,8 @@ final class ScreenRecordingCountdown {
     func makePanel(in region: NSRect, language: AppLanguage) -> (NSPanel, NSButton) {
         let hint = ScreenshotHUDChrome.makeLabel(
             L10n.string("screenshot.recording.countdown.hint", language: language),
-            font: .systemFont(ofSize: 10),
-            color: .secondaryLabelColor,
+            font: .systemFont(ofSize: NSFont.systemFontSize),
+            color: .white.withAlphaComponent(0.87),
             alignment: .center
         )
         hint.sizeToFit()
@@ -42,7 +42,7 @@ final class ScreenRecordingCountdown {
         let skipTitle = L10n.string("screenshot.recording.countdown.skip", language: language)
         let button = NSButton(frame: NSRect(x: 0, y: 34, width: cardWidth, height: cardHeight - 38))
         button.isBordered = false
-        button.font = .systemFont(ofSize: 60, weight: .medium)
+        button.font = .monospacedDigitSystemFont(ofSize: 68, weight: .semibold)
         button.wantsLayer = true
         button.contentTintColor = .white
         button.target = self
@@ -85,7 +85,6 @@ final class ScreenRecordingCountdown {
             if Task.isCancelled || cancelRequested { return false }
             if skipRequested { return true }
             button.title = String(number)
-            button.font = .systemFont(ofSize: 60, weight: .medium)
             if !reduced { animateTick(button) }
             deadline += .milliseconds(700)
             while clock.now < deadline {
@@ -113,7 +112,7 @@ final class ScreenRecordingCountdown {
         opacity.toValue = 1
         let tick = CAAnimationGroup()
         tick.animations = [scale, opacity]
-        tick.duration = 0.13
+        tick.duration = 0.16
         tick.timingFunction = CAMediaTimingFunction(name: .easeOut)
         layer.add(tick, forKey: "countdownTick")
     }

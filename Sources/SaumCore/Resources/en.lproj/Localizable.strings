@@ -1447,6 +1447,11 @@
 "screenshot.recording.resume" = "Resume";
 "screenshot.recording.stop" = "Stop";
 "screenshot.recording.cancel" = "Cancel";
+"screenshot.recording.discard.title" = "Discard this recording?";
+"screenshot.recording.discard.detail" = "Discarding permanently deletes this clip. To save it, go back and click Stop.";
+"screenshot.recording.keep" = "Go Back";
+"screenshot.recording.discard" = "Discard Recording";
+"screenshot.recording.discard.quit" = "Discard and Quit";
 "screenshot.recording.saved" = "Saved recording (%@)";
 "screenshot.recording.save_as" = "Save As…";
 "screenshot.recording.reveal" = "Show in Finder";

@@ -174,8 +174,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
 
         addActionIconButton(symbolName: "scroll", key: "screenshot.action.scroll_capture", action: #selector(handleScrollCapture))
 
-        let recordButton = addActionIconButton(symbolName: "record.circle", key: "screenshot.action.record", action: #selector(handleRecord))
-        recordButton.contentTintColor = NSColor.systemRed.withAlphaComponent(0.92)
+        addActionIconButton(symbolName: "record.circle", key: "screenshot.action.record", action: #selector(handleRecord))
 
         actionRow.addArrangedSubview(makeSeparator())
 

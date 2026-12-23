@@ -10,6 +10,9 @@ public enum ScreenRecordingStatus: String, Sendable, Equatable {
     case recording
     case paused
     case finalizing
+
+    /// A countdown has no recording to lose. Once capture starts even a short clip can be valuable.
+    package var hasUnsavedRecording: Bool { self == .recording || self == .paused }
 }
 
 public struct ScreenRecordingRegion: Sendable, Equatable {

@@ -14,6 +14,26 @@ final class ScreenshotCoordinator {
     private var pinnedPanels: [UUID: ScreenshotPinWindowController] = [:]
     private var ocrResultPanel: ScreenshotOCRResultPanel?
 
+    func canTerminate() -> Bool {
+        activeRecordingHUD?.canTerminate() ?? true
+    }
+
+    func makeRecordingHUD() -> ScreenRecordingHUDController {
+        let hud = ScreenRecordingHUDController()
+        hud.onFinished = { [weak self, weak hud] in
+            if self?.activeRecordingHUD === hud { self?.activeRecordingHUD = nil }
+        }
+        return hud
+    }
+
+    func makeScrollingHUD() -> ScrollingCaptureHUDController {
+        let hud = ScrollingCaptureHUDController()
+        hud.onFinished = { [weak self, weak hud] in
+            if self?.activeScrollingHUD === hud { self?.activeScrollingHUD = nil }
+        }
+        return hud
+    }
+
     func tearDown() {
         let pins = Array(pinnedPanels.values)
         for pin in pins { pin.close() }
@@ -137,12 +157,7 @@ final class ScreenshotCoordinator {
                 overlay.onStartRecording = { [weak self] region in
                     guard let self else { return }
                     self.activeOverlay = nil
-                    let hud = ScreenRecordingHUDController()
-                    hud.onFinished = { [weak self] in
-                        if self?.activeRecordingHUD === hud {
-                            self?.activeRecordingHUD = nil
-                        }
-                    }
+                    let hud = self.makeRecordingHUD()
                     if let notchController, notchController.isSurfaceActive,
                        notchController.appState.hasHardwareNotchScreen,
                        notchController.appState.prefs.notchDropShelfEnabled {
@@ -157,14 +172,9 @@ final class ScreenshotCoordinator {
                 overlay.onStartScrollingCapture = { [weak self] region in
                     guard let self else { return }
                     self.activeOverlay = nil
-                    let hud = ScrollingCaptureHUDController()
+                    let hud = self.makeScrollingHUD()
                     hud.onCompleteStow = { _, image, sourceRect in
                         ScreenshotFlyInAnimator.animateFlyInToLiveCursor(image: image, from: sourceRect)
-                    }
-                    hud.onFinished = { [weak self] in
-                        if self?.activeScrollingHUD === hud {
-                            self?.activeScrollingHUD = nil
-                        }
                     }
                     self.activeScrollingHUD = hud
                     hud.start(region: region, language: language)

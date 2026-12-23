@@ -92,6 +92,8 @@ final class ScreenRecordingHUDController {
     private var hudPanel: NSPanel?
     private var toastPanel: NSPanel?
     private var startTask: Task<Void, Never>?
+    private var isFinishing = false
+    private var isConfirmingDiscard = false
     private var toastDismissTask: Task<Void, Never>?
     private var gifExportTask: Task<Void, Never>?
     private var gifExportGeneration: UInt64 = 0
@@ -181,17 +183,21 @@ final class ScreenRecordingHUDController {
     }
 
     func stopRecording() {
+        guard !isFinishing, !isConfirmingDiscard else { return }
         if session.status == .idle {
             cancelRecording()
             return
         }
-        guard session.status == .recording || session.status == .paused else { return }
+        guard session.status.hasUnsavedRecording else { return }
+        // Reserve the action before scheduling the task. The hotkey and HUD can fire in the same turn.
+        isFinishing = true
         stopElapsedTimer()
         let savedRegion = activeRegion
         let savedDuration = ScreenRecordingConfiguration.formatElapsed(elapsedSeconds)
 
         Task { @MainActor [weak self] in
             guard let self else { return }
+            defer { self.isFinishing = false }
             do {
                 let url = try await self.session.stop()
                 self.tearDownLiveUI()
@@ -215,7 +221,8 @@ final class ScreenRecordingHUDController {
     }
 
     func cancelRecording() {
-        guard session.status != .finalizing else { return }
+        guard !isFinishing, session.status != .finalizing else { return }
+        isFinishing = true
         startTask?.cancel()
         startTask = nil
         stopElapsedTimer()
@@ -223,14 +230,39 @@ final class ScreenRecordingHUDController {
         dismissToast()
         Task { @MainActor [self] in
             await self.session.cancel()
+            self.isFinishing = false
             self.onFinished?()
         }
+    }
+
+    func canTerminate() -> Bool {
+        guard !isFinishing, !isConfirmingDiscard, session.status != .finalizing else { return false }
+        return !session.status.hasUnsavedRecording || confirmDiscard(quitting: true)
+    }
+
+    private func confirmDiscard(quitting: Bool) -> Bool {
+        guard !isConfirmingDiscard else { return false }
+        isConfirmingDiscard = true
+        defer { isConfirmingDiscard = false }
+        let alert = NSAlert()
+        alert.messageText = L10n.string("screenshot.recording.discard.title", language: language)
+        alert.informativeText = L10n.string("screenshot.recording.discard.detail", language: language)
+        alert.addButton(withTitle: L10n.string("screenshot.recording.keep", language: language))
+        let key = quitting ? "screenshot.recording.discard.quit" : "screenshot.recording.discard"
+        alert.addButton(withTitle: L10n.string(key, language: language)).hasDestructiveAction = true
+        alert.window.level = .statusBar
+        let response = alert.runModal()
+        return response == .alertSecondButtonReturn && session.status.hasUnsavedRecording
     }
 
     private func presentHUD(for region: ScreenRecordingRegion) {
         let container = ScreenshotHUDChrome.makeDarkHUDContainer()
         let stack = ScreenshotHUDChrome.makeStack(
             spacing: 10, edgeInsets: NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
+        )
+        let cancelBtn = ScreenshotHUDChrome.addIconButton(
+            to: stack, symbol: "xmark", titleKey: "screenshot.recording.cancel",
+            language: language, target: self, action: #selector(handleCancel)
         )
         stack.addArrangedSubview(captureHUDDragGrip())
 
@@ -279,15 +311,11 @@ final class ScreenRecordingHUDController {
         )
         stack.addArrangedSubview(stopBtn)
 
-        let cancelBtn = ScreenshotHUDChrome.addIconButton(
-            to: stack, symbol: "xmark", titleKey: "screenshot.recording.cancel",
-            language: language, target: self, action: #selector(handleCancel)
-        )
-        controls = [audioBtn, pauseBtn, stopBtn, cancelBtn]
-        audioBtn.isEnabled = false
-        audioBtn.alphaValue = 0.45
-        pauseBtn.isEnabled = false
-        pauseBtn.alphaValue = 0.45
+        controls = [cancelBtn, audioBtn, pauseBtn, stopBtn]
+        for button in [audioBtn, pauseBtn, stopBtn] {
+            button.isEnabled = false
+            button.alphaValue = 0.45
+        }
         let spinner = ScreenshotHUDChrome.makeSpinner()
         savingSpinner = spinner
         stack.addArrangedSubview(spinner)
@@ -305,7 +333,8 @@ final class ScreenRecordingHUDController {
         let panel = ScreenshotHUDChrome.presentFloatingPanel(
             containing: container,
             anchorRect: region.globalAppKitRect,
-            movableByWindowBackground: true
+            movableByWindowBackground: true,
+            onEscape: { [weak self] in self?.stopRecording() }
         )
         hudPanel = panel
     }
@@ -410,6 +439,9 @@ final class ScreenRecordingHUDController {
         let finalizing = status == .finalizing
         controls.forEach { $0.isEnabled = !finalizing }
         controls.forEach { $0.alphaValue = finalizing ? 0.35 : 1 }
+        let cancelKey = status.hasUnsavedRecording ? "screenshot.recording.discard" : "screenshot.recording.cancel"
+        ScreenshotHUDChrome.updateIconButton(controls.first, symbol: "xmark", tooltip: L10n.string(cancelKey, language: language))
+        if status.hasUnsavedRecording { refreshAudioButton() }
         savingSpinner?.isHidden = !finalizing
         if finalizing { savingSpinner?.startAnimation(nil) }
         else { savingSpinner?.stopAnimation(nil) }
@@ -509,7 +541,11 @@ final class ScreenRecordingHUDController {
 
     @objc private func handleTogglePause() { session.togglePause() }
     @objc private func handleStop() { stopRecording() }
-    @objc private func handleCancel() { cancelRecording() }
+    @objc private func handleCancel() {
+        guard !isFinishing, session.status != .finalizing else { return }
+        if session.status.hasUnsavedRecording, !confirmDiscard(quitting: false) { return }
+        cancelRecording()
+    }
     @objc private func handleDismissToast() { dismissToast(notifyFinished: true) }
 
     @objc private func handleExportGIF(_ sender: NSButton) {

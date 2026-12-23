@@ -4,6 +4,13 @@ import XCTest
 @testable import SaumCore
 
 final class ScrollingAndRecordingTests: XCTestCase {
+    func testDiscardRequiresConfirmationForBothLiveAndPausedRecording() {
+        XCTAssertFalse(ScreenRecordingStatus.idle.hasUnsavedRecording)
+        XCTAssertTrue(ScreenRecordingStatus.recording.hasUnsavedRecording)
+        XCTAssertTrue(ScreenRecordingStatus.paused.hasUnsavedRecording)
+        XCTAssertFalse(ScreenRecordingStatus.finalizing.hasUnsavedRecording)
+    }
+
     func testFrameSignatureUsesNarrowGrayscaleAndPrefixVariation() throws {
         let image = try makeImage(width: 5120, height: 32) { x, y in
             let value = UInt8((x < 5000 ? y * 5 : 240) % 256)
