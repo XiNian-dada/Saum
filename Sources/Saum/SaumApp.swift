@@ -61,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var appearanceObservation: NSKeyValueObservation?
     let cleaningModeController = CleaningModeController()
     var unmountPopoverTask: Task<Void, Never>?
-    var suppressToggleUntil: CFAbsoluteTime = 0
+    var autoClosedPopoverPress: Int?
     var isTrackingStatusBar = false
     var statusBarObservationGeneration: UInt64 = 0
     var lastStatusBarFeatureSyncKey: StatusBarFeatureSyncKey?
@@ -69,6 +69,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     static let sharedDelegate = AppDelegate()
 
     static func main() {
+        if CommandLine.arguments.contains("--saum-trusted-apple-device-probe") {
+            TrustedAppleDeviceProbe.emitJSON()
+            return
+        }
+
         // Control Center associates status items with the launching app. A benchmark
         // sharing the daily bundle identity can hide the live menu item as well.
         let isBenchmarkBundle = Bundle.main.bundleIdentifier == benchmarkBundleID
@@ -235,7 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         state.onBatteryTelemetrySampled = { [weak notch] _ in notch?.syncDynamicTelemetryHints() }
         state.onToggleYieldSpace = { [weak self] in self?.toggleYieldMenuBarSpace() }
         state.onOverflowIdleDelayChanged = { [weak self] in self?.overflowController?.resetIdleCountdown() }
-        state.onPreviewOverflowBar = { [weak self] in self?.overflowController?.show(asSettingsPreview: true) }
+        state.onPreviewOverflowBar = { [weak self] in self?.showOverflowBar(asSettingsPreview: true) }
         state.onRefreshOverflowPermissions = { [weak self] in self?.overflowController?.refreshPermissionAndScreenInfo() }
         state.onRequestScreenRecordingPermission = { [weak self] in self?.overflowController?.requestScreenRecordingPermission() }
         state.onRequestAccessibilityPermission = { [weak self] in self?.overflowController?.requestAccessibilityPermission() }
@@ -279,7 +284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         hotkeyManager.onAction = { [weak self] action in
             guard let self else { return }
             switch action {
-            case .togglePopover: self.togglePopover(nil)
+            case .togglePopover: self.togglePopover()
             case .toggleOverflowShelf: self.handleSecondaryStatusBarClick(takingKeyboardFocus: true)
             case .toggleFocusTimer: self.notchIslandController?.toggleDefaultFocusTimer()
             case .toggleCollapsedLyrics: self.notchIslandController?.toggleCollapsedLyrics()
@@ -362,7 +367,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let pop = NSPopover()
         pop.contentSize = NSSize(width: 480, height: 610)
         pop.behavior = isBenchMode ? .applicationDefined : .transient
-        pop.animates = true
+        pop.animates = false // The window fade and content glide already handle entry.
         pop.delegate = self
         self.popover = pop
         return pop
@@ -393,14 +398,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         )
     }
 
-    func handlePrimaryStatusBarClick() {
+    func handlePrimaryStatusBarClick(press: Int? = nil) {
         guard let state = appState else { return }
+        defer { autoClosedPopoverPress = nil }
+        if let press, press == autoClosedPopoverPress { return }
         if state.isYieldingMenuBarSpace || isBarrierTemporarilyUnfolded {
-            isBarrierTemporarilyUnfolded = false
             setYieldMenuBarSpace(false, scheduleAutoRestore: false)
             return
         }
-        togglePopover(nil)
+        togglePopover()
     }
 
     func handleSecondaryStatusBarClick(takingKeyboardFocus: Bool = false) {
@@ -413,12 +419,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             popover?.performClose(nil)
             toggleYieldMenuBarSpace()
         case .bartenderBar:
-            popover?.performClose(nil)
-            if state.isYieldingMenuBarSpace || isBarrierTemporarilyUnfolded {
-                isBarrierTemporarilyUnfolded = false
-                setYieldMenuBarSpace(false, scheduleAutoRestore: false)
+            if overflowController?.isShown == true {
+                overflowController?.close()
+            } else {
+                showOverflowBar(takingKeyboardFocus: takingKeyboardFocus)
             }
-            overflowController?.toggle(takingKeyboardFocus: takingKeyboardFocus)
         }
     }
 

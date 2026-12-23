@@ -2,6 +2,33 @@ import AppKit
 import SaumCore
 
 extension AppDelegate {
+    func showOverflowBar(takingKeyboardFocus: Bool = false, asSettingsPreview: Bool = false) {
+        guard let overflowController else { return }
+        reopenAfterMenuBarLayout = false
+        if popover?.isShown == true { popover?.close() }
+        if appState?.isYieldingMenuBarSpace == true || isBarrierTemporarilyUnfolded {
+            setYieldMenuBarSpace(false, scheduleAutoRestore: false)
+        }
+        overflowController.show(takingKeyboardFocus: takingKeyboardFocus, asSettingsPreview: asSettingsPreview)
+    }
+
+    var isStatusPanelShown: Bool {
+        isPopoverVisible || overflowController?.isShown == true
+    }
+
+    var isPopoverVisible: Bool {
+        popover?.isShown == true && popover?.contentViewController?.viewIfLoaded?.window?.isVisible == true
+    }
+
+    func syncStatusHighlight() {
+        statusItem?.button?.highlight(isStatusPanelShown)
+        // AppKit finishes tracking the status button after dispatching its action.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.statusItem?.button?.highlight(self.isStatusPanelShown)
+        }
+    }
+
     func installMainMenu() {
         guard let state = appState else { return }
         let language = state.language
@@ -116,7 +143,7 @@ extension AppDelegate {
         button.highlight(true)
         let popupY = button.isFlipped ? button.bounds.maxY + 4 : button.bounds.minY - 4
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: popupY), in: button)
-        button.highlight(overflowController?.isShown == true)
+        button.highlight(isStatusPanelShown)
     }
 
     private static func menuShortcut(for binding: CustomHotkeyBinding) -> (String, NSEvent.ModifierFlags)? {
@@ -154,7 +181,17 @@ extension AppDelegate {
     }
     @objc private func quickChargeLimit() {
         guard let state = appState else { return }
-        state.setChargeLimitEnabled(!state.prefs.chargeLimitEnabled)
+        let change = ManualHardwareChange.chargeLimit(enabled: !state.prefs.chargeLimitEnabled)
+        let alert = NSAlert()
+        alert.messageText = state.t(change.confirmationTitleKey)
+        alert.informativeText = state.t(change.confirmationMessageKey)
+        alert.addButton(withTitle: state.t(change.confirmationActionTitleKey))
+        alert.addButton(withTitle: state.t("common.cancel"))
+        let confirmed = alert.runModal() == .alertFirstButtonReturn
+        change.performIfConfirmed(confirmed) { request in
+            guard case .chargeLimit(let enabled) = request else { return }
+            state.setChargeLimitEnabled(enabled)
+        }
     }
     @objc private func quickNotch() {
         appState?.prefs.notchIslandEnabled.toggle()

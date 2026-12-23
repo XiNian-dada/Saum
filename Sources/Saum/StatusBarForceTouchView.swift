@@ -12,11 +12,10 @@ final class StatusBarForceTouchOverlayView: NSView {
         }
     }
     var isSecondaryActionEnabled: Bool = true
-    var onPrimaryClick: (() -> Void)?
+    var onPrimaryClick: ((Int) -> Void)?
     var onForceOrSecondaryClick: (() -> Void)?
 
-    private var isTrackingPrimary = false
-    private var didTriggerDeepPress = false
+    private var trackedPress: Int?
     private var activePressMonitor: Any?
 
     override init(frame frameRect: NSRect) {
@@ -33,8 +32,7 @@ final class StatusBarForceTouchOverlayView: NSView {
         super.viewWillMove(toWindow: newWindow)
         if newWindow == nil {
             tearDownActivePressMonitor()
-            isTrackingPrimary = false
-            didTriggerDeepPress = false
+            trackedPress = nil
             hostButton?.highlight(false)
         }
     }
@@ -65,12 +63,11 @@ final class StatusBarForceTouchOverlayView: NSView {
             return
         }
         guard isSecondaryActionEnabled else {
-            onPrimaryClick?()
+            onPrimaryClick?(event.eventNumber)
             return
         }
 
-        isTrackingPrimary = true
-        didTriggerDeepPress = false
+        trackedPress = event.eventNumber
         hostButton?.highlight(true)
         installActivePressMonitor()
     }
@@ -86,9 +83,7 @@ final class StatusBarForceTouchOverlayView: NSView {
 
     override func rightMouseDown(with event: NSEvent) {
         tearDownActivePressMonitor()
-        isTrackingPrimary = false
-        didTriggerDeepPress = false
-        hostButton?.highlight(false)
+        trackedPress = nil
 
         performSecondaryClick()
     }
@@ -102,10 +97,9 @@ final class StatusBarForceTouchOverlayView: NSView {
     }
 
     private func handlePressureStage(_ stage: Int) {
-        guard isSecondaryActionEnabled, isTrackingPrimary, !didTriggerDeepPress else { return }
+        guard isSecondaryActionEnabled, trackedPress != nil else { return }
         if stage >= 2 {
-            didTriggerDeepPress = true
-            isTrackingPrimary = false
+            trackedPress = nil
             tearDownActivePressMonitor()
             hostButton?.highlight(false)
             performNotchHaptic(.levelChange, enabled: true)
@@ -114,19 +108,16 @@ final class StatusBarForceTouchOverlayView: NSView {
     }
 
     private func finishPrimaryTracking(upLocationInWindow: NSPoint, eventWindow: NSWindow?) {
+        guard let press = trackedPress else { return }
         tearDownActivePressMonitor()
-        let wasTracking = isTrackingPrimary
-        let triggeredDeep = didTriggerDeepPress
-        isTrackingPrimary = false
-        didTriggerDeepPress = false
-        hostButton?.highlight(false)
+        trackedPress = nil
+        hostButton?.highlight(AppDelegate.sharedDelegate.isStatusPanelShown)
 
-        guard wasTracking, !triggeredDeep else { return }
         guard let window else { return }
         let location = eventWindow === window ? upLocationInWindow : window.convertPoint(fromScreen: NSEvent.mouseLocation)
         let localPoint = convert(location, from: nil)
         if bounds.insetBy(dx: -12, dy: -12).contains(localPoint) {
-            onPrimaryClick?()
+            onPrimaryClick?(press)
         }
     }
 
@@ -138,7 +129,7 @@ final class StatusBarForceTouchOverlayView: NSView {
             guard let self else { return event }
             if event.type == .pressure {
                 self.handlePressureStage(event.stage)
-            } else if event.type == .leftMouseUp && self.isTrackingPrimary {
+            } else if event.type == .leftMouseUp && self.trackedPress != nil {
                 self.finishPrimaryTracking(upLocationInWindow: event.locationInWindow, eventWindow: event.window)
             }
             return event

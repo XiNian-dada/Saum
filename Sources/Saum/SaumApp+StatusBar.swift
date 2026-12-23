@@ -26,7 +26,7 @@ struct StatusBarFeatureSyncKey: Equatable {
             prefs.notchNotificationHidePreview, prefs.notchNotificationPrivacyMode, prefs.notchNotificationMuteInFocus,
             prefs.notchNotificationIncludeMirroredDevices, prefs.globalHotkeysEnabled, prefs.hotkeyTogglePopover,
             prefs.hotkeyToggleShelf, prefs.hotkeyToggleFocusTimer, prefs.hotkeyToggleCollapsedLyrics,
-            prefs.hotkeyToggleClipboard, prefs.hotkeyCaptureScreenshot
+            prefs.hotkeyToggleClipboard, prefs.hotkeyCaptureScreenshot, prefs.hotkeyToggleCleaningMode
         ]
         self.language = language
         weatherMode = prefs.weatherLocationMode
@@ -63,8 +63,8 @@ extension AppDelegate {
             let overlay = StatusBarForceTouchOverlayView(frame: button.bounds)
             overlay.autoresizingMask = [.width, .height]
             overlay.hostButton = button
-            overlay.onPrimaryClick = { [weak self] in
-                self?.handlePrimaryStatusBarClick()
+            overlay.onPrimaryClick = { [weak self] press in
+                self?.handlePrimaryStatusBarClick(press: press)
             }
             overlay.onForceOrSecondaryClick = { [weak self] in
                 self?.handleSecondaryStatusBarClick()
@@ -351,6 +351,7 @@ extension AppDelegate {
     }
 
     func finishMenuBarLayout() {
+        guard reopenAfterMenuBarLayout else { return }
         reopenAfterMenuBarLayout = false
         openPopoverProgrammatically(activateApp: true)
     }
@@ -500,15 +501,9 @@ extension AppDelegate {
         }
     }
 
-    @objc func togglePopover(_ sender: AnyObject?) {
-        let now = CFAbsoluteTimeGetCurrent()
-        if !(popover?.isShown ?? false) && now < suppressToggleUntil {
-            suppressToggleUntil = 0
-            return
-        }
-
-        if let pop = popover, pop.isShown {
-            pop.performClose(sender)
+    func togglePopover() {
+        if isPopoverVisible {
+            popover?.performClose(nil)
             return
         }
 
@@ -517,9 +512,13 @@ extension AppDelegate {
 
     func openPopoverProgrammatically(activateApp: Bool = false) {
         guard let button = statusItem?.button, let state = appState else { return }
+        overflowController?.close(animated: false)
+        if state.isYieldingMenuBarSpace || isBarrierTemporarilyUnfolded {
+            setYieldMenuBarSpace(false, scheduleAutoRestore: false)
+        }
         let pop = ensurePopover()
-        if pop.isShown { return }
-
+        if isPopoverVisible { return syncStatusHighlight() }
+        if pop.isShown { pop.close() }
         unmountPopoverTask?.cancel()
         unmountPopoverTask = nil
         if pop.contentViewController == nil {
@@ -577,22 +576,22 @@ extension AppDelegate {
     }
 
     func popoverDidShow(_ notification: Notification) {
-        statusItem?.button?.highlight(true)
+        syncStatusHighlight()
     }
 
     func popoverWillClose(_ notification: Notification) {
-        // Prevent `.transient` auto-close on status bar click from immediately re-opening the popover.
+        // Suppress only the press that dismissed a transient popover, even for a long click.
         if let event = NSApp.currentEvent,
-           event.type == .leftMouseDown || event.type == .rightMouseDown,
+           event.type == .leftMouseDown,
            let buttonWindow = statusItem?.button?.window,
            event.window === buttonWindow
         {
-            suppressToggleUntil = CFAbsoluteTimeGetCurrent() + 0.30
+            autoClosedPopoverPress = event.eventNumber
         }
     }
 
     func popoverDidClose(_ notification: Notification) {
-        statusItem?.button?.highlight(false)
+        syncStatusHighlight()
         appState?.setPopoverOpen(false, preservingSettings: reopenAfterMenuBarLayout)
         scheduleIdleMemoryReclaim()
     }

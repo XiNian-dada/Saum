@@ -158,14 +158,6 @@ final class MenuBarOverflowController {
 
     // MARK: - Show / Hide Floating Overflow Bar
 
-    func toggle(takingKeyboardFocus: Bool = false) {
-        if isShown {
-            close()
-        } else {
-            show(takingKeyboardFocus: takingKeyboardFocus)
-        }
-    }
-
     var panelContentViewForBench: NSView? {
         panel?.contentView
     }
@@ -417,7 +409,7 @@ final class MenuBarOverflowController {
     func removePanel(_ panel: NSPanel) {
         removeDismissalMonitors()
         panel.orderOut(nil)
-        statusItem?.button?.highlight(false)
+        statusItem?.button?.highlight(state.isPopoverOpen)
         panel.contentViewController = nil
         self.panel = nil
         shelfScreenID = nil

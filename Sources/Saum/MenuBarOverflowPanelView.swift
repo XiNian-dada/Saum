@@ -59,12 +59,12 @@ struct OverflowShelfPanelView: View {
                         if isLoading {
                             ProgressView().controlSize(.small)
                         } else {
-                            Image(systemName: "checkmark.circle.fill")
+                            Image(systemName: "menubar.rectangle")
                                 .font(.body)
-                                .foregroundStyle(SaumPalette.normal)
+                                .foregroundStyle(.secondary)
                         }
                         Text(state.t(isLoading ? "overflow.loading" : "overflow.empty"))
-                            .readableSecondaryText(font: .callout.weight(.medium))
+                            .readableSecondaryText(font: .callout)
                     }
                     .padding(.leading, 2)
                     .frame(minHeight: 30)

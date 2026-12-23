@@ -194,7 +194,7 @@ import SaumCore
             }
             let bounds = path.boundingBoxOfPath
             guard !bounds.isEmpty else { continue }
-            for (id, width, y) in [(bar, CGFloat(16.4), CGFloat(12.15)), (badge, 13.6, 9)] {
+            for (id, width, y) in [(bar, CGFloat(16.4), CGFloat(12.15)), (badge, 13.6, 10.75)] {
                 let scale = width / bounds.width
                 var transform = CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: 9 - bounds.midX * scale, ty: y - bounds.midY * scale)
                 paths[id] = path.copy(using: &transform)
@@ -205,32 +205,28 @@ import SaumCore
 
     private static func drawLabel(_ icon: MenuBarIcon, fraction: CGFloat, in ctx: CGContext) {
         guard let letters = labels[icon] else { return }
-        ctx.addPath(letters)
-        ctx.fillPath()
+        let bar: CGRect
         if [.cpuLabel, .ramLabel, .gpuLabel].contains(icon) {
-            let bar = CGRect(x: 0.8, y: 2.95, width: 16.4, height: 3.4)
-            let track = CGPath(roundedRect: bar, cornerWidth: 1.7, cornerHeight: 1.7, transform: nil)
-            ctx.addPath(track)
-            ctx.clip()
-            ctx.setAlpha(0.26)
-            ctx.fill(bar)
-            ctx.setAlpha(1)
-            ctx.fill(CGRect(x: bar.minX, y: bar.minY, width: bar.width * fraction, height: bar.height))
+            ctx.addPath(letters)
+            ctx.fillPath()
+            bar = CGRect(x: 0.8, y: 2.95, width: 16.4, height: 3.4)
         } else {
-            let shell = CGRect(x: 0.8, y: 2.5, width: 16.4, height: 13)
-            ctx.setAlpha(0.6)
-            ctx.addPath(CGPath(roundedRect: shell, cornerWidth: 3, cornerHeight: 3, transform: nil))
-            ctx.setLineWidth(1.25)
-            ctx.strokePath()
-            let inner = shell.insetBy(dx: 1.5, dy: 1.5)
-            ctx.setAlpha(1)
-            ctx.addPath(CGPath(roundedRect: inner, cornerWidth: 1.6, cornerHeight: 1.6, transform: nil))
-            ctx.clip()
-            ctx.clip(to: CGRect(x: inner.minX, y: inner.minY, width: inner.width, height: inner.height * fraction))
-            ctx.fill(inner)
+            // Keep the full knockout legible at every load level.
+            let shell = CGRect(x: 0.5, y: 5.5, width: 17, height: 10.5)
+            ctx.addPath(CGPath(roundedRect: shell, cornerWidth: 2.5, cornerHeight: 2.5, transform: nil))
+            ctx.fillPath()
             ctx.setBlendMode(.clear)
             ctx.addPath(letters)
             ctx.fillPath()
+            ctx.setBlendMode(.normal)
+            bar = CGRect(x: 0.8, y: 2, width: 16.4, height: 2)
         }
+        let radius = bar.height / 2
+        ctx.addPath(CGPath(roundedRect: bar, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        ctx.clip()
+        ctx.setAlpha(0.26)
+        ctx.fill(bar)
+        ctx.setAlpha(1)
+        ctx.fill(CGRect(x: bar.minX, y: bar.minY, width: bar.width * fraction, height: bar.height))
     }
 }

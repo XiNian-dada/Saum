@@ -8,6 +8,8 @@ extension MenuBarOverflowController {
             guard let self else { return event }
             return self.dismissShelfIfNeeded(event) ? nil : event
         }
+        // Benchmark input is injected locally. Clicks in other apps would dismiss its window mid-sample.
+        guard !state.suppressPreferencesPersistence else { return }
         dismissalGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
             MainActor.assumeIsolated { _ = self?.dismissShelfIfNeeded(event) }
         }
