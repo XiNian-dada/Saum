@@ -10,43 +10,49 @@ struct ClipboardRecordingControl: View {
     var body: some View {
         Group {
             if let pause = monitor.recording.manualPause {
-            Button { monitor.updateRecording(.resume) } label: {
-                Label(status(pause), systemImage: "pause.circle.fill")
-                    .font(.callout.weight(.medium))
-                    .monospacedDigit()
-                    .foregroundStyle(SaumPalette.warning)
-                    .frame(minHeight: 24)
+                Button { monitor.updateRecording(.resume) } label: {
+                    HStack(spacing: 4) {
+                        Text(status(pause)).font(.footnote.weight(.medium)).monospacedDigit().lineLimit(1)
+                        Image(systemName: "play.circle.fill")
+                            .font(.callout.weight(.medium))
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: 24, height: 24)
+                    }
+                    .foregroundStyle(Color.readableSecondary)
+                    .padding(.leading, 6)
+                    .interactiveRow(cornerRadius: SaumRadius.control)
+                }
+                .buttonStyle(.plain)
+                .help(appState.t("clipboard.recording.resume"))
+                .accessibilityLabel(appState.t("clipboard.recording.resume"))
+                .accessibilityValue(status(pause))
+                .transition(.opacity)
+            } else {
+                Menu {
+                    Button(appState.t("clipboard.recording.quarter_hour")) {
+                        monitor.updateRecording(.pause(.until(.now.addingTimeInterval(900))))
+                    }
+                    Button(appState.t("clipboard.recording.hour")) {
+                        monitor.updateRecording(.pause(.until(.now.addingTimeInterval(3600))))
+                    }
+                    Button(appState.t("clipboard.recording.unlock")) {
+                        monitor.updateRecording(.pause(.untilUnlock))
+                    }
+                } label: {
+                    Image(systemName: "pause.circle")
+                        .font(.callout.weight(.medium))
+                        .frame(width: 24, height: 24)
+                        .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.control))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help(appState.t("clipboard.recording.pause"))
+                .accessibilityLabel(appState.t("clipboard.recording.pause"))
+                .transition(.opacity)
             }
-            .buttonStyle(.plain)
-            .help(appState.t("clipboard.recording.resume"))
-            .accessibilityHint(appState.t("clipboard.recording.resume"))
-            .transition(.opacity)
-        } else {
-            Menu {
-                Button(appState.t("clipboard.recording.quarter_hour")) {
-                    monitor.updateRecording(.pause(.until(.now.addingTimeInterval(900))))
-                }
-                Button(appState.t("clipboard.recording.hour")) {
-                    monitor.updateRecording(.pause(.until(.now.addingTimeInterval(3600))))
-                }
-                Button(appState.t("clipboard.recording.unlock")) {
-                    monitor.updateRecording(.pause(.untilUnlock))
-                }
-            } label: {
-                Image(systemName: "pause.circle")
-                    .font(.callout.weight(.medium))
-                    .frame(width: 24, height: 24)
-                    .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.control))
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help(appState.t("clipboard.recording.pause"))
-            .accessibilityLabel(appState.t("clipboard.recording.pause"))
-            .transition(.opacity)
         }
-        }
-        .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: monitor.recording.manualPause != nil)
+        .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: monitor.recording.manualPause)
     }
 
     private func status(_ pause: ClipboardRecordingState.Pause) -> String {

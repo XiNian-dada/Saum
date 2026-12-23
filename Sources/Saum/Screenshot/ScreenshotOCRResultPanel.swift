@@ -6,9 +6,8 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
     var onClose: (() -> Void)?
     private var panel: ScreenshotOCRPanel?
     private weak var textView: NSTextView?
-    private var copySelectedButton: NSButton?
-    private var copySelectedImage: NSImage?
-    private var copySelectedTitle = ""
+    private var copyButton: NSButton?
+    private var copyButtonImage: NSImage?
     private var copyFeedbackTask: Task<Void, Never>?
     private var openButton: NSButton?
     private var localMonitor: Any?
@@ -40,8 +39,7 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         panel.hasShadow = true
         panel.delegate = self
         panel.onDismiss = { [weak self] in self?.close() }
-        panel.onCopy = { [weak self] in self?.performCopySelected(dismissAfter: false) }
-        panel.onCopyAll = { [weak self] in self?.copyAll() }
+        panel.onCopy = { [weak self] dismissAfter in self?.performCopy(dismissAfter: dismissAfter) }
         let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
         let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         let glass = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
@@ -93,31 +91,30 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         let actions = NSStackView()
         actions.spacing = 8
         actions.translatesAutoresizingMaskIntoConstraints = false
-        for (key, symbol, prominent, action) in [
-            ("screenshot.ocr.copy_selected", "selection.pin.in.out", false, #selector(copySelected)),
-            ("screenshot.ocr.copy_all", "doc.on.doc.fill", true, #selector(copyAll)),
-            ("screenshot.ocr.open_url", "arrow.up.right.square", false, #selector(openURL))
-        ] {
-            let button = ScreenshotPillButton(
-                title: L10n.string(key, language: language),
-                symbolName: symbol,
-                backgroundColor: prominent ? .controlAccentColor : NSColor.white.withAlphaComponent(0.14),
-                cornerRadius: 6,
-                fixedHeight: 26
-            )
-            button.target = self
-            button.action = action
-            if key == "screenshot.ocr.copy_selected" {
-                copySelectedButton = button
-                copySelectedImage = button.image
-                copySelectedTitle = button.title
-            }
-            if key == "screenshot.ocr.open_url" {
-                openButton = button
-                button.isHidden = result.firstURL == nil
-            }
-            actions.addArrangedSubview(button)
-        }
+        let copyButton = ScreenshotPillButton(
+            title: L10n.string("screenshot.ocr.copy_all", language: language),
+            symbolName: "doc.on.doc.fill",
+            backgroundColor: .controlAccentColor,
+            cornerRadius: 6,
+            fixedHeight: 26
+        )
+        copyButton.target = self
+        copyButton.action = #selector(copyAndClose)
+        self.copyButton = copyButton
+        copyButtonImage = copyButton.image
+        actions.addArrangedSubview(copyButton)
+        let openButton = ScreenshotPillButton(
+            title: L10n.string("screenshot.ocr.open_url", language: language),
+            symbolName: "arrow.up.right.square",
+            backgroundColor: NSColor.white.withAlphaComponent(0.14),
+            cornerRadius: 6,
+            fixedHeight: 26
+        )
+        openButton.target = self
+        openButton.action = #selector(openURL)
+        openButton.isHidden = result.firstURL == nil
+        self.openButton = openButton
+        actions.addArrangedSubview(openButton)
         let separator = NSView()
         separator.wantsLayer = true
         separator.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.12).cgColor
@@ -146,6 +143,7 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         panel.contentView = glass
         self.panel = panel
         textView = text
+        updateCopyButton()
         if forBenchmark {
             panel.ignoresMouseEvents = true
             panel.orderFrontRegardless()
@@ -167,7 +165,25 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
     }
 
     func textDidChange(_ notification: Notification) {
+        updateCopyButton()
         openButton?.isHidden = ScreenshotRecognitionResult(text: textView?.string ?? "", barcodes: []).firstURL == nil
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+        updateCopyButton()
+    }
+
+    private func updateCopyButton() {
+        guard let textView, let copyButton else { return }
+        copyButton.isEnabled = !textView.string.isEmpty
+        guard copyFeedbackTask == nil else { return }
+        let key = textView.selectedRange().length > 0 ? "screenshot.ocr.copy_selected" : "screenshot.ocr.copy_all"
+        let title = L10n.string(key, language: language)
+        if copyButton.title != title {
+            copyButton.title = title
+            copyButton.toolTip = "\(title) (⌘↩)"
+        }
+        copyButton.image = copyButtonImage
     }
 
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -177,43 +193,33 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         }
         if commandSelector == #selector(NSResponder.insertNewline(_:)),
            NSEvent.modifierFlags.contains(.command), !NSEvent.modifierFlags.contains(.shift) {
-            copyAll()
+            copyAndClose()
             return true
         }
         return false
     }
 
-    @objc private func copySelected() { performCopySelected(dismissAfter: true) }
+    @objc private func copyAndClose() { performCopy(dismissAfter: true) }
 
-    private func performCopySelected(dismissAfter: Bool) {
+    private func performCopy(dismissAfter: Bool) {
         guard let textView, !textView.string.isEmpty else { return }
         let selection = textView.selectedRange()
         let content = selection.length > 0 ? (textView.string as NSString).substring(with: selection) : textView.string
-        copy(content)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(content, forType: .string)
         if dismissAfter {
             close()
             return
         }
         copyFeedbackTask?.cancel()
-        copySelectedButton?.title = L10n.string("footer.copied", language: language)
-        copySelectedButton?.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)
+        copyButton?.title = L10n.string("footer.copied", language: language)
+        copyButton?.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)
         copyFeedbackTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(900))
             guard !Task.isCancelled, let self else { return }
             self.copyFeedbackTask = nil
-            self.copySelectedButton?.title = self.copySelectedTitle
-            self.copySelectedButton?.image = self.copySelectedImage
+            self.updateCopyButton()
         }
-    }
-
-    @objc private func copyAll() {
-        copy(textView?.string ?? "")
-        close()
-    }
-
-    private func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
     }
 
     @objc private func openURL() {
@@ -236,8 +242,8 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         panel?.delegate = nil
         panel = nil
         textView = nil
-        copySelectedButton = nil
-        copySelectedImage = nil
+        copyButton = nil
+        copyButtonImage = nil
         openButton = nil
         let callback = onClose
         onClose = nil
@@ -247,8 +253,7 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
 
 @MainActor
 private final class ScreenshotOCRPanel: NSPanel {
-    var onCopy: (() -> Void)?
-    var onCopyAll: (() -> Void)?
+    var onCopy: ((Bool) -> Void)?
     var onDismiss: (() -> Void)?
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -260,12 +265,12 @@ private final class ScreenshotOCRPanel: NSPanel {
         }
         if [36, 76].contains(event.keyCode), event.modifierFlags.contains(.command),
            !event.modifierFlags.contains(.shift) {
-            onCopyAll?()
+            onCopy?(true)
             return true
         }
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
            event.charactersIgnoringModifiers?.lowercased() == "c" {
-            onCopy?()
+            onCopy?(false)
             return true
         }
         return super.performKeyEquivalent(with: event)

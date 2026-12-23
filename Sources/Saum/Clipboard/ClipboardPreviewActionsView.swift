@@ -33,10 +33,25 @@ struct ClipboardQuickLookView: NSViewRepresentable {
 /// Lifecycle: invalidate asynchronous actions when the selected clipboard item changes.
 /// Troubleshooting: report pasteboard failure separately from a successful action or transform.
 @MainActor
-struct ClipboardPreviewActionsView: View {
+private enum ClipboardPreviewFileProbe {
+    nonisolated static func probe(_ paths: [String]) -> (anyExists: Bool, anyMissing: Bool) {
+        var foundExisting = false
+        var foundMissing = false
+        let manager = FileManager.default
+        for path in paths where !Task.isCancelled {
+            if manager.fileExists(atPath: path) { foundExisting = true } else { foundMissing = true }
+            if foundExisting && foundMissing { break }
+        }
+        return (foundExisting, foundMissing)
+    }
+}
+
+struct ClipboardPreviewActionsView<PrimaryAction: View, AdditionalActions: View>: View {
     let item: ClipboardItem
     let monitor: ClipboardMonitor
     let language: AppLanguage
+    @ViewBuilder let primaryAction: () -> PrimaryAction
+    @ViewBuilder let additionalActions: () -> AdditionalActions
     @State private var feedbackKey: String?
     @State private var isRecognizing = false
     @State private var feedbackID = UUID()
@@ -61,57 +76,33 @@ struct ClipboardPreviewActionsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            switch item.kind {
-            case .link:
-                HStack(spacing: 6) {
-                    if let url = ClipboardItem.browserURL(from: item.textContent ?? item.previewText) {
-                        action("clipboard.preview.open_browser", symbol: "arrow.up.right.square") {
-                            if !NSWorkspace.shared.open(url) { showFeedback("clipboard.preview.open_failed") }
-                        }
-                    }
-                    transformMenu
+            if item.kind == .file, verifiedFileItemID == item.id, hasMissingFile {
+                Text(L10n.string("clipboard.preview.file_missing", language: language))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            if let color = pickedColor, let hex = item.colorHex {
+                RoundedRectangle(cornerRadius: SaumRadius.control, style: .continuous)
+                    .fill(Color(.sRGB, red: Double(color.r) / 255, green: Double(color.g) / 255, blue: Double(color.b) / 255, opacity: 1))
+                    .frame(height: 32)
+                    .overlay(RoundedRectangle(cornerRadius: SaumRadius.control, style: .continuous).strokeBorder(.primary.opacity(0.15), lineWidth: 0.75))
+                    .accessibilityLabel(hex)
+            }
+            HStack(spacing: 8) {
+                if isRecognizing || isTransforming { ProgressView().controlSize(.small) }
+                Spacer(minLength: 0)
+                Menu {
+                    previewActions
+                    additionalActions()
+                } label: {
+                    Label(L10n.string("footer.more", language: language), systemImage: "ellipsis")
+                        .labelStyle(.iconOnly)
                 }
-            case .file:
-                let isVerified = verifiedFileItemID == item.id
-                let canReveal = isVerified ? hasExistingFile : !item.filePaths.isEmpty
-                action("clipboard.preview.reveal_finder", symbol: "folder") {
-                    revealExistingFilesInFinder()
-                }
-                .disabled(!canReveal)
-                if isVerified && hasMissingFile {
-                    Text(L10n.string("clipboard.preview.file_missing", language: language))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            case .color:
-                if let hex = item.colorHex, let rgb = ClipboardColorParser.rgbComponents(fromHex: hex) {
-                    let color = PickedPixelColor(r: rgb.r, g: rgb.g, b: rgb.b)
-                    RoundedRectangle(cornerRadius: SaumRadius.control, style: .continuous)
-                        .fill(Color(.sRGB, red: Double(rgb.r) / 255, green: Double(rgb.g) / 255, blue: Double(rgb.b) / 255, opacity: 1))
-                        .frame(height: 32)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: SaumRadius.control, style: .continuous)
-                                .strokeBorder(.primary.opacity(0.15), lineWidth: 0.75)
-                        )
-                        .accessibilityLabel(hex)
-                    HStack(spacing: 4) {
-                        ForEach(PickedColorFormat.allCases) { format in
-                            Button(L10n.string(format.labelKey, language: language)) {
-                                copyText(color.formatted(as: format))
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
-                    }
-                }
-            case .image:
-                action("clipboard.preview.ocr", symbol: "text.viewfinder") {
-                    isRecognizing = true
-                }
-                .disabled(isRecognizing)
-                if isRecognizing { ProgressView().controlSize(.mini) }
-            case .text:
-                transformMenu
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help(L10n.string("footer.more", language: language))
+                primaryAction()
             }
             if let feedbackKey {
                 Text(L10n.string(feedbackKey, language: language))
@@ -129,7 +120,7 @@ struct ClipboardPreviewActionsView: View {
                 return
             }
             let paths = item.filePaths
-            let status = await Task.detached(priority: .userInitiated) { Self.probeFiles(paths) }.value
+            let status = await Task.detached(priority: .userInitiated) { ClipboardPreviewFileProbe.probe(paths) }.value
             guard !Task.isCancelled, item.id == itemID else { return }
             hasExistingFile = status.anyExists
             hasMissingFile = status.anyMissing
@@ -190,27 +181,41 @@ struct ClipboardPreviewActionsView: View {
         }
     }
 
+    private var pickedColor: PickedPixelColor? {
+        guard item.kind == .color, let hex = item.colorHex, let rgb = ClipboardColorParser.rgbComponents(fromHex: hex) else { return nil }
+        return PickedPixelColor(r: rgb.r, g: rgb.g, b: rgb.b)
+    }
+
     @ViewBuilder
-    private var transformMenu: some View {
-        if !availableTextTransforms.isEmpty {
-            HStack(spacing: 6) {
+    private var previewActions: some View {
+        switch item.kind {
+        case .link, .text:
+            if item.kind == .link, let url = ClipboardItem.browserURL(from: transformInput) {
+                action("clipboard.preview.open_browser", symbol: "arrow.up.right.square") {
+                    if !NSWorkspace.shared.open(url) { showFeedback("clipboard.preview.open_failed") }
+                }
+            }
+            if !availableTextTransforms.isEmpty {
                 Menu {
                     ForEach(availableTextTransforms) { transform in
-                        Button {
-                            applyTransform(transform)
-                        } label: {
-                            Label(L10n.string(transform.labelKey, language: language), systemImage: transform.symbolName)
-                        }
+                        action(transform.labelKey, symbol: transform.symbolName) { applyTransform(transform) }
                     }
                 } label: {
                     Label(L10n.string("clipboard.preview.transform", language: language), systemImage: "wand.and.stars")
                 }
-                .menuStyle(.button)
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .fixedSize()
                 .disabled(isTransforming)
-                if isTransforming { ProgressView().controlSize(.mini) }
+            }
+        case .file:
+            action("clipboard.preview.reveal_finder", symbol: "folder") { revealExistingFilesInFinder() }
+                .disabled(verifiedFileItemID == item.id ? !hasExistingFile : item.filePaths.isEmpty)
+        case .image:
+            action("clipboard.preview.ocr", symbol: "text.viewfinder") { isRecognizing = true }
+                .disabled(isRecognizing)
+        case .color:
+            if let color = pickedColor {
+                ForEach(PickedColorFormat.allCases) { format in
+                    Button(L10n.string(format.labelKey, language: language)) { copyText(color.formatted(as: format)) }
+                }
             }
         }
     }
@@ -245,17 +250,6 @@ struct ClipboardPreviewActionsView: View {
         }
     }
 
-    private nonisolated static func probeFiles(_ paths: [String]) -> (anyExists: Bool, anyMissing: Bool) {
-        var foundExisting = false
-        var foundMissing = false
-        let manager = FileManager.default
-        for path in paths where !Task.isCancelled {
-            if manager.fileExists(atPath: path) { foundExisting = true } else { foundMissing = true }
-            if foundExisting && foundMissing { break }
-        }
-        return (foundExisting, foundMissing)
-    }
-
     private func revealExistingFilesInFinder() {
         let paths = item.filePaths
         let itemID = item.id
@@ -278,8 +272,6 @@ struct ClipboardPreviewActionsView: View {
         Button(action: perform) {
             Label(L10n.string(key, language: language), systemImage: symbol)
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
     }
 
     private func copyText(_ text: String) {

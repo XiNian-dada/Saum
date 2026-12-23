@@ -1,5 +1,21 @@
 import Foundation
 
+public struct ClipboardIngestionBoundary: Sendable {
+    public private(set) var generation: UInt64 = 0
+
+    public init() {}
+
+    @discardableResult
+    public mutating func advance() -> UInt64 {
+        generation &+= 1
+        return generation
+    }
+
+    public func accepts(_ generation: UInt64) -> Bool {
+        self.generation == generation
+    }
+}
+
 /// Architecture: coordinates actor-backed clipboard mutations with UI-facing state and retry intent.
 /// Invariants: mutation errors survive refreshes, and verified contents can remain after a failed reload.
 /// Troubleshooting: inspect mutation and reload results separately because a committed change can outlive a failed refresh.

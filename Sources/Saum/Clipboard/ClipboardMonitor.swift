@@ -33,6 +33,8 @@ final class ClipboardMonitor {
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var startTask: Task<Void, Never>?
     private var ingestTask: Task<Void, Never>?
+    private var historyClearTask: Task<Void, Never>?
+    private var ingestionBoundary = ClipboardIngestionBoundary()
     private var monitorGeneration: UInt64 = 0
     private var storeOpened = false
     private var lastChangeCount = 0
@@ -215,17 +217,29 @@ final class ClipboardMonitor {
     }
 
     func clearUnpinned() {
-        Task { [weak self] in
+        let previousClearTask = historyClearTask
+        let inFlightIngestTask = ingestTask
+        let limit = fetchLimit
+        advanceHistoryClearBoundary()
+        historyClearTask = Task { [weak self] in
+            await previousClearTask?.value
+            await inFlightIngestTask?.value
             guard let self else { return }
-            let result = await operationCoordinator.clearUnpinned(limit: fetchLimit)
+            let result = await operationCoordinator.clearUnpinned(limit: limit)
             applyMutationResult(result)
         }
     }
 
     func clearAll() {
-        Task { [weak self] in
+        let previousClearTask = historyClearTask
+        let inFlightIngestTask = ingestTask
+        let limit = fetchLimit
+        advanceHistoryClearBoundary()
+        historyClearTask = Task { [weak self] in
+            await previousClearTask?.value
+            await inFlightIngestTask?.value
             guard let self else { return }
-            let result = await operationCoordinator.clearAll(limit: fetchLimit)
+            let result = await operationCoordinator.clearAll(limit: limit)
             applyMutationResult(result)
         }
     }
@@ -330,10 +344,20 @@ final class ClipboardMonitor {
         return result
     }
 
-    private func persist(_ item: ClipboardItem, imageData: Data?) {
-        ingestTask?.cancel()
+    private func persist(
+        _ item: ClipboardItem,
+        imageData: Data?,
+        ingestionGeneration: UInt64? = nil
+    ) {
+        let generation = ingestionGeneration ?? self.ingestionBoundary.generation
+        let previousIngestTask = ingestTask
+        let pendingClearTask = historyClearTask
+        previousIngestTask?.cancel()
         ingestTask = Task { [weak self] in
+            await previousIngestTask?.value
+            await pendingClearTask?.value
             guard let self else { return }
+            guard !Task.isCancelled, isMonitoring, self.ingestionBoundary.accepts(generation) else { return }
             do {
                 try await store.upsert(
                     item,
@@ -341,6 +365,7 @@ final class ClipboardMonitor {
                     maxUnpinnedCount: currentPrefs.clipboardMaxItems,
                     maxImageDiskBytes: ClipboardCaptureLimits.maxTotalImageDiskBytes
                 )
+                guard !Task.isCancelled, self.ingestionBoundary.accepts(generation) else { return }
                 await refreshFromStore()
             } catch {
                 // Ignore transient store errors without disrupting foreground work.
@@ -409,6 +434,7 @@ final class ClipboardMonitor {
         }
         guard changed else { return }
         lastChangeCount = changeCount
+        let ingestionGeneration = ingestionBoundary.generation
         let pasteboardTypes = pasteboard.types ?? []
         let types = Set(pasteboardTypes.map(\.rawValue))
         let excludedBundleIDs = Set(currentPrefs.clipboardExcludedBundleIDs)
@@ -440,7 +466,7 @@ final class ClipboardMonitor {
                    sourceAppName: sourceAppName,
                    sourceAppBundleID: sourceBundleID
                ) {
-                persist(item, imageData: nil)
+                persist(item, imageData: nil, ingestionGeneration: ingestionGeneration)
                 return
             }
         }
@@ -450,7 +476,13 @@ final class ClipboardMonitor {
             for (type, isPNG) in imageTypes {
                 guard let imageData = pasteboard.data(forType: type) else { continue }
                 guard imageData.count <= ClipboardImageCaptureLimits.maximumRawInputBytes else { return }
-                captureImage(imageData, isPNG: isPNG, appName: sourceAppName, bundleID: sourceBundleID)
+                captureImage(
+                    imageData,
+                    isPNG: isPNG,
+                    appName: sourceAppName,
+                    bundleID: sourceBundleID,
+                    ingestionGeneration: ingestionGeneration
+                )
                 return
             }
         }
@@ -464,11 +496,17 @@ final class ClipboardMonitor {
                rtfData: pasteboard.data(forType: .rtf),
                htmlData: pasteboard.data(forType: .html)
            ) {
-            persist(item, imageData: nil)
+            persist(item, imageData: nil, ingestionGeneration: ingestionGeneration)
         }
     }
 
-    private func captureImage(_ data: Data, isPNG: Bool, appName: String?, bundleID: String?) {
+    private func captureImage(
+        _ data: Data,
+        isPNG: Bool,
+        appName: String?,
+        bundleID: String?,
+        ingestionGeneration: UInt64
+    ) {
         Task.detached(priority: .utility) { [weak self] in
             guard let prepared = Self.prepareImagePayload(data, isPNG: isPNG),
                   let item = ClipboardItem.makeImage(
@@ -482,10 +520,17 @@ final class ClipboardMonitor {
                 return
             }
             await MainActor.run {
-                guard let self, self.isMonitoring else { return }
-                self.persist(item, imageData: prepared.data)
+                guard let self, self.isMonitoring,
+                      self.ingestionBoundary.accepts(ingestionGeneration) else { return }
+                self.persist(item, imageData: prepared.data, ingestionGeneration: ingestionGeneration)
             }
         }
+    }
+
+    private func advanceHistoryClearBoundary() {
+        _ = ingestionBoundary.advance()
+        lastChangeCount = pasteboard.changeCount
+        ingestTask?.cancel()
     }
 
     private nonisolated static func prepareImagePayload(

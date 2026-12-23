@@ -76,6 +76,20 @@ final class ClipboardErrorHandlingTests: XCTestCase {
         XCTAssertFalse(coordinator.state.hasVerifiedStoreContents)
     }
 
+    func testClipboardIngestionBoundaryRejectsPreClearCapturesAndAcceptsNewCopies() {
+        var boundary = ClipboardIngestionBoundary()
+        let capturedBeforeClear = boundary.generation
+
+        XCTAssertTrue(boundary.accepts(capturedBeforeClear))
+
+        let generationAfterClear = boundary.advance()
+        let capturedAfterClear = boundary.generation
+
+        XCTAssertEqual(generationAfterClear, capturedAfterClear)
+        XCTAssertFalse(boundary.accepts(capturedBeforeClear))
+        XCTAssertTrue(boundary.accepts(capturedAfterClear))
+    }
+
     func testFailedDeleteAndReloadPreserveItemsAndWarnThatDeletionMayRemainOnDisk() async throws {
         let items = try makeItems()
         let store = MockClipboardHistoryStore(items: items, deleteShouldFail: true)
@@ -104,6 +118,23 @@ final class ClipboardErrorHandlingTests: XCTestCase {
         XCTAssertFalse(result.loadSucceeded)
         XCTAssertEqual(coordinator.state.items, items)
         XCTAssertEqual(coordinator.state.storeError, .clearUnpinnedFailed)
+    }
+
+    func testSuccessfulClearUnpinnedPreservesPinsAndAllowsSubsequentCopies() async throws {
+        let items = try makeItems()
+        let store = MockClipboardHistoryStore(items: items)
+        let coordinator = ClipboardOperationCoordinator(store: store)
+        await loadInitial(items, into: coordinator)
+
+        let result = await coordinator.clearUnpinned()
+        XCTAssertTrue(result.mutationSucceeded)
+        XCTAssertEqual(coordinator.state.items, [items[0]])
+
+        let freshCopy = try XCTUnwrap(ClipboardItem.makeText("post-clear-copy"))
+        await store.insert(freshCopy)
+        let loadedAfterUnpinnedClear = await coordinator.load()
+        XCTAssertTrue(loadedAfterUnpinnedClear)
+        XCTAssertEqual(coordinator.state.items, [items[0], freshCopy])
     }
 
     func testFailedClearAllAndReloadPreserveItems() async throws {
@@ -154,6 +185,23 @@ final class ClipboardErrorHandlingTests: XCTestCase {
         XCTAssertTrue(coordinator.state.items.isEmpty)
         XCTAssertEqual(coordinator.state.storeError, .loadFailed)
         XCTAssertTrue(coordinator.state.hasVerifiedStoreContents)
+    }
+
+    func testSuccessfulClearAllAllowsSubsequentCopies() async throws {
+        let items = try makeItems()
+        let store = MockClipboardHistoryStore(items: items)
+        let coordinator = ClipboardOperationCoordinator(store: store)
+        await loadInitial(items, into: coordinator)
+
+        let result = await coordinator.clearAll()
+        XCTAssertTrue(result.mutationSucceeded)
+        XCTAssertTrue(coordinator.state.items.isEmpty)
+
+        let freshCopy = try XCTUnwrap(ClipboardItem.makeText("post-clear-copy"))
+        await store.insert(freshCopy)
+        let loadedAfterFullClear = await coordinator.load()
+        XCTAssertTrue(loadedAfterFullClear)
+        XCTAssertEqual(coordinator.state.items, [freshCopy])
     }
 
     func testFailedRefreshRetainsItemsUntilRetrySucceeds() async throws {
@@ -270,6 +318,10 @@ private actor MockClipboardHistoryStore: ClipboardHistoryStoring {
 
     func replaceItems(_ replacement: [ClipboardItem]) {
         items = replacement
+    }
+
+    func insert(_ item: ClipboardItem) {
+        items.append(item)
     }
 
     func failNextLoads(_ count: Int) {
