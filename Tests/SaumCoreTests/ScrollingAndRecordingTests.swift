@@ -101,6 +101,15 @@ final class ScrollingAndRecordingTests: XCTestCase {
         )
     }
 
+    func testRecordingValuesOutsideIntegerRangeUseSafeDefaults() {
+        for value: Double in [.nan, .infinity, -.infinity, .greatestFiniteMagnitude, -.greatestFiniteMagnitude, Double(Int.max)] {
+            XCTAssertEqual(ScreenRecordingConfiguration.evenPixelDimension(value), 2)
+            XCTAssertEqual(ScreenRecordingConfiguration.formatElapsed(value), "00:00")
+        }
+        XCTAssertEqual(ScreenRecordingConfiguration.formatElapsed(65.99), "01:05")
+        XCTAssertEqual(ScreenRecordingConfiguration.formatElapsed(3_600.0 * 3_000_000_000), "3000000000:00:00")
+    }
+
     func testRecordingRegionSizingBitrateDurationAndFilenames() {
         let oddAtTwoX = ScreenRecordingRegion(
             displayID: 1,

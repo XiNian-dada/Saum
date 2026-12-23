@@ -55,6 +55,18 @@ final class GIFExportPolicyTests: XCTestCase {
         XCTAssertTrue(frameLimited.wasTrimmedToCap)
     }
 
+    func testExtremeRatesCannotOverflowOrAllocateUnboundedTimestamps() throws {
+        let plan = try XCTUnwrap(GIFExportPolicy.plan(
+            durationSeconds: .greatestFiniteMagnitude,
+            naturalSize: CGSize(width: 640, height: 480), targetFPS: .max, maxFrames: .max
+        ))
+        XCTAssertEqual(plan.frameTimestamps.count, GIFExportPolicy.maxFrames)
+        XCTAssertTrue(plan.wasTrimmedToCap)
+        XCTAssertNil(GIFExportPolicy.plan(
+            durationSeconds: 1, naturalSize: CGSize(width: CGFloat(Int.max), height: 300), maxDimension: .max
+        ))
+    }
+
     func testInvalidInputsReturnNil() {
         XCTAssertNil(GIFExportPolicy.plan(durationSeconds: 0, naturalSize: CGSize(width: 100, height: 100)))
         XCTAssertNil(GIFExportPolicy.plan(durationSeconds: .infinity, naturalSize: CGSize(width: 100, height: 100)))

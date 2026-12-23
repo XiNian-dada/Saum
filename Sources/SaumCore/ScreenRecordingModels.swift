@@ -66,10 +66,8 @@ public enum ScreenRecordingConfiguration: Sendable {
     }
 
     public static func evenPixelDimension(_ value: CGFloat) -> Int {
-        guard value.isFinite else { return 2 }
-        let rounded = value.rounded()
-        let bounded = min(max(rounded, 2), CGFloat(Int.max - 1))
-        let integer = Int(bounded)
+        // CGFloat(Int.max - 1) rounds up to 2^63 on macOS. Reject unrepresentable sizes.
+        guard let integer = Int(exactly: value.rounded()), integer >= 2, integer < Int.max else { return 2 }
         return integer.isMultiple(of: 2) ? integer : integer + 1
     }
 
@@ -79,12 +77,12 @@ public enum ScreenRecordingConfiguration: Sendable {
     }
 
     public static func formatElapsed(_ seconds: TimeInterval) -> String {
-        let elapsed = seconds.isFinite ? max(Int(min(seconds, Double(Int.max))), 0) : 0
+        guard let elapsed = Int(exactly: seconds.rounded(.down)), elapsed > 0 else { return "00:00" }
         let hours = elapsed / 3_600
         let minutes = (elapsed % 3_600) / 60
         let remainingSeconds = elapsed % 60
         if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, remainingSeconds)
+            return String(format: "%lld:%02d:%02d", hours, minutes, remainingSeconds)
         }
         return String(format: "%02d:%02d", minutes, remainingSeconds)
     }
@@ -226,15 +224,17 @@ public enum GIFExportPolicy {
         guard width >= 2, height >= 2 else { return nil }
 
         let boundedDuration = min(durationSeconds, maxDurationSeconds)
-        let requestedFrames = max(1, Int(ceil(boundedDuration * Double(targetFPS))))
-        let frameCount = min(requestedFrames, maxFrames)
+        // Apply the export budget before converting to Int or allocating timestamps.
+        let requestedFrames = max(1, ceil(boundedDuration * Double(targetFPS)))
+        let frameLimit = min(maxFrames, Self.maxFrames)
+        let frameCount = Int(min(requestedFrames, Double(frameLimit)))
         let frameDelay = 1 / Double(targetFPS)
         let timestamps = (0..<frameCount).map { Double($0) * frameDelay }
         return GIFExportPlan(
             outputPixelSize: CGSize(width: width, height: height),
             frameTimestamps: timestamps,
             frameDelaySeconds: frameDelay,
-            wasTrimmedToCap: durationSeconds > boundedDuration || requestedFrames > maxFrames
+            wasTrimmedToCap: durationSeconds > boundedDuration || requestedFrames > Double(frameLimit)
         )
     }
 
@@ -252,8 +252,7 @@ public enum GIFExportPolicy {
     }
 
     private static func evenDimension(_ value: Double) -> Int {
-        let bounded = min(max(value.rounded(.down), 2), Double(Int.max - 1))
-        let integer = Int(bounded)
+        guard let integer = Int(exactly: max(value.rounded(.down), 2)) else { return 0 }
         return integer.isMultiple(of: 2) ? integer : integer - 1
     }
 }
