@@ -42,17 +42,12 @@ struct NotchSystemEventCard: View {
         Group {
             if let wingWidth {
                 VStack(spacing: 0) {
-                    HStack(spacing: 0) {
+                    NotchWingLayout(wing: wingWidth, cutout: notchWidth, height: notchHeight) {
                         leadingGlyph(compact: false)
-                            .padding(.leading, 10)
-                            .frame(width: wingWidth, alignment: .leading)
-                        Color.clear
-                            .frame(width: notchWidth)
+                    } trailing: {
                         trailingMetric(compact: false)
-                            .padding(.trailing, 10)
-                            .frame(width: wingWidth, alignment: .trailing)
+                            .padding(.horizontal, 6)
                     }
-                    .frame(height: notchHeight)
 
                     bottomRow(compact: false)
                         .padding(.horizontal, wideBottomHorizontalPadding)
@@ -90,8 +85,8 @@ struct NotchSystemEventCard: View {
         switch payload {
         case .battery(let notice):
             NotchBatteryMilestoneGlyph(notice: notice, reduceMotion: reduceMotion)
-                .scaleEffect(compact ? 0.80 : 1.0)
                 .frame(width: compact ? 34 : 42, height: 22)
+                .scaleEffect(compact ? 0.80 : 1.0)
         case .bluetooth(let notice):
             NotchBluetoothPeripheralGlyph(
                 kind: notice.kind,
@@ -99,8 +94,8 @@ struct NotchSystemEventCard: View {
                 isLowBattery: notice.event == .lowBattery,
                 reduceMotion: reduceMotion
             )
-            .scaleEffect(compact ? 0.80 : 1.0)
             .frame(width: compact ? 34 : 42, height: 22)
+            .scaleEffect(compact ? 0.80 : 1.0)
         case .network(let notice):
             NotchNetworkGlyph(kind: notice.kind, compact: compact, reduceMotion: reduceMotion)
         case .privacy(let notice):
@@ -134,8 +129,8 @@ struct NotchSystemEventCard: View {
                     badgeColor: SaumPalette.warning,
                     reduceMotion: reduceMotion
                 )
-                .scaleEffect(compact ? 0.80 : 1.0)
                 .frame(width: compact ? 34 : 42, height: 22)
+                .scaleEffect(compact ? 0.80 : 1.0)
             case .processExited:
                 NotchBellGlyph(
                     symbolName: "checkmark.circle.fill",

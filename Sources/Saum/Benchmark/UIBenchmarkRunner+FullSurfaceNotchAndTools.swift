@@ -125,7 +125,7 @@ extension UIBenchmarkRunner {
             (.usbIPhone, "usb_iphone", 450), (.usbIPad, "usb_ipad", 450),
             (.usbUnsafeRemoval, "usb_unsafe", 450), (.usbEject, "usb_eject", 450),
             (.displayConnect, "display_connect", 450), (.headphonesConnect, "headphones", 450),
-            (.airPodsConnect, "airpods", 520), (.airPodsMaxConnect, "airpods_max", 450),
+            (.airPodsConnect, "airpods", 1250), (.airPodsMaxConnect, "airpods_max", 450),
             (.airPodsListeningMode, "airpods_listening", 450), (.airPodsCaseOpen, "airpods_case", 520),
             (.airPodsMaxShowcase, "airpods_max_showcase", 520), (.beatsPillShowcase, "beats_pill", 520),
             (.bluetoothKeyboard, "bluetooth_keyboard", 450), (.bluetoothMouse, "bluetooth_mouse", 450),
@@ -315,6 +315,7 @@ extension UIBenchmarkRunner {
         // Cropping uses top-left image coordinates. The AppKit overlay below uses a bottom-left origin.
         let cutout = NSRect(x: rawMidX - notchWidth / 2, y: 0, width: notchWidth, height: notchHeight)
         if controller.model.hasHardwareNotch {
+            verifyCardWings(raw, name: name, model: controller.model, cutout: cutout, scale: scale)
             let count = countNonBlackPixels(raw, rect: cutout.insetBy(dx: 3 * scale, dy: 3 * scale))
             let tolerance = max(8, Int((notchWidth * notchHeight * 0.001).rounded()))
             if count > tolerance {

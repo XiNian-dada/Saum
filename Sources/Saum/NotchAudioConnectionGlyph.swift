@@ -68,19 +68,14 @@ struct NotchAudioConnectionCard: View {
         Group {
             if let wingWidth {
                 VStack(spacing: 0) {
-                    HStack(spacing: 0) {
+                    NotchWingLayout(wing: wingWidth, cutout: notchWidth, height: notchHeight) {
                         glyph
                             .frame(width: 54, height: 28)
                             .scaleEffect(min(1, max(0.60, (wingWidth - 10) / 54)))
-                            .padding(.leading, 10)
-                            .frame(width: wingWidth, height: notchHeight, alignment: .leading)
-                        Color.clear.frame(width: notchWidth)
+                    } trailing: {
                         indicator
                             .airPodsReadout(.indicator, in: handoffNamespace, isSource: handoffNamespace != nil)
-                            .padding(.trailing, 10)
-                            .frame(width: wingWidth, alignment: .trailing)
                     }
-                    .frame(height: notchHeight)
                     HStack(alignment: .firstTextBaseline, spacing: 0) {
                         earReading(notice.battery?.leftPercent, side: "notch.audio.left_short")
                             .airPodsReadout(.left, in: handoffNamespace, isSource: handoffNamespace != nil)

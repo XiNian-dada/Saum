@@ -177,6 +177,9 @@ private struct USBFlashDriveCanvas: View, Animatable {
         let contact = min(1, max(0, (insertion - 0.80) / 0.20))
         let seatPulse = sin(contact * .pi)
         let portX: CGFloat = 36.5
+        // A docked drive spans x=15...38 in the 42pt canvas. Center the hardware
+        // as it seats, while keeping the entire disconnected plug visible.
+        let opticalOffset = -5.5 * max(0, (unit - 0.28) / 0.72)
         // Drive body + metal USB connector glide smoothly along the horizontal port axis.
         // At insertion == 1: the metal plug seats fully inside the port slot; drive shoulder sits flush at the bezel.
         // At insertion == 0.28 (.ejected): drive detaches cleanly leftward, exposing the full silver USB connector.
@@ -275,6 +278,7 @@ private struct USBFlashDriveCanvas: View, Animatable {
             .position(x: portX, y: 11.0)
         }
         .frame(width: 42, height: 22)
+        .offset(x: opticalOffset)
     }
 }
 

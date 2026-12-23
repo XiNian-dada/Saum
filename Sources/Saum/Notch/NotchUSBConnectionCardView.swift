@@ -120,29 +120,24 @@ struct NotchUSBConnectionCardView: View {
                 let badgeStrings = reservesStorageWidth ? [status, appState.t("notch.usb.state.connected"), appState.t("notch.usb.state.ready")] : [status]
                 let maxCaptionWidth = badgeStrings.map { ($0 as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]).width }.max() ?? 0
                 let showsWingCaption = device.kind != .ejected
-                    && usableWing >= (16 + 4.5 + maxCaptionWidth * 0.85 + 8)
-                HStack(spacing: 0) {
+                    && usableWing >= (16 + 4.5 + maxCaptionWidth * 0.85 + 12)
+                let glyphScale = min(1, max(0.55, (usableWing - 10) / 42))
+                NotchWingLayout(wing: usableWing, cutout: model.notchWidth, height: model.notchHeight) {
                     glyph
                         .frame(width: 42, height: device.category.isAppleMobileDevice ? 24 : 22)
-                        .scaleEffect(min(1, max(0.55, (usableWing - 10) / 42)))
-                        .padding(.leading, 10)
-                        .frame(width: usableWing, alignment: .leading)
-                    Color.clear.frame(width: model.notchWidth)
+                        .scaleEffect(glyphScale)
+                } trailing: {
                     if showsWingCaption {
                         HStack(spacing: 4.5) {
                             indicator
                             caption
                         }
-                        .padding(.trailing, 10)
-                        .frame(width: usableWing, alignment: .trailing)
+                        .padding(.horizontal, 6)
                     } else {
                         indicator
-                            .padding(.trailing, 10)
-                            .frame(width: usableWing, alignment: .trailing)
                     }
                 }
                 .padding(.horizontal, earRadius)
-                .frame(height: model.notchHeight)
                 detail
                     .padding(.horizontal, earRadius + 14)
                     .padding(.top, 5)

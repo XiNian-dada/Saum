@@ -43,15 +43,11 @@ struct NotchPowerHUD: View {
         // Keep both rows at fixed anchors. A departing row must clear the title
         // before it moves up, even if available menu bar space reverses mid-flight.
         return ZStack(alignment: .top) {
-            HStack(spacing: cutoutWidth) {
+            NotchWingLayout(wing: wingWidth, cutout: cutoutWidth, height: layout.cutoutHeight) {
                 source
-                    .padding(.leading, 10)
-                    .frame(width: wingWidth, alignment: .leading)
+            } trailing: {
                 level()
-                    .padding(.trailing, 10)
-                    .frame(width: wingWidth, alignment: .trailing)
             }
-            .frame(height: layout.cutoutHeight)
             .visualEffect { content, proxy in
                 let width = proxy.bounds(of: .named("notch.surface"))?.width ?? layout.width
                 let available = layout.wing + (width - layout.width) / 2
@@ -100,8 +96,8 @@ struct NotchPowerHUD: View {
                         fillColor: batteryFillColor,
                         reduceMotion: reduceMotion
                     )
-                    .scaleEffect(0.88)
                     .frame(width: 28, height: 20)
+                    .scaleEffect(0.88)
                 } else {
                     Image(systemName: "powerplug.fill")
                         .symbolRenderingMode(.monochrome)
