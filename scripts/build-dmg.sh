@@ -280,7 +280,7 @@ ln -sf "$DMG_NAME" "$ROOT_DIR/dist/Saum.dmg"
 
 (
     cd "$ROOT_DIR/dist"
-    LC_ALL=C /usr/bin/shasum -a 256 Saum-"${VERSION}"-macos-*.dmg > "$SHA_PATH"
+    LC_ALL=C /usr/bin/shasum -a 256 "$DMG_NAME" > "$SHA_PATH"
 )
 
 echo "Packaged & verified DMG: $DMG_PATH"

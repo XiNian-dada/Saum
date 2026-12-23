@@ -7,7 +7,7 @@
 ### The Edge, refined.
 
 **面向 macOS 的原生极简灵动半岛、顶栏收纳与系统脉搏监控工具。**  
-*From German **Saum** (hem, seam, border) — native Swift 6 Notch Island, menu bar shelf, and zero-polling hardware telemetry for macOS.*
+*From German **Saum** (hem, seam, border) — native Swift 6 Notch Island, menu bar shelf, and on-demand tiered system telemetry for macOS.*
 
 ![Platform](https://img.shields.io/badge/platform-macOS_14%2B_%7C_26_Liquid_Glass-1f2937?style=flat-square)
 ![Swift](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square)

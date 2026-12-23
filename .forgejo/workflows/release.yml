@@ -18,7 +18,7 @@ on:
       require_gui_benchmark:
         description: 'Fail release if the macOS runner has no Aqua GUI session for live UI benchmarks'
         required: false
-        default: false
+        default: true
         type: boolean
 
 jobs:
@@ -164,7 +164,7 @@ jobs:
       - name: Build & run UI benchmark gate
         env:
           CI_COMMIT_SHA: ${{ forgejo.sha }}
-          REQUIRE_GUI_BENCHMARK: ${{ inputs.require_gui_benchmark }}
+          REQUIRE_GUI_BENCHMARK: ${{ forgejo.event_name != 'workflow_dispatch' || inputs.require_gui_benchmark }}
         run: |
           set -euo pipefail
           LOG_DIR="$RUNNER_TEMP/saum-ui-benchmark"
