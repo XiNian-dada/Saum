@@ -28,6 +28,61 @@ final class SystemControlModelsTests: XCTestCase {
         XCTAssertNil(SystemProfilePlanner.detect(from: custom))
     }
 
+    func testSystemProfileDetectionTracksEnabledChargeLimitAndIgnoresDisabledThreshold() {
+        for profile in SystemProfile.allCases {
+            var prefs = UserPreferences()
+            SystemProfilePlanner.apply(profile, to: &prefs, includeHardwareToggles: true)
+            XCTAssertEqual(SystemProfilePlanner.detect(from: prefs), profile)
+
+            prefs.chargeLimitPercent = 90
+            if SystemProfilePlanner.spec(for: profile).chargeLimitEnabled {
+                XCTAssertNil(SystemProfilePlanner.detect(from: prefs), "\(profile) should stop matching at 90%")
+                prefs.chargeLimitPercent = 80
+                XCTAssertEqual(SystemProfilePlanner.detect(from: prefs), profile)
+            } else {
+                XCTAssertEqual(SystemProfilePlanner.detect(from: prefs), profile)
+            }
+        }
+    }
+
+    func testPendingProfileEndsWhenHardwareAcknowledgesOrPreferencesAreCustomized() {
+        var prefs = UserPreferences()
+        SystemProfilePlanner.apply(.performance, to: &prefs)
+        XCTAssertFalse(SystemProfilePlanner.awaitsHardwareToggles(.performance, in: prefs))
+        prefs.fanAutoCurveEnabled = false
+        XCTAssertTrue(SystemProfilePlanner.awaitsHardwareToggles(.performance, in: prefs))
+        prefs.chargeLimitEnabled = false
+        XCTAssertTrue(SystemProfilePlanner.awaitsHardwareToggles(.performance, in: prefs))
+        prefs.chargeLimitPercent = 90
+        XCTAssertFalse(SystemProfilePlanner.awaitsHardwareToggles(.performance, in: prefs))
+        prefs.chargeLimitPercent = 80
+        prefs.notchNotificationPrivacyMode.toggle()
+        XCTAssertFalse(SystemProfilePlanner.awaitsHardwareToggles(.performance, in: prefs))
+    }
+
+    func testProfileStatusSeparatesStoredPreferencesFromHardwareReadiness() {
+        var prefs = UserPreferences()
+        SystemProfilePlanner.apply(.performance, to: &prefs)
+        func status(hardware: Bool = true, helper: Bool = true, busy: Bool = false,
+                    batteryBlocked: Bool = false, fanBlocked: Bool = false) -> SystemProfileStatus {
+            .resolve(profile: .performance, preferences: prefs, hardwareEnabled: hardware,
+                     helperReady: helper, busy: busy, batteryUnavailable: batteryBlocked, fanUnavailable: fanBlocked)
+        }
+        XCTAssertEqual(status(hardware: false), .saved)
+        XCTAssertEqual(status(helper: false), .waiting)
+        XCTAssertEqual(status(busy: true), .applying)
+        XCTAssertEqual(status(batteryBlocked: true), .batteryPending)
+        XCTAssertEqual(status(fanBlocked: true), .fanPending)
+        XCTAssertEqual(status(), .ready)
+        prefs.fanAutoCurveEnabled = false
+        XCTAssertEqual(status(), .fanPending)
+        prefs.chargeLimitEnabled = false
+        XCTAssertEqual(status(), .bothPending)
+        XCTAssertTrue(status().needsRetry)
+        prefs.fanAutoCurveEnabled = true
+        XCTAssertEqual(status(), .batteryPending)
+    }
+
     func testGlobalHotkeyActionsHaveUniqueIDsAndKeyCodes() {
         let ids = Set(GlobalHotkeyAction.allCases.map(\.hotkeyID))
         let codes = Set(GlobalHotkeyAction.allCases.map(\.virtualKeyCode))

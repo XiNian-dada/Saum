@@ -152,6 +152,36 @@ public enum SystemProfile: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// A matched preference set is not an acknowledgement from the SMC helper.
+public enum SystemProfileStatus: String, Sendable {
+    case saved, waiting, applying, ready, batteryPending, fanPending, bothPending
+
+    public var titleKey: String { "settings.profiles.status.\(rawValue)" }
+
+    public var needsRetry: Bool {
+        self == .batteryPending || self == .fanPending || self == .bothPending
+    }
+
+    public static func resolve(
+        profile: SystemProfile, preferences: UserPreferences,
+        hardwareEnabled: Bool, helperReady: Bool, busy: Bool,
+        batteryUnavailable: Bool, fanUnavailable: Bool
+    ) -> Self {
+        guard hardwareEnabled else { return .saved }
+        if busy { return .applying }
+        guard helperReady else { return .waiting }
+        let spec = SystemProfilePlanner.spec(for: profile)
+        let batteryPending = preferences.chargeLimitEnabled != spec.chargeLimitEnabled || batteryUnavailable
+        let fanPending = preferences.fanAutoCurveEnabled != spec.fanAutoCurveEnabled || fanUnavailable
+        switch (batteryPending, fanPending) {
+        case (true, true): return .bothPending
+        case (true, false): return .batteryPending
+        case (false, true): return .fanPending
+        case (false, false): return .ready
+        }
+    }
+}
+
 /// Pure, side-effect-free planner for applying and recognizing `SystemProfile` presets.
 public enum SystemProfilePlanner {
     /// Target hardware/software configuration for a profile.
@@ -231,6 +261,17 @@ public enum SystemProfilePlanner {
         }
     }
 
+    /// A profile can remain selected during partial application only while its switches are outstanding.
+    public static func awaitsHardwareToggles(_ profile: SystemProfile, in prefs: UserPreferences) -> Bool {
+        let target = spec(for: profile)
+        guard prefs.chargeLimitEnabled != target.chargeLimitEnabled
+            || prefs.fanAutoCurveEnabled != target.fanAutoCurveEnabled else { return false }
+        var resolved = prefs
+        resolved.chargeLimitEnabled = target.chargeLimitEnabled
+        resolved.fanAutoCurveEnabled = target.fanAutoCurveEnabled
+        return detect(from: resolved) == profile
+    }
+
     /// Detects whether the current preferences match one of the built-in presets.
     public static func detect(from prefs: UserPreferences) -> SystemProfile? {
         for profile in SystemProfile.allCases {
@@ -244,6 +285,7 @@ public enum SystemProfilePlanner {
                 !prefs.fanAutoCurveEnabled
             }
             if prefs.chargeLimitEnabled == s.chargeLimitEnabled
+                && (!s.chargeLimitEnabled || prefs.chargeLimitPercent == s.chargeLimitPercent)
                 && fanMatch
                 && prefs.notchNotificationPrivacyMode == s.notchPrivacyMode
                 && prefs.notchNotificationMuteInFocus == s.notchMuteInFocus {

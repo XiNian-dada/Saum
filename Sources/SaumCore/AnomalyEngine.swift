@@ -48,6 +48,19 @@ public enum AnomalyEngine {
         guard let lastColon = rest.lastIndex(of: ":"), lastColon > rest.startIndex else { return nil }
         return portAppMuteKey(command: String(rest[..<lastColon]))
     }
+
+    /// A listed port can be suppressed by its own rule, its application's rule, or both.
+    public static func restoreAlerts(_ muteKeys: Set<String>, in preferences: inout UserPreferences) {
+        var keys = muteKeys
+        keys.formUnion(muteKeys.compactMap { portAppMuteKey(forPortMuteKey: $0) })
+        preferences.mutedAnomalyKeys.removeAll(where: keys.contains)
+        preferences.snoozedAnomalyUntilAC.removeAll(where: keys.contains)
+        for key in keys {
+            preferences.snoozedAnomalyUntil.removeValue(forKey: key)
+            preferences.snoozedAnomalyUntilReboot.removeValue(forKey: key)
+        }
+    }
+
     public static func logMuteKey(path: String) -> String { "log:\(path)" }
     public static let memoryMuteKey = "mem-pressure"
     public static let diskSpaceMuteKey = "disk-low"

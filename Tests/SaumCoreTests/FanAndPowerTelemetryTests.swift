@@ -341,6 +341,49 @@ extension BatteryAndCurveTests {
         XCTAssertFalse(lightweightPlan.covers(overviewPlan))
     }
 
+    func testClosedBatteryPublicationTracksVisibleConsumersAndStatusChanges() {
+        let previous = makeTelemetry(chargePercent: 20)
+        let changedPercent = makeTelemetry(chargePercent: 19)
+
+        var prefs = UserPreferences()
+        prefs.notchIslandEnabled = true
+        XCTAssertTrue(BatteryTelemetryPublicationPolicy.shouldPublishClosedStatus(
+            from: previous, to: changedPercent, prefs: prefs, hasHardwareNotchScreen: true
+        ))
+
+        prefs.notchExternalFeedback = true
+        XCTAssertTrue(BatteryTelemetryPublicationPolicy.shouldPublishClosedStatus(
+            from: previous, to: changedPercent, prefs: prefs, hasHardwareNotchScreen: false
+        ))
+        prefs.notchShowSystemPulse = false
+        XCTAssertFalse(BatteryTelemetryPublicationPolicy.shouldPublishClosedStatus(
+            from: previous, to: changedPercent, prefs: prefs, hasHardwareNotchScreen: true
+        ))
+
+        prefs = UserPreferences()
+        prefs.showMenuBarBattery = true
+        XCTAssertTrue(BatteryTelemetryPublicationPolicy.shouldPublishClosedStatus(
+            from: previous, to: changedPercent, prefs: prefs, hasHardwareNotchScreen: false
+        ))
+
+        prefs.menuBarDotOnly = true
+        XCTAssertFalse(BatteryTelemetryPublicationPolicy.shouldPublishClosedStatus(
+            from: previous, to: changedPercent, prefs: prefs, hasHardwareNotchScreen: false
+        ))
+
+        prefs = UserPreferences()
+        XCTAssertFalse(BatteryTelemetryPublicationPolicy.shouldPublishClosedStatus(
+            from: previous, to: changedPercent, prefs: prefs, hasHardwareNotchScreen: true
+        ))
+
+        prefs.notchIslandEnabled = true
+        let notFullyCharged = makeTelemetry(chargePercent: 100, isFullyCharged: false)
+        let fullyCharged = makeTelemetry(chargePercent: 100, isFullyCharged: true)
+        XCTAssertFalse(BatteryTelemetryPublicationPolicy.shouldPublishClosedStatus(
+            from: notFullyCharged, to: fullyCharged, prefs: prefs, hasHardwareNotchScreen: true
+        ))
+    }
+
     func testBatteryPresenceTrackerRecoversFromTransientFailures() {
         let sample = makeTelemetry(chargePercent: 82)
 

@@ -256,6 +256,22 @@ final class AnomalyAndSMCFormatTests: XCTestCase {
         XCTAssertEqual(filtered.level, .warning)
     }
 
+    func testRestoreListedAlertsKeepsOtherApplicationsAndHiddenRules() {
+        var prefs = UserPreferences()
+        let deadline = Date().addingTimeInterval(3600)
+        prefs.mutedAnomalyKeys = ["port-app:Python", "port-app:node", "port:Python:5001", "port:Python:5002"]
+        prefs.snoozedAnomalyUntil = ["port:Python:5001": deadline, "startup:helper": deadline]
+        prefs.snoozedAnomalyUntilReboot = ["log:/tmp/a.log": "boot", "cpu:other": "boot"]
+        prefs.snoozedAnomalyUntilAC = ["port-app:Python", "cpu:other"]
+
+        AnomalyEngine.restoreAlerts(["port:Python:5001", "log:/tmp/a.log"], in: &prefs)
+
+        XCTAssertEqual(prefs.mutedAnomalyKeys, ["port-app:node", "port:Python:5002"])
+        XCTAssertEqual(prefs.snoozedAnomalyUntil, ["startup:helper": deadline])
+        XCTAssertEqual(prefs.snoozedAnomalyUntilReboot, ["cpu:other": "boot"])
+        XCTAssertEqual(prefs.snoozedAnomalyUntilAC, ["cpu:other"])
+    }
+
     func testProcessSnapshotCommitGuardBlocksRaceConditions() {
         var guardState = ProcessSnapshotCommitGuard()
 

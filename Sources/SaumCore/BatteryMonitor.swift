@@ -201,6 +201,30 @@ public enum HardwareProbePlanner {
     }
 }
 
+public enum BatteryTelemetryPublicationPolicy {
+    public static func showsClosedStatus(prefs: UserPreferences, hasHardwareNotchScreen: Bool) -> Bool {
+        let menuBar = prefs.showMenuBarBattery && !prefs.menuBarDotOnly
+        let island = prefs.notchIslandEnabled && prefs.notchShowSystemPulse
+            && (hasHardwareNotchScreen || prefs.notchExternalFeedback)
+        return menuBar || island
+    }
+
+    public static func shouldPublishClosedStatus(
+        from previous: BatteryTelemetry?,
+        to next: BatteryTelemetry?,
+        prefs: UserPreferences,
+        hasHardwareNotchScreen: Bool
+    ) -> Bool {
+        guard showsClosedStatus(prefs: prefs, hasHardwareNotchScreen: hasHardwareNotchScreen) else { return false }
+        guard let previous, let next else { return previous != next }
+        return previous.chargePercent != next.chargePercent
+            || previous.isCharging != next.isCharging
+            || previous.isExternalConnected != next.isExternalConnected
+            || previous.isChargingInhibitedSMC != next.isChargingInhibitedSMC
+            || previous.isAdapterInhibitedSMC != next.isAdapterInhibitedSMC
+    }
+}
+
 /// Reads AppleSmartBattery IORegistry telemetry merged with SMC power/charge keys.
 public enum BatteryMonitor {
     public static func readTelemetry(

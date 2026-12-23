@@ -41,6 +41,23 @@ final class BatteryAndCurveTests: XCTestCase {
             supportsDischargeControl: true
         )
     }
+    func testBatteryPowerStatusUsesTheSupplyAndCurrentLimit() {
+        var prefs = UserPreferences()
+        prefs.chargeLimitEnabled = true
+        prefs.chargeLimitPercent = 80
+        prefs.chargeHysteresisPercent = 2
+        func status(_ percent: Int, pluggedIn: Bool = true, topUp: Bool = false) -> BatteryPowerStatus {
+            let sample = makeTelemetry(chargePercent: percent, isExternalConnected: pluggedIn, isChargingInhibitedSMC: true)
+            return BatteryPowerStatus(telemetry: sample, preferences: prefs, isTopUpActive: topUp, isDischargeActive: false)
+        }
+        XCTAssertEqual(status(81, pluggedIn: false), .onBattery)
+        XCTAssertEqual(status(79), .atLimit)
+        XCTAssertEqual(status(78), .inhibited)
+        XCTAssertEqual(status(80, topUp: true), .toppingUp)
+        prefs.chargeLimitEnabled = false
+        XCTAssertEqual(status(81), .inhibited)
+    }
+
     func batteryDecision(
         _ telemetry: BatteryTelemetry, limitEnabled: Bool = true, topUp: Bool = false, discharge: Bool = false
     ) -> BatteryChargeController.Action {

@@ -95,7 +95,8 @@ public enum ProcessDisplayDeriver {
         maxTreeRoots: Int = 50,
         maxTreeVisibleRows: Int = 180,
         maxFlatRows: Int = 60,
-        hoverOrder: ProcessHoverOrder? = nil
+        hoverOrder: ProcessHoverOrder? = nil,
+        shouldCancel: @Sendable () -> Bool = { false }
     ) -> DerivedProcessDisplay {
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let rootSysLabel = L10n.string("processes.root_sys", language: language)
@@ -114,9 +115,13 @@ public enum ProcessDisplayDeriver {
                 matchedCount = flatEntries.count
             } else {
                 let search = ProcessSearchQuery(trimmedQuery)
-                let matches = search.matchingPIDs(in: flatEntries)
+                let matches = search.matchingPIDs(in: flatEntries, shouldCancel: shouldCancel)
+                guard !shouldCancel() else { return .empty }
                 matchedCount = matches.count
-                filteredRoots = roots.compactMap { filterNode($0) { matches.contains($0.pid) } }
+                filteredRoots = roots.compactMap {
+                    filterNode($0, matches: { matches.contains($0.pid) }, shouldCancel: shouldCancel)
+                }
+                guard !shouldCancel() else { return .empty }
             }
             guard !filteredRoots.isEmpty else {
                 return DerivedProcessDisplay(rows: [], matchedCount: 0, totalProcessCount: flatEntries.count, inspectedEntry: inspectedEntry)
@@ -131,8 +136,9 @@ public enum ProcessDisplayDeriver {
                 rootSysLabel: rootSysLabel,
                 runawayThreshold: runawayThresholdSeconds,
                 language: language,
-                maxRows: maxTreeVisibleRows, hoverOrder: hoverOrder
+                maxRows: maxTreeVisibleRows, hoverOrder: hoverOrder, shouldCancel: shouldCancel
             )
+            guard !shouldCancel() else { return .empty }
             return DerivedProcessDisplay(rows: rows, matchedCount: matchedCount, totalProcessCount: flatEntries.count, inspectedEntry: inspectedEntry)
         } else {
             let matching: [ProcessEntry]
@@ -140,7 +146,13 @@ public enum ProcessDisplayDeriver {
                 matching = flatEntries
             } else {
                 let search = ProcessSearchQuery(trimmedQuery)
-                matching = flatEntries.filter(search.matches)
+                var results: [ProcessEntry] = []
+                results.reserveCapacity(flatEntries.count)
+                for entry in flatEntries {
+                    guard !shouldCancel() else { return .empty }
+                    if search.matches(entry) { results.append(entry) }
+                }
+                matching = results
             }
             let matchedCount = matching.count
             guard matchedCount > 0 else {
@@ -164,6 +176,7 @@ public enum ProcessDisplayDeriver {
             rows.reserveCapacity(sliceCount)
 
             for (index, proc) in topSlice.enumerated() {
+                guard !shouldCancel() else { return .empty }
                 let metrics = ProcessDisplayFormatting.metrics(cpuPercent: proc.cpuPercent, rssBytes: proc.rssBytes)
                 let chain = ancestorChainByPID[proc.pid] ?? [proc]
                 let parentLineage = chain.dropLast().filter { $0.pid > 1 }.map(\.name).joined(separator: " › ")
@@ -202,11 +215,18 @@ public enum ProcessDisplayDeriver {
     }
 
     public static func filterNode(_ node: ProcessNode, query: String) -> ProcessNode? {
-        filterNode(node, matches: ProcessSearchQuery(query).matches)
+        filterNode(node, matches: ProcessSearchQuery(query).matches, shouldCancel: { false })
     }
 
-    private static func filterNode(_ node: ProcessNode, matches: (ProcessEntry) -> Bool) -> ProcessNode? {
-        let filteredChildren = node.children.compactMap { filterNode($0, matches: matches) }
+    private static func filterNode(
+        _ node: ProcessNode,
+        matches: (ProcessEntry) -> Bool,
+        shouldCancel: @Sendable () -> Bool
+    ) -> ProcessNode? {
+        guard !shouldCancel() else { return nil }
+        let filteredChildren = node.children.compactMap {
+            filterNode($0, matches: matches, shouldCancel: shouldCancel)
+        }
         if !filteredChildren.isEmpty || matches(node.entry) {
             // Filter visibility only: aggregation continues to describe the original full subtree.
             return ProcessNode(
@@ -234,12 +254,15 @@ public enum ProcessDisplayDeriver {
         rootSysLabel: String,
         runawayThreshold: TimeInterval,
         language: AppLanguage,
-        maxRows: Int, hoverOrder: ProcessHoverOrder?
+        maxRows: Int,
+        hoverOrder: ProcessHoverOrder?,
+        shouldCancel: @Sendable () -> Bool
     ) -> [DerivedProcessRow] {
         var result: [DerivedProcessRow] = []
         result.reserveCapacity(min(maxRows, roots.count + 24))
 
         func appendNode(_ node: ProcessNode, depth: Int, isLastRootGroup: Bool) {
+            guard !shouldCancel() else { return }
             if forceExpand && result.count >= maxRows { return }
             let entry = node.entry
             let isExpanded = forceExpand || expandedPIDs.contains(entry.pid)
@@ -290,6 +313,7 @@ public enum ProcessDisplayDeriver {
             if isExpanded && hasChildren {
                 let children = hoverOrder?.orderedNodes(node.children) ?? node.children
                 for (childIdx, child) in children.enumerated() {
+                    if shouldCancel() { return }
                     if forceExpand && result.count >= maxRows { break }
                     appendNode(child, depth: depth + 1, isLastRootGroup: true)
                     if depth == 0 && !isLastRootGroup && childIdx == node.children.count - 1 {
@@ -303,8 +327,10 @@ public enum ProcessDisplayDeriver {
 
         let rootCount = roots.count
         for (index, root) in roots.enumerated() {
+            if shouldCancel() { return [] }
             appendNode(root, depth: 0, isLastRootGroup: index == rootCount - 1)
         }
+        if shouldCancel() { return [] }
         return result
     }
 }

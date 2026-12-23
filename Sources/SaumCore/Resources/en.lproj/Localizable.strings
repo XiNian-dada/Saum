@@ -8,7 +8,7 @@
 "health.label.warning" = "Warning";
 "health.label.critical" = "Critical";
 
-"header.refresh.help" = "Refresh all metrics and audits";
+"header.refresh.help" = "Refresh This Page";
 "header.settings.help" = "Settings";
 
 "settings.language" = "Language";
@@ -96,6 +96,7 @@
 "overview.fans_rpm_suffix" = "RPM";
 "overview.top_groups" = "Top App & Process Trees";
 "overview.collecting_processes" = "Collecting process snapshot…";
+"overview.process_unavailable" = "No longer in the list";
 "overview.process_count_fmt" = "%d procs";
 
 "processes.search_placeholder" = "Filter by app, process, command or PID";
@@ -207,7 +208,8 @@
 "fans.actual_label" = "Actual";
 "fans.target_label" = "Target";
 "fans.target_fmt" = "Target %.0f RPM";
-"fans.range_fmt" = "Range %.0f–%.0f RPM";
+"fans.range_fmt" = "Running range %.0f–%.0f RPM";
+"fans.stopped" = "Stopped";
 "fans.mode_status.auto" = "Controlled automatically by macOS";
 "fans.mode_status.manual" = "Manual RPM override active";
 "fans.control.auto_badge" = "System Auto";
@@ -222,7 +224,11 @@
 "fans.control.synced_scale_note_fmt" = "Synced range %.0f–%.0f RPM (same RPM for all fans); 0 RPM idle is System Auto";
 "fans.control.synced_diff_max_note_fmt" = "Synced range %.0f–%.0f RPM (same RPM for all fans); turn off Sync for per-fan max";
 "fans.control.single_scale_note_fmt" = "Manual range %.0f–%.0f RPM; 0 RPM idle is managed by System Auto";
-"fans.helper.upgrade_subtitle" = "Upgrade the helper to use hardware controls with this build, or uninstall it to remove the old service.";
+"fans.helper.upgrade_title" = "Hardware controls paused";
+"fans.helper.upgrade_subtitle" = "Monitoring is still available. Upgrade the helper to resume control.";
+"fans.helper.options" = "Helper options";
+"fans.helper.remove_title" = "Uninstall the helper?";
+"fans.helper.remove_message" = "Saum will restore automatic fan and charging control before uninstalling the helper.";
 "fans.control.title" = "Manual Fan Control";
 "fans.control.sync_all" = "Sync all fans";
 "fans.control.auto" = "Auto";
@@ -407,13 +413,35 @@
 "overview.battery_ac" = "On AC";
 "overview.battery_temp_cycles_fmt" = "%@ · %d cycles";
 "overview.battery_cycles_fmt" = "%d cycles";
+"trusted_device.health_fmt" = "Est. battery health %d%%";
+"trusted_device.health_unavailable" = "Battery health unavailable";
+"trusted_device.charge_fmt" = "%d%%";
+"trusted_device.charge_unavailable" = "Battery charge unavailable";
+"trusted_device.charging" = "Charging";
+"trusted_device.on_power" = "Connected to power";
+"trusted_device.on_battery" = "On battery";
+"trusted_device.cycles_fmt" = "%d cycles";
+"trusted_device.cycles_unavailable" = "Cycle count unavailable";
+"trusted_device.expand" = "Show trusted Apple device details";
+"trusted_device.collapse" = "Hide trusted Apple device details";
+"trusted_device.model" = "Model";
+"trusted_device.os" = "OS version";
+"trusted_device.temperature" = "Battery temperature";
+"trusted_device.temperature_fmt" = "%.1f °C";
+"trusted_device.capacity" = "Battery capacity";
+"trusted_device.capacity_fmt" = "%d mAh full / %d mAh design";
+"trusted_device.storage" = "Storage";
+"trusted_device.storage_fmt" = "%@ total · %@ available";
+"trusted_device.health_note" = "Estimated from current full-charge capacity divided by design capacity. This may differ slightly from the value shown in the device settings.";
 "overview.soc_temp_fmt" = "SoC %@";
 "overview.power_fmt" = "%.1f W";
 
 "battery.not_present" = "No internal battery detected on this Mac.";
 "battery.aldente_conflict" = "AlDente is running. Keep Saum charge limit off or quit AlDente to avoid conflicting SMC writes.";
 "battery.limit.title" = "Charge Limit";
-"battery.limit.enable" = "Enable";
+"battery.limit.enable" = "Charge Limit";
+"battery.limit.disable" = "Disable Charge Limit";
+"battery.limit.preset_fmt" = "Preset %d%%";
 "battery.limit.pill_fmt" = "Limit %d%%";
 "battery.limit.adjust" = "Adjust Limit";
 "battery.limit.presets" = "Presets";
@@ -423,7 +451,7 @@
 "battery.action.topup" = "Top Up 100%";
 "battery.action.stop_topup" = "Stop Top Up";
 "battery.status.paused" = "At Charge Limit · AC Power";
-"battery.status.inhibited_below_limit" = "Charging Paused (SMC Lock)";
+"battery.status.inhibited_below_limit" = "Charging Paused";
 "battery.status.normal" = "Normal";
 "battery.status.charging" = "Charging";
 "battery.status.discharging" = "Discharging (AC Bypassed)";
@@ -460,6 +488,7 @@
 "battery.adapter.serial" = "Adapter Serial";
 "battery.msg.paused" = "Charging paused via SMC.";
 "battery.msg.allowed" = "Charging allowed via SMC.";
+"battery.action_busy" = "Hardware control is busy. Try again after it finishes.";
 "battery.msg.discharge_on" = "Discharge mode enabled (auto-stops at limit or 15%).";
 "battery.msg.discharge_off" = "Discharge mode disabled; restored AC power.";
 "battery.msg.discharge_enable_failed" = "Discharge could not be enabled. The previous charging state was restored; verify the battery status before retrying.";
@@ -477,6 +506,7 @@
 "fans.curve.high_pct_fmt" = "Max Fan Speed: %.0f%%";
 "fans.curve.hysteresis_note" = "Restores Auto automatically below Start Temp - 5°C.";
 "fans.helper.upgrade" = "Upgrade Helper";
+"fans.helper.managing" = "Managing the SMC helper…";
 
 "ports.inspect_process" = "Inspect process tree";
 "ports.terminate_process" = "Terminate process";
@@ -484,6 +514,8 @@
 "caches.title" = "Dev Cache Quick Check";
 "caches.scan" = "Scan Caches";
 "caches.scanning" = "Scanning…";
+"caches.not_scanned" = "Not scanned yet";
+"caches.last_scan_fmt" = "Last scan %@";
 "caches.empty" = "No common dev caches >= 50 MB found.";
 "caches.hint" = "Read-only on-demand scan of common caches (Edge, Playwright, Colima, Homebrew, Xcode, pnpm, Go).";
 "caches.reveal" = "Reveal";
@@ -524,6 +556,7 @@
 "feedback.alert_snoozed_reboot_fmt" = "Snoozed \"%@\" until reboot.";
 "feedback.alert_snoozed_ac_fmt" = "Snoozed \"%@\" until plugged in.";
 "feedback.alert_restored" = "Alert restored.";
+"feedback.alerts_restored_fmt" = "Restored %d alerts.";
 "feedback.alert_restored_all" = "Restored all muted and snoozed alerts.";
 
 "anomaly.advice.cpu" = "Sustained high CPU can cause heat and battery drain. Inspect its process tree, terminate with SIGTERM, or snooze/ignore expected workloads.";
@@ -547,6 +580,8 @@
 "alerts.snoozed_until_ac" = "Snoozed until plugged in";
 "alerts.restore" = "Restore";
 "alerts.restore_all" = "Restore All";
+"alerts.restore_listed_fmt" = "Restore %d Listed Alerts";
+"alerts.restore_app_scope" = "Restoring removes trust for this app across all ports.";
 "alerts.action.inspect" = "Details";
 "alerts.action.ignore" = "Ignore";
 "alerts.action.snooze" = "Snooze";
@@ -583,7 +618,7 @@
 "overflow.barrier.tooltip_expanded" = "Click to re-hide left menu bar icons";
 "overflow.barrier.tooltip_place_left" = "Hold ⌘ and drag this divider to the left of Saum to hide icons past it";
 "overflow.loading" = "Scanning overflow menu bar items…";
-"overflow.empty" = "No menu bar icons outside the right safe zone";
+"overflow.empty" = "All menu bar icons fit";
 "overflow.action.yield_native" = "Temporarily yield space for native bar";
 "overflow.action.open_original" = "Open Original Menu";
 "overflow.action.close" = "Close Overflow Bar";
@@ -681,9 +716,10 @@
 "notch.action.yield_bar" = "Yield Bar";
 "notch.notif.just_now" = "now";
 "notch.notif.hidden_preview" = "New notification · Hover to read";
-"notch.notif.more_fmt" = "+%d more notifications";
+"notch.notif.more_fmt" = "+%d more";
 "notch.notif.clear_all" = "Clear all notifications";
 "notch.notif.dismiss_one" = "Dismiss notification";
+"notch.notif.view" = "View";
 "notch.notif.preview_single_body" = "Agent finished: Saum Notch notifications ready";
 "notch.notif.preview_video_body" = "New video: SK Hynix SSD benchmark review";
 "notch.notif.preview_chat_title" = "Alex Chen";
@@ -713,6 +749,7 @@
 "settings.notch.countdown_hints" = "Countdown Milestone Hints";
 "settings.notch.countdown_hints.help" = "Subtly show remaining time below the notch on hour, half-hour, quarter-hour, final minute, and final 15 seconds";
 "settings.notch.timer_presets" = "Focus Timer Presets";
+"settings.notch.timer_preset_fmt" = "Timer preset %d";
 "settings.notch.timer_presets.help_fmt" = "Customize 3 quick presets; the 3rd (%dm) is also the hotkey default";
 "settings.notch.timer_presets.reset" = "Reset to default presets (5 / 15 / 25)";
 "notch.countdown_hint.hours_left_fmt" = "%dh left";
@@ -759,6 +796,9 @@
 "notch.audio.airpods" = "AirPods";
 "notch.audio.mode.off" = "Off";
 "notch.audio.mode.anc" = "Noise Cancellation";
+"notch.audio.mode.anc_short" = "ANC";
+"notch.audio.mode.transparency_short" = "Aware";
+"notch.audio.mode.adaptive_short" = "Auto";
 "notch.audio.mode.transparency" = "Transparency";
 "notch.audio.mode.adaptive" = "Adaptive";
 "notch.audio.connected" = "Connected";
@@ -936,8 +976,10 @@
 "notch.weather.alert.drop_tip_fmt" = "Dropped %d° — add a warm layer";
 "notch.weather.alert.heat_title" = "Heat Alert";
 "notch.weather.alert.heat_tip_fmt" = "Climbing to %d° — stay hydrated";
-"settings.notch.section.core" = "Core & Workspace";
+"settings.notch.section.core" = "Basics";
 "settings.notch.section.events" = "System & Peripherals";
+"settings.notch.section.tools" = "Tools & Workspace";
+"settings.notch.section.agenda" = "Timer & Agenda";
 "settings.notch.group.peripherals" = "Peripherals & Connections";
 "settings.notch.group.system_hud" = "System HUD & Status";
 "settings.notch.section.music" = "Now Playing & Lyrics";
@@ -1129,6 +1171,17 @@
 "notch.music.paused" = "Paused";
 "settings.section.profiles" = "Power & Thermal Profiles";
 "settings.profiles.subtitle" = "Switch charge limit, fan curve, and Notch privacy together in one click.";
+"settings.profiles.confirm.title" = "Apply system profile?";
+"settings.profiles.busy" = "Hardware settings are updating. Select the profile again when the update finishes.";
+"settings.profiles.confirm.message" = "This profile changes charge-limit or fan-curve settings and may adjust SMC hardware.";
+"settings.profiles.selection_fmt" = "%@ · %@";
+"settings.profiles.status.saved" = "Preferences saved";
+"settings.profiles.status.waiting" = "Saved · Waiting for helper";
+"settings.profiles.status.applying" = "Applying…";
+"settings.profiles.status.ready" = "Policies ready";
+"settings.profiles.status.batteryPending" = "Retry charge limit";
+"settings.profiles.status.fanPending" = "Retry fan control";
+"settings.profiles.status.bothPending" = "Retry hardware settings";
 "settings.network.limit_fmt" = "%d MB/s";
 "profile.balanced.title" = "Balanced";
 "profile.balanced.subtitle" = "80% limit · Auto fan";
@@ -1297,7 +1350,9 @@
 "cleaning.start" = "Start Cleaning Mode";
 "cleaning.unlock_hint" = "Hold Esc for 2 seconds to unlock";
 "cleaning.emergency_hint" = "Emergency unlock: Control–Option–Command–Esc";
-"cleaning.full_detail" = "Global input lock available with Accessibility access. Cleaning Mode confirms the event tap before using it; otherwise it falls back to screen and local input lock.";
+"cleaning.full_detail" = "Locks the screen and input. If global locking is unavailable, only local input is blocked.";
+"cleaning.settings.local_detail" = "Locks the screen and local input. Allow Accessibility access to also block media keys and global shortcuts.";
+"cleaning.settings.benchmark" = "Input locking is disabled during UI tests.";
 "cleaning.local_detail" = "Screen and local input are locked. Allow Accessibility access to also block media keys and global shortcuts.";
 "cleaning.authorize" = "Allow Accessibility Access…";
 "settings.tab.clipboard" = "Clipboard";
@@ -1318,6 +1373,8 @@
 "settings.clipboard.excluded_apps.add" = "Add App";
 "settings.clipboard.section.storage" = "Storage";
 "settings.clipboard.open_panel" = "Open Clipboard History";
+"settings.clipboard.shortcut.unavailable" = "Global shortcut unavailable";
+"settings.clipboard.shortcut.configure" = "Configure shortcuts";
 "settings.clipboard.clear_unpinned" = "Clear Unpinned Items";
 "settings.clipboard.clear_unpinned_confirm.title" = "Clear Unpinned Items?";
 "settings.clipboard.clear_unpinned_confirm.message" = "Unpinned clipboard records will be deleted. Pinned records will remain.";
@@ -1329,6 +1386,7 @@
 "settings.clipboard.clear_confirm.cancel" = "Cancel";
 "clipboard.panel.title" = "Clipboard History";
 "clipboard.search.placeholder" = "Search clipboard history";
+"clipboard.filter.title" = "Filter Clipboard History";
 "clipboard.filter.all" = "All";
 "clipboard.filter.pinned" = "Pinned";
 "clipboard.filter.text" = "Text";
@@ -1545,9 +1603,9 @@
 "memory.reclaim.legend.wired" = "Wired";
 "memory.reclaim.legend.compressed" = "Compressed";
 "memory.reclaim.legend.cached" = "Cached Files";
-"memory.reclaim.swap_note" = "Swap holds private pages moved out of RAM. After heavy idle apps quit, XNU can reclaim freed pages and swapfiles automatically; usage may not fall immediately.";
-"memory.reclaim.purge.title" = "Disk File Cache";
-"memory.reclaim.purge.subtitle" = "Uses macOS purge to clear file caches and purgeable pages. Requires administrator authorization. Does not directly clear app Swap.";
+"memory.reclaim.swap_note" = "macOS manages swap automatically. Usage may stay high even after memory pressure returns to normal.";
+"memory.reclaim.purge.title" = "Cached Files";
+"memory.reclaim.purge.subtitle" = "macOS reuses this memory as needed. Clearing the cache manually requires administrator approval and leaves swap under system control.";
 "memory.reclaim.purge.action" = "Clear Cache";
 "memory.reclaim.purge.completed" = "File cache purge completed";
 "memory.reclaim.candidates.title" = "Heavy Background Apps";
@@ -1579,6 +1637,7 @@
 "settings.search.placeholder" = "Search Settings";
 "settings.search.empty" = "No Matching Settings";
 "settings.search.enable_notch" = "Enable Notch Island first";
+"settings.search.require_fmt" = "To show “%@”, adjust “%@” first.";
 "settings.notch.pinned_tools" = "Pinned tools";
 "settings.notch.unpin_tool" = "Unpin";
 "settings.notch.add_tool" = "Pin a fourth tool";

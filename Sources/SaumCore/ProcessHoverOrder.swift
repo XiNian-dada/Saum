@@ -1,5 +1,22 @@
 import Foundation
 
+/// Keep the four targets under the pointer even when they fall out of the current top four.
+/// Retain only each root entry, so an exited app doesn't keep its entire process tree alive.
+public struct OverviewProcessSlot: Identifiable, Sendable {
+    public var id: Int32 { entry.pid }
+    public let entry: ProcessEntry
+
+    public static func top(in roots: [ProcessNode]) -> [Self] {
+        roots.prefix(4).map { Self(entry: $0.entry) }
+    }
+
+    public func liveNode(in roots: [ProcessNode]) -> ProcessNode? {
+        roots.first { node in
+            node.id == id && node.entry.uid == entry.uid && node.entry.executablePath == entry.executablePath && node.entry.name == entry.name
+        }
+    }
+}
+
 public struct ProcessHoverOrder: Equatable, Sendable {
     private var rankByPID: [Int32: Int] = [:]
 

@@ -56,6 +56,22 @@ final class ProcessSearchQueryPerformanceTests: XCTestCase {
         XCTAssertLessThan(elapsedMilliseconds, 100, "1,000 rows with 2KB commands took \(elapsedMilliseconds) ms")
     }
 
+    func testCancelledSearchDoesNotReturnPartialDisplayResults() {
+        let entry = makeEntry(pid: 42, name: "worker", commandLine: "worker --task=refresh")
+        let tree = ProcessTreeBuilder.buildTree(from: [entry], sortByCPU: true)
+
+        for isTreeMode in [true, false] {
+            let display = ProcessDisplayDeriver.derive(
+                isTreeMode: isTreeMode, sortByCPU: true, query: "worker",
+                roots: tree.roots, flatEntries: [entry], ancestorChainByPID: tree.ancestorChainByPID,
+                expandedPIDs: [], inspectedPID: nil, runawayThresholdSeconds: 180, language: .en,
+                shouldCancel: { true }
+            )
+            XCTAssertTrue(display.rows.isEmpty)
+            XCTAssertEqual(display.matchedCount, 0)
+        }
+    }
+
     private func makeEntry(pid: Int32, name: String, commandLine: String) -> ProcessEntry {
         ProcessEntry(pid: pid, ppid: 1, uid: 501, cpuPercent: 0, rssBytes: 0, elapsedText: "00:01",
                      name: name, executablePath: commandLine, commandLine: commandLine, isOwnedByCurrentUser: true,

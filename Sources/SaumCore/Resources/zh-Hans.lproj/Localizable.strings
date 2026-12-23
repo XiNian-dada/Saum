@@ -8,7 +8,7 @@
 "health.label.warning" = "警告";
 "health.label.critical" = "严重";
 
-"header.refresh.help" = "刷新全部指标与巡检";
+"header.refresh.help" = "刷新当前页面";
 "header.settings.help" = "设置";
 
 "settings.language" = "语言";
@@ -96,6 +96,7 @@
 "overview.fans_rpm_suffix" = "RPM";
 "overview.top_groups" = "高占用应用与进程树";
 "overview.collecting_processes" = "正在采集进程快照…";
+"overview.process_unavailable" = "已移出列表";
 "overview.process_count_fmt" = "%d 进程";
 
 "processes.search_placeholder" = "搜索应用、进程、命令行或 PID";
@@ -207,7 +208,8 @@
 "fans.actual_label" = "实际转速";
 "fans.target_label" = "目标转速";
 "fans.target_fmt" = "目标 %.0f RPM";
-"fans.range_fmt" = "范围 %.0f–%.0f RPM";
+"fans.range_fmt" = "运行范围 %.0f–%.0f RPM";
+"fans.stopped" = "已停转";
 "fans.mode_status.auto" = "当前由系统自动控制";
 "fans.mode_status.manual" = "当前为手动控速";
 "fans.control.auto_badge" = "系统自动";
@@ -222,7 +224,11 @@
 "fans.control.synced_scale_note_fmt" = "同步可调范围 %.0f–%.0f RPM（所有风扇同速）；0 RPM 停转由系统自动控制";
 "fans.control.synced_diff_max_note_fmt" = "同步可调范围 %.0f–%.0f RPM（所有风扇同速）；关闭同步可单独调至各风扇上限";
 "fans.control.single_scale_note_fmt" = "手动可调范围 %.0f–%.0f RPM；0 RPM 停转由系统自动控制";
-"fans.helper.upgrade_subtitle" = "请升级助手以在当前版本中控制硬件，或卸载以移除旧服务。";
+"fans.helper.upgrade_title" = "硬件控制已暂停";
+"fans.helper.upgrade_subtitle" = "仍可查看监测数据。升级助手后可恢复控制。";
+"fans.helper.options" = "助手选项";
+"fans.helper.remove_title" = "卸载助手？";
+"fans.helper.remove_message" = "Saum 会先将风扇和充电交还系统自动控制，再卸载助手。";
 "fans.control.title" = "手动风扇控制";
 "fans.control.sync_all" = "同步所有风扇";
 "fans.control.auto" = "自动";
@@ -407,6 +413,26 @@
 "overview.battery_ac" = "电源供电";
 "overview.battery_temp_cycles_fmt" = "%@ · %d 次循环";
 "overview.battery_cycles_fmt" = "%d 次循环";
+"trusted_device.health_fmt" = "估算健康度 %d%%";
+"trusted_device.health_unavailable" = "健康度暂无数据";
+"trusted_device.charge_fmt" = "%d%%";
+"trusted_device.charge_unavailable" = "电量暂无数据";
+"trusted_device.charging" = "正在充电";
+"trusted_device.on_power" = "外接电源";
+"trusted_device.on_battery" = "使用电池";
+"trusted_device.cycles_fmt" = "%d 次循环";
+"trusted_device.cycles_unavailable" = "循环次数暂无数据";
+"trusted_device.expand" = "展开受信任 Apple 设备详情";
+"trusted_device.collapse" = "收起受信任 Apple 设备详情";
+"trusted_device.model" = "型号";
+"trusted_device.os" = "系统版本";
+"trusted_device.temperature" = "电池温度";
+"trusted_device.temperature_fmt" = "%.1f °C";
+"trusted_device.capacity" = "电池容量";
+"trusted_device.capacity_fmt" = "实际满充 %d / 设计 %d mAh";
+"trusted_device.storage" = "存储空间";
+"trusted_device.storage_fmt" = "%@ 总计 · %@ 可用";
+"trusted_device.health_note" = "健康度按当前满充容量 ÷ 设计容量估算，可能与设备设置中显示的数值略有差异。";
 "overview.soc_temp_fmt" = "芯片 %@";
 "overview.power_fmt" = "%.1f W";
 
@@ -414,6 +440,8 @@
 "battery.aldente_conflict" = "检测到 AlDente 正在运行：请保持本功能关闭或退出 AlDente，以免双方同时改写 SMC 冲突。";
 "battery.limit.title" = "充电限制";
 "battery.limit.enable" = "启用限充";
+"battery.limit.disable" = "关闭充电限制";
+"battery.limit.preset_fmt" = "预设上限 %d%%";
 "battery.limit.pill_fmt" = "限充 %d%%";
 "battery.limit.adjust" = "调整充电上限";
 "battery.limit.presets" = "快捷档位";
@@ -423,7 +451,7 @@
 "battery.action.topup" = "充满 100%";
 "battery.action.stop_topup" = "停止充满";
 "battery.status.paused" = "已达充电上限 · 电源供电";
-"battery.status.inhibited_below_limit" = "充电已暂停（SMC 锁定）";
+"battery.status.inhibited_below_limit" = "充电已暂停";
 "battery.status.normal" = "正常";
 "battery.status.charging" = "正在充电";
 "battery.status.discharging" = "放电中（已切断适配器供电）";
@@ -460,6 +488,7 @@
 "battery.adapter.serial" = "适配器序列号";
 "battery.msg.paused" = "已通过 SMC 暂停充电。";
 "battery.msg.allowed" = "已恢复允许充电。";
+"battery.action_busy" = "硬件控制正在进行，请在完成后重试。";
 "battery.msg.discharge_on" = "已开启放电模式（降至目标上限或 15% 时自动停用）。";
 "battery.msg.discharge_off" = "已停止放电，恢复电源供电。";
 "battery.msg.discharge_enable_failed" = "无法开启放电。原充电状态已恢复；请先确认电池状态再重试。";
@@ -477,6 +506,7 @@
 "fans.curve.high_pct_fmt" = "目标高档转速：%.0f%%";
 "fans.curve.hysteresis_note" = "温度回落至起转温度 - 5°C 以下自动恢复系统控制。";
 "fans.helper.upgrade" = "升级助手";
+"fans.helper.managing" = "正在处理 SMC 助手…";
 
 "ports.inspect_process" = "查看所属进程树";
 "ports.terminate_process" = "终止进程";
@@ -484,6 +514,8 @@
 "caches.title" = "常见开发缓存体积快查";
 "caches.scan" = "扫描缓存";
 "caches.scanning" = "扫描中…";
+"caches.not_scanned" = "尚未扫描";
+"caches.last_scan_fmt" = "上次扫描 %@";
 "caches.empty" = "未发现 ≥ 50 MB 的常见开发缓存。";
 "caches.hint" = "按需只读扫描常见目录（Edge、Playwright、Colima、Homebrew、Xcode、pnpm、Go 等）。";
 "caches.reveal" = "定位";
@@ -524,6 +556,7 @@
 "feedback.alert_snoozed_reboot_fmt" = "已将「%@」暂缓提醒至系统重启。";
 "feedback.alert_snoozed_ac_fmt" = "已将「%@」暂缓提醒至接通电源。";
 "feedback.alert_restored" = "已恢复该告警提醒。";
+"feedback.alerts_restored_fmt" = "已恢复 %d 项告警提醒。";
 "feedback.alert_restored_all" = "已恢复全部被忽略或暂缓的告警。";
 
 "anomaly.advice.cpu" = "进程持续高占用 CPU，可能造成发热与掉电。可定位进程树排查，或发送 SIGTERM 终止；若为已知高负载任务可暂缓或忽略。";
@@ -547,6 +580,8 @@
 "alerts.snoozed_until_ac" = "暂缓至接通电源";
 "alerts.restore" = "恢复";
 "alerts.restore_all" = "全部恢复";
+"alerts.restore_listed_fmt" = "恢复列表中的 %d 项";
+"alerts.restore_app_scope" = "恢复后将取消对该应用所有端口的信任。";
 "alerts.action.inspect" = "查看详情";
 "alerts.action.ignore" = "忽略";
 "alerts.action.snooze" = "暂缓";
@@ -583,7 +618,7 @@
 "overflow.barrier.tooltip_expanded" = "点击重新收起左侧菜单栏图标";
 "overflow.barrier.tooltip_place_left" = "按住 ⌘ 将此图标拖到 Saum 左侧，即可自动隐藏左侧菜单栏图标";
 "overflow.loading" = "正在扫描溢出菜单栏图标…";
-"overflow.empty" = "当前没有超出右侧保留区的菜单栏图标";
+"overflow.empty" = "菜单栏图标均已显示";
 "overflow.action.yield_native" = "临时让位露出原生菜单栏";
 "overflow.action.open_original" = "打开原始菜单";
 "overflow.action.close" = "关闭扩展栏";
@@ -684,6 +719,7 @@
 "notch.notif.more_fmt" = "还有 +%d 条通知";
 "notch.notif.clear_all" = "清除全部通知";
 "notch.notif.dismiss_one" = "收起此通知";
+"notch.notif.view" = "查看";
 "notch.notif.preview_single_body" = "任务已完成：Saum 灵动半岛通知已就绪";
 "notch.notif.preview_video_body" = "发了视频：让无缓再次伟大 · SK Hynix 实测报告";
 "notch.notif.preview_chat_title" = "海若青空";
@@ -713,6 +749,7 @@
 "settings.notch.countdown_hints" = "倒计时节点轻提示";
 "settings.notch.countdown_hints.help" = "在整点、半小时、一刻钟、最后 1 分钟及最后 15 秒于刘海下方轻提示剩余时间";
 "settings.notch.timer_presets" = "专注计时预设";
+"settings.notch.timer_preset_fmt" = "计时预设 %d";
 "settings.notch.timer_presets.help_fmt" = "自定义 3 个快捷时长；第 3 项（%d 分钟）也是快捷键默认时长";
 "settings.notch.timer_presets.reset" = "恢复默认预设 (5 / 15 / 25)";
 "notch.countdown_hint.hours_left_fmt" = "剩余 %d 小时";
@@ -759,6 +796,9 @@
 "notch.audio.airpods" = "AirPods";
 "notch.audio.mode.off" = "关闭";
 "notch.audio.mode.anc" = "降噪";
+"notch.audio.mode.anc_short" = "降噪";
+"notch.audio.mode.transparency_short" = "通透";
+"notch.audio.mode.adaptive_short" = "自适应";
 "notch.audio.mode.transparency" = "通透";
 "notch.audio.mode.adaptive" = "自适应";
 "notch.audio.connected" = "已连接";
@@ -936,8 +976,10 @@
 "notch.weather.alert.drop_tip_fmt" = "气温骤降 %d°，注意添衣保暖";
 "notch.weather.alert.heat_title" = "高温提醒";
 "notch.weather.alert.heat_tip_fmt" = "气温升至 %d°，注意防暑补水";
-"settings.notch.section.core" = "核心交互";
+"settings.notch.section.core" = "基本";
 "settings.notch.section.events" = "系统与外设提示";
+"settings.notch.section.tools" = "工具与工作区";
+"settings.notch.section.agenda" = "计时与日程";
 "settings.notch.group.peripherals" = "外设与连接";
 "settings.notch.group.system_hud" = "系统 HUD 与状态";
 "settings.notch.section.music" = "音乐与歌词";
@@ -1129,6 +1171,17 @@
 "notch.music.paused" = "已暂停";
 "settings.section.profiles" = "电源与温控情景";
 "settings.profiles.subtitle" = "一键联动切换电池限充、风扇曲线与灵动半岛静音隐私策略。";
+"settings.profiles.confirm.title" = "应用系统预设？";
+"settings.profiles.busy" = "硬件设置正在更新，请稍后重新选择预设。";
+"settings.profiles.confirm.message" = "此预设会更改充电限制或风扇曲线设置，并可能调整 SMC 硬件。";
+"settings.profiles.selection_fmt" = "%@ · %@";
+"settings.profiles.status.saved" = "偏好已保存";
+"settings.profiles.status.waiting" = "已保存，等待助手";
+"settings.profiles.status.applying" = "应用中…";
+"settings.profiles.status.ready" = "策略已就绪";
+"settings.profiles.status.batteryPending" = "重试限充";
+"settings.profiles.status.fanPending" = "重试风扇控制";
+"settings.profiles.status.bothPending" = "重试硬件设置";
 "settings.network.limit_fmt" = "%d MB/s";
 "profile.balanced.title" = "日常均衡";
 "profile.balanced.subtitle" = "80% 限充 · 系统风扇";
@@ -1297,7 +1350,9 @@
 "cleaning.start" = "开始清洁模式";
 "cleaning.unlock_hint" = "长按 Esc 2 秒解锁";
 "cleaning.emergency_hint" = "紧急解锁：Control–Option–Command–Esc";
-"cleaning.full_detail" = "已获辅助功能权限，可使用全局输入锁。进入时确认事件拦截可用，否则降级为屏幕与本地输入锁。";
+"cleaning.full_detail" = "锁定屏幕和输入。若全局锁定不可用，将只拦截本地输入。";
+"cleaning.settings.local_detail" = "锁定屏幕和本地输入。允许辅助功能访问后，还能锁定媒体键和全局快捷键。";
+"cleaning.settings.benchmark" = "界面测试期间无法锁定输入。";
 "cleaning.local_detail" = "已锁定屏幕与本地输入；授权辅助功能可同时锁定媒体键与全局快捷键。";
 "cleaning.authorize" = "授权辅助功能…";
 "settings.tab.clipboard" = "剪贴板";
@@ -1318,6 +1373,8 @@
 "settings.clipboard.excluded_apps.add" = "添加 App";
 "settings.clipboard.section.storage" = "存储";
 "settings.clipboard.open_panel" = "打开剪贴板历史";
+"settings.clipboard.shortcut.unavailable" = "全局快捷键不可用";
+"settings.clipboard.shortcut.configure" = "设置快捷键";
 "settings.clipboard.clear_unpinned" = "清除未固定的记录";
 "settings.clipboard.clear_unpinned_confirm.title" = "清除未固定的记录？";
 "settings.clipboard.clear_unpinned_confirm.message" = "未固定的剪贴板记录将被删除，已固定的记录会保留。";
@@ -1329,6 +1386,7 @@
 "settings.clipboard.clear_confirm.cancel" = "取消";
 "clipboard.panel.title" = "剪贴板历史";
 "clipboard.search.placeholder" = "搜索剪贴板历史";
+"clipboard.filter.title" = "筛选剪贴板历史";
 "clipboard.filter.all" = "全部";
 "clipboard.filter.pinned" = "已固定";
 "clipboard.filter.text" = "文本";
@@ -1540,14 +1598,14 @@
 "memory.reclaim.swap_summary_fmt" = "交换空间 %@ / %@";
 "memory.reclaim.swap_title" = "交换空间";
 "memory.reclaim.swap_empty" = "交换空间：0 B";
-"memory.reclaim.free_fmt" = "可用 %@";
+"memory.reclaim.free_fmt" = "空闲 %@";
 "memory.reclaim.legend.app" = "应用内存";
 "memory.reclaim.legend.wired" = "联动内存";
 "memory.reclaim.legend.compressed" = "已压缩";
 "memory.reclaim.legend.cached" = "文件缓存";
-"memory.reclaim.swap_note" = "交换空间保存已换出内存的私有页面。退出闲置的大型应用后，XNU 可自动回收释放的页面与交换文件，用量不一定立即下降。";
-"memory.reclaim.purge.title" = "磁盘文件缓存";
-"memory.reclaim.purge.subtitle" = "通过 macOS purge 清理文件缓存与可清除页面，需管理员授权；不直接清理应用的交换空间。";
+"memory.reclaim.swap_note" = "macOS 自动管理交换空间。内存压力恢复正常后，交换空间用量可能仍然较高。";
+"memory.reclaim.purge.title" = "文件缓存";
+"memory.reclaim.purge.subtitle" = "macOS 会按需回收这部分内存。手动清理缓存需要管理员授权，交换空间仍由系统管理。";
 "memory.reclaim.purge.action" = "清理缓存";
 "memory.reclaim.purge.completed" = "文件缓存清理已完成";
 "memory.reclaim.candidates.title" = "高占用后台应用";
@@ -1579,6 +1637,7 @@
 "settings.search.placeholder" = "搜索设置";
 "settings.search.empty" = "找不到相关设置";
 "settings.search.enable_notch" = "需先启用灵动半岛";
+"settings.search.require_fmt" = "要显示“%@”，请先调整“%@”。";
 "settings.notch.pinned_tools" = "固定工具";
 "settings.notch.unpin_tool" = "取消固定";
 "settings.notch.add_tool" = "固定第四个工具";

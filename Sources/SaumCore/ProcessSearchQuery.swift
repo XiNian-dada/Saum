@@ -47,8 +47,14 @@ struct ProcessSearchQuery {
         return isDigitsOnly && Self.pidDecimalContains(entry.pid, digitBytes: lowerASCIINeedle)
     }
 
-    func matchingPIDs(in entries: [ProcessEntry]) -> Set<Int32> {
-        Set(entries.lazy.filter(matches).map(\.pid))
+    func matchingPIDs(in entries: [ProcessEntry], shouldCancel: @Sendable () -> Bool = { false }) -> Set<Int32> {
+        var pids = Set<Int32>()
+        pids.reserveCapacity(entries.count)
+        for entry in entries {
+            if shouldCancel() { break }
+            if matches(entry) { pids.insert(entry.pid) }
+        }
+        return pids
     }
 
     private static func asciiCaseInsensitiveContains(_ haystack: String, needle: [UInt8]) -> Bool {
