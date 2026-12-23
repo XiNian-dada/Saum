@@ -292,6 +292,7 @@ extension UIBenchmarkRunner {
         await capturePopoverSnapshot(filename: "fs_03_quit_guard_banner.png", settlingFor: 180, fallbackBackground: .black)
         appState.showQuitFanGuard = false
         appState.actionFeedback = nil
+        await verifyDeviceCards()
         appState.language = .zhHans
         appState.openMemoryReclaim()
         await capturePopoverSnapshot(filename: "fs_03_memory_reclaim_dark_zh.png", settlingFor: 320, fallbackBackground: .black)

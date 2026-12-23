@@ -1,11 +1,57 @@
-import Foundation
+import AppKit
+import SwiftUI
 import SaumCore
 
 extension UIBenchmarkRunner {
+    func verifyDeviceCards() async {
+        let monitor = TrustedAppleDeviceMonitor()
+        let first = TrustedAppleDeviceTelemetry(locationID: 1, productType: "iPhone17,1", name: "iPhone 16 Pro",
+                                                operatingSystem: "26.2", chargePercent: 83, isCharging: true, rawMaximumCapacityMAh: 3305,
+                                                designCapacityMAh: 3582, cycleCount: 125, temperatureC: 27.2,
+                                                storageCapacityBytes: 256_000_000_000, storageAvailableBytes: 115_000_000_000)
+        let second = TrustedAppleDeviceTelemetry(locationID: 2, productType: first.productType, name: first.name)
+        monitor.applySnapshot([first, first, second])
+        monitor.setExpanded(first.id, expanded: true)
+        checkBenchmark(monitor.devices == [first, second] && !monitor.expandedDeviceIDs.contains(second.id), "Device rows share identity")
+        let language = appState.language
+        defer { appState.language = language }
+        for (locale, suffix, appearance) in [(AppLanguage.en, "en", NSAppearance.Name.aqua), (.zhHans, "zh", .darkAqua)] {
+            if locale == .zhHans {
+                monitor.setExpanded(first.id, expanded: false)
+                monitor.setExpanded(second.id, expanded: true)
+            }
+            guard captureDirectory != nil else { continue }
+            appState.language = locale
+            let cards = SurfaceCard(padding: 4) {
+                VStack(spacing: 0) {
+                    TrustedAppleDeviceCard(state: appState, monitor: monitor, device: first)
+                    Divider()
+                    TrustedAppleDeviceCard(state: appState, monitor: monitor, device: second)
+                }
+            }.padding(12)
+            let filename = "fs_03_device_cards_\(suffix).png"
+            await captureMountedSwiftUIPanel(cards, size: NSSize(width: 440, height: 362), appearance: NSAppearance(named: appearance),
+                                            background: .windowBackgroundColor, filename: filename)
+            assertCaptureContainsVisiblePixels(filename)
+        }
+        monitor.applySnapshot([first])
+        checkBenchmark(monitor.expandedDeviceIDs.isEmpty, "Unplugged device kept its expansion state")
+        monitor.clear()
+        checkBenchmark(monitor.devices.isEmpty, "Device snapshot survived opt-out")
+    }
+
     func verifyTrustedAppleDevices() async {
+        await recordScenario("trusted_device_cards") { await verifyDeviceCards() }
+        let original = appState.prefs.showTrustedAppleDevices
+        defer { appState.prefs.showTrustedAppleDevices = original }
+        appState.prefs.showTrustedAppleDevices = true
         appState.showSettings = false
         appState.selectedTab = .overview
         openAction()
+        guard await Task.detached(priority: .utility, operation: { TrustedAppleDeviceProbe.hasMobileDevice() }).value else {
+            scenarioResults.append(.init(name: "trusted_apple_devices", status: .skipped, reason: "no_usb_device"))
+            return
+        }
         let deadline = ContinuousClock.now + .seconds(6)
         while appState.trustedAppleDevices.devices.isEmpty && ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(80))

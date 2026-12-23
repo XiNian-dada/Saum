@@ -5,13 +5,14 @@ struct TrustedAppleDeviceCard: View {
     let state: AppState
     let monitor: TrustedAppleDeviceMonitor
     let device: TrustedAppleDeviceTelemetry
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isExpanded: Bool { monitor.expandedDeviceIDs.contains(device.id) }
 
     var body: some View {
         VStack(spacing: 0) {
             Button {
-                withAnimation(SaumMotion.gentle) { monitor.setExpanded(device.id, expanded: !isExpanded) }
+                withAnimation(reduceMotion ? nil : SaumMotion.gentle) { monitor.setExpanded(device.id, expanded: !isExpanded) }
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: rowSymbol)
@@ -31,42 +32,42 @@ struct TrustedAppleDeviceCard: View {
                             .minimumScaleFactor(0.82)
                         Text(rowDetail)
                             .font(.subheadline)
+                            .monospacedDigit()
                             .foregroundStyle(Color.readableSecondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.82)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
 
                     Spacer(minLength: 8)
 
-                    VStack(alignment: .trailing, spacing: 3) {
-                        Text(chargeText)
-                            .font(.body.weight(.semibold))
-                            .monospacedDigit()
-                        Text(cycleText)
-                            .font(.subheadline)
-                            .foregroundStyle(Color.readableSecondary)
-                            .monospacedDigit()
-                            .lineLimit(1)
+                    if device.chargePercent != nil || device.cycleCount != nil {
+                        VStack(alignment: .trailing, spacing: 3) {
+                            if device.chargePercent != nil { Text(chargeText).font(.body.weight(.semibold)) }
+                            if device.cycleCount != nil { Text(cycleText).font(.subheadline).foregroundStyle(Color.readableSecondary) }
+                        }
+                        .monospacedDigit()
+                        .fixedSize()
                     }
 
                     Image(systemName: "chevron.down")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Color.readableSecondary)
                         .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                        .accessibilityHidden(true)
                 }
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 12)
                 .padding(.vertical, 9)
-                .padding(.horizontal, 4)
                 .interactiveRow(cornerRadius: SaumRadius.subcard)
             }
             .buttonStyle(OverviewMetricButtonStyle())
+            .accessibilityValue(Text(state.t(isExpanded ? "common.expanded" : "common.collapsed")))
             .help(state.t(isExpanded ? "trusted_device.collapse" : "trusted_device.expand"))
 
             if isExpanded {
                 details
                     .padding(.horizontal, 12)
                     .padding(.bottom, 10)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
         }
     }
@@ -75,6 +76,8 @@ struct TrustedAppleDeviceCard: View {
         VStack(alignment: .leading, spacing: 8) {
             SaumHairlineDivider()
             detailRow("trusted_device.model", value: device.productType)
+            if device.chargePercent == nil { detailRow("settings.overview.battery", value: chargeText) }
+            if device.cycleCount == nil { detailRow("trusted_device.cycles", value: cycleText) }
             if let version = device.operatingSystem {
                 detailRow("trusted_device.os", value: version)
             }
@@ -87,11 +90,13 @@ struct TrustedAppleDeviceCard: View {
             if let total = device.storageCapacityBytes {
                 detailRow("trusted_device.storage", value: storageText(total: total, available: device.storageAvailableBytes))
             }
-            Text(state.t("trusted_device.health_note"))
-                .font(.caption)
-                .foregroundStyle(Color.readableSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 2)
+            if device.healthEstimatePercent != nil {
+                Text(state.t("trusted_device.health_note"))
+                    .font(.caption)
+                    .foregroundStyle(Color.readableSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 2)
+            }
         }
     }
 
@@ -126,7 +131,8 @@ struct TrustedAppleDeviceCard: View {
         }
         .font(.caption)
         .monospacedDigit()
-        .lineLimit(1)
+        .lineLimit(2)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func storageText(total: UInt64, available: UInt64?) -> String {

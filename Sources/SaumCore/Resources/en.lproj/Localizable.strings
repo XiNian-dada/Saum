@@ -397,6 +397,8 @@
 "settings.overview.memory" = "Memory";
 "settings.overview.disk" = "Disk & I/O";
 "settings.overview.battery" = "Battery & Power";
+"settings.overview.trusted_devices" = "Trusted iPhone and iPad";
+"settings.overview.trusted_devices_detail" = "Show battery and storage for devices connected by USB while Overview is open.";
 "settings.overview.net_fans" = "Network & Fans";
 "settings.overview.top_groups" = "Top Apps";
 "settings.overview.sparklines" = "60s Mini Trend Sparklines";
@@ -421,6 +423,7 @@
 "trusted_device.on_power" = "Connected to power";
 "trusted_device.on_battery" = "On battery";
 "trusted_device.cycles_fmt" = "%d cycles";
+"trusted_device.cycles" = "Charge cycles";
 "trusted_device.cycles_unavailable" = "Cycle count unavailable";
 "trusted_device.expand" = "Show trusted Apple device details";
 "trusted_device.collapse" = "Hide trusted Apple device details";

@@ -41,7 +41,7 @@ struct OverviewTabView: View {
 private struct OverviewPrimaryVitalsSection: View {
     let state: AppState
     private var shouldMonitorAppleDevices: Bool {
-        state.isPopoverOpen && state.selectedTab == .overview && !state.showSettings
+        state.prefs.showTrustedAppleDevices && state.isPopoverOpen && state.selectedTab == .overview && !state.showSettings
     }
 
     var body: some View {

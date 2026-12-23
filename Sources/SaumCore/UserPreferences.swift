@@ -189,6 +189,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var showOverviewMemory: Bool = true
     public var showOverviewDisk: Bool = true
     public var showOverviewBattery: Bool = true
+    public var showTrustedAppleDevices: Bool = false
     public var showOverviewNetFans: Bool = true
     public var showOverviewTopGroups: Bool = true
     public var showOverviewSparklines: Bool = true
@@ -340,6 +341,7 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         c.decodeLossy(&showOverviewMemory, forKey: .showOverviewMemory, diagnostics: diagnostics)
         c.decodeLossy(&showOverviewDisk, forKey: .showOverviewDisk, diagnostics: diagnostics)
         c.decodeLossy(&showOverviewBattery, forKey: .showOverviewBattery, diagnostics: diagnostics)
+        c.decodeLossy(&showTrustedAppleDevices, forKey: .showTrustedAppleDevices, diagnostics: diagnostics)
         c.decodeLossy(&showOverviewNetFans, forKey: .showOverviewNetFans, diagnostics: diagnostics)
         c.decodeLossy(&showOverviewTopGroups, forKey: .showOverviewTopGroups, diagnostics: diagnostics)
         c.decodeLossy(&showOverviewSparklines, forKey: .showOverviewSparklines, diagnostics: diagnostics)

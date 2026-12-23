@@ -397,6 +397,8 @@
 "settings.overview.memory" = "内存";
 "settings.overview.disk" = "磁盘与读写";
 "settings.overview.battery" = "电池与功耗";
+"settings.overview.trusted_devices" = "已信任的 iPhone 和 iPad";
+"settings.overview.trusted_devices_detail" = "仅在查看概览时，读取通过 USB 连接的设备电池和储存空间信息。";
 "settings.overview.net_fans" = "网络与风扇";
 "settings.overview.top_groups" = "高占用应用";
 "settings.overview.sparklines" = "60 秒迷你趋势折线";
@@ -422,6 +424,7 @@
 "trusted_device.on_battery" = "使用电池";
 "trusted_device.cycles_fmt" = "%d 次循环";
 "trusted_device.cycles_unavailable" = "循环次数暂无数据";
+"trusted_device.cycles" = "充电循环";
 "trusted_device.expand" = "展开受信任 Apple 设备详情";
 "trusted_device.collapse" = "收起受信任 Apple 设备详情";
 "trusted_device.model" = "型号";

@@ -1,9 +1,28 @@
 import CoreFoundation
 import Darwin
 import Foundation
+import IOKit
 import SaumCore
 
 enum TrustedAppleDeviceProbe {
+    /// Check public USB descriptors first. An empty port should not launch a helper.
+    static func hasMobileDevice() -> Bool {
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOUSBHostDevice"), &iterator) == KERN_SUCCESS else { return false }
+        defer { IOObjectRelease(iterator) }
+        while case let service = IOIteratorNext(iterator), service != 0 {
+            defer { IOObjectRelease(service) }
+            func number(_ key: String) -> UInt16? {
+                let value = IORegistryEntryCreateCFProperty(service, key as CFString, nil, 0)?.takeRetainedValue() as? NSNumber
+                return value.flatMap { UInt16(exactly: $0.intValue) }
+            }
+            if USBConnections.classifyAccessory(vendorID: number("idVendor"), productID: number("idProduct"), productName: "").isAppleMobileDevice {
+                return true
+            }
+        }
+        return false
+    }
+
     private typealias Device = UnsafeRawPointer
     private typealias CopyValues = @convention(c) (Device, CFString?, CFString?) -> Unmanaged<CFTypeRef>?
 
@@ -49,8 +68,7 @@ enum TrustedAppleDeviceProbe {
             guard let rawDevice = CFArrayGetValueAtIndex(list, index) else { continue }
             let device = rawDevice
             guard getInterface(device) == 1,
-                  [0x1290, 0x1292, 0x1294, 0x1297, 0x129A, 0x129C, 0x129F, 0x12A0, 0x12A2, 0x12A3,
-                   0x12A4, 0x12A5, 0x12A6, 0x12A8, 0x12A9, 0x12AB].contains(UInt16(truncatingIfNeeded: getUSBProduct(device))),
+                  USBConnections.classifyAccessory(vendorID: 0x05AC, productID: UInt16(exactly: getUSBProduct(device)), productName: "").isAppleMobileDevice,
                   connect(device) == 0 else { continue }
             defer { _ = disconnect(device) }
             guard isPaired(device) == 1, startSession(device) == 0 else { continue }

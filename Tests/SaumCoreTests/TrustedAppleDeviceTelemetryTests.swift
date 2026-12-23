@@ -2,6 +2,39 @@ import XCTest
 @testable import SaumCore
 
 final class TrustedAppleDeviceTelemetryTests: XCTestCase {
+    func testCardsDistinguishLocationsAndProductChangesButKeepIdentityOnRefresh() {
+        func device(_ port: UInt32, _ product: String, _ charge: Int = 80) -> TrustedAppleDeviceTelemetry {
+            .init(locationID: port, productType: product, name: "iPhone", chargePercent: charge)
+        }
+        let first = device(1, "iPhone17,1")
+        XCTAssertNotEqual(first.id, device(2, "iPhone17,1").id)
+        XCTAssertNotEqual(first.id, device(1, "iPhone17,2").id)
+        XCTAssertEqual(first.id, device(1, "iPhone17,1", 83).id)
+    }
+
+    func testProbeDecodeUsesTheSameBoundsAsTheInitializer() throws {
+        let data = Data("""
+        {"locationID":1,"productType":"iPad","name":"iPad","chargePercent":-7,"cycleCount":-1,
+         "temperatureC":128,"storageCapacityBytes":40,"storageAvailableBytes":90,"rawMaximumCapacityMAh":0}
+        """.utf8)
+        let device = try JSONDecoder().decode(TrustedAppleDeviceTelemetry.self, from: data)
+        XCTAssertEqual(device.chargePercent, 0)
+        XCTAssertEqual(device.storageAvailableBytes, 40)
+        XCTAssertNil(device.cycleCount)
+        XCTAssertNil(device.temperatureC)
+        XCTAssertNil(device.rawMaximumCapacityMAh)
+        let high = TrustedAppleDeviceTelemetry(locationID: 1, productType: "iPhone", name: "iPhone", rawMaximumCapacityMAh: .max, designCapacityMAh: 1)
+        XCTAssertEqual(high.healthEstimatePercent, 100)
+        XCTAssertEqual(try JSONDecoder().decode(TrustedAppleDeviceTelemetry.self, from: JSONEncoder().encode(high)), high)
+    }
+
+    func testOldPreferencesRequireOptInAndRememberTheChoice() throws {
+        var prefs = try JSONDecoder().decode(UserPreferences.self, from: Data("{}".utf8))
+        XCTAssertFalse(prefs.showTrustedAppleDevices)
+        prefs.showTrustedAppleDevices = true
+        XCTAssertTrue(try JSONDecoder().decode(UserPreferences.self, from: JSONEncoder().encode(prefs)).showTrustedAppleDevices)
+    }
+
     func testEstimatesHealthFromActualAndDesignCapacity() {
         let device = TrustedAppleDeviceTelemetry(
             locationID: 1,

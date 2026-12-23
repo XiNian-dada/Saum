@@ -514,6 +514,11 @@ struct SettingsView: View {
                 .settingsAnchor("settings.overview.disk")
             Toggle(state.t("settings.overview.battery"), isOn: $state.prefs.showOverviewBattery)
                 .settingsAnchor("settings.overview.battery")
+            Toggle(isOn: $state.prefs.showTrustedAppleDevices) {
+                Text(state.t("settings.overview.trusted_devices"))
+                Text(state.t("settings.overview.trusted_devices_detail"))
+            }
+            .settingsAnchor("settings.overview.trusted_devices")
             Toggle(state.t("settings.overview.net_fans"), isOn: $state.prefs.showOverviewNetFans)
                 .settingsAnchor("settings.overview.net_fans")
             Toggle(state.t("settings.overview.top_groups"), isOn: $state.prefs.showOverviewTopGroups)

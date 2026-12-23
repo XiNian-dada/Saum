@@ -74,6 +74,7 @@ public final class AppState {
                 battery = latestSampledBattery
             }
             if prefs.menuBarOverflowIdleSeconds != oldValue.menuBarOverflowIdleSeconds { onOverflowIdleDelayChanged?() }
+            if oldValue.showTrustedAppleDevices && !prefs.showTrustedAppleDevices { trustedAppleDevices.clear() }
 
             let tabsChanged = prefs.showProcessesTab != oldValue.showProcessesTab
                 || prefs.showBatteryTab != oldValue.showBatteryTab

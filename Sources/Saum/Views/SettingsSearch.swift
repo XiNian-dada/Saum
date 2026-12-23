@@ -124,6 +124,7 @@ private struct SettingsMatch: Identifiable {
         .init(.monitoring, "settings.overview.memory"),
         .init(.monitoring, "settings.overview.disk"),
         .init(.monitoring, "settings.overview.battery"),
+        .init(.monitoring, "settings.overview.trusted_devices", "iPhone iPad USB 健康度 循环次数 cycles health"),
         .init(.monitoring, "settings.overview.net_fans"),
         .init(.monitoring, "settings.overview.top_groups"),
         .init(.monitoring, "settings.overview.sparklines", "折线 趋势 sparkline"),
