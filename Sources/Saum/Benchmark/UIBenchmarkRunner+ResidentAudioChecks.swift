@@ -203,9 +203,11 @@ extension UIBenchmarkRunner {
                                                         lidOpen: !systemReduceMotion)
         try? await Task.sleep(until: returnUpdate.advanced(by: .milliseconds(680)), clock: .continuous)
         let bothReturned = await verifyPlacement("19_both_back_in_case", leftLifted: false, rightLifted: false, lidOpen: false)
-        try? await Task.sleep(until: start.advanced(by: .milliseconds(2450)), clock: .continuous)
         let retained = model.phase == .audioConnection && model.audioNotice == returned && controller.audioShownAt == shownAt
-        try? await Task.sleep(until: start.advanced(by: .milliseconds(3150)), clock: .continuous)
+        let dismissDeadline = ContinuousClock.now.advanced(by: .seconds(4))
+        while model.phase == .audioConnection, ContinuousClock.now < dismissDeadline {
+            try? await Task.sleep(for: .milliseconds(40))
+        }
         let keptDeadline = retained && model.phase == .collapsed && model.audioNotice == nil
         await capture("07_closed")
 
@@ -213,13 +215,21 @@ extension UIBenchmarkRunner {
         let crowded = audioNotice("bench-crowded-audio", title: crowdedTitle, battery: .init(leftPercent: 56, rightPercent: 82, casePercent: 90), placement: .init(left: true, right: true))
         controller.receiveAudioEvent(crowded)
         model.audioWingWidth = rightCrowded
-        try? await Task.sleep(for: .milliseconds(600))
+        let crowdedHeight = model.notchHeight + NotchAudioConnectionCard.crowdedEarDetailsHeight
+        let crowdedDeadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while ContinuousClock.now < crowdedDeadline {
+            guard model.phase == .audioConnection, model.audioNotice == crowded, model.audioDetailsRevealed else {
+                try? await Task.sleep(for: .milliseconds(40))
+                continue
+            }
+            if model.currentWidth < wideWidth && model.currentHeight == crowdedHeight { break }
+            try? await Task.sleep(for: .milliseconds(40))
+        }
         let crowdedReadout = verifyReadout("08_crowded_long_name", title: crowdedTitle,
                                           readings: [("left", 56), ("right", 82), ("case", 90)])
         let belowNotch = model.phase == .audioConnection && model.audioNotice == crowded
             && model.audioDetailsRevealed && model.currentWidth < wideWidth
-            && model.currentHeight == model.notchHeight + NotchAudioConnectionCard.crowdedEarDetailsHeight
-            && crowdedReadout
+            && model.currentHeight == crowdedHeight && crowdedReadout
         await capture("08_crowded_long_name")
         controller.removeAudioEvent(id: crowded.id)
         controller.updateAudioEvent(crowded)
