@@ -43,7 +43,7 @@ struct FansTabView: View {
     }
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: SaumSpace.section) {
             if state.fans.isEmpty {
                 SurfaceCard(padding: 16) {
                     ContentUnavailableView(state.t("fans.not_present"), systemImage: "fan.slash")
@@ -60,7 +60,7 @@ struct FansTabView: View {
                 controlCard
 
                 if !state.isSMCHelperInstalled || state.helperNeedsUpgrade {
-                    helperStatusCard
+                    HardwareHelperPrompt(state: state, missingHint: "fans.helper.missing_subtitle")
                         .transition(reduceMotion ? .opacity : .appleReveal)
                 }
 
@@ -124,41 +124,11 @@ struct FansTabView: View {
         }
     }
 
-    private var helperStatusCard: some View {
-        SurfaceCard(padding: 14) {
-            HStack(spacing: 10) {
-                Image(systemName: state.helperNeedsUpgrade ? "bolt.shield.fill" : "lock.shield.fill")
-                    .foregroundStyle(SaumPalette.warning)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(state.helperNeedsUpgrade ? state.t("fans.helper.upgrade") : state.t("fans.helper.missing_title"))
-                        .font(.callout.weight(.semibold))
-                    Text(state.helperNeedsUpgrade ? state.t("fans.helper.upgrade_subtitle") : state.t("fans.helper.missing_subtitle"))
-                        .font(.subheadline)
-                        .foregroundStyle(Color.readableSecondary)
-                }
-                Spacer()
-                if state.isManagingHelper {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    if state.helperNeedsUpgrade {
-                        Button(state.t("fans.helper.uninstall")) { state.uninstallSMCHelper() }
-                            .compactPillButton(.neutral)
-                    }
-                    Button(state.helperNeedsUpgrade ? state.t("fans.helper.upgrade") : state.t("fans.helper.install")) {
-                        state.installSMCHelper()
-                    }
-                    .compactPillButton(.prominent)
-                }
-            }
-        }
-    }
-
     private var manualWarningBanner: some View {
-        SurfaceCard(padding: 14, tint: SaumPalette.warning) {
+        SurfaceCard(padding: 14, tint: Color.accentColor) {
             HStack(spacing: 10) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(SaumPalette.warning)
+                Image(systemName: "fan.fill")
+                    .foregroundStyle(Color.accentColor)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(state.t("fans.manual_banner.title"))
                         .font(.callout.weight(.semibold))
@@ -227,7 +197,7 @@ struct FansTabView: View {
                 HStack(spacing: 5) {
                     FanRotorGlyph(
                         rpm: fan.actualRPM,
-                        tint: NSColor.systemOrange,
+                        tint: NSColor.controlAccentColor,
                         isAnimating: state.isPopoverOpen && state.selectedTab == .fans && !reduceMotion && fan.actualRPM >= 100
                     )
                     .frame(width: 13, height: 13)
@@ -292,10 +262,10 @@ struct FansTabView: View {
 
                 AnimatedGaugeBar(progress: progress, tint: tint, height: 6)
 
-                // In System Auto, show Range always, and show System Target only when actually spinning
-                // so idle 0 RPM fans do not show a contradictory 1499 RPM target floor.
                 VStack(alignment: .leading, spacing: 2) {
-                    if fan.actualRPM >= 100 && fan.targetRPM > 0 {
+                    if fan.actualRPM.rounded() == 0 {
+                        Text(state.t("fans.stopped"))
+                    } else if fan.actualRPM >= 100 && fan.targetRPM > 0 {
                         Text(state.f("fans.target_fmt", fan.targetRPM))
                             .lineLimit(1)
                     }
@@ -487,8 +457,7 @@ struct FansTabView: View {
                         if state.isManagingHelper {
                             ProgressView().controlSize(.mini)
                         } else {
-                            Button(state.t("fans.helper.uninstall")) { state.uninstallSMCHelper() }
-                                .compactPillButton(.neutral)
+                            HardwareHelperMenu(state: state)
                         }
                     }
                 }

@@ -39,6 +39,7 @@ extension AppState {
                 applied = await applyBatteryDecision(batteryDecision(for: bat, limitEnabled: enabled), limitEnabled: enabled)
             }
             if applied {
+                batteryActionIsError = false
                 prefs.chargeLimitEnabled = enabled
                 lastBatteryEnforceAt = nil
             }
@@ -336,13 +337,23 @@ extension AppState {
     }
 
     func verifyDevCacheScanRestart() async -> Bool {
-        guard !isScanningCaches else { return false }
+        guard !isScanningCaches, selectedTab == .ports else { return false }
+        let previousSection = selectedPortsSection
+        let wasEnabled = prefs.showCacheScannerInPorts
+        defer {
+            selectedPortsSection = previousSection
+            prefs.showCacheScannerInPorts = wasEnabled
+        }
+        selectedPortsSection = .caches
+        prefs.showCacheScannerInPorts = false
+        guard activePortsSection == .ports else { return false }
+        prefs.showCacheScannerInPorts = true
         let previous = lastCacheAuditAt
-        scanDevCachesNow()
+        refreshCurrentPage()
         let cancelled = cacheScanTask
         cancelDevCacheScan()
         guard !isScanningCaches, lastCacheAuditAt == previous else { return false }
-        scanDevCachesNow()
+        refreshCurrentPage()
         guard let replacement = cacheScanTask, isScanningCaches, cancelled != nil else { return false }
         await cancelled?.value
         await replacement.value

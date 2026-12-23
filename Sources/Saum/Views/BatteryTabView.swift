@@ -8,6 +8,7 @@ struct BatteryTabView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showLimitEditor = false
     @State private var pendingChange: BatteryChange?
+    @State private var hardwareBusy = false
 
     private enum BatteryChange {
         case limit(Bool)
@@ -16,7 +17,7 @@ struct BatteryTabView: View {
     }
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: SaumSpace.section) {
             if let bat = state.battery {
                 if state.isAlDenteRunning {
                     alDenteConflictBanner
@@ -34,7 +35,7 @@ struct BatteryTabView: View {
                 }
 
                 if !state.isSMCHelperInstalled || state.helperNeedsUpgrade {
-                    helperPromptCard
+                    HardwareHelperPrompt(state: state, missingHint: "battery.msg.limit_requires_helper")
                         .transition(reduceMotion ? .opacity : .appleReveal)
                 }
 
@@ -58,23 +59,33 @@ struct BatteryTabView: View {
             presenting: pendingChange
         ) { change in
             Button(confirmActionTitle(for: change)) {
+                pendingChange = nil
+                guard !state.systemProfileBusy else {
+                    hardwareBusy = true
+                    return
+                }
                 switch change {
-                case .limit(let enabled): state.setChargeLimitEnabled(enabled)
+                case .limit(let enabled):
+                    ManualHardwareChange.chargeLimit(enabled: enabled).performIfConfirmed(true) { _ in
+                        state.setChargeLimitEnabled(enabled)
+                    }
                 case .topUp: state.toggleTopUp()
                 case .discharge: state.toggleDischargeMode()
                 }
             }
+            .disabled(state.systemProfileBusy)
             Button(state.t("common.cancel"), role: .cancel) {}
         } message: { change in
             switch change {
             case .limit(let enabled):
-                Text(state.t(enabled ? "battery.confirm.enable_limit" : "battery.confirm.disable_limit"))
+                Text(state.t(ManualHardwareChange.chargeLimit(enabled: enabled).confirmationMessageKey))
             case .topUp:
                 Text(state.t(state.isTopUpActive ? "battery.confirm.stop_topup" : "battery.confirm.topup"))
             case .discharge:
                 Text(state.t("battery.confirm.discharge"))
             }
         }
+        .alert(state.t("battery.action_busy"), isPresented: $hardwareBusy) {}
     }
 
     private var alDenteConflictBanner: some View {
@@ -89,79 +100,11 @@ struct BatteryTabView: View {
         }
     }
 
-    private var helperPromptCard: some View {
-        SurfaceCard(padding: 14) {
-            HStack(spacing: 10) {
-                Image(systemName: state.helperNeedsUpgrade ? "bolt.shield.fill" : "lock.shield.fill")
-                    .foregroundStyle(SaumPalette.warning)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(state.helperNeedsUpgrade ? state.t("fans.helper.upgrade") : state.t("fans.helper.missing_title"))
-                        .font(.callout.weight(.semibold))
-                    Text(state.helperNeedsUpgrade ? state.t("fans.helper.upgrade_subtitle") : state.t("battery.msg.limit_requires_helper"))
-                        .font(.subheadline)
-                        .foregroundStyle(Color.readableSecondary)
-                }
-                Spacer()
-                if state.isManagingHelper {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    if state.helperNeedsUpgrade {
-                        Button(state.t("fans.helper.uninstall")) { state.uninstallSMCHelper() }
-                            .compactPillButton(.neutral)
-                    }
-                    Button(state.helperNeedsUpgrade ? state.t("fans.helper.upgrade") : state.t("fans.helper.install")) {
-                        state.installSMCHelper()
-                    }
-                    .compactPillButton(.prominent)
-                }
-            }
-        }
-    }
-
     private func chargeLimitCard(_ bat: BatteryTelemetry) -> some View {
-        let isAtConfiguredLimit = state.prefs.chargeLimitEnabled
-            && bat.chargePercent + state.prefs.chargeHysteresisPercent >= state.prefs.chargeLimitPercent
-        let isInhibitedBelowLimit = bat.isChargingInhibitedSMC && !isAtConfiguredLimit
-
-        let statusText: String = {
-            if state.isDischargeActive || bat.isAdapterInhibitedSMC {
-                return state.t("battery.status.discharging")
-            }
-            if !bat.isExternalConnected {
-                return state.t("battery.status.on_battery")
-            }
-            if state.isTopUpActive {
-                return state.t("battery.status.topup")
-            }
-            if bat.isCharging {
-                return state.t("battery.status.charging")
-            }
-            if bat.isChargingInhibitedSMC {
-                return state.t(isInhibitedBelowLimit ? "battery.status.inhibited_below_limit" : "battery.status.paused")
-            }
-            return state.t("battery.status.on_ac")
-        }()
-
-        let batteryHealth = HealthLevel.battery(percent: bat.chargePercent, isCharging: bat.isCharging)
-        let statusColor: Color = {
-            if state.isDischargeActive || bat.isAdapterInhibitedSMC { return Color.readableSecondary }
-            if !bat.isExternalConnected { return SaumPalette.color(for: batteryHealth) }
-            if bat.isCharging || state.isTopUpActive {
-                return SaumPalette.normal
-            }
-            if bat.isChargingInhibitedSMC {
-                return isInhibitedBelowLimit ? SaumPalette.warning : .accentColor
-            }
-            return Color.readableSecondary
-        }()
-
-        let gaugeTint: Color = {
-            if state.isDischargeActive || bat.isAdapterInhibitedSMC { return .accentColor }
-            if !bat.isExternalConnected { return SaumPalette.color(for: batteryHealth) }
-            return bat.isCharging ? SaumPalette.normal : .accentColor
-        }()
-
+        let status = BatteryPowerStatus(bat, state: state)
+        // Charge-limit and SMC-inhibited states describe a control mode.
+        // Keep them neutral so the warning palette remains reserved for a battery condition.
+        let tint = status == .inhibited ? Color.readableSecondary : status.tint(percent: bat.chargePercent)
         let editorExpanded = showLimitEditor
         let isHighContrast = (colorSchemeContrast == .increased)
 
@@ -169,29 +112,30 @@ struct BatteryTabView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .center, spacing: 10) {
                     Text("\(bat.chargePercent)%")
-                        .font(.largeTitle.bold())
+                        .font(.largeTitle.weight(.semibold))
                         .monospacedDigit()
                         .appleNumericRoll(value: Double(bat.chargePercent))
                         .fixedSize()
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(statusText)
+                        Text(state.t(status.labelKey(compact: false)))
                             .font(.callout.weight(.medium))
-                            .foregroundStyle(statusColor == .secondary ? Color.readableSecondary : statusColor)
+                            .foregroundStyle(tint)
                             .lineLimit(1)
 
-                        if state.prefs.chargeLimitEnabled {
-                            HStack(spacing: 4) {
+                        HStack(spacing: 4) {
+                            if state.prefs.chargeLimitEnabled {
                                 Image(systemName: "shield.lefthalf.filled")
                                     .font(.caption2.weight(.semibold))
-                                Text(state.f("battery.limit.pill_fmt", state.prefs.chargeLimitPercent))
-                                    .monospacedDigit()
                             }
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(Color.readableSecondary)
-                            .lineLimit(1)
-                            .fixedSize()
+                            let label = state.prefs.chargeLimitEnabled ? "battery.limit.pill_fmt" : "battery.limit.preset_fmt"
+                            Text(state.f(label, state.prefs.chargeLimitPercent))
+                                .monospacedDigit()
                         }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Color.readableSecondary)
+                        .lineLimit(1)
+                        .fixedSize()
                     }
 
                     Spacer(minLength: 4)
@@ -223,9 +167,7 @@ struct BatteryTabView: View {
                             .frame(height: 14)
 
                         Capsule()
-                            .fill(
-                                gaugeTint
-                            )
+                            .fill(tint)
                             .frame(width: min(w, max(14, w * pctRatio)), height: 14)
 
                         if state.prefs.chargeLimitEnabled {
@@ -662,6 +604,30 @@ struct BatteryTabView: View {
                 .font(.subheadline.monospacedDigit())
                 .foregroundStyle(.primary)
                 .textSelection(.enabled)
+        }
+    }
+}
+
+@MainActor
+extension BatteryPowerStatus {
+    init(_ telemetry: BatteryTelemetry, state: AppState) {
+        self.init(telemetry: telemetry, preferences: state.prefs, isTopUpActive: state.isTopUpActive, isDischargeActive: state.isDischargeActive)
+    }
+
+    func tint(percent: Int) -> Color {
+        guard let level = indicatorLevel(percent: percent) else { return .readableSecondary }
+        return SaumPalette.color(for: level)
+    }
+
+    func labelKey(compact: Bool) -> String {
+        switch self {
+        case .onBattery: compact ? "overview.battery_on_battery" : "battery.status.on_battery"
+        case .discharging: compact ? "overview.battery_discharging" : "battery.status.discharging"
+        case .charging: compact ? "overview.battery_charging" : "battery.status.charging"
+        case .toppingUp: "battery.status.topup"
+        case .atLimit: compact ? "overview.battery_paused" : "battery.status.paused"
+        case .inhibited: compact ? "overview.battery_inhibited" : "battery.status.inhibited_below_limit"
+        case .onAC: compact ? "overview.battery_ac" : "battery.status.on_ac"
         }
     }
 }

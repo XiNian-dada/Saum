@@ -63,23 +63,72 @@ extension AppState {
         }
     }
 
-    func refreshAuditsOnce() async {
+    var activePortsSection: PortsSubSection {
+        selectedPortsSection == .caches && !prefs.showCacheScannerInPorts ? .ports : selectedPortsSection
+    }
+
+    var showingCaches: Bool { selectedTab == .ports && activePortsSection == .caches }
+
+    func refreshCurrentPage() {
+        switch selectedTab {
+        case .overview:
+            refreshAllNow()
+        case .processes:
+            Task { await requestFullProcessRefresh(force: true) }
+        case .battery, .fans:
+            batteryPresenceTracker.resetForManualRefresh()
+            refreshHelperStatusAsync()
+            Task { await refreshVitalsOnce() }
+            if selectedTab == .battery { Task { await requestFullProcessRefresh(force: true) } }
+        case .startup:
+            Task { await refreshAuditsOnce([.startup]) }
+        case .ports:
+            switch activePortsSection {
+            case .ports: Task { await refreshAuditsOnce([.ports]) }
+            case .logs: Task { await refreshAuditsOnce([.logs]) }
+            case .caches: scanDevCachesNow()
+            }
+        }
+    }
+
+    public func refreshAllNow() {
+        batteryPresenceTracker.resetForManualRefresh()
+        refreshHelperStatusAsync()
+        Task {
+            async let vitalsWork: Void = refreshVitalsOnce()
+            async let processesWork: Void = requestFullProcessRefresh(force: true)
+            async let auditsWork: Void = refreshAuditsOnce()
+            _ = await (vitalsWork, processesWork, auditsWork)
+        }
+    }
+
+    enum AuditSection { case startup, ports, logs }
+    var isSamplingAudits: Bool { !runningAudits.isEmpty }
+
+    func refreshAuditsOnce(_ sections: Set<AuditSection> = [.startup, .ports, .logs]) async {
         guard motionBindings?.pausesAudits != true else { return }
-        guard !isSamplingAudits else { return }
-        isSamplingAudits = true
-        defer { isSamplingAudits = false }
+        let pending = sections.subtracting(runningAudits)
+        guard !pending.isEmpty else { return }
+        runningAudits.formUnion(pending)
 
         // Publish each audit branch independently as soon as it finishes so slow `launchctl print` calls
         // never delay listening ports or large-log updates.
-        let startupTask = Task { [weak self] in
-            let result = await LaunchdAuditor.auditSnapshot(printBudgetSeconds: 3.5)
-            guard !Task.isCancelled, let self else { return }
-            self.applyStartupAudit(result)
+        let tasks = pending.map { section in
+            Task { await refreshAudit(section) }
         }
+        for task in tasks { await task.value }
+    }
 
-        let portsTask = Task { [weak self] in
+    private func refreshAudit(_ section: AuditSection) async {
+        defer { runningAudits.remove(section) }
+        switch section {
+        case .startup:
+            let result = await LaunchdAuditor.auditSnapshot(printBudgetSeconds: 3.5)
+            guard !Task.isCancelled else { return }
+            self.applyStartupAudit(result)
+        case .ports:
             let result = await NetworkLogAuditor.auditListeningPortsSnapshot()
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled else { return }
             self.portsAuditIncomplete = !result.isComplete
             if (result.isComplete || self.listeningPorts.isEmpty) && self.listeningPorts != result.entries {
                 self.listeningPorts = result.entries
@@ -89,13 +138,11 @@ extension AppState {
             let now = Date()
             self.lastPortsAuditAt = now
             self.lastAuditAt = now
-        }
-
-        let logsTask = Task { [weak self] in
+        case .logs:
             let result = await Task.detached(priority: .utility) {
                 NetworkLogAuditor.scanUserLargeLogsSnapshot(minSizeBytes: 50 * 1024 * 1024)
             }.value
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled else { return }
             self.logsAuditIncomplete = !result.isComplete
             if (result.isComplete || self.largeLogs.isEmpty) && self.largeLogs != result.entries {
                 self.largeLogs = result.entries
@@ -106,10 +153,17 @@ extension AppState {
             self.lastLogsAuditAt = now
             self.lastAuditAt = now
         }
+    }
 
-        await startupTask.value
-        await portsTask.value
-        await logsTask.value
+    func restoreListedAlerts(_ listedKeys: Set<String>) {
+        let currentKeys = listedKeys.intersection(suppressedAnomalies.map(\.muteKey))
+        guard !currentKeys.isEmpty else { return }
+        var next = prefs
+        AnomalyEngine.restoreAlerts(currentKeys, in: &next)
+        guard next != prefs else { return }
+        prefs = next
+        let feedback = currentKeys.count == 1 ? t("feedback.alert_restored") : f("feedback.alerts_restored_fmt", currentKeys.count)
+        setActionFeedback(feedback, isError: false)
     }
 
     func applyStartupAudit(_ result: AuditSnapshot<StartupItem>) {

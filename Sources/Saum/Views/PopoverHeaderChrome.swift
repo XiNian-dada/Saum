@@ -16,18 +16,19 @@ struct PopoverRefreshButton: View {
     @State private var turns = 0
 
     var body: some View {
+        let help = state.t(state.showingCaches ? "caches.scan" : "header.refresh.help")
         Button {
             if !reduceMotion {
                 withAnimation(.easeOut(duration: 0.28)) { turns += 1 }
             }
-            state.refreshAllNow()
+            state.refreshCurrentPage()
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "arrow.clockwise")
                     .font(.callout.weight(.medium))
                     .foregroundStyle(Color.readableSecondary)
                     .rotationEffect(.degrees(reduceMotion ? 0 : Double(turns) * 360))
-                    .accessibilityLabel(state.t("header.refresh.help"))
+                    .accessibilityLabel(help)
                 FooterTimestampLabel(state: state)
                     .lineLimit(1)
             }
@@ -36,25 +37,51 @@ struct PopoverRefreshButton: View {
             .interactiveRow()
         }
         .buttonStyle(.plain)
+        .disabled(state.showingCaches && state.isScanningCaches)
         .keyboardShortcut("r", modifiers: .command)
-        .help(state.t("header.refresh.help"))
+        .help(help)
+    }
+}
+
+@MainActor
+@Observable
+final class PopoverPinState {
+    @ObservationIgnored private weak var popover: NSPopover?
+    @ObservationIgnored private weak var window: NSWindow?
+    private var original: (behavior: NSPopover.Behavior, level: NSWindow.Level)?
+
+    var isPinned: Bool { original != nil }
+
+    func toggle(_ target: NSPopover?) {
+        if isPinned {
+            release()
+            return
+        }
+        guard let target, target.isShown, let window = target.contentViewController?.view.window else { return }
+        popover = target
+        self.window = window
+        original = (target.behavior, window.level)
+        target.behavior = .applicationDefined
+        window.level = .floating
+    }
+
+    func release() {
+        guard let original else { return }
+        popover?.behavior = original.behavior
+        window?.level = original.level
+        self.original = nil
+        window = nil
+        popover = nil
     }
 }
 
 struct PopoverPinButton: View {
-    @Bindable var state: AppState
-    @State private var pinned = false
-    @State private var originalLevel: NSWindow.Level?
+    let state: AppState
 
     var body: some View {
+        let pinned = state.popoverPin.isPinned
         Button {
-            pinned.toggle()
-            let popover = AppDelegate.sharedDelegate.popover
-            popover?.behavior = pinned ? .applicationDefined : .transient
-            let window = popover?.contentViewController?.view.window
-            if pinned { originalLevel = window?.level }
-            window?.level = pinned ? .floating : (originalLevel ?? .normal)
-            if !pinned { popover?.performClose(nil) }
+            state.popoverPin.toggle(AppDelegate.sharedDelegate.popover)
         } label: {
             Image(systemName: pinned ? "pin.fill" : "pin")
                 .font(.callout.weight(.medium))
@@ -64,16 +91,6 @@ struct PopoverPinButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel(L10n.string(pinned ? "header.unpin" : "header.pin", language: state.language))
         .help(L10n.string(pinned ? "header.unpin" : "header.pin", language: state.language))
-        .onChange(of: state.isPopoverOpen) { _, open in
-            if !open {
-                pinned = false
-                AppDelegate.sharedDelegate.popover?.behavior = .transient
-                if let originalLevel {
-                    AppDelegate.sharedDelegate.popover?.contentViewController?.view.window?.level = originalLevel
-                }
-                originalLevel = nil
-            }
-        }
     }
 }
 

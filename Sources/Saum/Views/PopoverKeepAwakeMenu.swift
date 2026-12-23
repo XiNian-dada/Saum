@@ -8,7 +8,7 @@ struct PopoverKeepAwakeMenu: View {
     let state: AppState
     let dismiss: () -> Void
 
-    static let warmGold = SaumPalette.warning
+    static let accent = Color.accentColor
 
     enum Option: Identifiable {
         case timed(seconds: TimeInterval, titleKey: String)
@@ -78,7 +78,7 @@ struct PopoverKeepAwakeMenu: View {
             HStack(spacing: 6) {
                 Image(systemName: state.keepAwakeState != nil ? "cup.and.saucer.fill" : "cup.and.saucer")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(state.keepAwakeState != nil ? Self.warmGold : Color.readableSecondary)
+                    .foregroundStyle(state.keepAwakeState != nil ? Self.accent : Color.readableSecondary)
                 Text(state.t("keep_awake.title"))
                     .readableSecondaryText(font: .caption.weight(.semibold))
             }
@@ -107,7 +107,7 @@ struct PopoverKeepAwakeMenu: View {
                     HStack(spacing: 8) {
                         Image(systemName: "stop.circle.fill")
                             .font(.callout)
-                            .foregroundStyle(Self.warmGold)
+                            .foregroundStyle(Self.accent)
                             .frame(width: 18)
                         Text(state.t("keep_awake.stop"))
                             .font(.subheadline.weight(.medium))
@@ -117,8 +117,8 @@ struct PopoverKeepAwakeMenu: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 6)
                     .background(menuItemBackground(
-                        fillColor: Self.warmGold.opacity(0.10),
-                        strokeColor: Self.warmGold.opacity(0.24)
+                        fillColor: Self.accent.opacity(0.10),
+                        strokeColor: Self.accent.opacity(0.24)
                     ))
                     .clipShape(RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous))
                     .contentShape(Rectangle())
@@ -143,7 +143,7 @@ struct PopoverKeepAwakeMenu: View {
                     HStack(spacing: 8) {
                         Image(systemName: option.symbolName)
                             .font(.callout)
-                            .foregroundStyle(selected ? Self.warmGold : Color.readableSecondary)
+                            .foregroundStyle(selected ? Self.accent : Color.readableSecondary)
                             .frame(width: 18)
                         Text(state.t(option.titleKey))
                             .font(.subheadline.weight(selected ? .semibold : .regular))
@@ -152,14 +152,14 @@ struct PopoverKeepAwakeMenu: View {
                         if selected {
                             Image(systemName: "checkmark")
                                 .font(.caption.weight(.bold))
-                                .foregroundStyle(Self.warmGold)
+                                .foregroundStyle(Self.accent)
                         }
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 6)
                     .background(menuItemBackground(
-                        fillColor: selected ? Self.warmGold.opacity(0.12) : .clear,
-                        strokeColor: selected ? Self.warmGold.opacity(0.28) : .clear
+                        fillColor: selected ? Self.accent.opacity(0.12) : .clear,
+                        strokeColor: selected ? Self.accent.opacity(0.28) : .clear
                     ))
                     .clipShape(RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous))
                     .contentShape(Rectangle())
@@ -173,7 +173,7 @@ struct PopoverKeepAwakeMenu: View {
             HStack(spacing: 8) {
                 Image(systemName: state.prefs.keepAwakePreventDisplaySleep ? "sun.max.fill" : "moon.zzz")
                     .font(.caption)
-                    .foregroundStyle(state.prefs.keepAwakePreventDisplaySleep ? Self.warmGold : Color.readableSecondary)
+                    .foregroundStyle(state.prefs.keepAwakePreventDisplaySleep ? Self.accent : Color.readableSecondary)
                     .frame(width: 18)
                 Text(state.t("keep_awake.prevent_display_sleep"))
                     .readableSecondaryText(font: .caption)

@@ -283,7 +283,7 @@ final class AppKitTabDeckNSView: NSView {
         let state = self.state
         let wrapped: AnyView = switch tab {
         case .overview:
-            Self.scrollable(OverviewTabView(state: state))
+            AnyView(OverviewScrollView(state: state))
         case .processes:
             AnyView(ScrollViewReader { proxy in
                 ScrollView {
@@ -314,5 +314,28 @@ final class AppKitTabDeckNSView: NSView {
                     .padding(.vertical, 12)
             }
         )
+    }
+}
+
+private struct OverviewScrollView: View {
+    let state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                OverviewTabView(state: state)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .id(AppState.Tab.overview)
+            }
+            .task(id: state.alertScrollRequested) {
+                guard state.alertScrollRequested, state.selectedTab == .overview else { return }
+                state.alertScrollRequested = false
+                withAnimation(reduceMotion ? nil : SaumMotion.snappy) {
+                    proxy.scrollTo(AppState.Tab.overview, anchor: .top)
+                }
+            }
+        }
     }
 }

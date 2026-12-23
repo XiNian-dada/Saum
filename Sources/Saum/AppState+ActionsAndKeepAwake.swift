@@ -342,21 +342,61 @@ extension AppState {
         }
     }
 
-    public var activeSystemProfile: SystemProfile? { SystemProfilePlanner.detect(from: prefs) }
+    public var activeSystemProfile: SystemProfile? {
+        pendingSystemProfile ?? SystemProfilePlanner.detect(from: prefs)
+    }
 
-    public func applySystemProfile(_ profile: SystemProfile) {
+    var systemProfileBusy: Bool { isApplyingBattery || isApplyingFan || isManagingHelper || isRefreshingSystemProfile }
+
+    var systemProfileStatus: SystemProfileStatus? {
+        guard let profile = activeSystemProfile else { return nil }
+        let spec = SystemProfilePlanner.spec(for: profile)
+        let batteryBlocked = spec.chargeLimitEnabled && (isAlDenteRunning || batteryActionIsError
+            || (latestSampledBattery ?? battery)?.supportsChargeControl != true)
+        let fanBlocked = spec.fanAutoCurveEnabled && (fanActionIsError || (latestSampledFans.isEmpty && fans.isEmpty))
+        return .resolve(
+            profile: profile, preferences: prefs, hardwareEnabled: hardwareControlEnabled,
+            helperReady: helperIsReady, busy: systemProfileBusy,
+            batteryUnavailable: batteryBlocked, fanUnavailable: fanBlocked
+        )
+    }
+
+    public func requiresHardwareConfirmation(for profile: SystemProfile) -> Bool {
+        SystemProfilePlanner.changesHardware(for: profile, from: prefs)
+            || (activeSystemProfile == profile && systemProfileStatus?.needsRetry == true)
+    }
+
+    public func applySystemProfile(_ profile: SystemProfile, confirmedHardwareChange: Bool = false) {
+        guard !systemProfileBusy, confirmedHardwareChange || !requiresHardwareConfirmation(for: profile) else { return }
         let spec = SystemProfilePlanner.spec(for: profile)
         let canToggleHardware = hardwareControlEnabled && helperIsReady
+        let previous = prefs
+        let retry = activeSystemProfile == profile ? systemProfileStatus : nil
+        let hardwareNeedsApply = SystemProfilePlanner.changesHardware(for: profile, from: prefs)
+            || retry?.needsRetry == true
         SystemProfilePlanner.apply(profile, to: &prefs, includeHardwareToggles: !canToggleHardware)
+        pendingSystemProfile = canToggleHardware && SystemProfilePlanner.awaitsHardwareToggles(profile, in: prefs) ? profile : nil
         if canToggleHardware {
             if prefs.chargeLimitEnabled != spec.chargeLimitEnabled {
                 setChargeLimitEnabled(spec.chargeLimitEnabled)
+            } else if spec.chargeLimitEnabled && (previous.chargeLimitPercent != spec.chargeLimitPercent
+                || retry == .batteryPending || retry == .bothPending) {
+                lastBatteryEnforceAt = nil
             }
             if prefs.fanAutoCurveEnabled != spec.fanAutoCurveEnabled {
                 setFanCurveEnabled(spec.fanAutoCurveEnabled)
-            } else if spec.fanAutoCurveEnabled {
+            } else if spec.fanAutoCurveEnabled && (previous.fanCurveStartTempC != spec.fanCurveStartTempC
+                || previous.fanCurveHighTempC != spec.fanCurveHighTempC || previous.fanCurveHighPercent != spec.fanCurveHighPercent
+                || retry == .fanPending || retry == .bothPending) {
                 lastFanCurveCheckAt = nil
                 lastCurveAppliedPercent = nil
+            }
+            if hardwareNeedsApply {
+                isRefreshingSystemProfile = true
+                Task {
+                    defer { isRefreshingSystemProfile = false }
+                    await refreshVitalsOnce()
+                }
             }
         }
     }

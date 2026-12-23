@@ -206,13 +206,12 @@ extension AppState {
         }
     }
     func shouldPublishClosedBattery(from prev: BatteryTelemetry?, to next: BatteryTelemetry?) -> Bool {
-        guard !prefs.menuBarDotOnly && prefs.showMenuBarBattery else { return false }
-        guard let prev, let next else { return prev != next }
-        return prev.chargePercent != next.chargePercent
-            || prev.isCharging != next.isCharging
-            || prev.isExternalConnected != next.isExternalConnected
-            || prev.isChargingInhibitedSMC != next.isChargingInhibitedSMC
-            || prev.isAdapterInhibitedSMC != next.isAdapterInhibitedSMC
+        BatteryTelemetryPublicationPolicy.shouldPublishClosedStatus(
+            from: prev,
+            to: next,
+            prefs: prefs,
+            hasHardwareNotchScreen: hasHardwareNotchScreen
+        )
     }
     func shouldPublishClosedFans(from prev: [FanInfo], to next: [FanInfo]) -> Bool {
         guard !prefs.menuBarDotOnly && prefs.showMenuBarFanRPM else { return false }

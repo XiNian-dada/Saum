@@ -40,7 +40,7 @@ struct StartupTabView: View {
     var body: some View {
         let items = visibleItems
 
-        VStack(spacing: 14) {
+        VStack(spacing: SaumSpace.section) {
             PopoverSearchField(
                 text: $search,
                 placeholder: state.t("common.filter"),

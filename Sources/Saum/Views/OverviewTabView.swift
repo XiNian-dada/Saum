@@ -4,9 +4,14 @@ import SaumCore
 struct OverviewTabView: View {
     @Bindable var state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var initialAuditPresented = false
+
+    private var hasInitialAudit: Bool {
+        state.lastStartupAuditAt != nil && state.lastPortsAuditAt != nil && state.lastLogsAuditAt != nil
+    }
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: SaumSpace.section) {
             if !state.anomalies.isEmpty {
                 OverviewAnomaliesSection(state: state)
                     .transition(reduceMotion ? .opacity : .appleReveal)
@@ -25,61 +30,76 @@ struct OverviewTabView: View {
                 OverviewSuppressedFooter(state: state)
             }
         }
+        // Render the first audit snapshot before animating subsequent alert changes.
+        .animation(initialAuditPresented && !reduceMotion ? SaumMotion.smooth : nil, value: state.anomalies.isEmpty)
+        .onChange(of: hasInitialAudit, initial: true) { _, ready in
+            initialAuditPresented = ready
+        }
     }
 }
 
 private struct OverviewPrimaryVitalsSection: View {
     let state: AppState
-    @Environment(\.colorScheme) private var colorScheme
-
-    private var statusContrast: Color {
-        colorScheme == .light ? Color(white: 0.62) : .white
+    private var shouldMonitorAppleDevices: Bool {
+        state.isPopoverOpen && state.selectedTab == .overview && !state.showSettings
     }
 
     var body: some View {
-        if state.prefs.showOverviewCPU || state.prefs.showOverviewMemory {
-            HStack(spacing: 8) {
-                if state.prefs.showOverviewCPU {
-                    Button {
-                        state.temporarilyRevealedTabs.insert(.processes)
-                        state.processSortMode = .cpu
-                        state.selectedTab = .processes
-                    } label: {
-                        cpuCard
-                    }
-                }
-                if state.prefs.showOverviewMemory {
-                    Button {
-                        state.openMemoryReclaim()
-                    } label: {
-                        memoryCard
-                    }
-                }
-            }
-            .buttonStyle(OverviewMetricButtonStyle())
-        }
-        RecentActivityView(state: state)
-        let battery = state.prefs.showOverviewBattery ? state.battery : nil
-        if state.prefs.showOverviewDisk || battery != nil {
-            SurfaceCard(padding: 4) {
-                VStack(spacing: 0) {
-                    if state.prefs.showOverviewDisk {
-                        let volumes = state.disks.volumes
-                        diskCard(volumes.first(where: \.isSystem))
-                        ForEach(volumes.filter { !$0.isSystem }) { volume in
-                            Divider().padding(.leading, 58).padding(.trailing, 12)
-                            diskCard(volume)
+        VStack(spacing: SaumSpace.section) {
+            if state.prefs.showOverviewCPU || state.prefs.showOverviewMemory {
+                HStack(spacing: 8) {
+                    if state.prefs.showOverviewCPU {
+                        Button {
+                            state.temporarilyRevealedTabs.insert(.processes)
+                            state.processSortMode = .cpu
+                            state.selectedTab = .processes
+                        } label: {
+                            cpuCard
                         }
                     }
-                    if let battery {
-                        if state.prefs.showOverviewDisk {
-                            Divider().padding(.leading, 58).padding(.trailing, 12)
+                    if state.prefs.showOverviewMemory {
+                        Button {
+                            state.openMemoryReclaim()
+                        } label: {
+                            memoryCard
                         }
-                        batteryCard(battery)
                     }
                 }
                 .buttonStyle(OverviewMetricButtonStyle())
             }
+            RecentActivityView(state: state)
+            let battery = state.prefs.showOverviewBattery ? state.battery : nil
+            if state.prefs.showOverviewDisk || battery != nil || !state.trustedAppleDevices.devices.isEmpty {
+                SurfaceCard(padding: 4) {
+                    VStack(spacing: 0) {
+                        if state.prefs.showOverviewDisk {
+                            let volumes = state.disks.volumes
+                            diskCard(volumes.first(where: \.isSystem))
+                            ForEach(volumes.filter { !$0.isSystem }) { volume in
+                                Divider().padding(.leading, 58).padding(.trailing, 12)
+                                diskCard(volume)
+                            }
+                        }
+                        if let battery {
+                            if state.prefs.showOverviewDisk {
+                                Divider().padding(.leading, 58).padding(.trailing, 12)
+                            }
+                            batteryCard(battery)
+                        }
+                        ForEach(state.trustedAppleDevices.devices) { device in
+                            if state.prefs.showOverviewDisk || battery != nil || state.trustedAppleDevices.devices.first?.id != device.id {
+                                Divider().padding(.leading, 58).padding(.trailing, 12)
+                            }
+                            TrustedAppleDeviceCard(state: state, monitor: state.trustedAppleDevices, device: device)
+                        }
+                    }
+                    .buttonStyle(OverviewMetricButtonStyle())
+                }
+            }
+        }
+        .task(id: shouldMonitorAppleDevices) {
+            guard shouldMonitorAppleDevices else { return }
+            await state.trustedAppleDevices.monitorWhileVisible()
         }
     }
 
@@ -96,16 +116,16 @@ private struct OverviewPrimaryVitalsSection: View {
     private func reading(_ value: String?, detail: String? = nil) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text(value ?? "—")
-                .font(.system(size: 33, weight: .medium, design: .rounded))
+                .font(.largeTitle.weight(.semibold))
                 .layoutPriority(1)
             if let detail {
                 Text(detail)
-                    .font(.callout.weight(.medium))
+                    .font(.title3)
                     .foregroundStyle(Color.readableSecondary)
             }
         }
         .monospacedDigit()
-        .frame(height: 39, alignment: .leading)
+        .frame(minHeight: 32, alignment: .leading)
     }
 
     private var cpuCard: some View {
@@ -234,38 +254,8 @@ private struct OverviewPrimaryVitalsSection: View {
     }
 
     private func batteryCard(_ bat: BatteryTelemetry) -> some View {
-        let isAtConfiguredLimit = state.prefs.chargeLimitEnabled
-            && bat.chargePercent + state.prefs.chargeHysteresisPercent >= state.prefs.chargeLimitPercent
-        let isInhibitedBelowLimit = bat.isChargingInhibitedSMC && !isAtConfiguredLimit
-        let statusText: String = {
-            if bat.isAdapterInhibitedSMC || state.isDischargeActive {
-                return state.t("overview.battery_discharging")
-            }
-            if !bat.isExternalConnected {
-                return state.t("overview.battery_on_battery")
-            }
-            if bat.isCharging {
-                return state.t("overview.battery_charging")
-            }
-            if bat.isChargingInhibitedSMC {
-                return state.t(isInhibitedBelowLimit ? "overview.battery_inhibited" : "overview.battery_paused")
-            }
-            return state.t("overview.battery_ac")
-        }()
-        let batteryHealth = HealthLevel.battery(percent: bat.chargePercent, isCharging: bat.isCharging)
-        let statusTextColor: Color = {
-            if bat.isAdapterInhibitedSMC || state.isDischargeActive { return Color.readableSecondary }
-            if isInhibitedBelowLimit { return SaumPalette.warning }
-            if !bat.isExternalConnected { return SaumPalette.color(for: batteryHealth) }
-            if bat.isCharging { return SaumPalette.normal }
-            return Color.readableSecondary
-        }()
-        let tintColor: Color = {
-            if bat.isAdapterInhibitedSMC || state.isDischargeActive { return .accentColor }
-            if !bat.isExternalConnected { return SaumPalette.color(for: batteryHealth) }
-            return bat.isCharging ? SaumPalette.normal : .accentColor
-        }()
-
+        let status = BatteryPowerStatus(bat, state: state)
+        let tint = status == .inhibited ? Color.readableSecondary : status.tint(percent: bat.chargePercent)
         let description: String
         if state.prefs.chargeLimitEnabled {
             description = state.f("overview.battery_limit_fmt", state.prefs.chargeLimitPercent)
@@ -281,13 +271,12 @@ private struct OverviewPrimaryVitalsSection: View {
             OverviewCapacityRow(
                 symbol: bat.isCharging ? "battery.100percent.bolt" : MenuBarReading.batterySymbol(percent: bat.chargePercent),
                 percent: Double(bat.chargePercent),
-                tint: tintColor,
+                tint: tint,
                 title: state.t("overview.battery"),
-                detail: statusText,
+                detail: state.t(status.labelKey(compact: true)),
                 value: "\(bat.chargePercent)%",
                 caption: [bat.systemPowerW.map { state.f("overview.power_fmt", $0) }, description].compactMap { $0 }.joined(separator: " · "),
-                detailColor: statusTextColor,
-                detailContrast: statusContrast
+                detailColor: tint
             )
         }
     }
@@ -303,7 +292,7 @@ private struct OverviewPrimaryVitalsSection: View {
 
 }
 
-private struct OverviewMetricButtonStyle: ButtonStyle {
+struct OverviewMetricButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
@@ -314,7 +303,7 @@ private struct OverviewMetricButtonStyle: ButtonStyle {
     }
 }
 
-private struct OverviewCapacityRow: View {
+struct OverviewCapacityRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     let symbol: String
@@ -325,7 +314,6 @@ private struct OverviewCapacityRow: View {
     let value: String?
     let caption: String?
     var detailColor: Color = .readableSecondary
-    var detailContrast: Color = .white
 
     var body: some View {
         let clamped = min(max(percent / 100, 0), 1)
@@ -339,13 +327,13 @@ private struct OverviewCapacityRow: View {
                     .stroke(tint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .animation(reduceMotion ? nil : SaumMotion.gentle, value: quantizedStep)
-                Image(systemName: symbol).font(.system(size: 13, weight: .medium))
+                Image(systemName: symbol).font(.body)
             }
             .frame(width: 34, height: 34)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.body.weight(.semibold))
-                Text(detail ?? "—").foregroundStyle(detailColor).colorMultiply(detailContrast)
+                Text(title).font(.body)
+                Text(detail ?? "—").foregroundStyle(detailColor)
             }
             Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: 3) {
@@ -480,9 +468,11 @@ private struct OverviewNetAndFansSection: View {
 
 private struct OverviewTopGroupsSection: View {
     @Bindable var state: AppState
+    @State private var heldSlots: [OverviewProcessSlot]?
 
     var body: some View {
-        let topRoots = Array(state.processTreeRoots.prefix(4))
+        let roots = state.processTreeRoots
+        let slots = heldSlots ?? OverviewProcessSlot.top(in: roots)
 
         SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
@@ -519,35 +509,44 @@ private struct OverviewTopGroupsSection: View {
                     }
                 }
 
-                if topRoots.isEmpty {
+                if slots.isEmpty {
                     Text(state.t("overview.collecting_processes"))
                         .font(.callout)
                         .foregroundStyle(Color.readableSecondary)
                         .padding(.vertical, 6)
                 } else {
                     VStack(spacing: 2) {
-                        ForEach(topRoots) { node in
-                            groupRow(node)
-                            if node.id != topRoots.last?.id {
+                        ForEach(slots) { slot in
+                            groupRow(slot, node: slot.liveNode(in: roots))
+                            if slot.id != slots.last?.id {
                                 SaumHairlineDivider(leadingInset: 32)
                             }
                         }
                     }
+                    .onHover { inside in
+                        heldSlots = inside ? slots : nil
+                    }
                 }
             }
         }
+        .onChange(of: state.processSortMode) { heldSlots = nil }
+        .onChange(of: state.isPopoverOpen) { heldSlots = nil }
+        .onChange(of: state.selectedTab) { heldSlots = nil }
+        .onDisappear { heldSlots = nil }
     }
 
-    private func groupRow(_ node: ProcessNode) -> some View {
-        let title = node.entry.appGroupName ?? node.entry.name
-        let hottestChildContext = node.children.first?.entry.contextDetail ?? node.children.first?.entry.name
-        let subtitle = node.entry.contextDetail ?? hottestChildContext ?? state.f("processes.pid_label_fmt", SaumFormat.pid(node.entry.pid))
+    private func groupRow(_ slot: OverviewProcessSlot, node: ProcessNode?) -> some View {
+        let entry = node?.entry ?? slot.entry
+        let title = entry.appGroupName ?? entry.name
+        let child = node?.children.first?.entry
+        let subtitle = entry.contextDetail ?? child?.contextDetail ?? child?.name ?? state.f("processes.pid_label_fmt", SaumFormat.pid(entry.pid))
 
         return Button {
-            state.inspectProcessTree(pid: node.entry.pid)
+            guard let live = slot.liveNode(in: state.processTreeRoots) else { return }
+            state.inspectProcessTree(pid: live.id)
         } label: {
             HStack(spacing: 8) {
-                ProcessIconView(executablePath: node.entry.executablePath, size: 18)
+                ProcessIconView(executablePath: entry.executablePath, size: 18)
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
@@ -555,14 +554,14 @@ private struct OverviewTopGroupsSection: View {
                             .font(.callout.weight(.medium))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
-                        if node.totalProcessCount > 1 {
+                        if let node, node.totalProcessCount > 1 {
                             StatusBadge(
                                 text: state.f("overview.process_count_fmt", node.totalProcessCount),
                                 color: .secondary
                             )
                         }
                     }
-                    Text(subtitle)
+                    Text(node == nil ? state.t("overview.process_unavailable") : subtitle)
                         .font(.subheadline)
                         .foregroundStyle(Color.readableSecondary)
                         .monospacedDigit()
@@ -572,26 +571,29 @@ private struct OverviewTopGroupsSection: View {
 
                 Spacer()
 
-                Text(String(format: "%.1f%%", node.totalCPUPercent))
-                    .font(.callout.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(node.totalCPUPercent >= 85 ? SaumPalette.warning : .primary)
-                    .frame(width: 48, alignment: .trailing)
+                if let node {
+                    Text(String(format: "%.1f%%", node.totalCPUPercent))
+                        .font(.callout.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(node.totalCPUPercent >= 85 ? SaumPalette.warning : .primary)
+                        .frame(width: 48, alignment: .trailing)
 
-                Text(SaumFormat.bytes(node.totalRSSBytes))
-                    .font(.callout.weight(.medium))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.readableSecondary)
-                    .frame(width: 60, alignment: .trailing)
+                    Text(SaumFormat.bytes(node.totalRSSBytes))
+                        .font(.callout.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.readableSecondary)
+                        .frame(width: 60, alignment: .trailing)
 
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.readableSecondary)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.readableSecondary)
+                }
             }
             .padding(.vertical, 6)
             .padding(.horizontal, 6)
             .interactiveRow(cornerRadius: SaumRadius.row)
         }
         .buttonStyle(.plain)
+        .disabled(node == nil)
     }
 }

@@ -112,9 +112,7 @@ struct PortsLogsTabView: View {
     }
 
     var body: some View {
-        let activeSection: AppState.PortsSubSection = (!state.prefs.showCacheScannerInPorts && state.selectedPortsSection == .caches)
-            ? .ports
-            : state.selectedPortsSection
+        let activeSection = state.activePortsSection
 
         VStack(spacing: 12) {
             PopoverSearchField(
@@ -148,11 +146,7 @@ struct PortsLogsTabView: View {
                 case .logs:
                     logsSection
                 case .caches:
-                    if state.prefs.showCacheScannerInPorts {
-                        cachesSection
-                    } else {
-                        portsSection
-                    }
+                    cachesSection
                 }
             }
             .modifier(SectionEntrance(selection: activeSection, reduceMotion: reduceMotion))

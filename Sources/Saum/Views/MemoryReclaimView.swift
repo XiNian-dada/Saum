@@ -153,6 +153,7 @@ struct MemoryReclaimView: View {
                     }
                 }
                 if breakdown.swapUsedBytes > 0 {
+                    let hasPressure = breakdown.pressure == .warning || breakdown.pressure == .critical
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Text(state.t("memory.reclaim.swap_title"))
@@ -161,9 +162,9 @@ struct MemoryReclaimView: View {
                             Text("\(SaumFormat.bytes(breakdown.swapUsedBytes)) / \(SaumFormat.bytes(breakdown.swapTotalBytes))")
                                 .font(.callout.weight(.medium))
                                 .monospacedDigit()
-                                .foregroundStyle(breakdown.hasSignificantSwap ? SaumPalette.warning : Color.readableSecondary)
+                                .foregroundStyle(hasPressure ? pressureColor : Color.readableSecondary)
                         }
-                        AnimatedGaugeBar(progress: breakdown.swapFraction, tint: breakdown.hasSignificantSwap ? SaumPalette.warning : SaumPalette.neutral)
+                        AnimatedGaugeBar(progress: breakdown.swapFraction, tint: hasPressure ? pressureColor : SaumPalette.neutral)
                         Text(state.t("memory.reclaim.swap_note"))
                             .font(.caption)
                             .foregroundStyle(Color.readableSecondary)

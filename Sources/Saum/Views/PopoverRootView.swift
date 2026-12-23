@@ -23,6 +23,7 @@ struct PopoverRootView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingReport = false
+    @State private var pendingHardwareChange: ManualHardwareChange?
 
     private var isNonSearchTabSelected: Bool {
         switch state.selectedTab {
@@ -90,11 +91,15 @@ struct PopoverRootView: View {
         .onChange(of: state.memoryReclaim.isPresented) { _, visible in if visible { showingReport = false } }
         .popoverWindowBackdrop(colorScheme: colorScheme, reduceTransparency: reduceTransparency)
         .onAppear { state.motionBindings?.report = $showingReport }
+        .manualHardwareChangeConfirmation(state: state, request: $pendingHardwareChange) { change in
+            guard case .systemProfile(let profile) = change else { return }
+            state.applySystemProfile(profile, confirmedHardwareChange: true)
+        }
     }
 
     var mainBody: some View {
         VStack(spacing: 0) {
-            PopoverHeaderBar(state: state)
+            PopoverHeaderBar(state: state, pendingHardwareChange: $pendingHardwareChange)
             PopoverBannersView(state: state)
             PopoverTabBar(state: state)
                 .padding(.horizontal, 16)
@@ -145,6 +150,7 @@ struct PopoverRootView: View {
 
 struct PopoverHeaderBar: View {
     let state: AppState
+    @Binding var pendingHardwareChange: ManualHardwareChange?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -202,7 +208,7 @@ struct PopoverHeaderBar: View {
                             .font(.callout.weight(.medium))
                             .foregroundStyle(
                                 state.keepAwakeState != nil
-                                    ? SaumPalette.warning
+                                    ? Color.accentColor
                                     : Color.readableSecondary
                             )
                             .popoverTool()
@@ -213,14 +219,21 @@ struct PopoverHeaderBar: View {
                     .accessibilityLabel(state.t("keep_awake.title"))
 
                     Menu {
-                        Picker(state.t("settings.section.profiles"), selection: Binding(
-                            get: { state.activeSystemProfile },
-                            set: { if let profile = $0 { state.applySystemProfile(profile) } }
-                        )) {
-                            ForEach(SystemProfile.allCases) { profile in
+                        if let profile = state.activeSystemProfile, let status = state.systemProfileStatus {
+                            Text(state.f("settings.profiles.selection_fmt", state.t(profile.titleKey), state.t(status.titleKey)))
+                            Divider()
+                        }
+                        ForEach(SystemProfile.allCases) { profile in
+                            Button {
+                                if state.requiresHardwareConfirmation(for: profile) {
+                                    pendingHardwareChange = .systemProfile(profile)
+                                } else {
+                                    state.applySystemProfile(profile)
+                                }
+                            } label: {
                                 Label(state.t(profile.titleKey), systemImage: profile.symbolName)
-                                    .tag(Optional(profile))
                             }
+                            .disabled(state.systemProfileBusy)
                         }
                     } label: {
                         Image(systemName: state.activeSystemProfile?.symbolName ?? "slider.horizontal.3")
@@ -381,35 +394,38 @@ struct PopoverTabBar: View {
             ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
                 let isSelected = (state.selectedTab == tab)
                 let alertLevel = tabAlertLevel(for: tab)
+                let title = tabTitle(for: tab)
 
                 Button {
                     guard state.selectedTab != tab else { return }
                     state.selectedTab = tab
                 } label: {
                     HStack(spacing: 3) {
-                        Text(tabTitle(for: tab))
-                            .font(.callout.weight(.medium))
-                            .foregroundStyle(isSelected ? Color.primary : Color.readableSecondary)
-                            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isSelected)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.82)
+                        ViewThatFits(in: .horizontal) {
+                            Text(title).fixedSize()
+                            Image(systemName: tabSymbol(for: tab))
+                        }
+                        .font(.callout)
+                        .foregroundStyle(isSelected ? Color.primary : Color.readableSecondary)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isSelected)
                         if let alertLevel {
                             Circle()
-                                .frame(width: 6, height: 6)
+                                .frame(width: 5, height: 5)
                                 .foregroundStyle(alertLevel == .critical ? SaumPalette.critical : SaumPalette.warning)
-                                .fixedSize()
+                                .layoutPriority(1)
                                 .accessibilityHidden(true)
                         }
                     }
                     .frame(minWidth: 0, maxWidth: .infinity)
                     .padding(.vertical, 7.5)
-                    .padding(.horizontal, 3)
+                    .padding(.horizontal, 1)
                     .contentShape(Capsule())
                     .background(HoverHighlightBackdrop(isCapsule: true, hoverAlpha: colorScheme == .dark ? 0.065 : 0.050))
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
-                .accessibilityLabel(tabTitle(for: tab))
+                .help(title)
+                .accessibilityLabel(title)
                 .accessibilityValue(alertLevel.map { state.t($0 == .critical ? "health.label.critical" : "health.label.warning") } ?? "")
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
@@ -425,19 +441,17 @@ struct PopoverTabBar: View {
             .allowsHitTesting(false)
         )
         .padding(4)
-        .background(
-            Color.clear
-                .liquidGlassSurface(in: Capsule(), tint: nil, interactive: false)
-                .allowsHitTesting(false)
-        )
-        .overlay(
-            Capsule()
-                .strokeBorder(
-                    Color.primary.opacity(isHighContrast ? 0.34 : (colorScheme == .dark ? 0.12 : 0.10)),
-                    lineWidth: isHighContrast ? 1.0 : 0.6
-                )
-                .allowsHitTesting(false)
-        )
+    }
+
+    private func tabSymbol(for tab: AppState.Tab) -> String {
+        switch tab {
+        case .overview: "rectangle.grid.2x2"
+        case .processes: "waveform.path.ecg"
+        case .battery: "battery.75percent"
+        case .fans: "fan"
+        case .startup: "power"
+        case .ports: "network"
+        }
     }
 
     func tabTitle(for tab: AppState.Tab) -> String {
@@ -471,7 +485,6 @@ struct PopoverTabBar: View {
 struct PopoverFooterBar: View {
     let state: AppState
     let showReport: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 8) {
@@ -479,40 +492,35 @@ struct PopoverFooterBar: View {
 
             Spacer()
 
-            LiquidGlassGroup(spacing: 8) {
-                HStack(spacing: 8) {
-                    Button(action: showReport) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "doc.text")
-                            Text(state.t("report.preview"))
-                        }
-                        .font(.callout.weight(.medium))
-                        .foregroundStyle(.primary)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.regular)
-
-                    Menu {
-                        Button(state.t("settings.title")) { state.openSettings() }
-                        Button(state.t("menu.check_for_updates")) { state.openSettingsForUpdateCheck() }
-                        Button(state.t("memory.reclaim.menu_item")) { state.openMemoryReclaim() }
-                        Button(state.t("cleaning.title")) { AppDelegate.sharedDelegate.toggleCleaningMode() }
-                        Divider()
-                        Button(state.t("footer.quit"), role: .destructive) { state.requestQuit() }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.callout.weight(.medium))
-                            .frame(width: 14, height: 14)
-                    }
-                    .menuStyle(.button)
-                    .menuIndicator(.hidden)
-                    .buttonStyle(.bordered)
-                    .controlSize(.regular)
-                    .fixedSize()
-                    .help(state.t("footer.more"))
-                    .accessibilityLabel(state.t("footer.more"))
+            Button(action: showReport) {
+                HStack(spacing: 5) {
+                    Image(systemName: "doc.text")
+                    Text(state.t("report.preview"))
                 }
+                .font(.callout.weight(.medium))
+                .foregroundStyle(.primary)
             }
+            .buttonStyle(.bordered)
+            .controlSize(.regular)
+            Menu {
+                Button(state.t("settings.title")) { state.openSettings() }
+                Button(state.t("menu.check_for_updates")) { state.openSettingsForUpdateCheck() }
+                Button(state.t("memory.reclaim.menu_item")) { state.openMemoryReclaim() }
+                Button(state.t("cleaning.title")) { AppDelegate.sharedDelegate.toggleCleaningMode() }
+                Divider()
+                Button(state.t("footer.quit"), role: .destructive) { state.requestQuit() }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.callout.weight(.medium))
+                    .frame(width: 14, height: 14)
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .buttonStyle(.bordered)
+            .controlSize(.regular)
+            .fixedSize()
+            .help(state.t("footer.more"))
+            .accessibilityLabel(state.t("footer.more"))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -524,9 +532,10 @@ struct FooterTimestampLabel: View {
 
     var timestamp: Date? {
         switch state.selectedTab {
+        case .processes: return state.lastFullProcessSampleAt
         case .startup: return state.lastStartupAuditAt
         case .ports:
-            switch state.selectedPortsSection {
+            switch state.activePortsSection {
             case .ports: return state.lastPortsAuditAt
             case .logs: return state.lastLogsAuditAt
             case .caches: return state.lastCacheAuditAt
@@ -535,16 +544,19 @@ struct FooterTimestampLabel: View {
         }
     }
 
-    var body: some View {
-        if let updated = timestamp {
-            Text(state.f("footer.updated", updated.formatted(date: .omitted, time: .standard)))
-                .font(.subheadline)
-                .foregroundStyle(Color.readableSecondary)
-                .monospacedDigit()
-        } else {
-            Text(state.t("footer.sampling"))
-                .font(.subheadline)
-                .foregroundStyle(Color.readableSecondary)
+    var label: String {
+        if state.showingCaches && state.isScanningCaches { return state.t("caches.scanning") }
+        guard let updated = timestamp else {
+            return state.t(state.showingCaches ? "caches.not_scanned" : "footer.sampling")
         }
+        let key = state.showingCaches ? "caches.last_scan_fmt" : "footer.updated"
+        return state.f(key, updated.formatted(date: .omitted, time: .standard))
+    }
+
+    var body: some View {
+        Text(label)
+            .font(.subheadline)
+            .foregroundStyle(Color.readableSecondary)
+            .monospacedDigit()
     }
 }

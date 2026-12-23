@@ -4,27 +4,47 @@ import SaumCore
 struct OverviewAnomaliesSection: View {
     let state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @State private var expandedAnomalyID: String?
+    @State private var collapsedPrimaryAnomalyID: String?
+    @State private var showAdditionalAnomalies = false
     @State private var showSuppressed = false
     @State private var pendingTerminate: PendingProcessTermination?
     @State private var pendingDisableStartup: (id: String, label: String)?
 
     var summaryBreakdown: String {
-        var parts: [String] = []
-        if state.criticalAnomalyCount > 0 {
-            parts.append(state.f("health.critical_short_fmt", state.criticalAnomalyCount))
+        severitySummary(criticalCount: state.criticalAnomalyCount, warningCount: state.warningAnomalyCount)
+    }
+
+    private func severitySummary(for anomalies: [Anomaly]) -> String {
+        var criticalCount = 0
+        var warningCount = 0
+        for anomaly in anomalies {
+            switch anomaly.severity {
+            case .critical: criticalCount += 1
+            case .warning: warningCount += 1
+            case .healthy: break
+            }
         }
-        if state.warningAnomalyCount > 0 {
-            parts.append(state.f("health.warning_short_fmt", state.warningAnomalyCount))
+        return severitySummary(criticalCount: criticalCount, warningCount: warningCount)
+    }
+
+    private func severitySummary(criticalCount: Int, warningCount: Int) -> String {
+        var parts: [String] = []
+        if criticalCount > 0 {
+            parts.append(state.f("health.critical_short_fmt", criticalCount))
+        }
+        if warningCount > 0 {
+            parts.append(state.f("health.warning_short_fmt", warningCount))
         }
         return parts.joined(separator: " · ")
     }
 
     var body: some View {
-        if !state.anomalies.isEmpty {
+        if let primaryAnomaly = state.anomalies.max(by: { $0.severity < $1.severity }) {
             let currentUser = NSUserName()
-            SurfaceCard(padding: 12) {
+            let additionalAnomalies = state.anomalies.filter { $0.id != primaryAnomaly.id }
+            let hasAdditionalAnomalies = !additionalAnomalies.isEmpty
+            SurfaceCard(padding: SaumSpace.list) {
                 VStack(alignment: .leading, spacing: 6) {
                     if !state.suppressedAnomalies.isEmpty {
                         HStack(spacing: 6) {
@@ -69,10 +89,20 @@ struct OverviewAnomaliesSection: View {
                         .padding(.horizontal, 4)
                     }
 
-                    VStack(spacing: 4) {
-                        ForEach(state.anomalies) { anomaly in
-                            anomalyRow(anomaly, currentUser: currentUser)
+                    anomalyRow(
+                        primaryAnomaly,
+                        currentUser: currentUser,
+                        isPrimary: true,
+                        additionalAnomalies: additionalAnomalies
+                    )
+
+                    if showAdditionalAnomalies && hasAdditionalAnomalies {
+                        VStack(spacing: 4) {
+                            ForEach(additionalAnomalies) { anomaly in
+                                anomalyRow(anomaly, currentUser: currentUser)
+                            }
                         }
+                        .transition(reduceMotion ? .opacity : .appleReveal)
                     }
 
                     if showSuppressed && !state.suppressedAnomalies.isEmpty {
@@ -110,50 +140,68 @@ struct OverviewAnomaliesSection: View {
         }
     }
 
-    func anomalyRow(_ anomaly: Anomaly, currentUser: String) -> some View {
-        let isExpanded = expandedAnomalyID == anomaly.id
+    func anomalyRow(
+        _ anomaly: Anomaly,
+        currentUser: String,
+        isPrimary: Bool = false,
+        additionalAnomalies: [Anomaly] = []
+    ) -> some View {
+        let defaultsToExpanded = isPrimary && anomaly.severity == .critical
+        let isExpanded = defaultsToExpanded ? collapsedPrimaryAnomalyID != anomaly.id : expandedAnomalyID == anomaly.id
         let dotColor: Color = anomaly.severity == .critical ? SaumPalette.critical : SaumPalette.warning
 
         return VStack(alignment: .leading, spacing: 6) {
-            Button {
-                withAnimation(reduceMotion ? nil : SaumMotion.snappy) {
-                    expandedAnomalyID = isExpanded ? nil : anomaly.id
-                }
-            } label: {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: anomaly.severity == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(dotColor)
-                        .padding(.top, 2)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(anomaly.title)
-                            .font(.callout.weight(.medium))
-                            .monospacedDigit()
-                            .foregroundStyle(.primary)
-                            .lineLimit(isExpanded ? nil : 1)
-                            .truncationMode(.middle)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(anomaly.detail)
-                            .font(.subheadline)
-                            .monospacedDigit()
-                            .foregroundStyle(Color.readableSecondary)
-                            .lineLimit(isExpanded ? 2 : 1)
-                            .truncationMode(.middle)
+            HStack(alignment: .top, spacing: 6) {
+                Button {
+                    withAnimation(reduceMotion ? nil : SaumMotion.panel) {
+                        if defaultsToExpanded {
+                            collapsedPrimaryAnomalyID = isExpanded ? anomaly.id : nil
+                        } else {
+                            expandedAnomalyID = isExpanded ? nil : anomaly.id
+                        }
                     }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.readableSecondary)
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .animation(reduceMotion ? nil : SaumMotion.snappy, value: isExpanded)
-                        .padding(.top, 3)
+                } label: {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: anomaly.severity == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(dotColor)
+                            .padding(.top, 2)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(anomaly.title)
+                                .font(.body)
+                                .monospacedDigit()
+                                .foregroundStyle(.primary)
+                                .lineLimit(isExpanded ? nil : 1)
+                                .truncationMode(.middle)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if isExpanded {
+                                Text(anomaly.detail)
+                                    .font(.subheadline)
+                                    .monospacedDigit()
+                                    .foregroundStyle(Color.readableSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.readableSecondary)
+                            .padding(.top, 3)
+                    }
+                    .padding(.vertical, 5)
+                    .padding(.horizontal, 6)
+                    .interactiveRow(cornerRadius: SaumRadius.row)
                 }
-                .padding(.vertical, 5)
-                .padding(.horizontal, 6)
-                .interactiveRow(cornerRadius: SaumRadius.row)
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(1)
+                .accessibilityValue(state.t(isExpanded ? "common.expanded" : "common.collapsed"))
+                .help(anomaly.detail)
+
+                if !additionalAnomalies.isEmpty {
+                    additionalAnomaliesButton(additionalAnomalies)
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityValue(state.t(isExpanded ? "common.expanded" : "common.collapsed"))
 
             if isExpanded {
                 VStack(alignment: .leading, spacing: 8) {
@@ -166,186 +214,135 @@ struct OverviewAnomaliesSection: View {
 
                     actionButtons(for: anomaly, currentUser: currentUser)
                 }
-                .padding(10)
-                .background(
-                    RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
-                        .fill(Color.primary.opacity(0.05))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
-                                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6)
-                        )
-                )
-                .padding(.horizontal, 4)
-                .padding(.bottom, 2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 6)
+                .padding(.bottom, 6)
                 .transition(reduceMotion ? .opacity : .appleReveal)
             }
         }
     }
 
+    private func additionalAnomaliesButton(_ anomalies: [Anomaly]) -> some View {
+        let summary = severitySummary(for: anomalies)
+        return Button {
+            withAnimation(reduceMotion ? nil : SaumMotion.snappy) {
+                showAdditionalAnomalies.toggle()
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text("+\(anomalies.count)")
+                    .monospacedDigit()
+                Image(systemName: showAdditionalAnomalies ? "chevron.up" : "chevron.down")
+                    .font(.caption.weight(.semibold))
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Color.readableSecondary)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .fixedSize()
+        .accessibilityLabel("\(state.t("overview.alerts")), \(summary)")
+        .accessibilityValue(state.t(showAdditionalAnomalies ? "common.expanded" : "common.collapsed"))
+    }
+
+    private func actionButtons(for anomaly: Anomaly, currentUser: String) -> some View {
+        HStack(spacing: 6) {
+            switch anomaly.target {
+            case .process(let pid, _, _), .listeningPort(_, _, let pid, _, _, _):
+                Button(state.t("alerts.action.view_process")) { state.inspectProcessTree(pid: pid) }
+            case .startupItem(let id, _, _, _):
+                Button(state.t("alerts.action.inspect")) { state.inspectStartupItem(id: id) }
+            case .memory:
+                Button(state.t("memory.reclaim.action_short")) { state.openMemoryReclaim() }
+            case .diskSpace:
+                Button(state.t("alerts.action.scan_caches")) { state.inspectDiskCaches() }
+            case .diskWrite:
+                snoozeMenu(for: anomaly)
+            case .largeLog(let path, _):
+                Button(state.t("alerts.action.reveal_file")) { SystemActions.revealInFinder(path: path) }
+            case .none:
+                Button(state.t("alerts.action.inspect")) { state.routeToAnomaly(anomaly) }
+            }
+
+            Menu {
+                secondaryActions(for: anomaly, currentUser: currentUser)
+            } label: {
+                Image(systemName: "ellipsis").frame(width: 14, height: 14)
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .help(state.t("footer.more"))
+            .accessibilityLabel(state.t("footer.more"))
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+    }
+
     @ViewBuilder
-    func actionButtons(for anomaly: Anomaly, currentUser: String) -> some View {
+    private func secondaryActions(for anomaly: Anomaly, currentUser: String) -> some View {
         switch anomaly.target {
         case .startupItem(let id, let label, let plistPath, let canToggle):
-            HStack(spacing: 6) {
-                if canToggle {
-                    Button(state.t("startup.disable"), role: .destructive) {
-                        pendingDisableStartup = (id: id, label: label)
-                    }
-                    .compactPillButton(.destructive)
+            Button(state.t("startup.reveal_plist")) { SystemActions.revealInFinder(path: plistPath) }
+            ignoreButton(for: anomaly)
+            if canToggle {
+                Divider()
+                Button(state.t("startup.disable"), role: .destructive) {
+                    pendingDisableStartup = (id: id, label: label)
                 }
-                Button(state.t("startup.reveal_plist")) {
-                    SystemActions.revealInFinder(path: plistPath)
-                }
-                .compactPillButton(.neutral)
-                Button(state.t("alerts.action.inspect")) {
-                    state.inspectStartupItem(id: id)
-                }
-                .compactPillButton(.neutral)
-                Spacer(minLength: 0)
-                Button(state.t("alerts.action.ignore")) {
-                    expandedAnomalyID = nil
-                    state.muteAnomaly(anomaly)
-                }
-                .compactPillButton(.neutral)
             }
-
         case .listeningPort(_, let command, let pid, _, _, let user):
-            HStack(spacing: 6) {
-                Button(state.t("alerts.action.view_process")) {
-                    state.inspectProcessTree(pid: pid)
-                }
-                .compactPillButton(.prominent)
-                trustMenu(for: anomaly, command: command)
-                snoozeMenu(for: anomaly)
-                Spacer(minLength: 0)
-                if user == currentUser {
-                    if let forceTarget = state.forceKillEligibleTargetsByPID[pid] {
-                        Button(state.t("alerts.action.force_quit"), role: .destructive) {
-                            pendingTerminate = .forceKill(forceTarget)
-                        }
-                        .compactPillButton(.destructive)
-                    } else {
-                        Button(state.t("alerts.action.terminate"), role: .destructive) {
-                            if let target = state.prepareProcessTermination(pid: pid, name: command) {
-                                pendingTerminate = .graceful(target)
-                            }
-                        }
-                        .compactPillButton(.destructive)
-                    }
-                }
+            trustMenu(for: anomaly, command: command)
+            snoozeMenu(for: anomaly)
+            if user == currentUser {
+                Divider()
+                terminationButton(pid: pid, name: command)
             }
-
         case .memory:
-            HStack(spacing: 6) {
-                Button(state.t("memory.reclaim.action_short")) {
-                    state.openMemoryReclaim()
-                }
-                .compactPillButton(.prominent)
-                Button(state.t("alerts.action.check_memory_procs")) {
-                    state.inspectMemoryConsumers()
-                }
-                .compactPillButton(.neutral)
-                snoozeMenu(for: anomaly)
-                Spacer(minLength: 0)
-                Button(state.t("alerts.action.ignore")) {
-                    expandedAnomalyID = nil
-                    state.muteAnomaly(anomaly)
-                }
-                .compactPillButton(.neutral)
-            }
-
+            Button(state.t("alerts.action.check_memory_procs")) { state.inspectMemoryConsumers() }
+            snoozeMenu(for: anomaly)
+            ignoreButton(for: anomaly)
         case .diskSpace:
-            HStack(spacing: 6) {
-                Button(state.t("alerts.action.scan_caches")) {
-                    state.inspectDiskCaches()
-                }
-                .compactPillButton(.prominent)
-                Button(state.t("alerts.action.storage_settings")) {
-                    SystemActions.openStorageSettings()
-                }
-                .compactPillButton(.neutral)
-                Spacer(minLength: 0)
-                snoozeMenu(for: anomaly)
-            }
-
-        case .diskWrite:
-            HStack(spacing: 6) {
-                snoozeMenu(for: anomaly)
-                Spacer(minLength: 0)
-                Button(state.t("alerts.action.ignore")) {
-                    expandedAnomalyID = nil
-                    state.muteAnomaly(anomaly)
-                }
-                .compactPillButton(.neutral)
-            }
-
+            Button(state.t("alerts.action.storage_settings")) { SystemActions.openStorageSettings() }
+            snoozeMenu(for: anomaly)
         case .process(let pid, let name, let canTerminate):
-            HStack(spacing: 6) {
-                Button(state.t("alerts.action.view_process")) {
-                    state.inspectProcessTree(pid: pid)
-                }
-                .compactPillButton(.prominent)
-                if canTerminate {
-                    if let forceTarget = state.forceKillEligibleTargetsByPID[pid] {
-                        Button(state.t("alerts.action.force_quit"), role: .destructive) {
-                            pendingTerminate = .forceKill(forceTarget)
-                        }
-                        .compactPillButton(.destructive)
-                    } else {
-                        Button(state.t("alerts.action.terminate"), role: .destructive) {
-                            if let target = state.prepareProcessTermination(pid: pid, name: name) {
-                                pendingTerminate = .graceful(target)
-                            }
-                        }
-                        .compactPillButton(.destructive)
-                    }
-                }
-                Spacer(minLength: 0)
-                snoozeMenu(for: anomaly)
-                Button(state.t("alerts.action.ignore")) {
-                    expandedAnomalyID = nil
-                    state.muteAnomaly(anomaly)
-                }
-                .compactPillButton(.neutral)
+            snoozeMenu(for: anomaly)
+            ignoreButton(for: anomaly)
+            if canTerminate {
+                Divider()
+                terminationButton(pid: pid, name: name)
             }
+        case .largeLog:
+            Button(state.t("alerts.action.inspect")) { state.routeToAnomaly(anomaly) }
+            ignoreButton(for: anomaly)
+        case .diskWrite, .none:
+            ignoreButton(for: anomaly)
+        }
+    }
 
-        case .largeLog(let path, _):
-            HStack(spacing: 6) {
-                Button(state.t("alerts.action.reveal_file")) {
-                    SystemActions.revealInFinder(path: path)
-                }
-                .compactPillButton(.prominent)
-                Button(state.t("alerts.action.inspect")) {
-                    state.routeToAnomaly(anomaly)
-                }
-                .compactPillButton(.neutral)
-                Spacer(minLength: 0)
-                Button(state.t("alerts.action.ignore")) {
-                    expandedAnomalyID = nil
-                    state.muteAnomaly(anomaly)
-                }
-                .compactPillButton(.neutral)
+    private func ignoreButton(for anomaly: Anomaly) -> some View {
+        Button(state.t("alerts.action.ignore")) {
+            expandedAnomalyID = nil
+            state.muteAnomaly(anomaly)
+        }
+    }
+
+    @ViewBuilder
+    private func terminationButton(pid: Int32, name: String) -> some View {
+        if let forceTarget = state.forceKillEligibleTargetsByPID[pid] {
+            Button(state.t("alerts.action.force_quit"), role: .destructive) {
+                pendingTerminate = .forceKill(forceTarget)
             }
-
-        case .none:
-            HStack(spacing: 6) {
-                Button(state.t("alerts.action.inspect")) {
-                    state.routeToAnomaly(anomaly)
+        } else {
+            Button(state.t("alerts.action.terminate"), role: .destructive) {
+                if let target = state.prepareProcessTermination(pid: pid, name: name) {
+                    pendingTerminate = .graceful(target)
                 }
-                .compactPillButton(.neutral)
-                Spacer(minLength: 0)
-                Button(state.t("alerts.action.ignore")) {
-                    expandedAnomalyID = nil
-                    state.muteAnomaly(anomaly)
-                }
-                .compactPillButton(.neutral)
             }
         }
     }
 
     func trustMenu(for anomaly: Anomaly, command: String) -> some View {
-        let isHighContrast = (colorSchemeContrast == .increased)
-        return Menu {
+        Menu(state.t("alerts.action.trust_menu")) {
             Button(state.t("alerts.action.trust_port")) {
                 expandedAnomalyID = nil
                 state.muteAnomaly(anomaly)
@@ -356,44 +353,11 @@ struct OverviewAnomaliesSection: View {
                     state.muteAnomalyKey(appKey, displayName: command)
                 }
             }
-        } label: {
-            HStack(spacing: 4) {
-                Text(state.t("alerts.action.trust_menu"))
-                Image(systemName: "chevron.down")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Color.readableSecondary)
-            }
-            .font(.callout.weight(.medium))
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 5.5)
-            .frame(minHeight: 26)
-            .background {
-                ZStack {
-                    Capsule().fill(Color.primary.opacity(isHighContrast ? 0.14 : 0.10))
-                    HoverHighlightBackdrop(
-                        cornerRadius: 0,
-                        isCapsule: true,
-                        hoverColor: .labelColor,
-                        hoverAlpha: 0.09
-                    )
-                }
-            }
-            .overlay {
-                Capsule()
-                    .strokeBorder(Color.primary.opacity(isHighContrast ? 0.48 : 0.22), lineWidth: isHighContrast ? 1.0 : 0.75)
-            }
-            .clipShape(Capsule())
-            .contentShape(Capsule())
         }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .fixedSize()
     }
 
     func snoozeMenu(for anomaly: Anomaly) -> some View {
-        let isHighContrast = (colorSchemeContrast == .increased)
-        return Menu {
+        Menu(state.t("alerts.action.snooze")) {
             Button(state.t("alerts.action.snooze_1h")) {
                 expandedAnomalyID = nil
                 state.snoozeAnomaly(anomaly, preset: .oneHour)
@@ -413,39 +377,7 @@ struct OverviewAnomaliesSection: View {
                     state.snoozeAnomaly(anomaly, preset: .untilPluggedIn)
                 }
             }
-        } label: {
-            HStack(spacing: 4) {
-                Text(state.t("alerts.action.snooze"))
-                Image(systemName: "chevron.down")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Color.readableSecondary)
-            }
-            .font(.callout.weight(.medium))
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 5.5)
-            .frame(minHeight: 26)
-            .background {
-                ZStack {
-                    Capsule().fill(Color.primary.opacity(isHighContrast ? 0.14 : 0.10))
-                    HoverHighlightBackdrop(
-                        cornerRadius: 0,
-                        isCapsule: true,
-                        hoverColor: .labelColor,
-                        hoverAlpha: 0.09
-                    )
-                }
-            }
-            .overlay {
-                Capsule()
-                    .strokeBorder(Color.primary.opacity(isHighContrast ? 0.48 : 0.22), lineWidth: isHighContrast ? 1.0 : 0.75)
-            }
-            .clipShape(Capsule())
-            .contentShape(Capsule())
         }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .fixedSize()
     }
 }
 
@@ -502,21 +434,24 @@ struct SuppressedAnomaliesList: View {
     }
 
     var body: some View {
+        let listed = deduplicatedSuppressed
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(state.t("alerts.suppressed_header"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Color.readableSecondary)
                 Spacer()
-                Button(state.t("alerts.restore_all")) {
-                    state.restoreAllSuppressedAnomalies()
+                if listed.count > 1 {
+                    Button(state.f("alerts.restore_listed_fmt", listed.count)) {
+                        state.restoreListedAlerts(Set(listed.map(\.muteKey)))
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Color.accentColor)
+                    .buttonStyle(.plain)
                 }
-                .font(.caption.weight(.medium))
-                .foregroundStyle(Color.accentColor)
-                .buttonStyle(.plain)
             }
 
-            ForEach(deduplicatedSuppressed) { anomaly in
+            ForEach(listed) { anomaly in
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(anomaly.title)
@@ -525,6 +460,11 @@ struct SuppressedAnomaliesList: View {
                             .monospacedDigit()
                             .lineLimit(1)
                         let appKey = AnomalyEngine.portAppMuteKey(forPortMuteKey: anomaly.muteKey)
+                        if let appKey, state.isMuteKeySuppressed(appKey) {
+                            Text(state.t("alerts.restore_app_scope"))
+                                .font(.caption)
+                                .foregroundStyle(Color.readableSecondary)
+                        }
                         let snoozeStatus = state.activeSnoozeStatus(for: anomaly.muteKey)
                             ?? appKey.flatMap { state.activeSnoozeStatus(for: $0) }
                         switch snoozeStatus {
@@ -549,13 +489,7 @@ struct SuppressedAnomaliesList: View {
                     }
                     Spacer()
                     Button(state.t("alerts.restore")) {
-                        if state.isMuteKeySuppressed(anomaly.muteKey) {
-                            state.unmuteAnomalyKey(anomaly.muteKey)
-                        }
-                        if let appKey = AnomalyEngine.portAppMuteKey(forPortMuteKey: anomaly.muteKey),
-                           state.isMuteKeySuppressed(appKey) {
-                            state.unmuteAnomalyKey(appKey)
-                        }
+                        state.restoreListedAlerts([anomaly.muteKey])
                     }
                     .compactPillButton(.neutral)
                 }

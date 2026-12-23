@@ -147,7 +147,7 @@ struct PowerFlowView: View {
                 upperWatts: chargeW,
                 lowerWatts: systemW ?? 0,
                 isDark: colorScheme == .dark,
-                isAnimating: isPopoverOpen && !reduceMotion && (chargeW >= 0.5 || (systemW ?? 0) >= 0.5)
+                isAnimating: isPopoverOpen && !reduceMotion
             )
             .frame(height: 108)
 
@@ -199,7 +199,7 @@ struct PowerFlowView: View {
                 upperWatts: systemWatts ?? 0,
                 lowerWatts: 0,
                 isDark: colorScheme == .dark,
-                isAnimating: isPopoverOpen && !reduceMotion && (systemWatts ?? 0) >= 0.5
+                isAnimating: isPopoverOpen && !reduceMotion
             )
             .frame(height: 66)
 
@@ -372,15 +372,7 @@ private struct PowerConduitView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> PowerConduitNSView {
         let view = PowerConduitNSView()
-        view.configure(
-            isDual: isDual,
-            upperColor: upperColor,
-            lowerColor: lowerColor,
-            upperWatts: upperWatts,
-            lowerWatts: lowerWatts,
-            isDark: isDark,
-            isAnimating: isAnimating
-        )
+        updateNSView(view, context: context)
         return view
     }
 
@@ -398,15 +390,13 @@ private struct PowerConduitView: NSViewRepresentable {
 }
 
 @MainActor
-private final class PowerConduitNSView: NSView {
+final class PowerConduitNSView: NSView {
     private let upperTrack = CAShapeLayer()
     private let upperGlow = CAShapeLayer()
-    private let upperPulseHalo = CAShapeLayer()
     private let upperPulse = CAShapeLayer()
 
     private let lowerTrack = CAShapeLayer()
     private let lowerGlow = CAShapeLayer()
-    private let lowerPulseHalo = CAShapeLayer()
     private let lowerPulse = CAShapeLayer()
 
     private let junctionHalo = CAShapeLayer()
@@ -415,14 +405,16 @@ private final class PowerConduitNSView: NSView {
     private var isDual = false
     private var upperColor: NSColor = .systemGreen
     private var lowerColor: NSColor = .systemBlue
-    private var upperDuration: Double = 1.0
-    private var lowerDuration: Double = 1.0
+    private var upperDuration: Double?
+    private var lowerDuration: Double?
     private var isDark = true
     private var isAnimating = false
     private var hasConfiguredColors = false
 
-    private var activeUpperDuration: Double?
-    private var activeLowerDuration: Double?
+    var suppressMotionForBenchmark = false { didSet { syncAnimations() } }
+    var movingBranches: (upper: Bool, lower: Bool) {
+        (upperPulse.animation(forKey: "pulseFlow") != nil, lowerPulse.animation(forKey: "pulseFlow") != nil)
+    }
     private var lastBounds: CGRect = .zero
     private nonisolated(unsafe) var windowObservers: [NSObjectProtocol] = []
 
@@ -465,16 +457,7 @@ private final class PowerConduitNSView: NSView {
             glow.contentsScale = scale
         }
 
-        // Pure vector halo stroke (zero offscreen Gaussian shadow blur).
-        for halo in [upperPulseHalo, lowerPulseHalo] {
-            halo.fillColor = nil
-            halo.lineWidth = 7.0
-            halo.lineCap = .round
-            halo.lineJoin = .round
-            halo.lineDashPattern = [14, 24]
-            halo.contentsScale = scale
-        }
-
+        // The stationary glow carries the branch color. Only the narrow dash moves.
         for pulse in [upperPulse, lowerPulse] {
             pulse.fillColor = nil
             pulse.lineWidth = 2.8
@@ -490,7 +473,6 @@ private final class PowerConduitNSView: NSView {
         [
             upperTrack, lowerTrack,
             upperGlow, lowerGlow,
-            upperPulseHalo, lowerPulseHalo,
             upperPulse, lowerPulse,
             junctionHalo, junctionDot
         ].forEach {
@@ -508,7 +490,9 @@ private final class PowerConduitNSView: NSView {
         isAnimating: Bool
     ) {
         let modeChanged = self.isDual != isDual
-        let animStateChanged = self.isAnimating != isAnimating
+        let upper = PowerFlowPulse(watts: upperWatts).duration
+        let lower = isDual ? PowerFlowPulse(watts: lowerWatts).duration : nil
+        let animStateChanged = self.isAnimating != isAnimating || upperDuration != upper || lowerDuration != lower
         let visualStyleChanged = !hasConfiguredColors
             || self.isDark != isDark
             || self.upperColor != upperColor
@@ -517,8 +501,8 @@ private final class PowerConduitNSView: NSView {
         self.isDual = isDual
         self.upperColor = upperColor
         self.lowerColor = lowerColor
-        self.upperDuration = Self.quantizedDuration(forWatts: upperWatts)
-        self.lowerDuration = Self.quantizedDuration(forWatts: lowerWatts)
+        self.upperDuration = upper
+        self.lowerDuration = lower
         self.isDark = isDark
         self.isAnimating = isAnimating
 
@@ -529,7 +513,7 @@ private final class PowerConduitNSView: NSView {
         if modeChanged {
             updatePaths()
         }
-        if animStateChanged || modeChanged || activeUpperDuration != self.upperDuration || activeLowerDuration != self.lowerDuration {
+        if animStateChanged || modeChanged {
             syncAnimations()
         }
     }
@@ -601,11 +585,8 @@ private final class PowerConduitNSView: NSView {
             upperTrack.strokeColor = trackColor
             lowerTrack.strokeColor = trackColor
 
-            upperGlow.strokeColor = upperColor.withAlphaComponent(isDark ? 0.14 : 0.11).cgColor
-            lowerGlow.strokeColor = lowerColor.withAlphaComponent(isDark ? 0.14 : 0.11).cgColor
-
-            upperPulseHalo.strokeColor = upperColor.withAlphaComponent(isDark ? 0.28 : 0.22).cgColor
-            lowerPulseHalo.strokeColor = lowerColor.withAlphaComponent(isDark ? 0.28 : 0.22).cgColor
+            upperGlow.strokeColor = upperColor.withAlphaComponent(isDark ? 0.19 : 0.14).cgColor
+            lowerGlow.strokeColor = lowerColor.withAlphaComponent(isDark ? 0.19 : 0.14).cgColor
 
             upperPulse.strokeColor = upperColor.cgColor
             lowerPulse.strokeColor = lowerColor.cgColor
@@ -652,17 +633,14 @@ private final class PowerConduitNSView: NSView {
 
             upperTrack.path = upperPath
             upperGlow.path = upperPath
-            upperPulseHalo.path = upperPath
             upperPulse.path = upperPath
 
             lowerTrack.path = lowerPath
             lowerGlow.path = lowerPath
-            lowerPulseHalo.path = lowerPath
             lowerPulse.path = lowerPath
 
             lowerTrack.isHidden = false
             lowerGlow.isHidden = false
-            lowerPulseHalo.isHidden = false
             lowerPulse.isHidden = false
 
             junctionHalo.path = CGPath(ellipseIn: CGRect(x: junctionX - 5.5, y: midY - 5.5, width: 11, height: 11), transform: nil)
@@ -676,12 +654,10 @@ private final class PowerConduitNSView: NSView {
 
             upperTrack.path = linePath
             upperGlow.path = linePath
-            upperPulseHalo.path = linePath
             upperPulse.path = linePath
 
             lowerTrack.isHidden = true
             lowerGlow.isHidden = true
-            lowerPulseHalo.isHidden = true
             lowerPulse.isHidden = true
             junctionHalo.isHidden = true
             junctionDot.isHidden = true
@@ -691,58 +667,35 @@ private final class PowerConduitNSView: NSView {
     }
 
     private func syncAnimations() {
-        guard isAnimating, isWindowActuallyVisible else {
+        guard isAnimating, !suppressMotionForBenchmark, isWindowActuallyVisible else {
             stopAnimations()
             return
         }
-
-        if activeUpperDuration != upperDuration || upperPulse.animation(forKey: "pulseFlow") == nil {
-            upperPulse.removeAnimation(forKey: "pulseFlow")
-            upperPulseHalo.removeAnimation(forKey: "pulseFlow")
-            let anim = Self.makePulseAnimation(duration: upperDuration)
-            upperPulse.add(anim, forKey: "pulseFlow")
-            upperPulseHalo.add(anim, forKey: "pulseFlow")
-            activeUpperDuration = upperDuration
-        }
-
-        if isDual {
-            if activeLowerDuration != lowerDuration || lowerPulse.animation(forKey: "pulseFlow") == nil {
-                lowerPulse.removeAnimation(forKey: "pulseFlow")
-                lowerPulseHalo.removeAnimation(forKey: "pulseFlow")
-                let anim = Self.makePulseAnimation(duration: lowerDuration)
-                lowerPulse.add(anim, forKey: "pulseFlow")
-                lowerPulseHalo.add(anim, forKey: "pulseFlow")
-                activeLowerDuration = lowerDuration
-            }
-        } else {
-            lowerPulse.removeAnimation(forKey: "pulseFlow")
-            lowerPulseHalo.removeAnimation(forKey: "pulseFlow")
-            activeLowerDuration = nil
-        }
+        updatePulse(upperPulse, duration: upperDuration)
+        updatePulse(lowerPulse, duration: lowerDuration)
     }
 
     private func stopAnimations() {
-        upperPulse.removeAnimation(forKey: "pulseFlow")
-        upperPulseHalo.removeAnimation(forKey: "pulseFlow")
-        lowerPulse.removeAnimation(forKey: "pulseFlow")
-        lowerPulseHalo.removeAnimation(forKey: "pulseFlow")
-        activeUpperDuration = nil
-        activeLowerDuration = nil
+        updatePulse(upperPulse, duration: nil)
+        updatePulse(lowerPulse, duration: nil)
     }
 
-    private static func makePulseAnimation(duration: Double) -> CABasicAnimation {
+    private func updatePulse(_ pulse: CAShapeLayer, duration: Double?) {
+        guard let duration else {
+            pulse.removeAnimation(forKey: "pulseFlow")
+            return
+        }
+        let previous = pulse.animation(forKey: "pulseFlow")
+        if previous?.duration == duration { return }
+        let currentPhase = previous == nil ? nil : pulse.presentation()?.lineDashPhase
+        let start = PowerFlowPulse.startingPhase(presentation: currentPhase.map { Double($0) })
         let anim = CABasicAnimation(keyPath: "lineDashPhase")
-        anim.fromValue = 38.0
-        anim.toValue = 0.0
+        anim.fromValue = start
+        anim.toValue = start - PowerFlowPulse.period
         anim.duration = duration
         anim.repeatCount = .infinity
         anim.isRemovedOnCompletion = false
         anim.preferredFrameRateRange = CAFrameRateRange(minimum: 24, maximum: 30, preferred: 30)
-        return anim
-    }
-
-    private static func quantizedDuration(forWatts watts: Double) -> Double {
-        let raw = max(0.60, min(1.35, 1.35 - watts * 0.015))
-        return (raw / 0.15).rounded() * 0.15
+        pulse.add(anim, forKey: "pulseFlow")
     }
 }

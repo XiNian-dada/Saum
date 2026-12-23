@@ -14,7 +14,7 @@ enum SaumMotion {
     /// Crisp macOS navigation spring for switching primary surfaces (Main <-> Settings <-> Report).
     static let panel: Animation = .spring(duration: 0.28, bounce: 0.08)
     /// Continuous velocity-preserving spring for live CPU/RAM/Battery gauges.
-    static let metric: Animation = .spring(duration: 0.36, bounce: 0.0)
+    static let metric: Animation = .spring(duration: 0.30, bounce: 0.0)
     static let numericRoll: Animation = .snappy(duration: 0.28, extraBounce: 0.04)
     static let gentle: Animation = .spring(duration: 0.24, bounce: 0.06)
     static let disclosure: Animation = .easeOut(duration: 0.20)
@@ -140,7 +140,7 @@ struct SurfaceCard<Content: View>: View {
     let tint: Color?
     let content: Content
 
-    init(padding: CGFloat = 14, tint: Color? = nil, @ViewBuilder content: () -> Content) {
+    init(padding: CGFloat = SaumSpace.content, tint: Color? = nil, @ViewBuilder content: () -> Content) {
         self.padding = padding
         self.tint = tint
         self.content = content()
@@ -154,18 +154,14 @@ struct SurfaceCard<Content: View>: View {
             Color(nsColor: .controlBackgroundColor)
         } else if let tint {
             tint.opacity(colorScheme == .dark ? (isHighContrast ? 0.16 : 0.11) : (isHighContrast ? 0.12 : 0.08))
-        } else if colorScheme == .dark {
-            Color.white.opacity(isHighContrast ? 0.11 : 0.075)
         } else {
-            Color.white.opacity(isHighContrast ? 0.88 : 0.76)
+            Color(nsColor: .controlBackgroundColor).opacity(isHighContrast ? 1 : 0.78)
         }
 
         let strokeColor = if let tint {
             tint.opacity(isHighContrast ? 0.72 : 0.42)
-        } else if colorScheme == .dark {
-            Color.white.opacity(isHighContrast ? 0.42 : 0.095)
         } else {
-            Color.black.opacity(isHighContrast ? 0.38 : 0.085)
+            Color(nsColor: .separatorColor)
         }
 
         content
@@ -173,9 +169,7 @@ struct SurfaceCard<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 shape.fill(fillColor)
-                    .overlay(shape.strokeBorder(strokeColor, lineWidth: isHighContrast ? 1.15 : 0.75))
-                    .shadow(color: colorScheme == .light && !reduceTransparency && !isHighContrast && tint == nil
-                            ? Color.black.opacity(0.035) : .clear, radius: 6, x: 0, y: 2)
+                    .overlay(shape.strokeBorder(strokeColor, lineWidth: isHighContrast ? SaumStroke.increased : SaumStroke.hairline))
             )
     }
 }
@@ -204,7 +198,6 @@ struct StatusBadge: View {
 }
 
 struct HealthPill: View {
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let criticalCount: Int
     let warningCount: Int
@@ -230,8 +223,6 @@ struct HealthPill: View {
     }
 
     var body: some View {
-        let isHighContrast = (colorSchemeContrast == .increased)
-        let capsule = Capsule()
         let summary = status
         let content = HStack(spacing: 6) {
             Image(systemName: summary.symbol)
@@ -240,33 +231,25 @@ struct HealthPill: View {
                 .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                 .animation(reduceMotion ? nil : SaumMotion.smooth, value: summary.symbol)
             Text(summary.text)
-                .readableSecondaryNumericText(font: .subheadline.weight(.semibold))
+                .font(.subheadline)
+                .monospacedDigit()
+                .foregroundStyle(.primary)
                 .lineLimit(1)
                 .contentTransition(.opacity)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: summary.text)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4.5)
-        .background(
-            ZStack {
-                capsule.fill(summary.color.opacity(isHighContrast ? 0.22 : 0.14))
-                if summary.hasAlerts && onTap != nil {
-                    HoverHighlightBackdrop(isCapsule: true, hoverAlpha: 0.08)
-                }
-            }
-            .overlay(capsule.strokeBorder(summary.color.opacity(isHighContrast ? 0.68 : 0.30), lineWidth: isHighContrast ? 1.0 : 0.7))
-        )
-        .contentShape(Capsule())
-        .clipShape(Capsule())
 
-        if summary.hasAlerts, let onTap {
-            Button(action: onTap) {
+        if summary.hasAlerts {
+            if let onTap {
+                Button(action: onTap) {
+                    content
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help(state.t("header.alerts_pill.help"))
+            } else {
                 content
             }
-            .buttonStyle(.plain)
-            .help(state.t("header.alerts_pill.help"))
-        } else {
-            content
         }
     }
 }
@@ -465,30 +448,6 @@ final class HoverBackdropNSView: NSView {
         if let backgroundColor { layer.backgroundColor = backgroundColor }
         if let cornerRadius { layer.cornerRadius = cornerRadius }
         CATransaction.commit()
-    }
-}
-
-struct LiquidGlassGroup<Content: View>: View {
-    let spacing: CGFloat?
-    let content: Content
-
-    init(spacing: CGFloat? = nil, @ViewBuilder content: () -> Content) {
-        self.spacing = spacing
-        self.content = content()
-    }
-
-    var body: some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            GlassEffectContainer(spacing: spacing) {
-                content
-            }
-        } else {
-            content
-        }
-        #else
-        content
-        #endif
     }
 }
 

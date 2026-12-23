@@ -114,7 +114,13 @@ extension AppState {
         lastBatteryEnforceAt = now
         let limitEnabled = prefs.chargeLimitEnabled
         let action = batteryDecision(for: bat, limitEnabled: limitEnabled)
-        guard action != .none else { return }
+        guard action != .none else {
+            if isRefreshingSystemProfile, limitEnabled, batteryActionIsError, bat.supportsChargeControl, !isAlDenteRunning {
+                batteryActionMessage = nil
+                batteryActionIsError = false
+            }
+            return
+        }
         refreshAlDenteStatus()
         guard !isAlDenteRunning else { return }
         isApplyingBattery = true
@@ -212,7 +218,13 @@ extension AppState {
             lastAppliedPercent: lastCurveAppliedPercent
         )
 
-        guard decision != .keepCurrent else { return }
+        guard decision != .keepCurrent else {
+            if isRefreshingSystemProfile, fanActionIsError {
+                fanActionMessage = nil
+                fanActionIsError = false
+            }
+            return
+        }
         isApplyingFan = true
         defer { isApplyingFan = false }
         let result: Result<String, ActionError>
@@ -402,7 +414,8 @@ extension AppState {
         inputs: ProcessDisplayInputs,
         roots: [ProcessNode],
         flatEntries: [ProcessEntry],
-        ancestorChainByPID: [Int32: [ProcessEntry]]
+        ancestorChainByPID: [Int32: [ProcessEntry]],
+        shouldCancel: @Sendable () -> Bool = { false }
     ) -> DerivedProcessDisplay {
         ProcessDisplayDeriver.derive(
             isTreeMode: inputs.isTreeMode,
@@ -415,7 +428,8 @@ extension AppState {
             inspectedPID: inputs.inspectedPID,
             runawayThresholdSeconds: inputs.runawayThresholdSeconds,
             language: inputs.language,
-            hoverOrder: inputs.hoverOrder
+            hoverOrder: inputs.hoverOrder,
+            shouldCancel: shouldCancel
         )
     }
 
@@ -431,6 +445,7 @@ extension AppState {
     }
 
     private func commitBundledProcessDisplay(_ display: DerivedProcessDisplay, revision: UInt64) {
+        ProcessDisplayDerivationFlight.cancel(for: self)
         inFlightProcessDeriveTask?.cancel()
         inFlightProcessDeriveTask = nil
         commitGuard.markBundledDisplayCommitted(displayInputRevision: revision)
@@ -441,6 +456,7 @@ extension AppState {
 
     func rebuildProcessTree() {
         inFlightTreeRebuildTask?.cancel()
+        ProcessDisplayDerivationFlight.cancel(for: self)
         let entries = topProcesses
         guard !entries.isEmpty else {
             let token = commitGuard.beginSortRebuild()
@@ -477,6 +493,7 @@ extension AppState {
 
     func deriveProcessDisplaySynchronouslyIfFast() {
         guard !topProcesses.isEmpty || !processTreeRoots.isEmpty else {
+            ProcessDisplayDerivationFlight.cancel(for: self)
             commitGuard.markBundledDisplayCommitted(displayInputRevision: commitGuard.displayInputRevision)
             derivedProcessDisplay = .empty
             return
@@ -505,33 +522,59 @@ extension AppState {
     private struct ProcessDisplayDerivationRequest: Sendable {
         let token: ProcessSnapshotCommitGuard.DisplayDeriveToken
         let deadline: ContinuousClock.Instant
-        let derive: @Sendable () -> DerivedProcessDisplay
+        let derive: @Sendable (@Sendable () -> Bool) -> DerivedProcessDisplay
     }
     @MainActor
     private enum ProcessDisplayDerivationFlight {
         private static var flights = (
-            running: Set<ObjectIdentifier>(), pending: [ObjectIdentifier: ProcessDisplayDerivationRequest]()
+            running: Set<ObjectIdentifier>(),
+            pending: [ObjectIdentifier: ProcessDisplayDerivationRequest](),
+            active: [ObjectIdentifier: Task<DerivedProcessDisplay, Never>]()
         )
         static func submit(_ request: ProcessDisplayDerivationRequest, for state: AppState) {
             let id = ObjectIdentifier(state)
             flights.pending[id] = request
+            flights.active[id]?.cancel()
+            if request.deadline <= ContinuousClock.now { state.inFlightProcessDeriveTask?.cancel() }
             guard flights.running.insert(id).inserted else { return }
             Task { @MainActor [weak state] in await drain(id, state: state) }
+        }
+        static func cancel(for state: AppState) {
+            let id = ObjectIdentifier(state)
+            flights.pending[id] = nil
+            flights.active[id]?.cancel()
+            state.inFlightProcessDeriveTask?.cancel()
+            state.inFlightProcessDeriveTask = nil
         }
         private static func drain(_ id: ObjectIdentifier, state: AppState?) async {
             defer { flights.pending[id] = nil }
             defer { flights.running.remove(id) }
             guard let state, var request = flights.pending.removeValue(forKey: id) else { return }
             while true {
-                let delay = ContinuousClock.now.duration(to: request.deadline)
-                if delay > .zero { try? await Task.sleep(for: delay) }
-                if let latest = flights.pending.removeValue(forKey: id) {
-                    request = latest
-                    continue
+                if request.deadline > ContinuousClock.now {
+                    let deadline = request.deadline
+                    let wait = Task<Void, Never> { try? await Task.sleep(until: deadline, clock: .continuous) }
+                    state.inFlightProcessDeriveTask = wait
+                    await wait.value
+                    state.inFlightProcessDeriveTask = nil
+                    if let latest = flights.pending.removeValue(forKey: id) {
+                        request = latest
+                        continue
+                    }
+                    guard !wait.isCancelled else { return }
                 }
                 let current = request
-                let derived = await Task.detached(priority: .userInitiated) { current.derive() }.value
-                if state.commitGuard.commitDisplayDerivation(token: current.token), state.derivedProcessDisplay != derived { state.derivedProcessDisplay = derived }
+                let derivation = Task.detached(priority: .userInitiated) {
+                    current.derive { Task.isCancelled }
+                }
+                flights.active[id] = derivation
+                let derived = await derivation.value
+                flights.active[id] = nil
+                if !derivation.isCancelled,
+                   state.commitGuard.commitDisplayDerivation(token: current.token),
+                   state.derivedProcessDisplay != derived {
+                    state.derivedProcessDisplay = derived
+                }
                 guard let latest = flights.pending.removeValue(forKey: id) else { return }
                 request = latest
             }
@@ -540,6 +583,7 @@ extension AppState {
 
     func scheduleProcessDisplayDerivation(debounceMs: Int) {
         guard !processTreeRoots.isEmpty || !topProcesses.isEmpty else {
+            ProcessDisplayDerivationFlight.cancel(for: self)
             commitGuard.markBundledDisplayCommitted(displayInputRevision: commitGuard.displayInputRevision)
             derivedProcessDisplay = .empty
             return
@@ -549,9 +593,12 @@ extension AppState {
         let snapshot = (roots: processTreeRoots, flat: topProcesses, chains: ancestorChainByPID)
         let request = ProcessDisplayDerivationRequest(
             token: token, deadline: ContinuousClock.now.advanced(by: .milliseconds(max(0, debounceMs))),
-            derive: { Self.deriveProcessDisplay(
-                inputs: inputs, roots: snapshot.roots, flatEntries: snapshot.flat, ancestorChainByPID: snapshot.chains
-            ) }
+            derive: { shouldCancel in
+                Self.deriveProcessDisplay(
+                    inputs: inputs, roots: snapshot.roots, flatEntries: snapshot.flat,
+                    ancestorChainByPID: snapshot.chains, shouldCancel: shouldCancel
+                )
+            }
         )
         ProcessDisplayDerivationFlight.submit(request, for: self)
     }

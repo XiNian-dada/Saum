@@ -66,6 +66,13 @@ public final class AppState {
         didSet {
             guard prefs != oldValue else { return }
             schedulePreferencesSave()
+            if let pendingSystemProfile, !SystemProfilePlanner.awaitsHardwareToggles(pendingSystemProfile, in: prefs) {
+                self.pendingSystemProfile = nil
+            }
+            if !BatteryTelemetryPublicationPolicy.showsClosedStatus(prefs: oldValue, hasHardwareNotchScreen: hasHardwareNotchScreen),
+               shouldPublishClosedBattery(from: battery, to: latestSampledBattery) {
+                battery = latestSampledBattery
+            }
             if prefs.menuBarOverflowIdleSeconds != oldValue.menuBarOverflowIdleSeconds { onOverflowIdleDelayChanged?() }
 
             let tabsChanged = prefs.showProcessesTab != oldValue.showProcessesTab
@@ -141,6 +148,8 @@ public final class AppState {
     public var isPopoverOpen = false
     var isDisplaySleeping = false
     @ObservationIgnored var sleepWakeObservers: [NSObjectProtocol] = []
+    let popoverPin = PopoverPinState()
+    var alertScrollRequested = false
     public var lastUpdated: Date?
     public var lastAuditAt: Date?
     public internal(set) var lastStartupAuditAt: Date?
@@ -154,6 +163,7 @@ public final class AppState {
         didSet {
             guard isPopoverOpen, selectedTab != oldValue else { return }
             let target = selectedTab
+            if target != .overview { alertScrollRequested = false }
             if hasActiveFullProcessConsumer {
                 scheduleFullProcessRefreshIfStale(delayMs: target == .battery ? 80 : 180)
             }
@@ -217,6 +227,7 @@ public final class AppState {
         }
     }
     let disks = DiskOverviewState()
+    let trustedAppleDevices = TrustedAppleDeviceMonitor()
     public var memoryReclaim = MemoryReclaimUIState()
     public var showSettings = false {
         didSet {
@@ -240,6 +251,8 @@ public final class AppState {
     public var helperVersion: String?
     public var hasCheckedHelperVersion = false
     public var isManagingHelper = false
+    var pendingSystemProfile: SystemProfile?
+    var isRefreshingSystemProfile = false
     public var fanActionMessage: String?
     public var fanActionIsError = false
     public var isApplyingFan = false
@@ -372,12 +385,12 @@ public final class AppState {
     @ObservationIgnored var lastHardwareSMCSampleAt: Date?
     @ObservationIgnored var lastBatteryPowerSampleAt: Date?
     @ObservationIgnored var lastFansHardwareSampleAt: Date?
-    @ObservationIgnored var lastFullProcessSampleAt: Date?
+    var lastFullProcessSampleAt: Date?
     @ObservationIgnored var lastHelperCheckAt: Date?
     @ObservationIgnored var isSamplingVitals = false
     @ObservationIgnored var pendingVitalsRefresh = false
     @ObservationIgnored var isSamplingProcesses = false
-    @ObservationIgnored var isSamplingAudits = false
+    @ObservationIgnored var runningAudits: Set<AuditSection> = []
     @ObservationIgnored var isCheckingHelper = false
     @ObservationIgnored var pendingHelperRecheck = false
     @ObservationIgnored var lastBatteryEnforceAt: Date?
@@ -505,6 +518,8 @@ public final class AppState {
 
             triggerForegroundVitalsRefreshIfNeeded(delayMs: 180)
         } else {
+            popoverPin.release()
+            alertScrollRequested = false
             disks.update([])
             memoryReclaim.resetForPopoverClose()
             cancelPendingForegroundRefreshTasks()
@@ -520,17 +535,6 @@ public final class AppState {
         pendingVitalsRefreshTask = nil
         inFlightFullProcessTask?.cancel()
         inFlightFullProcessTask = nil
-    }
-
-    public func refreshAllNow() {
-        batteryPresenceTracker.resetForManualRefresh()
-        refreshHelperStatusAsync()
-        Task {
-            async let vitalsWork: Void = refreshVitalsOnce()
-            async let processesWork: Void = requestFullProcessRefresh(force: true)
-            async let auditsWork: Void = refreshAuditsOnce()
-            _ = await (vitalsWork, processesWork, auditsWork)
-        }
     }
 
     func refreshAllNowForBench() async {
@@ -616,6 +620,7 @@ public final class AppState {
     public func jumpToAlertsOverview() {
         showSettings = false
         selectedTab = .overview
+        alertScrollRequested = true
     }
 
 }
