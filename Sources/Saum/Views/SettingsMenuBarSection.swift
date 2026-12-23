@@ -6,25 +6,35 @@ extension SettingsView {
 
     @ViewBuilder
     var menuBarFormSections: some View {
-        Section(state.t("settings.section.menubar")) {
+        Section {
             alignedSwitchRow(
                 state.t("settings.menubar.dot_only"),
                 isOn: reduceMotion
                     ? $state.prefs.menuBarDotOnly
                     : $state.prefs.menuBarDotOnly.animation(SaumMotion.smooth)
             )
-            .settingsAnchor("settings.section.menubar")
+            .settingsAnchor("settings.menubar.dot_only")
 
             if !state.prefs.menuBarDotOnly {
                 alignedColumnToggle(state.t("settings.menubar.cpu"), icon: metricIcon(.cpu), isOn: $state.prefs.showMenuBarCPU)
+                    .settingsAnchor("settings.menubar.cpu")
                 alignedColumnToggle(state.t("settings.menubar.memory"), icon: metricIcon(.memory), isOn: $state.prefs.showMenuBarMemory)
+                    .settingsAnchor("settings.menubar.memory")
                 alignedColumnToggle(state.t("settings.menubar.gpu"), icon: metricIcon(.gpu), isOn: $state.prefs.showMenuBarGPU)
+                    .settingsAnchor("settings.menubar.gpu")
                 alignedColumnToggle(state.t("settings.menubar.battery"), icon: metricIcon(.battery), isOn: $state.prefs.showMenuBarBattery)
+                    .settingsAnchor("settings.menubar.battery")
                 alignedColumnToggle(state.t("settings.menubar.power"), icon: metricIcon(.power), isOn: $state.prefs.showMenuBarPowerWatts)
+                    .settingsAnchor("settings.menubar.power")
                 alignedColumnToggle(state.t("settings.menubar.temp"), icon: metricIcon(.temp), isOn: $state.prefs.showMenuBarTemp)
+                    .settingsAnchor("settings.menubar.temp")
                 alignedColumnToggle(state.t("settings.menubar.fan"), icon: metricIcon(.fan), isOn: $state.prefs.showMenuBarFanRPM)
+                    .settingsAnchor("settings.menubar.fan")
                 alignedColumnToggle(state.t("settings.menubar.network"), icon: metricIcon(.network), isOn: $state.prefs.showMenuBarNetwork)
+                    .settingsAnchor("settings.menubar.network")
             }
+        } header: {
+            Text(state.t("settings.section.menubar")).settingsAnchor("settings.section.menubar")
         }
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.menuBarDotOnly)
 

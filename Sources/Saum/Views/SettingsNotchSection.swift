@@ -57,7 +57,6 @@ extension SettingsView {
                         .foregroundStyle(SaumPalette.warning)
                 }
             }
-
             if !state.hasHardwareNotchScreen {
                 Label {
                     Text(state.t("settings.notch.no_hardware_notch"))
@@ -68,7 +67,6 @@ extension SettingsView {
                         .foregroundStyle(.secondary)
                 }
             }
-
             alignedSwitchRow(
                 state.t("settings.notch.enable"),
                 subtitle: state.t("settings.notch.enable.subtitle"),
@@ -76,12 +74,23 @@ extension SettingsView {
                     ? $state.prefs.notchIslandEnabled
                     : $state.prefs.notchIslandEnabled.animation(SaumMotion.smooth)
             )
-            .settingsAnchor("settings.notch.section.core")
-
+            .settingsAnchor("settings.notch.enable")
             if state.prefs.notchIslandEnabled {
                 Toggle(state.t("settings.notch.hover_expand"), isOn: $state.prefs.notchHoverToExpand)
+                    .settingsAnchor("settings.notch.hover_expand")
+            }
+        } header: {
+            notchHeader("settings.notch.section.core", samples: [.hover, .expand, .schedule, .dropShelf])
+                .settingsAnchor("settings.notch.section.core")
+        }
+        .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.notchIslandEnabled)
+
+        if state.prefs.notchIslandEnabled {
+            Section {
                 Toggle(state.t("settings.notch.drop_shelf"), isOn: $state.prefs.notchDropShelfEnabled)
+                    .settingsAnchor("settings.notch.drop_shelf")
                 Toggle(state.t("settings.notch.system_pulse"), isOn: $state.prefs.notchShowSystemPulse)
+                    .settingsAnchor("settings.notch.system_pulse")
                 DisclosureGroup(state.t("scene.title"), isExpanded: $state.scenePreferencesExpanded) {
                     Toggle(state.t("scene.fullscreen"), isOn: $state.prefs.notchQuietFullScreen)
                     Toggle(state.t("scene.focus"), isOn: $state.prefs.notchQuietFocus)
@@ -93,34 +102,46 @@ extension SettingsView {
                 .settingsAnchor("scene.title")
                 SettingsNotchToolsView(state: state)
                     .settingsAnchor("settings.notch.pinned_tools")
+            } header: {
+                Text(state.t("settings.notch.section.tools"))
+            }
+
+            Section {
+                focusTimerPresetsRow
+                    .settingsAnchor("settings.notch.timer_presets")
                 Toggle(state.t("settings.notch.calendar"), isOn: $state.prefs.notchShowCalendar)
+                    .settingsAnchor("settings.notch.calendar")
                 alignedSwitchRow(
                     state.t("settings.notch.countdown_hints"),
                     subtitle: state.t("settings.notch.countdown_hints.help"),
                     isOn: $state.prefs.notchShowCountdownHints
                 )
-                focusTimerPresetsRow
+                .settingsAnchor("settings.notch.countdown_hints")
+            } header: {
+                Text(state.t("settings.notch.section.agenda"))
             }
-        } header: {
-            notchHeader("settings.notch.section.core", samples: [.hover, .expand, .schedule, .dropShelf])
         }
-        .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.notchIslandEnabled)
 
         if state.prefs.notchIslandEnabled {
             Section {
                 Toggle(state.t("settings.notch.audio"), isOn: $state.prefs.notchShowAudioConnections)
-                    .settingsAnchor("settings.notch.group.peripherals")
+                    .settingsAnchor("settings.notch.audio")
                 Toggle(state.t("settings.notch.bluetooth_hid"), isOn: $state.prefs.notchShowBluetoothPeripherals)
+                    .settingsAnchor("settings.notch.bluetooth_hid")
                 Toggle(state.t("settings.notch.usb"), isOn: $state.prefs.notchShowUSBConnections)
+                    .settingsAnchor("settings.notch.usb")
                 Toggle(state.t("settings.notch.displays"), isOn: $state.prefs.notchShowDisplayConnections)
+                    .settingsAnchor("settings.notch.displays")
 
                 alignedSwitchRow(
                     state.t("settings.notch.airpods_case_open"),
                     subtitle: state.t("settings.notch.airpods_case_open.help"),
                     isOn: $state.prefs.notchAirPodsCaseOpenPopup
                 )
+                .settingsAnchor("settings.notch.airpods_case_open")
                 if state.prefs.notchAirPodsCaseOpenPopup {
                     Toggle(state.t("settings.notch.airpods_custom_assets"), isOn: $state.prefs.notchAirPodsUseCustomAssets)
+                        .settingsAnchor("settings.notch.airpods_custom_assets")
                     if state.prefs.notchAirPodsUseCustomAssets {
                         LabeledContent(state.t("settings.notch.airpods_assets_folder")) {
                             Button {
@@ -129,28 +150,37 @@ extension SettingsView {
                                 Label(state.t("settings.notch.airpods_assets_folder"), systemImage: "folder")
                             }
                         }
+                        .settingsAnchor("settings.notch.airpods_assets_folder")
                     }
                 }
             } header: {
                 notchHeader("settings.notch.group.peripherals", samples: [
                     .airPodsConnect, .airPodsCaseOpen, .bluetoothKeyboard, .usbDrive, .usbEject, .displayConnect
                 ])
+                .settingsAnchor("settings.notch.group.peripherals")
             }
             .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.notchAirPodsCaseOpenPopup)
 
             Section {
                 Toggle(state.t("settings.notch.downloads"), isOn: $state.prefs.notchShowDownloads)
-                    .settingsAnchor("settings.notch.group.system_hud")
+                    .settingsAnchor("settings.notch.downloads")
                 Toggle(state.t("settings.notch.volume_hud"), isOn: $state.prefs.notchShowVolumeHUD)
+                    .settingsAnchor("settings.notch.volume_hud")
                 Toggle(state.t("settings.notch.brightness_hud"), isOn: $state.prefs.notchShowBrightnessHUD)
+                    .settingsAnchor("settings.notch.brightness_hud")
                 Toggle(state.t("settings.notch.focus_prompts"), isOn: $state.prefs.notchShowFocusPrompts)
+                    .settingsAnchor("settings.notch.focus_prompts")
                 Toggle(state.t("settings.notch.battery_milestones"), isOn: $state.prefs.notchShowBatteryMilestones)
+                    .settingsAnchor("settings.notch.battery_milestones")
                 Toggle(state.t("settings.notch.privacy_indicators"), isOn: $state.prefs.notchShowPrivacyIndicators)
+                    .settingsAnchor("settings.notch.privacy_indicators")
                 Toggle(state.t("settings.notch.network_status"), isOn: $state.prefs.notchShowNetworkStatus)
+                    .settingsAnchor("settings.notch.network_status")
             } header: {
                 notchHeader("settings.notch.group.system_hud", samples: [
                     .downloadProgress, .downloadComplete, .volumeUp, .brightnessDisplay, .focusWork, .batteryLimitReached, .privacyCamera, .networkOffline
                 ])
+                .settingsAnchor("settings.notch.group.system_hud")
             }
 
             Section {
@@ -164,8 +194,11 @@ extension SettingsView {
 
                 if state.prefs.notchShowNowPlaying {
                     alignedSwitchRow(state.t("settings.notch.artwork"), subtitle: state.t("settings.notch.artwork.help"), isOn: $state.prefs.notchOnlineArtwork)
+                        .settingsAnchor("settings.notch.artwork")
                     alignedSwitchRow(state.t("settings.notch.lyrics"), subtitle: state.t("settings.notch.lyrics.help"), isOn: $state.prefs.notchShowLyrics)
+                        .settingsAnchor("settings.notch.lyrics")
                     alignedSwitchRow(state.t("settings.notch.collapsed_lyrics"), subtitle: state.t("settings.notch.collapsed_lyrics.help"), isOn: $state.prefs.notchShowCollapsedLyrics)
+                        .settingsAnchor("settings.notch.collapsed_lyrics")
 
                     capabilityPermissionRow(
                         title: state.t("settings.notch.desktop_music"),
@@ -174,6 +207,7 @@ extension SettingsView {
                         optional: true,
                         action: { state.onRequestAccessibilityPermission?() }
                     )
+                    .settingsAnchor("settings.notch.desktop_music")
                 }
             } header: {
                 notchHeader("settings.notch.section.music", samples: [.nowPlaying])
@@ -224,15 +258,18 @@ extension SettingsView {
                             subtitle: state.t("settings.notch.notif.other_devices.subtitle"),
                             isOn: $state.prefs.notchNotificationIncludeMirroredDevices
                         )
+                        .settingsAnchor("settings.notch.notif.other_devices")
                     }
 
                     Toggle(state.t("settings.notch.notif.mute_focus"), isOn: $state.prefs.notchNotificationMuteInFocus)
+                        .settingsAnchor("settings.notch.notif.mute_focus")
 
                     alignedSwitchRow(
                         state.t("settings.notch.notif.hide_preview"),
                         subtitle: state.t("settings.notch.notif.hide_preview.subtitle"),
                         isOn: $state.prefs.notchNotificationHidePreview
                     )
+                    .settingsAnchor("settings.notch.notif.hide_preview")
                     .disabled(state.prefs.notchNotificationPrivacyMode)
 
                     alignedSwitchRow(
@@ -240,6 +277,7 @@ extension SettingsView {
                         subtitle: state.t("settings.notch.notif.privacy_mode.subtitle"),
                         isOn: $state.prefs.notchNotificationPrivacyMode
                     )
+                    .settingsAnchor("settings.notch.notif.privacy_mode")
                 }
             } header: {
                 Text(state.t("settings.notch.section.notifications"))
@@ -354,7 +392,7 @@ extension SettingsView {
                         .background(Color.primary.opacity(0.06), in: Capsule())
                 }
             }
-            .disclosureGroupStyle(SettingsNotchPreviewDisclosureStyle())
+            .disclosureGroupStyle(SettingsNotchPreviewDisclosureStyle(state: state))
             .settingsAnchor("settings.notch.preview_menu")
         }
     }
@@ -410,12 +448,14 @@ extension SettingsView {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .settingsAnchor("settings.notch.weather.cadence")
 
         alignedSwitchRow(
             state.t("settings.notch.weather.change_alerts"),
             subtitle: state.t("settings.notch.weather.change_alerts.subtitle"),
             isOn: $state.prefs.notchWeatherChangeAlerts
         )
+        .settingsAnchor("settings.notch.weather.change_alerts")
 
         LabeledContent(state.t("settings.notch.weather.location_mode")) {
             Picker(
@@ -431,6 +471,7 @@ extension SettingsView {
             .pickerStyle(.segmented)
             .fixedSize()
         }
+        .settingsAnchor("settings.notch.weather.location_mode")
 
         if state.prefs.weatherLocationMode == .manual {
             HStack(spacing: 8) {
@@ -584,7 +625,7 @@ extension SettingsView {
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
-                    .accessibilityLabel(state.t("settings.notch.timer_presets"))
+                    .accessibilityLabel(state.f("settings.notch.timer_preset_fmt", index + 1))
                     .controlSize(.small)
                     .fixedSize()
                 }

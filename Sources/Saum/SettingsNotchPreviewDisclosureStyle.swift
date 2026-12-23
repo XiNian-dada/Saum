@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct SettingsNotchPreviewDisclosureStyle: DisclosureGroupStyle {
+    let state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
@@ -20,7 +21,7 @@ struct SettingsNotchPreviewDisclosureStyle: DisclosureGroupStyle {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityAddTraits(configuration.isExpanded ? .isSelected : [])
+            .accessibilityValue(state.t(configuration.isExpanded ? "common.expanded" : "common.collapsed"))
 
             VStack(alignment: .leading, spacing: 6) {
                 configuration.content

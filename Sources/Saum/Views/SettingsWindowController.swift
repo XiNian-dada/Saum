@@ -41,6 +41,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     private let appState: AppState
     private var window: NSWindow?
     private var toolbar: NSToolbar?
+    private var displayedSection: AppState.SettingsSection?
+    private var scrollOffsets: [AppState.SettingsSection: CGFloat] = [:]
     private var isTearingDown = false
     var onClose: (() -> Void)?
 
@@ -94,8 +96,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         tb.selectedItemIdentifier = Self.itemIdentifier(for: appState.selectedSettingsSection)
         win.toolbar = tb
 
+        displayedSection = appState.selectedSettingsSection
         let vc = NSHostingController(rootView: SettingsView(state: appState, registerSearch: { [weak win] field in
             win?.searchField = field
+        }, restoreScroll: { [weak self] in
+            self?.restoreFormScroll()
         }))
         win.contentViewController = vc
         win.setContentSize(contentSize)
@@ -117,8 +122,34 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     }
 
     func syncSelectedSection(_ section: AppState.SettingsSection) {
+        if let previous = displayedSection, previous != section {
+            if let scroll = formScrollView(in: window?.contentView), let document = scroll.documentView {
+                let visible = scroll.documentVisibleRect
+                scrollOffsets[previous] = document.isFlipped ? visible.minY : document.bounds.maxY - visible.maxY
+            }
+            displayedSection = section
+        }
         toolbar?.selectedItemIdentifier = Self.itemIdentifier(for: section)
         window?.title = appState.t(Self.titleKey(for: section))
+    }
+
+    private func formScrollView(in view: NSView?) -> NSScrollView? {
+        guard let view, !view.isHidden, !(view is NSSearchField) else { return nil }
+        if let scroll = view as? NSScrollView, scroll.documentView != nil { return scroll }
+        for child in view.subviews {
+            if let scroll = formScrollView(in: child) { return scroll }
+        }
+        return nil
+    }
+
+    private func restoreFormScroll() {
+        window?.layoutIfNeeded()
+        guard let section = displayedSection, let scroll = formScrollView(in: window?.contentView), let document = scroll.documentView else { return }
+        let clip = scroll.contentView
+        let limit = max(0, document.bounds.height - clip.bounds.height)
+        let offset = min(limit, max(0, scrollOffsets[section] ?? 0))
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: document.isFlipped ? offset : limit - offset))
+        scroll.reflectScrolledClipView(clip)
     }
 
     func refreshLocalizedTitles() {
@@ -157,6 +188,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         }
         toolbar?.delegate = nil
         toolbar = nil
+        displayedSection = nil
+        scrollOffsets.removeAll()
         onClose?()
         if appState.showSettings {
             appState.showSettings = false

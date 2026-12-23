@@ -413,13 +413,9 @@ struct OnboardingView: View {
         GridRow {
             Text(badge)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .frame(maxWidth: .infinity)
+                .foregroundStyle(Color.readableSecondary)
+                .frame(minWidth: 150, alignment: .leading)
                 .gridColumnAlignment(.center)
-                .background(RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous).fill(Color.primary.opacity(0.075)))
-                .overlay(RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous).strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.5))
             secondaryText(detail, font: .callout)
                 .fixedSize(horizontal: false, vertical: true)
         }

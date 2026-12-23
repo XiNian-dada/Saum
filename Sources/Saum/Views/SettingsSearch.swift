@@ -53,50 +53,147 @@ private struct SettingsMatch: Identifiable {
         .init(.general, "settings.language", "中文 english"),
         .init(.general, "settings.launch_at_login", "自启 开机启动 startup"),
         .init(.general, "settings.haptic_feedback", "触控板 震动 trackpad"),
-        .init(.general, "settings.section.updates", "版本 测试版 beta version"),
+        .init(.general, "settings.section.updates", "版本 version"),
+        .init(.general, "settings.updates.check_now"),
+        .init(.general, "settings.updates.channel", "测试版 beta"),
+        .init(.general, "settings.updates.auto_check"),
         .init(.general, "cleaning.title", "锁键盘 keyboard"),
-        .init(.general, "settings.section.profiles", "风扇 fan", labels: SystemProfile.allCases.map(\.titleKey)),
-        .init(.general, "settings.section.hotkeys", "热键 hotkeys screenshot", labels: GlobalHotkeyAction.allCases.map(\.titleKey)),
-        .init(.monitoring, "settings.section.alerts", "阈值 忽略 暂缓 threshold mute", labels: ["settings.notifications", "settings.runaway_threshold", "settings.disk_write_threshold"]),
+        .init(.general, "settings.section.profiles", "风扇 fan"),
+        .init(.general, "settings.section.hotkeys", "热键 hotkeys"),
+        .init(.general, "settings.hotkeys.enable"),
+        .init(.notch, "settings.notch.section.core", "刘海"),
+        .init(.notch, "settings.notch.section.tools"),
+        .init(.notch, "settings.notch.section.agenda", "日程 计时 calendar timer"),
+        .init(.notch, "settings.notch.enable"),
+        .init(.notch, "settings.notch.hover_expand"),
+        .init(.notch, "scene.title", "静默 全屏 专注 隐私 共享 会议 外接 quiet fullscreen focus privacy meeting sharing external"),
+        .init(.notch, "settings.notch.drop_shelf", "暂存 drop shelf"),
+        .init(.notch, "settings.notch.system_pulse"),
+        .init(.notch, "settings.notch.pinned_tools", "工具栏 toolbar"),
+        .init(.notch, "settings.notch.calendar", "日程 calendar"),
+        .init(.notch, "settings.notch.countdown_hints"),
+        .init(.notch, "settings.notch.group.peripherals", "外设 peripherals"),
+        .init(.notch, "settings.notch.audio", "耳机 headphones"),
+        .init(.notch, "settings.notch.bluetooth_hid", "蓝牙 键盘 鼠标 bluetooth"),
+        .init(.notch, "settings.notch.usb", "U盘 usb"),
+        .init(.notch, "settings.notch.displays", "显示器 display"),
+        .init(.notch, "settings.notch.airpods_case_open"),
+        .init(.notch, "settings.notch.airpods_custom_assets"),
+        .init(.notch, "settings.notch.airpods_assets_folder"),
+        .init(.notch, "settings.notch.group.system_hud", "系统提示 hud"),
+        .init(.notch, "settings.notch.downloads", "download"),
+        .init(.notch, "settings.notch.volume_hud", "音量 volume hud"),
+        .init(.notch, "settings.notch.brightness_hud", "亮度 brightness hud"),
+        .init(.notch, "settings.notch.focus_prompts", "focus"),
+        .init(.notch, "settings.notch.battery_milestones", "充电 charge"),
+        .init(.notch, "settings.notch.privacy_indicators", "摄像头 麦克风 camera microphone"),
+        .init(.notch, "settings.notch.network_status", "网络 network wifi"),
+        .init(.notch, "settings.notch.timer_presets", "timer"),
+        .init(.notch, "settings.notch.artwork", "封面 artwork"),
+        .init(.notch, "settings.notch.lyrics"),
+        .init(.notch, "settings.notch.collapsed_lyrics"),
+        .init(.notch, "settings.notch.desktop_music"),
+        .init(.notch, "settings.notch.section.music", "播放 spotify", labels: ["settings.notch.now_playing"]),
+        .init(.notch, "settings.notch.section.weather", labels: ["settings.notch.weather"]),
+        .init(.notch, "settings.notch.weather.cadence", "天气频率 weather"),
+        .init(.notch, "settings.notch.weather.location_mode", "城市 定位 location city"),
+        .init(.notch, "settings.notch.weather.change_alerts"),
+        .init(.notch, "settings.notch.section.notifications", "权限 辅助功能 permissions accessibility", labels: ["settings.notch.notifications"]),
+        .init(.notch, "settings.notch.notif.other_devices", "iPhone"),
+        .init(.notch, "settings.notch.notif.mute_focus"),
+        .init(.notch, "settings.notch.notif.hide_preview"),
+        .init(.notch, "settings.notch.notif.privacy_mode", "隐私 privacy"),
+        .init(.notch, "settings.notch.preview_menu", "动效 animation"),
+        .init(.monitoring, "settings.section.alerts", "阈值 threshold"),
+        .init(.monitoring, "settings.section.suppressed_alerts", "忽略 暂缓 mute"),
+        .init(.monitoring, "settings.notifications"),
+        .init(.monitoring, "settings.runaway_threshold"),
+        .init(.monitoring, "settings.disk_write_threshold"),
         .init(.monitoring, "settings.section.energy", "耗电 battery"),
-        .init(.monitoring, "settings.section.tabs", "进程 风扇 电池 自启 端口 缓存 process fan battery startup port cache"),
-        .init(.monitoring, "settings.section.overview", "折线 趋势 CPU 内存 磁盘 电池 网络 风扇 sparkline memory disk battery network fans"),
-        .init(.menuBar, "settings.section.menubar", "顶栏", labels: MenuBarMetric.allCases.map(\.titleKey) + ["settings.menubar.dot_only"]),
+        .init(.monitoring, "settings.energy_threshold"),
+        .init(.monitoring, "settings.energy_include_system"),
+        .init(.monitoring, "settings.section.tabs"),
+        .init(.monitoring, "settings.tabs.processes"),
+        .init(.monitoring, "settings.tabs.battery"),
+        .init(.monitoring, "settings.tabs.fans"),
+        .init(.monitoring, "settings.tabs.startup"),
+        .init(.monitoring, "settings.tabs.ports"),
+        .init(.monitoring, "settings.overview.caches"),
+        .init(.monitoring, "settings.section.overview"),
+        .init(.monitoring, "settings.overview.cpu"),
+        .init(.monitoring, "settings.overview.memory"),
+        .init(.monitoring, "settings.overview.disk"),
+        .init(.monitoring, "settings.overview.battery"),
+        .init(.monitoring, "settings.overview.net_fans"),
+        .init(.monitoring, "settings.overview.top_groups"),
+        .init(.monitoring, "settings.overview.sparklines", "折线 趋势 sparkline"),
+        .init(.menuBar, "settings.section.menubar", "顶栏"),
+        .init(.menuBar, "settings.menubar.dot_only"),
         .init(.menuBar, "settings.section.shelf", "顶栏 让位 扩展 隐藏 权限 shelf bartender overflow permissions"),
         .init(.appearance, "settings.appearance.preview", "顶栏", labels: ["settings.appearance.icons"]),
         .init(.appearance, "settings.appearance.reset"),
-        .init(.notch, "settings.notch.section.core", "刘海 日历 日程 文件 暂存 计时 calendar timer drop shelf", labels: ["settings.notch.enable", "settings.notch.hover_expand"]),
-        .init(.notch, "scene.title", "静默 全屏 专注 隐私 共享 会议 外接 quiet fullscreen focus privacy meeting sharing external"),
-        .init(.notch, "settings.notch.pinned_tools", "工具栏 toolbar"),
-        .init(.notch, "settings.notch.group.peripherals", "耳机 蓝牙 显示器 键盘 鼠标 airpods bluetooth usb headphones display"),
-        .init(.notch, "settings.notch.group.system_hud", "下载 音量 亮度 专注 充电 电池 隐私 网络 download volume brightness focus charge battery privacy network"),
-        .init(.notch, "settings.notch.section.music", "封面 播放 artwork playing spotify"),
-        .init(.notch, "settings.notch.section.weather", "城市 定位 location city"),
-        .init(.notch, "settings.notch.section.notifications", "权限 辅助功能 隐私 permissions accessibility privacy"),
-        .init(.notch, "settings.notch.preview_menu", "动效 animation"),
-        .init(.clipboard, "settings.clipboard.enable", "粘贴板", labels: ["settings.clipboard.max_items", "settings.clipboard.store_images", "settings.clipboard.auto_paste"]),
-        .init(.clipboard, "settings.clipboard.section.privacy", labels: ["settings.clipboard.ignore_concealed", "settings.clipboard.excluded_apps"]),
-        .init(.clipboard, "settings.clipboard.section.storage", labels: ["settings.clipboard.clear_all", "settings.clipboard.clear_unpinned"])
-    ]
+        .init(.clipboard, "settings.clipboard.enable", "粘贴板"),
+        .init(.clipboard, "settings.clipboard.max_items"),
+        .init(.clipboard, "settings.clipboard.store_images"),
+        .init(.clipboard, "settings.clipboard.auto_paste"),
+        .init(.clipboard, "settings.clipboard.section.privacy"),
+        .init(.clipboard, "settings.clipboard.ignore_concealed"),
+        .init(.clipboard, "settings.clipboard.excluded_apps"),
+        .init(.clipboard, "settings.clipboard.section.storage"),
+        .init(.clipboard, "settings.clipboard.clear_all"),
+        .init(.clipboard, "settings.clipboard.clear_unpinned")
+    ] + SystemProfile.allCases.map { SettingsMatch(.general, $0.titleKey) }
+        + GlobalHotkeyAction.allCases.map { SettingsMatch(.general, $0.titleKey, "快捷键 hotkey") }
+        + MenuBarMetric.allCases.map { SettingsMatch(.menuBar, $0.titleKey, "顶栏") }
 
-    func needsIsland(_ state: AppState) -> Bool {
-        section == .notch && !state.prefs.notchIslandEnabled && id != "settings.notch.section.core" && id != "settings.notch.preview_menu"
+    func prerequisite(_ state: AppState) -> String? {
+        let prefs = state.prefs
+        if section == .notch, !prefs.notchIslandEnabled,
+           !["settings.notch.enable", "settings.notch.section.core", "settings.notch.preview_menu"].contains(id) {
+            return "settings.notch.enable"
+        }
+        if id.hasPrefix("settings.hotkeys."), id != "settings.hotkeys.enable", !prefs.globalHotkeysEnabled { return "settings.hotkeys.enable" }
+        if id.hasPrefix("settings.menubar."), id != "settings.menubar.dot_only", prefs.menuBarDotOnly { return "settings.menubar.dot_only" }
+        if id.hasPrefix("settings.notch.weather."), !prefs.notchShowWeatherGreeting { return "settings.notch.section.weather" }
+        if id.hasPrefix("settings.notch.notif."), prefs.notchNotificationMode == .off { return "settings.notch.section.notifications" }
+        switch id {
+        case "settings.notch.artwork", "settings.notch.lyrics", "settings.notch.collapsed_lyrics", "settings.notch.desktop_music":
+            return prefs.notchShowNowPlaying ? nil : "settings.notch.section.music"
+        case "settings.notch.airpods_custom_assets", "settings.notch.airpods_assets_folder":
+            if !prefs.notchAirPodsCaseOpenPopup { return "settings.notch.airpods_case_open" }
+            if id == "settings.notch.airpods_assets_folder", !prefs.notchAirPodsUseCustomAssets { return "settings.notch.airpods_custom_assets" }
+        case "settings.notch.notif.other_devices" where prefs.notchNotificationMode == .saumOnly:
+            return "settings.notch.section.notifications"
+        case "settings.overview.caches" where !prefs.showPortsTab:
+            return "settings.tabs.ports"
+        default:
+            break
+        }
+        return nil
     }
+
 }
 
 struct SearchableSettings<Content: View>: View {
     let state: AppState
     let registerSearch: (NSSearchField) -> Void
+    let restoreScroll: () -> Void
     @ViewBuilder let content: () -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
     @State private var selected = 0
-    @State private var destination: String?
+    @State private var target: SettingsMatch?
 
     var body: some View {
         let words = query.lowercased().split(whereSeparator: \.isWhitespace)
         let searching = !words.isEmpty
-        let results = searching ? SettingsMatch.entries.filter { result in words.allSatisfy { result.keywords.contains($0) } } : []
+        let results = searching ? SettingsMatch.entries.filter { result in
+            if result.id == "settings.section.suppressed_alerts", state.totalSavedSuppressionRulesCount == 0 { return false }
+            return words.allSatisfy { result.keywords.contains($0) }
+        } : []
+        let active = target?.section == state.selectedSettingsSection ? target : nil
+        let prerequisite = active?.prerequisite(state)
+        let destination = prerequisite ?? active?.id
         VStack(spacing: 0) {
             SettingsSearchField(query: $query, placeholder: state.t("settings.search.placeholder"), register: registerSearch) { offset in
                 guard results.indices.contains(selected) else { return }
@@ -113,20 +210,40 @@ struct SearchableSettings<Content: View>: View {
 
             SaumHairlineDivider()
 
+            if let active, let prerequisite {
+                HStack {
+                    Text(state.f("settings.search.require_fmt", state.t(active.id), state.t(prerequisite)))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(state.t("common.cancel")) { target = nil }
+                        .buttonStyle(.link)
+                }
+                .font(.subheadline)
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+                .transition(reduceMotion ? .opacity : .appleReveal)
+            }
+
             ScrollViewReader { proxy in
                 content()
                     .environment(\.settingsHighlight, destination)
                     .opacity(searching ? 0 : 1)
                     .accessibilityHidden(searching)
                     .disabled(searching)
+                    .task(id: state.selectedSettingsSection) {
+                        await Task.yield()
+                        guard !Task.isCancelled, target?.section != state.selectedSettingsSection else { return }
+                        restoreScroll()
+                    }
                     .task(id: destination) {
                         guard let destination else { return }
                         await Task.yield()
                         guard !Task.isCancelled else { return }
                         proxy.scrollTo(destination, anchor: .center)
+                        guard prerequisite == nil else { return }
                         try? await Task.sleep(for: .milliseconds(1450))
                         guard !Task.isCancelled else { return }
-                        withAnimation(reduceMotion ? nil : SaumMotion.gentle) { self.destination = nil }
+                        withAnimation(reduceMotion ? nil : SaumMotion.gentle) { target = nil }
                     }
             }
             .overlay {
@@ -139,17 +256,21 @@ struct SearchableSettings<Content: View>: View {
                 }
             }
         }
+        .animation(reduceMotion ? nil : SaumMotion.smooth, value: prerequisite != nil)
         .onChange(of: query) { _, text in
             selected = 0
-            if !text.isEmpty { destination = nil }
+            if !text.isEmpty { target = nil }
         }
-        .onChange(of: state.selectedSettingsSection) { _, _ in query = "" }
+        .onChange(of: state.selectedSettingsSection) { _, section in
+            query = ""
+            if target?.section != section { target = nil }
+        }
     }
 
     private func navigate(to result: SettingsMatch) {
         query = ""
+        target = result
         state.selectedSettingsSection = result.section
-        destination = result.needsIsland(state) ? "settings.notch.section.core" : result.id
     }
 
     private func resultList(_ results: [SettingsMatch]) -> some View {
@@ -164,7 +285,7 @@ struct SearchableSettings<Content: View>: View {
                                     .frame(width: 20)
                                 Text(state.t(result.id))
                                 Spacer()
-                                Text(state.t(result.needsIsland(state) ? "settings.search.enable_notch" : SettingsWindowController.titleKey(for: result.section)))
+                                Text(state.t(result.prerequisite(state) == "settings.notch.enable" ? "settings.search.enable_notch" : SettingsWindowController.titleKey(for: result.section)))
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)

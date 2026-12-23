@@ -5,6 +5,7 @@ import SaumCore
 struct SettingsView: View {
     @Bindable var state: AppState
     let registerSearch: (NSSearchField) -> Void
+    let restoreScroll: () -> Void
     @Environment(\.displayScale) var displayScale
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @State var weatherCityQuery = ""
@@ -14,9 +15,10 @@ struct SettingsView: View {
     @State var weatherSearchTask: Task<Void, Never>?
     @State var isNotchPreviewExpanded = false
     @State private var cleaningAccessibilityGranted = CleaningModeController.hasAccessibilityPermission
+    @State private var pendingHardwareChange: ManualHardwareChange?
 
     var body: some View {
-        SearchableSettings(state: state, registerSearch: registerSearch) {
+        SearchableSettings(state: state, registerSearch: registerSearch, restoreScroll: restoreScroll) {
             settingsForm
         }
         .onChange(of: state.language) { _, _ in
@@ -25,6 +27,10 @@ struct SettingsView: View {
         }
         .onAppear { state.motionBindings?.settingsPreview = $isNotchPreviewExpanded }
         .task { await state.refreshNotificationAuthorization() }
+        .manualHardwareChangeConfirmation(state: state, request: $pendingHardwareChange) { change in
+            guard case .systemProfile(let profile) = change else { return }
+            state.applySystemProfile(profile, confirmedHardwareChange: true)
+        }
     }
 
     private var settingsForm: some View {
@@ -97,10 +103,14 @@ struct SettingsView: View {
                 }
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(state.t("cleaning.title"))
-                    Text(state.t(cleaningAccessibilityGranted ? "cleaning.full_detail" : "cleaning.local_detail"))
-                        .font(.caption)
+                    Text(state.t(cleaningAccessibilityGranted ? "cleaning.full_detail" : "cleaning.settings.local_detail"))
+                        .font(.callout)
                         .foregroundStyle(.secondary)
+                    if state.suppressPreferencesPersistence {
+                        Text(state.t("cleaning.settings.benchmark"))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
         } header: {
@@ -117,7 +127,11 @@ struct SettingsView: View {
             ForEach(SystemProfile.allCases) { profile in
                 let isSelected = (state.activeSystemProfile == profile)
                 Button {
-                    state.applySystemProfile(profile)
+                    if state.requiresHardwareConfirmation(for: profile) {
+                        pendingHardwareChange = .systemProfile(profile)
+                    } else {
+                        state.applySystemProfile(profile)
+                    }
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: profile.symbolName)
@@ -131,16 +145,23 @@ struct SettingsView: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 8)
-                        if isSelected {
-                            Image(systemName: "checkmark")
+                        if isSelected, let status = state.systemProfileStatus {
+                            Text(state.t(status.titleKey))
+                                .font(.subheadline)
+                                .multilineTextAlignment(.trailing)
+                                .foregroundStyle(status.needsRetry ? SaumPalette.warning : Color.secondary)
+                            Image(systemName: status.needsRetry ? "arrow.clockwise" : "circle.inset.filled")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(Color.accentColor)
+                                .accessibilityHidden(true)
                         }
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .disabled(state.systemProfileBusy)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .settingsAnchor(profile.titleKey)
             }
         } header: {
             Text(state.t("settings.section.profiles"))
@@ -149,7 +170,7 @@ struct SettingsView: View {
             Text(state.t("settings.profiles.subtitle"))
         }
 
-        Section(state.t("settings.section.hotkeys")) {
+        Section {
             alignedSwitchRow(
                 state.t("settings.hotkeys.enable"),
                 subtitle: state.t("settings.hotkeys.subtitle"),
@@ -157,7 +178,7 @@ struct SettingsView: View {
                     ? $state.prefs.globalHotkeysEnabled
                     : $state.prefs.globalHotkeysEnabled.animation(SaumMotion.smooth)
             )
-            .settingsAnchor("settings.section.hotkeys")
+            .settingsAnchor("settings.hotkeys.enable")
 
             if state.prefs.globalHotkeysEnabled {
                 hotkeyRow(.togglePopover, isOn: $state.prefs.hotkeyTogglePopover)
@@ -171,6 +192,8 @@ struct SettingsView: View {
                         AppDelegate.sharedDelegate.syncClipboardState()
                     }
             }
+        } header: {
+            Text(state.t("settings.section.hotkeys")).settingsAnchor("settings.section.hotkeys")
         }
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.globalHotkeysEnabled)
     }
@@ -182,7 +205,12 @@ struct SettingsView: View {
 
         Section {
             HStack(spacing: 14) {
-                ReleaseFlowerEmblemView(codename: installed.codename, size: 58)
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 58, height: 58)
+                    .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
@@ -217,13 +245,14 @@ struct SettingsView: View {
                 .disabled(isChecking)
             }
             .padding(.vertical, 4)
-            .settingsAnchor("settings.section.updates")
+            .settingsAnchor("settings.updates.check_now")
 
             Picker(state.t("settings.updates.channel"), selection: $state.prefs.updateChannel) {
                 Text(state.t("settings.updates.channel.stable")).tag(UpdateChannel.stable)
                 Text(state.t("settings.updates.channel.beta")).tag(UpdateChannel.beta)
             }
             .pickerStyle(.segmented)
+            .settingsAnchor("settings.updates.channel")
             .onChange(of: state.prefs.updateChannel) { _, _ in
                 state.handleUpdateChannelChanged()
             }
@@ -233,6 +262,7 @@ struct SettingsView: View {
                 subtitle: state.t("settings.updates.auto_check.subtitle"),
                 isOn: $state.prefs.autoCheckUpdates
             )
+            .settingsAnchor("settings.updates.auto_check")
             .onChange(of: state.prefs.autoCheckUpdates) { _, enabled in
                 if enabled {
                     state.scheduleAutomaticUpdateCheckIfNeeded()
@@ -335,7 +365,7 @@ struct SettingsView: View {
                 }
             }
         } header: {
-            Text(state.t("settings.section.updates"))
+            Text(state.t("settings.section.updates")).settingsAnchor("settings.section.updates")
         } footer: {
             Text(state.t("settings.updates.channel.footer"))
         }
@@ -343,6 +373,7 @@ struct SettingsView: View {
 
     private func hotkeyRow(_ action: GlobalHotkeyAction, isOn: Binding<Bool>) -> some View {
         SettingsHotkeyRow(state: state, action: action, isOn: isOn)
+            .settingsAnchor(action.titleKey)
     }
 
     // MARK: - Monitoring
@@ -359,7 +390,7 @@ struct SettingsView: View {
                 )
             )
             .disabled(state.isRequestingNotificationAuthorization)
-            .settingsAnchor("settings.section.alerts")
+            .settingsAnchor("settings.notifications")
 
             if let message = state.notificationAuthorizationMessage {
                 Text(message)
@@ -373,6 +404,7 @@ struct SettingsView: View {
                 Text(state.t("settings.runaway_threshold.10m")).tag(TimeInterval(600))
             }
             .pickerStyle(.menu)
+            .settingsAnchor("settings.runaway_threshold")
 
             Picker(state.t("settings.disk_write_threshold"), selection: $state.prefs.highDiskWriteAlertMBPerSec) {
                 Text(state.f("settings.network.limit_fmt", 80)).tag(80.0)
@@ -380,8 +412,9 @@ struct SettingsView: View {
                 Text(state.f("settings.network.limit_fmt", 250)).tag(250.0)
             }
             .pickerStyle(.menu)
+            .settingsAnchor("settings.disk_write_threshold")
         } header: {
-            Text(state.t("settings.section.alerts"))
+            Text(state.t("settings.section.alerts")).settingsAnchor("settings.section.alerts")
         } footer: {
             Text(state.t("settings.alerts.thresholds_note"))
         }
@@ -424,7 +457,7 @@ struct SettingsView: View {
                 }
             } header: {
                 HStack {
-                    Text(state.t("settings.section.suppressed_alerts"))
+                    Text(state.t("settings.section.suppressed_alerts")).settingsAnchor("settings.section.suppressed_alerts")
                     Spacer()
                     Button(state.t("alerts.restore_all")) {
                         state.restoreAllSuppressedAnomalies()
@@ -434,43 +467,61 @@ struct SettingsView: View {
             }
         }
 
-        Section(state.t("settings.section.energy")) {
+        Section {
             Picker(state.t("settings.energy_threshold"), selection: $state.prefs.highEnergyThreshold) {
                 Text(state.t("battery.energy.threshold.low")).tag(HighEnergyThreshold.low)
                 Text(state.t("battery.energy.threshold.medium")).tag(HighEnergyThreshold.medium)
                 Text(state.t("battery.energy.threshold.high")).tag(HighEnergyThreshold.high)
             }
             .pickerStyle(.menu)
-            .settingsAnchor("settings.section.energy")
+            .settingsAnchor("settings.energy_threshold")
 
             alignedSwitchRow(
                 state.t("settings.energy_include_system"),
                 subtitle: state.t("settings.energy_include_system.subtitle"),
                 isOn: $state.prefs.includeSystemInHighEnergy
             )
+            .settingsAnchor("settings.energy_include_system")
+        } header: {
+            Text(state.t("settings.section.energy")).settingsAnchor("settings.section.energy")
         }
 
-        Section(state.t("settings.section.tabs")) {
+        Section {
             Toggle(state.t("settings.tabs.processes"), isOn: $state.prefs.showProcessesTab)
-                .settingsAnchor("settings.section.tabs")
+                .settingsAnchor("settings.tabs.processes")
             Toggle(state.t("settings.tabs.battery"), isOn: $state.prefs.showBatteryTab)
+                .settingsAnchor("settings.tabs.battery")
             Toggle(state.t("settings.tabs.fans"), isOn: $state.prefs.showFansTab)
+                .settingsAnchor("settings.tabs.fans")
             Toggle(state.t("settings.tabs.startup"), isOn: $state.prefs.showStartupTab)
+                .settingsAnchor("settings.tabs.startup")
             Toggle(state.t("settings.tabs.ports"), isOn: $state.prefs.showPortsTab)
+                .settingsAnchor("settings.tabs.ports")
             if state.prefs.showPortsTab {
                 Toggle(state.t("settings.overview.caches"), isOn: $state.prefs.showCacheScannerInPorts)
+                    .settingsAnchor("settings.overview.caches")
             }
+        } header: {
+            Text(state.t("settings.section.tabs")).settingsAnchor("settings.section.tabs")
         }
 
-        Section(state.t("settings.section.overview")) {
+        Section {
             Toggle(state.t("settings.overview.cpu"), isOn: $state.prefs.showOverviewCPU)
-                .settingsAnchor("settings.section.overview")
+                .settingsAnchor("settings.overview.cpu")
             Toggle(state.t("settings.overview.memory"), isOn: $state.prefs.showOverviewMemory)
+                .settingsAnchor("settings.overview.memory")
             Toggle(state.t("settings.overview.disk"), isOn: $state.prefs.showOverviewDisk)
+                .settingsAnchor("settings.overview.disk")
             Toggle(state.t("settings.overview.battery"), isOn: $state.prefs.showOverviewBattery)
+                .settingsAnchor("settings.overview.battery")
             Toggle(state.t("settings.overview.net_fans"), isOn: $state.prefs.showOverviewNetFans)
+                .settingsAnchor("settings.overview.net_fans")
             Toggle(state.t("settings.overview.top_groups"), isOn: $state.prefs.showOverviewTopGroups)
+                .settingsAnchor("settings.overview.top_groups")
             Toggle(state.t("settings.overview.sparklines"), isOn: $state.prefs.showOverviewSparklines)
+                .settingsAnchor("settings.overview.sparklines")
+        } header: {
+            Text(state.t("settings.section.overview")).settingsAnchor("settings.section.overview")
         }
     }
 

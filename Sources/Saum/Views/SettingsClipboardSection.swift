@@ -67,18 +67,20 @@ struct SettingsClipboardSection: View {
                 }
             }
             .pickerStyle(.menu)
+            .settingsAnchor("settings.clipboard.max_items")
 
             Toggle(isOn: setting(\.clipboardStoreImages)) {
                 Text(state.t("settings.clipboard.store_images"))
                 Text(state.t("settings.clipboard.store_images.subtitle"))
             }
+            .settingsAnchor("settings.clipboard.store_images")
 
             VStack(alignment: .leading, spacing: 4) {
                 Toggle(isOn: setting(\.clipboardAutoPaste)) {
                     Text(state.t("settings.clipboard.auto_paste"))
                     Text(state.t("settings.clipboard.auto_paste.subtitle"))
                 }
-                if state.prefs.clipboardAutoPaste && !ClipboardPanelController.canSynthesizePaste {
+                if state.prefs.clipboardHistoryEnabled && state.prefs.clipboardAutoPaste && !ClipboardPanelController.canSynthesizePaste {
                     HStack(spacing: 8) {
                         Label(
                             state.t("settings.clipboard.auto_paste.needs_ax"),
@@ -95,16 +97,17 @@ struct SettingsClipboardSection: View {
                     .padding(.top, 2)
                 }
             }
+            .settingsAnchor("settings.clipboard.auto_paste")
         }
     }
 
     private var privacySection: some View {
-        Section(state.t("settings.clipboard.section.privacy")) {
+        Section {
             Toggle(isOn: setting(\.clipboardIgnoreConcealed)) {
                 Text(state.t("settings.clipboard.ignore_concealed"))
                 Text(state.t("settings.clipboard.ignore_concealed.subtitle"))
             }
-            .settingsAnchor("settings.clipboard.section.privacy")
+            .settingsAnchor("settings.clipboard.ignore_concealed")
 
             VStack(alignment: .leading, spacing: 8) {
                 Text(state.t("settings.clipboard.excluded_apps"))
@@ -144,6 +147,10 @@ struct SettingsClipboardSection: View {
                     }
                 }
             }
+            .settingsAnchor("settings.clipboard.excluded_apps")
+        } header: {
+            Text(state.t("settings.clipboard.section.privacy"))
+                .settingsAnchor("settings.clipboard.section.privacy")
         }
         .task(id: state.prefs.clipboardExcludedBundleIDs) {
             await refreshExcludedAppDetails(for: state.prefs.clipboardExcludedBundleIDs)
@@ -151,27 +158,45 @@ struct SettingsClipboardSection: View {
     }
 
     private var storageSection: some View {
-        Section(state.t("settings.clipboard.section.storage")) {
-            Button {
-                AppDelegate.sharedDelegate.clipboardPanelController?.show()
-            } label: {
-                HStack {
+        Section {
+            HStack(spacing: 8) {
+                Button {
+                    AppDelegate.sharedDelegate.clipboardPanelController?.show()
+                } label: {
                     Text(state.t("settings.clipboard.open_panel"))
-                    Spacer()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+
+                if state.prefs.globalHotkeysEnabled && state.prefs.hotkeyToggleClipboard {
                     Text(state.prefs.effectiveHotkeyBinding(for: .toggleClipboardHistory).shortcutBadge)
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
+                } else {
+                    HStack(spacing: 6) {
+                        Text(state.t("settings.clipboard.shortcut.unavailable"))
+                            .foregroundStyle(.secondary)
+                        Button(state.t("settings.clipboard.shortcut.configure")) {
+                            state.openSettings(section: .general)
+                        }
+                        .buttonStyle(.link)
+                    }
+                    .font(.caption)
                 }
             }
 
             Button(state.t("settings.clipboard.clear_unpinned"), role: .destructive) {
                 confirmsClearUnpinned = true
             }
-            .settingsAnchor("settings.clipboard.section.storage")
+            .settingsAnchor("settings.clipboard.clear_unpinned")
 
             Button(state.t("settings.clipboard.clear_all"), role: .destructive) {
                 confirmsClearAll = true
             }
+            .settingsAnchor("settings.clipboard.clear_all")
+        } header: {
+            Text(state.t("settings.clipboard.section.storage"))
+                .settingsAnchor("settings.clipboard.section.storage")
         }
     }
 
