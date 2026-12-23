@@ -20,6 +20,8 @@ extension UIBenchmarkRunner {
         let savedLang = appState.language
         var prefs = savedPrefs
         prefs.notchIslandEnabled = true
+        prefs.notchShowUSBConnections = true
+        prefs.notchShowCalendar = true
         prefs.notchShowCollapsedLyrics = true
         prefs.notchShowCountdownHints = true
         prefs.notchShowLyrics = true
@@ -137,22 +139,22 @@ extension UIBenchmarkRunner {
         for (effect, name, wait) in samples {
             controller.playSettingsPreview(effect)
             try? await Task.sleep(for: .milliseconds(wait))
-            let target = hooks.settingsPreviewController() ?? controller
-            if let view = target.panelContentViewForBench {
-                await captureNotchComposite(view, controller: target, name: name)
+            guard let target = hooks.settingsPreviewController(), let view = target.panelContentViewForBench,
+                  target.model.phase == effect.expectedPreviewPhase else {
+                recordAssertionFailure("Unexpected preview for \(name) phase=\(String(describing: hooks.settingsPreviewPhase()))")
+                continue
             }
+            if effect == .countdown {
+                let lead = target.model.previewEvent?.startDate.timeIntervalSinceNow ?? 0
+                if !target.model.isPersistentSchedulePeek || lead <= 0 || lead > NotchSchedulePlanner.defaultContinuousCountdownSeconds {
+                    recordAssertionFailure("Countdown preview is not counting down")
+                }
+            }
+            await captureNotchComposite(view, controller: target, name: name)
         }
 
-        // USB drive two-stage capture: connecting (model) -> mounted (volume + green check)
-        controller.playSettingsPreview(.usbDrive)
-        try? await Task.sleep(for: .milliseconds(210))
-        if let target = hooks.settingsPreviewController(), let view = target.panelContentViewForBench {
-            await captureNotchComposite(view, controller: target, name: "usb_drive_connecting")
-        }
-        try? await Task.sleep(for: .milliseconds(760))
-        if let target = hooks.settingsPreviewController(), let view = target.panelContentViewForBench {
-            await captureNotchComposite(view, controller: target, name: "usb_drive_mounted")
-        }
+        hooks.endSettingsPreview()
+        await captureUSBStages(controller)
 
         // Now Playing card: controls view vs synced lyrics view
         appState.prefs.notchShowLyrics = false
@@ -176,24 +178,20 @@ extension UIBenchmarkRunner {
         // Expanded EN, Expanded ZH, and Mirror
         let originalBattery = appState.battery
         appState.prefs.notchShowSystemPulse = true
-        appState.battery = benchmarkBattery(percent: 99, plugged: true, charging: false, power: 12, isChargingInhibitedSMC: true)
-        appState.language = .en
-        controller.playSettingsPreview(.expand)
-        hooks.settingsPreviewController()?.injectBenchSampleData(focusActive: true, sampleEvents: [activeEvent])
-        try? await Task.sleep(for: .milliseconds(450))
-        if let target = hooks.settingsPreviewController(), let view = target.panelContentViewForBench {
-            await captureNotchComposite(view, controller: target, name: "expanded_en")
+        for (language, name) in [(AppLanguage.en, "expanded_en"), (.zhHans, "expanded_zh")] {
+            appState.battery = benchmarkBattery(percent: language == .en ? 99 : 100, plugged: true, charging: false, power: 12, isChargingInhibitedSMC: language == .en)
+            appState.language = language
+            controller.playSettingsPreview(.expand)
+            hooks.settingsPreviewController()?.injectBenchSampleData(focusActive: true, sampleEvents: [activeEvent])
+            try? await Task.sleep(for: .milliseconds(450))
+            guard let target = hooks.settingsPreviewController(), let view = target.panelContentViewForBench,
+                  target.model.phase == .expanded, target.model.language == language else {
+                recordAssertionFailure("Expanded panel missing or in wrong language for \(name)")
+                continue
+            }
+            await captureNotchComposite(view, controller: target, name: name)
         }
         hooks.endSettingsPreview()
-
-        appState.battery = benchmarkBattery(percent: 100, plugged: true, charging: false, power: 12)
-        appState.language = .zhHans
-        controller.injectBenchSampleData(focusActive: true, sampleEvents: [activeEvent])
-        controller.previewExpand()
-        try? await Task.sleep(for: .milliseconds(450))
-        if let view = controller.panelContentViewForBench {
-            await captureNotchComposite(view, controller: controller, name: "expanded_zh")
-        }
         appState.battery = originalBattery
         controller.model.phase = .mirror
         try? await Task.sleep(for: .milliseconds(450))
@@ -205,6 +203,30 @@ extension UIBenchmarkRunner {
         appState.language = savedLang
         appState.prefs = savedPrefs
         hooks.syncNotchState()
+    }
+
+    /// Settings intentionally models a synchronous mount. Exercise a slower drive on the live controller too.
+    private func captureUSBStages(_ controller: NotchIslandController) async {
+        let id = UInt64.max - 2
+        let connected = USBConnectionNotice(id: id, name: appState.t("notch.usb.sample_model"), kind: .storageConnected)
+        let ready = USBConnectionNotice(id: id, name: appState.t("notch.usb.sample_drive"), kind: .volumeReady,
+                                        usage: .init(total: 128_000_000_000, available: 82_000_000_000))
+        controller.previewCollapse()
+        defer { controller.previewCollapse() }
+        for (notice, name) in [(connected, "usb_drive_connecting"), (ready, "usb_drive_mounted")] {
+            controller.receiveUSBEvent(notice)
+            let deadline = ContinuousClock.now + .seconds(2)
+            while controller.model.usbNotice != notice && ContinuousClock.now < deadline && !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+            try? await Task.sleep(for: .milliseconds(380))
+            guard controller.model.phase == .usbConnection, controller.model.usbNotice == notice,
+                  let view = controller.panelContentViewForBench else {
+                recordAssertionFailure("USB card did not reach \(name)")
+                return
+            }
+            await captureNotchComposite(view, controller: controller, name: name)
+        }
     }
 
     func captureNotchComposite(_ view: NSView, controller: NotchIslandController, name: String) async {
@@ -304,7 +326,7 @@ extension UIBenchmarkRunner {
         }
 
         let contentCheckedNames: Set<String> = [
-            "usb_drive_connecting", "usb_drive_mounted", "airpods_case",
+            "usb_drive_connecting", "usb_drive_mounted", "airpods_case", "countdown", "schedule",
             "nowplaying_controls", "nowplaying_lyrics", "expanded_en", "expanded_zh", "mirror"
         ]
         if contentCheckedNames.contains(name) {
@@ -313,7 +335,14 @@ extension UIBenchmarkRunner {
             let cardRect = NSRect(
                 x: rawMidX - cardWidth / 2, y: 0, width: cardWidth, height: cardHeight
             ).intersection(NSRect(x: 0, y: 0, width: raw.pixelsWide, height: raw.pixelsHigh))
-            let contentRect = cardRect.insetBy(dx: min(12 * scale, cardRect.width / 5), dy: min(5 * scale, cardRect.height / 5))
+            var contentRect = cardRect.insetBy(dx: min(12 * scale, cardRect.width / 5), dy: min(5 * scale, cardRect.height / 5))
+            if controller.model.hasHardwareNotch {
+                contentRect = contentRect.intersection(NSRect(x: 0, y: cutout.maxY, width: CGFloat(raw.pixelsWide), height: CGFloat(raw.pixelsHigh)))
+            }
+            guard !contentRect.isEmpty else {
+                recordAssertionFailure("No space for card content below the notch name=\(name)")
+                return
+            }
             let contentPixels = countPixels(raw, rect: contentRect, minimumChannel: 72)
             if contentPixels < 24 {
                 recordAssertionFailure("Notch capture content is blank name=\(name) brightPixels=\(contentPixels)")

@@ -322,6 +322,9 @@ extension UIBenchmarkRunner {
                 controller.previewSchedulePeek(countdown: true)
                 controller.playSettingsPreview(.headphonesConnect)
                 let replacedPreview = hooks.settingsPreviewController()
+                controller.releaseIdleCaches()
+                checkBenchmark(replacedPreview != nil && replacedPreview === hooks.settingsPreviewController()
+                               && replacedPreview?.isPanelVisibleForBench == true, "Idle reclaim interrupted the visible preview")
                 controller.playSettingsPreview(.airPodsConnect)
                 let replayExclusive = replacedPreview != nil && replacedPreview === hooks.settingsPreviewController()
                     && replacedPreview?.isPanelVisibleForBench == true && !controller.isPanelVisibleForBench

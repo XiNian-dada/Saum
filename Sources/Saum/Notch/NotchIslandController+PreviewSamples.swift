@@ -344,13 +344,20 @@ extension NotchIslandController {
     func previewSchedulePeek(countdown: Bool = false) {
         guard isSurfaceActive else { return }
         let now = Date()
-        let event = model.scheduleDigest.displayEvents.first ?? CalendarEventSummary(
+        let candidate = countdown ? model.scheduleDigest.continuousCountdownEvent : model.scheduleDigest.displayEvents.first
+        // An ongoing, all-day or stale event cannot demonstrate a countdown.
+        let event = candidate.flatMap { event -> CalendarEventSummary? in
+            guard countdown else { return event }
+            let lead = event.startDate.timeIntervalSince(now)
+            guard !event.isAllDay, lead >= 5, lead <= NotchSchedulePlanner.defaultContinuousCountdownSeconds else { return nil }
+            return event
+        } ?? CalendarEventSummary(
             id: "preview-upcoming",
             title: appState.t("notch.preview.sample_event_title"),
             startDate: now.addingTimeInterval(countdown ? 5 : 15 * 60),
             endDate: now.addingTimeInterval(45 * 60),
             isAllDay: false,
-            calendarTitle: "Calendar",
+            calendarTitle: appState.t("settings.notch.preview.agenda"),
             colorRed: 0.24,
             colorGreen: 0.58,
             colorBlue: 0.98,

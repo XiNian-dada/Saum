@@ -182,3 +182,29 @@ extension UIBenchmarkRunner {
         (delay, label, { _ = self.checkBenchmark(condition(), failure()) })
     }
 }
+
+extension NotchPreviewEffect {
+    var expectedPreviewPhase: NotchIslandPhase {
+        switch self {
+        case .expand: .expanded
+        case .hover: .hoverPeek
+        case .collapse: .collapsed
+        case .focusWork, .focusDND, .focusOff, .powerConnected, .powerDisconnected, .capsOn, .capsOff: .focusHUD
+        case .notification, .notificationPair, .notificationBurst, .alert: .notificationStack
+        case .schedule, .countdown: .schedulePeek
+        case .usbDrive, .usbIPhone, .usbIPad, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect: .usbConnection
+        case .headphonesConnect, .airPodsConnect, .airPodsGen4Connect, .airPodsMaxConnect, .beatsConnect: .audioConnection
+        case .airPodsCaseOpen, .airPodsPro3CaseOpen, .airPodsPro1CaseOpen, .airPodsGen4CaseOpen, .airPodsGen3CaseOpen,
+             .airPodsGen1_2CaseOpen, .airPodsMaxShowcase, .powerbeatsPro2CaseOpen, .beatsEarbudsCaseOpen,
+             .beatsSoloBudsCaseOpen, .beatsStudioBudsPlusCaseOpen, .beatsHeadphonesShowcase, .beatsSolo4Showcase,
+             .beatsFlexShowcase, .beatsPillShowcase: .airPodsShowcase
+        case .volumeUp, .volumeMute, .brightnessDisplay: .volumeHUD
+        case .weatherSunny, .weatherRainCold: .weatherGreeting
+        case .privacyCamera, .privacyMic, .privacyScreenRecording, .networkHotspot, .networkOffline,
+             .timerComplete, .processExited, .bluetoothKeyboard, .bluetoothMouse, .batteryLimitReached, .batteryLow, .keepAwakeLowBattery, .airPodsListeningMode: .systemEvent
+        case .dropShelf: .dropShelf
+        case .nowPlaying: .nowPlaying
+        case .downloadProgress, .downloadComplete: .downloadProgress
+        }
+    }
+}

@@ -566,12 +566,10 @@ final class NotchIslandController {
 
     @MainActor
     func releaseIdleCaches() {
-        let isSettingsWindowVisible = appState.showSettings
-            && NSApp.windows.contains { $0.isVisible && !($0 is NSPanel) && $0.level == .normal }
-        if settingsPreview != nil && !isSettingsWindowVisible {
-            if removeSettingsPreview() {
-                syncPanelVisibility()
-            }
+        // A popover can reach its idle deadline while onboarding or another surface is previewing.
+        // Visible previews own their dismissal timer. Closing the host explicitly ends them.
+        if let preview = settingsPreview, preview.panel?.isVisible != true, removeSettingsPreview() {
+            syncPanelVisibility()
         }
         if model.phase != .airPodsShowcase && settingsPreview?.model.phase != .airPodsShowcase {
             AirPodsSceneKitBuilder.releaseIdleCaches()

@@ -74,27 +74,7 @@ extension UIBenchmarkRunner {
                     appState.prefs.notchShowLyrics = true
                     for effect in NotchPreviewEffect.allCases {
                         appState.onPreviewNotchEffect?(effect)
-                        let expected: NotchIslandPhase = switch effect {
-                        case .hover: .hoverPeek
-                        case .expand: .expanded
-                        case .collapse: .collapsed
-                        case .schedule, .countdown: .schedulePeek
-                        case .usbDrive, .usbIPhone, .usbIPad, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect: .usbConnection
-                        case .headphonesConnect, .airPodsConnect, .airPodsGen4Connect, .airPodsMaxConnect, .beatsConnect: .audioConnection
-                        case .airPodsCaseOpen, .airPodsPro3CaseOpen, .airPodsPro1CaseOpen, .airPodsGen4CaseOpen, .airPodsGen3CaseOpen,
-                             .airPodsGen1_2CaseOpen, .airPodsMaxShowcase, .powerbeatsPro2CaseOpen, .beatsEarbudsCaseOpen,
-                             .beatsSoloBudsCaseOpen, .beatsStudioBudsPlusCaseOpen, .beatsHeadphonesShowcase,
-                             .beatsSolo4Showcase, .beatsFlexShowcase, .beatsPillShowcase: .airPodsShowcase
-                        case .weatherSunny, .weatherRainCold: .weatherGreeting
-                        case .volumeUp, .volumeMute, .brightnessDisplay: .volumeHUD
-                        case .batteryLimitReached, .batteryLow, .bluetoothKeyboard, .bluetoothMouse, .networkHotspot, .networkOffline,
-                             .privacyCamera, .privacyMic, .privacyScreenRecording, .timerComplete, .processExited, .keepAwakeLowBattery, .airPodsListeningMode: .systemEvent
-                        case .dropShelf: .dropShelf
-                        case .nowPlaying: .nowPlaying
-                        case .downloadProgress, .downloadComplete: .downloadProgress
-                        case .notification, .notificationPair, .notificationBurst, .alert: .notificationStack
-                        default: .focusHUD
-                        }
+                        let expected = effect.expectedPreviewPhase
                         let deadline = ContinuousClock.now.advanced(by: .seconds(1))
                         while hooks.settingsPreviewPhase() != expected, ContinuousClock.now < deadline {
                             try? await Task.sleep(for: .milliseconds(12))

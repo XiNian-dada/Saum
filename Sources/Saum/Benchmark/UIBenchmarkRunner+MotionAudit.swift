@@ -369,7 +369,7 @@ extension UIBenchmarkRunner {
         for index in stride(from: 0, to: effects.count, by: 8) {
             var steps: [MotionStep] = []
             for effect in effects[index...].prefix(8) {
-                let expected = effect.motionPhase
+                let expected = effect.expectedPreviewPhase
                 if effect == .collapse {
                     steps.append((450, "prepare", { c.playEmbeddedShowcase(.expand) }))
                 }
@@ -395,32 +395,6 @@ extension UIBenchmarkRunner {
                 }))
             }
             await recordMotion("preview-\(index / 8)", panel, steps)
-        }
-    }
-}
-
-private extension NotchPreviewEffect {
-    var motionPhase: NotchIslandPhase {
-        switch self {
-        case .expand: .expanded
-        case .hover: .hoverPeek
-        case .collapse: .collapsed
-        case .focusWork, .focusDND, .focusOff, .powerConnected, .powerDisconnected, .capsOn, .capsOff: .focusHUD
-        case .notification, .notificationPair, .notificationBurst, .alert: .notificationStack
-        case .schedule, .countdown: .schedulePeek
-        case .usbDrive, .usbIPhone, .usbIPad, .usbDevice, .usbEject, .usbDisconnect, .usbUnsafeRemoval, .displayConnect, .displayDisconnect: .usbConnection
-        case .headphonesConnect, .airPodsConnect, .airPodsGen4Connect, .airPodsMaxConnect, .beatsConnect: .audioConnection
-        case .airPodsCaseOpen, .airPodsPro3CaseOpen, .airPodsPro1CaseOpen, .airPodsGen4CaseOpen, .airPodsGen3CaseOpen,
-             .airPodsGen1_2CaseOpen, .airPodsMaxShowcase, .powerbeatsPro2CaseOpen, .beatsEarbudsCaseOpen,
-             .beatsSoloBudsCaseOpen, .beatsStudioBudsPlusCaseOpen, .beatsHeadphonesShowcase, .beatsSolo4Showcase,
-             .beatsFlexShowcase, .beatsPillShowcase: .airPodsShowcase
-        case .volumeUp, .volumeMute, .brightnessDisplay: .volumeHUD
-        case .weatherSunny, .weatherRainCold: .weatherGreeting
-        case .privacyCamera, .privacyMic, .privacyScreenRecording, .networkHotspot, .networkOffline,
-             .timerComplete, .processExited, .bluetoothKeyboard, .bluetoothMouse, .batteryLimitReached, .batteryLow, .keepAwakeLowBattery, .airPodsListeningMode: .systemEvent
-        case .dropShelf: .dropShelf
-        case .nowPlaying: .nowPlaying
-        case .downloadProgress, .downloadComplete: .downloadProgress
         }
     }
 }
