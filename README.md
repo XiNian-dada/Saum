@@ -204,11 +204,13 @@ sudo /bin/sh -eu -c '
 ' saum-enroll "$SAUM_PUBLISHER_SHA256"
 ```
 
-登记后可在「风扇」或「电池」页一键安装/升级免密助手；运行 `python3 scripts/test-smc-helper-trust.py` 可在临时目录验证签名与 IPC 身份校验。
+登记后可在「风扇」或「电池」页安装或升级助手。应用更新后，兼容的旧助手可以继续使用。如需换成随应用提供的版本，在「风扇」页的「免密助手已就绪」旁打开「助手选项」，选择「重新安装助手…」。也可在「电池」页展开「调整充电上限」找到同一菜单。重装需要管理员授权，会保留风扇和充电设置。
+
+助手按需运行，空闲约 10 秒后正常退出。自启详情里的「累计启动」包含成功的请求。如果助手出现通信中断提示，可在「电池」或「风扇」页刷新以检查连接。运行 `python3 scripts/test-smc-helper-trust.py` 可在临时目录验证签名与 IPC 身份校验。
 
 ## 性能基准
 
-仓库内置基于真实系统负载并配有受控事件的自动化 Release UI 压测器 `UIBenchmarkRunner`，使用独立 Bundle ID（`dist/SaumBench.app`）运行，不污染日常偏好或触发 macOS 顶栏隐藏保护：
+使用独立的 `dist/SaumBench.app` 运行 `UIBenchmarkRunner`。它采用独立 Bundle ID，隔离日常偏好并跳过系统 SMC 助手探测。基准结合真实系统负载和受控事件，助手告警与恢复使用模拟的启动记录。请勿对日常包运行 `--ui-bench`，以免触发 macOS 顶栏隐藏保护。
 
 ```bash
 # 构建独立基准测试包
@@ -219,15 +221,20 @@ bench_log="$(mktemp -t saum-ui-bench)"
 open -n -g -W --stdout "$bench_log" dist/SaumBench.app --args --ui-bench
 grep -qx 'UI_BENCH_RESULT exitStatus=0' "$bench_log"
 
-# 2. 验证关闭弹窗满 12 秒后的自动内存回收与窗口销毁
+# 2. 验证关闭弹窗满 12 秒后的内容卸载、进程树清空和内存回收
 reclaim_log="$(mktemp -t saum-reclaim)"
 open -n -g -W --stdout "$reclaim_log" dist/SaumBench.app --args --ui-bench=natural_reclaim
 grep -qx 'UI_BENCH_RESULT exitStatus=0' "$reclaim_log"
+grep -q '^NATURAL_RECLAIM_JSON .*"reclaimVerified":true' "$reclaim_log"
 
 # 3. 长时空闲采样，保存输出便于跨版本比较
 dist/SaumBench.app/Contents/MacOS/Saum --ui-bench=idle_profile > candidate.log
 python3 scripts/compare-idle.py candidate.log reference-1.log reference-2.log reference-3.log
 ```
+
+当前版本会复用 `NSPopover`。自然回收测试在关窗后第 13 秒和第 16 秒检查内容是否已卸载、进程树是否已清空，并要求至少一次采样的内存占用比关窗前低 3 MB。即使 `popoverReleasedAt13s` 为 `false`，内容和内存仍可能已按预期回收。
+
+实机验收时还要查看 `UI_BENCH_JSON` 中的 `trusted_apple_devices` 结果。`trusted_device_cards` 使用受控样本。未检测到兼容的 USB 设备或未读到配对设备数据时，实机场景会标为 `skipped`，整套测试仍可能成功退出。
 
 在同一台 Mac、同一系统与显示配置、相近负载下，先用参考版本执行同一条采样命令保存一份或多份日志。基础模式和增强模式各测 60 秒，增强模式打开半岛及网速、GPU、温度和功耗指标。基准环境隔离了实际监听和联网，结果仅适合对比同类测试。
 
@@ -252,6 +259,7 @@ python3 scripts/compare-idle.py candidate.log reference-1.log reference-2.log re
 | 能力 | 默认状态 | 所需权限 | 隐私与资源约束 |
 |:---|:---|:---|:---|
 | 系统监控、USB/显示器、蓝牙键鼠、电量节点、音量与亮度 HUD、隐私提示、文件暂存托盘、网络/热点、计时器、全局快捷键 | 免权限直接可用 | 无 | 本地事件与按需采样，启用隐私指示器后在亮屏时约每 2.5 秒检测一次录屏 |
+| 已信任的 iPhone 和 iPad | 默认关闭，在「设置 → 监控 → 概览卡片」开启 | 设备已通过 USB 连接并信任这台 Mac | 仅在查看概览时刷新型号、系统版本、电池和储存空间信息。关闭功能会清空设备缓存 |
 | Apple Music / Spotify 播放卡片 | 默认开启 | 获取封面、进度与播放控制可触发自动化授权 | 监听播放器通知 |
 | QQ 音乐 / 网易云音乐播放卡片 | 随音乐卡片启用 | 辅助功能 | 从运行中的客户端窗口读取歌曲和歌手，通过该客户端菜单控制播放；请保留可读取的播放器窗口 |
 | 在线专辑封面 | 默认关闭 | 无需额外系统权限 | QQ 音乐和网易云音乐换歌时，按歌名和歌手从当前平台匹配专辑封面 |
