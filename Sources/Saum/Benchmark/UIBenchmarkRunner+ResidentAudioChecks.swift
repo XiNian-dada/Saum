@@ -15,9 +15,18 @@ extension UIBenchmarkRunner {
               let right = screen.auxiliaryTopRightArea else { return false }
         let model = controller.model
         let savedReduceMotion = model.reduceAudioPreviewMotion
+        // This sequence measures automatic dismissal without hover. Real pointer entry
+        // deliberately holds a card open. The pointer scenario exercises that path.
+        let restorePointerMonitors = controller.localMouseMoveMonitor != nil
+        if restorePointerMonitors { controller.removePointerMonitors() }
+        controller.isPointerInsideIsland = false
         defer {
             controller.previewCollapse()
             model.reduceAudioPreviewMotion = savedReduceMotion
+            if restorePointerMonitors && controller.isSurfaceActive {
+                controller.installPointerMonitors()
+                controller.syncPointerTracking(evaluatePointer: false)
+            }
         }
         model.reduceAudioPreviewMotion = false
         let systemReduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -303,7 +312,11 @@ extension UIBenchmarkRunner {
             while model.phase == .audioConnection, ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(40))
             }
-            return model.phase == .collapsed && model.audioNotice == nil
+            let dismissed = model.phase == .collapsed && model.audioNotice == nil
+            if !dismissed {
+                log("AUDIO_DISMISS_FAILED phase=\(model.phase) pointerInside=\(controller.isPointerInsideIsland) pending=\(controller.pendingAudio != nil)")
+            }
+            return dismissed
         }
 
         var lateReturnsVerified = false
@@ -358,15 +371,17 @@ extension UIBenchmarkRunner {
                 controller.updateAudioEvent(rapidLeft)
                 model.audioWingWidth = clearWing
                 let rapidShownAt = controller.audioShownAt
+                let rapidStarted = rapidShownAt != nil && model.phase == .audioConnection && model.audioNotice == rapidLeft
                 try? await Task.sleep(until: rapidStart.advanced(by: .milliseconds(60)), clock: .continuous)
                 controller.updateAudioEvent(rapidRight)
-                let rapidKeptCard = model.phase == .audioConnection && controller.audioShownAt == rapidShownAt
+                let rapidKeptCard = rapidStarted && model.phase == .audioConnection && model.audioNotice == rapidRight
+                    && controller.audioShownAt == rapidShownAt
                 // At 340ms: left has descended into the case while right is still visibly lifted (not interrupted).
                 try? await Task.sleep(until: rapidStart.advanced(by: .milliseconds(340)), clock: .continuous)
                 let midSequentialPose = await verifyPlacement(
                     "27_rapid_return_left_first",
-                    leftLifted: systemReduceMotion ? false : false,
-                    rightLifted: systemReduceMotion ? false : true,
+                    leftLifted: false,
+                    rightLifted: !systemReduceMotion,
                     lidOpen: !systemReduceMotion
                 )
                 // After right descends and lid shuts (~1060ms), both ears are seated with lid closed.
