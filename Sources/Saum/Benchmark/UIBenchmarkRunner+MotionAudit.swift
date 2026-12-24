@@ -299,8 +299,9 @@ extension UIBenchmarkRunner {
         panel.backgroundColor = .clear
         panel.ignoresMouseEvents = true
         panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.contentView = NSHostingView(rootView: view)
+        // A desktop transition can move a floating panel out of its recording.
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.contentView = makeAuditHostingView(view, size: NSSize(width: width, height: height), appearance: nil)
         panel.orderFrontRegardless()
         return panel
     }

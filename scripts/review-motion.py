@@ -55,7 +55,7 @@ def capture(folder):
     return log
 
 
-def decode(path):
+def decode(path, *, filled_from=None):
     video = cv2.VideoCapture(str(path))
     previous = None
     times, changes = [], []
@@ -75,6 +75,13 @@ def decode(path):
             sample = cv2.resize(image, (640, 360), interpolation=cv2.INTER_LINEAR)
             if persistent and blank_at is None and cv2.meanStdDev(sample)[1].max() < 2:
                 blank_at = pts
+            if filled_from is not None and pts >= filled_from and blank_at is None:
+                # These panels fill the frame apart from rounded corners. A moving
+                # window can expose the recording matte without going fully blank.
+                # BGR range around motionCaptureMatteColor, allowing for H.264.
+                matte = cv2.inRange(sample, (110, 90, 70), (134, 114, 94))
+                if cv2.countNonZero(matte) > matte.size // 4:
+                    blank_at = pts
             if previous is not None:
                 difference = cv2.absdiff(previous, sample)
                 if cv2.countNonZero(cv2.inRange(difference, (0, 0, 0), (10, 10, 10))) <= 640 * 360 - 16:
@@ -120,9 +127,15 @@ def analyze(folder, log):
         steps = events[name]
         if not steps:
             continue
-        times, changes, blank_at = decode(folder / (name + ".mp4"))
+        filled_from = None
+        if name in {"clipboard", "clipboard-details", "accessibility"}:
+            filled_from = 0
+        elif name == "permissions":
+            # The fixture starts empty, then mounts the welcome screen.
+            filled_from = next((t for label, t in steps if label == "permissions"), None)
+        times, changes, blank_at = decode(folder / (name + ".mp4"), filled_from=filled_from)
         if blank_at is not None:
-            errors.append(f"{name}: window disappeared at {blank_at:.3f}s")
+            errors.append(f"{name}: window disappeared or was clipped at {blank_at:.3f}s")
         # ScreenCaptureKit can stop emitting frames before a final state assertion.
         actions = [(i, label, start) for i, (label, start) in enumerate(steps) if is_action(label)]
         if (not changes or not actions or times[-1] < actions[-1][2] - 0.12 or any(a > b for a, b in zip(times, times[1:]))

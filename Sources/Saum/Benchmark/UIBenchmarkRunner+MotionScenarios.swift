@@ -221,21 +221,39 @@ extension UIBenchmarkRunner {
 
     func motionOnboardingPermissions() async {
         // The daily onboarding window skips granted permissions. Exercise the optional page with a local model.
+        let state = appState
+        let restorePrefs = benchmarkRestoration(state, \.prefs)
+        let restoreAccess = benchmarkRestoration(state, \.hasAccessibilityPermission)
+        defer {
+            restoreAccess()
+            restorePrefs()
+        }
+        var prefs = state.prefs
+        prefs.menuBarShelfMode = .bartenderBar
+        prefs.notchIslandEnabled = true
+        prefs.notchShowCalendar = true
+        prefs.notchShowWeatherGreeting = true
+        prefs.weatherLocationMode = .automatic
+        state.prefs = prefs
+        state.hasAccessibilityPermission = false
         let model = OnboardingModel()
-        model.permissions = [.screenRecording, .accessibility, .calendar, .location]
-        let panel = motionPanel(Color.clear, width: 720, height: 648)
+        model.permissions = OnboardingPermission.relevant(to: prefs, hasHardwareNotch: true)
+        let size = NSSize(width: 720, height: 648)
+        let panel = motionPanel(Color.clear, width: size.width, height: size.height)
         panel.backgroundColor = .windowBackgroundColor
         defer { panel.close() }
-        let state = appState
-        let restoreAccess = benchmarkRestoration(state, \.hasAccessibilityPermission)
-        defer { restoreAccess() }
-        state.hasAccessibilityPermission = false
         await motionPause(260)
         await recordMotion("permissions", panel, [
             (380, "entrance", {
-                panel.contentView = NSHostingView(rootView: OnboardingView(state: state, model: model, onSkip: {}, onComplete: {}))
+                let page = OnboardingView(state: state, model: model, onSkip: {}, onComplete: {})
+                self.checkBenchmark(model.permissions.contains(.accessibility) && !page.accessibilityReason.isEmpty,
+                                    "Onboarding must explain why accessibility is requested")
+                panel.contentView = self.makeAuditHostingView(page, size: size, appearance: panel.appearance)
             }),
-            (950, "permissions", { model.select(.permissions) }),
+            (950, "permissions", {
+                self.checkBenchmark(panel.contentView?.bounds.size == size, "Onboarding capture canvas changed after mounting")
+                model.select(.permissions)
+            }),
             (750, "granted", { state.hasAccessibilityPermission = true }),
             (550, "ready", { model.select(.ready) }),
             (700, "back", {
