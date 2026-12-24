@@ -65,7 +65,11 @@ struct NotchAudioConnectionCard: View {
     }
 
     var body: some View {
-        Group {
+        // Keep one stable host in the accessibility tree across wide and compact
+        // layouts. A conditional Group can distribute the identifier to branch
+        // descendants, which made the live readout disappear from AX during
+        // rapid preview transitions.
+        ZStack {
             if let wingWidth {
                 VStack(spacing: 0) {
                     NotchWingLayout(wing: wingWidth, cutout: notchWidth, height: notchHeight) {
