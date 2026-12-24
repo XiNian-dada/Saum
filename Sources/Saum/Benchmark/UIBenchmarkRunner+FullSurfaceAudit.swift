@@ -70,7 +70,10 @@ extension UIBenchmarkRunner {
             (true, "dark", NSColor(calibratedWhite: 0.12, alpha: 1), NSColor.white),
             (false, "light", NSColor(calibratedWhite: 0.94, alpha: 1), NSColor.black)
         ] {
-            guard let bitmap = makeBitmap(width: cellWidth * CGFloat(columns), height: cellHeight * CGFloat(rows)) else { continue }
+            guard let bitmap = makeBitmap(width: cellWidth * CGFloat(columns), height: cellHeight * CGFloat(rows)) else {
+                recordAssertionFailure("Could not allocate menu bar icon sheet appearance=\(suffix)")
+                continue
+            }
             bitmap.size = NSSize(width: cellWidth * CGFloat(columns), height: cellHeight * CGFloat(rows))
             withBenchmarkBitmapContext(bitmap) {
                 background.setFill()
@@ -126,6 +129,8 @@ extension UIBenchmarkRunner {
                 }
             }
             saveBitmap(bitmap, name: "fs_01_menubar_strips.png")
+        } else {
+            recordAssertionFailure("Could not allocate menu bar strip sheet")
         }
     }
 
@@ -381,10 +386,12 @@ extension UIBenchmarkRunner {
             (.appearance, "appearance"), (.notch, "notch"), (.clipboard, "clipboard")
         ]
         appState.showSettings = true
-        let preferencesBeforeProfileFixture = appState.prefs
         for (section, name) in sections {
             appState.selectedSettingsSection = section
-            let preferencesBeforeNotchPreview = appState.prefs
+            let savedPreferences = appState.prefs
+            defer {
+                if section == .general || section == .notch { appState.prefs = savedPreferences }
+            }
             if section == .notch {
                 var previewPreferences = appState.prefs
                 previewPreferences.notchIslandEnabled = true
@@ -395,22 +402,22 @@ extension UIBenchmarkRunner {
                 appState.prefs = previewPreferences
             }
             try? await Task.sleep(for: .milliseconds(260))
-            guard let window = featureHooks?.settingsWindowProvider() else { continue }
+            guard let window = featureHooks?.settingsWindowProvider(), let root = window.contentView else {
+                recordAssertionFailure("Missing settings window section=\(name)")
+                continue
+            }
             if section == .general {
                 var profilePreferences = appState.prefs
                 SystemProfilePlanner.apply(.balanced, to: &profilePreferences)
                 appState.prefs = profilePreferences
             }
             await captureWindowSnapshot(window, filename: "fs_04_settings_\(name)_top.png")
-            if let root = window.contentView { _ = scrollActiveScrollViewToBottom(in: root) }
+            if section == .notch {
+                await captureNotchSettingsMiddle(window, in: root)
+            }
+            _ = scrollActiveScrollViewToBottom(in: root)
             try? await Task.sleep(for: .milliseconds(100))
             await captureWindowSnapshot(window, filename: "fs_04_settings_\(name)_bottom.png")
-            if section == .general { appState.prefs = preferencesBeforeProfileFixture }
-            if section == .notch { appState.prefs = preferencesBeforeNotchPreview }
-            if section == .notch, let root = window.contentView {
-                _ = scrollActiveScrollViewToFraction(0.5, in: root)
-                await captureWindowSnapshot(window, filename: "fs_04_settings_notch_middle.png")
-            }
         }
         appState.showSettings = false
         guard let hooks = featureHooks else { return }
@@ -428,10 +435,27 @@ extension UIBenchmarkRunner {
                              (.permissions, "fs_05_onboarding_permissions.png"),
                              (.ready, "fs_05_onboarding_ready.png")] {
             guard hooks.selectOnboardingStep(step) else { continue }
-            try? await Task.sleep(for: .milliseconds(380))
-            if let window = hooks.onboardingWindowProvider() { await captureWindowSnapshot(window, filename: file) }
+            // Allow the last staggered reveal to settle after the page transition.
+            try? await Task.sleep(for: .milliseconds(600))
+            guard let window = hooks.onboardingWindowProvider() else {
+                recordAssertionFailure("Missing onboarding window name=\(file)")
+                continue
+            }
+            await captureWindowSnapshot(window, filename: file)
         }
         hooks.closeOnboarding()
+    }
+
+    private func captureNotchSettingsMiddle(_ window: NSWindow, in root: NSView) async {
+        guard let scroll = findScrollView(in: root), let document = scroll.documentView,
+              scrollBenchmarkScrollView(scroll, to: 0.5) else {
+            recordAssertionFailure("Notch settings preview has no scrollable content")
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(100))
+        let delta = abs(scroll.documentVisibleRect.midY - document.bounds.midY)
+        guard checkBenchmark(appState.prefs.notchIslandEnabled && delta <= 1, "Notch settings midpoint mismatch delta=\(delta)") else { return }
+        await captureWindowSnapshot(window, filename: "fs_04_settings_notch_middle.png")
     }
 
     func scrollActiveScrollViewToFraction(_ fraction: CGFloat, in root: NSView) -> Bool {
@@ -453,12 +477,24 @@ extension UIBenchmarkRunner {
         (text as NSString).draw(at: point, withAttributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: color])
     }
 
-    func captureHostedView<Content: View>(_ content: Content, size: NSSize, appearance: NSAppearance?,
-                                          background: NSColor, filename: String) {
-        let hosting = NSHostingView(rootView: content.frame(width: size.width, height: size.height))
+    func makeAuditHostingView<Content: View>(_ content: Content, size: NSSize, appearance: NSAppearance?) -> NSView {
+        // The capture canvas owns the size, even when the hosted content changes after mounting.
+        let hosting = NSHostingView(rootView: content.frame(width: size.width, height: size.height, alignment: .topLeading).clipped())
+        hosting.sizingOptions = []
         hosting.frame = NSRect(origin: .zero, size: size)
         hosting.appearance = appearance
-        if let bitmap = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
+        return hosting
+    }
+
+    func captureHostedView<Content: View>(_ content: Content, size: NSSize, appearance: NSAppearance?,
+                                          background: NSColor, filename: String) {
+        guard captureDirectory != nil else { return }
+        autoreleasepool {
+            let hosting = makeAuditHostingView(content, size: size, appearance: appearance)
+            guard let bitmap = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
+                recordAssertionFailure("Could not allocate hosted screenshot name=\(filename)")
+                return
+            }
             hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
             withBenchmarkBitmapContext(bitmap) {
                 background.setFill()

@@ -364,10 +364,7 @@ extension UIBenchmarkRunner {
         NSGraphicsContext.restoreGraphicsState()
 
         let filename = "fs_06_notch_\(name).png"
-        guard saveBitmap(output, name: filename, size: view.bounds.size, failureName: filename) else {
-            recordAssertionFailure("Notch capture could not be saved name=\(name)")
-            return
-        }
+        saveBitmap(output, name: filename, size: view.bounds.size)
     }
 
     func countNonBlackPixels(_ bitmap: NSBitmapImageRep, rect: NSRect) -> Int {
@@ -667,18 +664,16 @@ extension UIBenchmarkRunner {
         panel.appearance = appearance
         panel.backgroundColor = background
         panel.isOpaque = true
-        let hosting = NSHostingView(rootView: rootView)
-        hosting.frame = NSRect(origin: .zero, size: size)
+        let hosting = makeAuditHostingView(rootView, size: size, appearance: appearance)
         panel.contentView = hosting
+        defer {
+            panel.orderOut(nil)
+            panel.contentView = nil
+            panel.close()
+        }
         panel.orderFrontRegardless()
         try? await Task.sleep(for: .milliseconds(240))
-        panel.contentView?.layoutSubtreeIfNeeded()
-        panel.displayIfNeeded()
-        if let contentView = panel.contentView {
-            captureViewSnapshot(contentView, filename: filename)
-        }
-        panel.orderOut(nil)
-        panel.close()
+        captureCompositedSnapshot(hosting, filename: filename, background: nil, expectedSize: size)
     }
 }
 

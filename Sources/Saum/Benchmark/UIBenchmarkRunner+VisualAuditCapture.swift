@@ -12,25 +12,31 @@ extension UIBenchmarkRunner {
     @discardableResult
     func saveBitmap(
         _ bitmap: NSBitmapImageRep, name: String, event: String = "CAPTURE_SAVED",
-        size: NSSize? = nil, failureName: String? = nil
+        size: NSSize? = nil, canRetryWithAppKit: Bool = false
     ) -> Bool {
-        guard let directory = captureDirectory,
-              let data = bitmap.representation(using: .png, properties: [:]) else { return false }
+        guard let directory = captureDirectory else { return false }
         let path = directory.appendingPathComponent(name)
-        var writeFailed = false
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try data.write(to: path)
-        } catch {
-            writeFailed = true
+        let saved = autoreleasepool { () -> Bool in
+            guard let data = bitmap.representation(using: .png, properties: [:]) else { return false }
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                try data.write(to: path)
+                return true
+            } catch {
+                return false
+            }
         }
-        if writeFailed, let failureName {
-            log("CAPTURE_WRITE_FAILED \(failureName)")
+        guard saved else {
+            // A WindowServer snapshot can still be recovered by the AppKit path below.
+            if !canRetryWithAppKit {
+                log("CAPTURE_WRITE_FAILED \(name)")
+                recordAssertionFailure("Could not save screenshot name=\(name)")
+            }
             return false
         }
         let dimensions = size.map { " size=\(Int($0.width))x\(Int($0.height))" } ?? ""
         log("\(event) \(path.path)\(dimensions)")
-        return !writeFailed
+        return true
     }
 
     func prepareBenchmarkCapture(_ view: NSView) {
@@ -128,11 +134,10 @@ extension UIBenchmarkRunner {
             let saved = autoreleasepool {
                 let rep = NSBitmapImageRep(cgImage: image)
                 let size = NSSize(width: image.width, height: image.height)
-                guard saveBitmap(rep, name: filename, event: "CAPTURE_SAVED_WINDOW_SERVER", size: size, failureName: filename) else { return false }
-                if let grayscaleFilename, let gray = rep.converting(to: .genericGray, renderingIntent: .perceptual) {
-                    return saveBitmap(gray, name: grayscaleFilename, event: "CAPTURE_SAVED_GRAY", failureName: grayscaleFilename)
-                }
-                return true
+                guard saveBitmap(rep, name: filename, event: "CAPTURE_SAVED_WINDOW_SERVER", size: size, canRetryWithAppKit: true) else { return false }
+                guard let grayscaleFilename else { return true }
+                guard let gray = rep.converting(to: .genericGray, renderingIntent: .perceptual) else { return false }
+                return saveBitmap(gray, name: grayscaleFilename, event: "CAPTURE_SAVED_GRAY", canRetryWithAppKit: true)
             }
             if saved { return }
         }
@@ -153,15 +158,20 @@ extension UIBenchmarkRunner {
         _ view: NSView,
         filename: String,
         background: NSColor?,
-        grayscaleFilename: String? = nil
+        grayscaleFilename: String? = nil,
+        expectedSize: NSSize? = nil
     ) {
-        guard let dir = captureDirectory else { return }
+        guard captureDirectory != nil else { return }
         autoreleasepool {
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             prepareBenchmarkCapture(view)
             let bounds = view.bounds
+            if let expectedSize, bounds.size != expectedSize {
+                recordAssertionFailure("Panel capture size mismatch name=\(filename) expected=\(expectedSize) actual=\(bounds.size)")
+                return
+            }
             guard bounds.width > 1, bounds.height > 1,
                   let rawRep = view.bitmapImageRepForCachingDisplay(in: bounds) else {
+                recordAssertionFailure("AppKit capture unavailable name=\(filename)")
                 return
             }
             view.cacheDisplay(in: bounds, to: rawRep)
@@ -170,7 +180,10 @@ extension UIBenchmarkRunner {
             if let bg = background {
                 let w = rawRep.pixelsWide
                 let h = rawRep.pixelsHigh
-                guard let composited = makeBitmap(width: CGFloat(w), height: CGFloat(h)) else { return }
+                guard let composited = makeBitmap(width: CGFloat(w), height: CGFloat(h)) else {
+                    recordAssertionFailure("Could not allocate screenshot name=\(filename)")
+                    return
+                }
                 let img = NSImage(size: NSSize(width: w, height: h))
                 img.addRepresentation(rawRep)
                 withBenchmarkBitmapContext(composited) {
@@ -185,10 +198,12 @@ extension UIBenchmarkRunner {
 
             saveBitmap(finalRep, name: filename, size: bounds.size)
 
-            if let grayName = grayscaleFilename,
-               let grayRep = finalRep.converting(to: .genericGray, renderingIntent: .perceptual) {
-                saveBitmap(grayRep, name: grayName, event: "CAPTURE_SAVED_GRAY")
+            guard let grayName = grayscaleFilename else { return }
+            guard let grayRep = finalRep.converting(to: .genericGray, renderingIntent: .perceptual) else {
+                recordAssertionFailure("Could not convert screenshot to grayscale name=\(grayName)")
+                return
             }
+            saveBitmap(grayRep, name: grayName, event: "CAPTURE_SAVED_GRAY")
         }
     }
 

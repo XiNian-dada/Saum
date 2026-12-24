@@ -54,7 +54,7 @@ extension UIBenchmarkRunner {
             if captureDirectory != nil {
                 let event = frame.windowServer ? "CAPTURE_SAVED_WINDOW_SERVER" : "CAPTURE_SAVED"
                 let size = NSSize(width: frame.bitmap.pixelsWide, height: frame.bitmap.pixelsHigh)
-                saveBitmap(frame.bitmap, name: filename, event: event, size: size, failureName: filename)
+                saveBitmap(frame.bitmap, name: filename, event: event, size: size)
             }
             return frame
         }
