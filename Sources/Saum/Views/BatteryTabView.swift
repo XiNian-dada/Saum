@@ -37,6 +37,8 @@ struct BatteryTabView: View {
                 if !state.isSMCHelperInstalled || state.helperNeedsUpgrade {
                     HardwareHelperPrompt(state: state, missingHint: "battery.msg.limit_requires_helper")
                         .transition(reduceMotion ? .opacity : .appleReveal)
+                } else if state.helperIsReady && !bat.supportsChargeControl {
+                    SurfaceCard(padding: 14) { HardwareHelperReadyRow(state: state) }
                 }
 
                 powerFlowCard(bat)
@@ -53,6 +55,8 @@ struct BatteryTabView: View {
         }
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.isAlDenteRunning)
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.isSMCHelperInstalled)
+        .onAppear { state.motionBindings?.batteryLimitEditor = $showLimitEditor }
+        .onDisappear { state.motionBindings?.batteryLimitEditor = nil }
         .confirmationDialog(
             state.t("battery.confirm.title"),
             isPresented: Binding(get: { pendingChange != nil }, set: { if !$0 { pendingChange = nil } }),
@@ -279,6 +283,9 @@ struct BatteryTabView: View {
                                 .font(.subheadline)
                                 .foregroundStyle(Color.readableSecondary)
                                 .monospacedDigit()
+                        }
+                        if state.helperIsReady {
+                            HardwareHelperReadyRow(state: state)
                         }
                     }
                     .transition(reduceMotion ? .opacity : .appleReveal)

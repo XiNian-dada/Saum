@@ -445,21 +445,7 @@ struct FansTabView: View {
 
                 if state.helperIsReady {
                     SaumHairlineDivider()
-
-                    HStack(spacing: 6) {
-                        Image(systemName: "bolt.shield.fill")
-                            .font(.caption)
-                            .foregroundStyle(SaumPalette.normal)
-                        Text(state.t("fans.helper.installed_title"))
-                            .font(.subheadline)
-                            .foregroundStyle(Color.readableSecondary)
-                        Spacer()
-                        if state.isManagingHelper {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            HardwareHelperMenu(state: state)
-                        }
-                    }
+                    HardwareHelperReadyRow(state: state)
                 }
 
                 if let msg = state.fanActionMessage {

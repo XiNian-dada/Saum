@@ -7,13 +7,14 @@ import SaumCore
 
 private let motionCaptureMatteColor = CGColor(red: 0.32, green: 0.40, blue: 0.48, alpha: 1)
 
-// Only the motion runner attaches these bindings. SwiftUI does not expose every
+// Only visual benchmarks attach these bindings. SwiftUI does not expose every
 // hosted button through an in-process NSAccessibilityProtocol traversal.
 @MainActor
 final class MotionBindings {
     var pausesAudits = false
     var report: Binding<Bool>?
     var expandedAnomaly: Binding<String?>?
+    var batteryLimitEditor: Binding<Bool>?
     var settingsPreview: Binding<Bool>?
     var fanDraft: MotionFanDraft?
     var startup: (toggle: (String) -> Void, expanded: Binding<Set<String>>)?

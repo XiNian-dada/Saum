@@ -30,6 +30,7 @@ struct HardwareHelperPrompt: View {
                     }
                     .compactPillButton(.prominent)
                     .fixedSize()
+                    .disabled(state.systemProfileBusy)
                     if upgrade { HardwareHelperMenu(state: state) }
                 }
             }
@@ -37,15 +38,43 @@ struct HardwareHelperPrompt: View {
     }
 }
 
-struct HardwareHelperMenu: View {
+struct HardwareHelperReadyRow: View {
     let state: AppState
-    @State private var confirmingRemoval = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "bolt.shield.fill")
+                .font(.caption)
+                .foregroundStyle(SaumPalette.normal)
+                .accessibilityHidden(true)
+            Text(state.t(state.isManagingHelper ? "fans.helper.managing" : "fans.helper.installed_title"))
+                .font(.subheadline)
+                .foregroundStyle(Color.readableSecondary)
+            Spacer()
+            if state.isManagingHelper {
+                ProgressView().controlSize(.mini)
+            } else {
+                HardwareHelperMenu(state: state)
+            }
+        }
+    }
+}
+
+private struct HardwareHelperMenu: View {
+    let state: AppState
+    private enum Action { case reinstall, remove }
+    @State private var pending: Action?
 
     var body: some View {
         Menu {
-            Button(state.t("fans.helper.uninstall"), role: .destructive) { confirmingRemoval = true }
+            if state.helperIsReady {
+                Button(state.t("fans.helper.reinstall_menu")) { pending = .reinstall }
+                Divider()
+            }
+            Button(state.t("fans.helper.uninstall"), role: .destructive) { pending = .remove }
         } label: {
-            Image(systemName: "ellipsis.circle")
+            Label(state.t("fans.helper.options"), systemImage: "ellipsis.circle")
+                .labelStyle(.iconOnly)
                 .font(.body)
                 .frame(width: 24, height: 24)
                 .contentShape(Rectangle())
@@ -54,13 +83,25 @@ struct HardwareHelperMenu: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .disabled(state.systemProfileBusy)
+        .accessibilityIdentifier("smc.helper.options")
         .accessibilityLabel(state.t("fans.helper.options"))
         .help(state.t("fans.helper.options"))
-        .confirmationDialog(state.t("fans.helper.remove_title"), isPresented: $confirmingRemoval) {
-            Button(state.t("fans.helper.uninstall"), role: .destructive) { state.uninstallSMCHelper() }
+        .confirmationDialog(
+            state.t(pending == .reinstall ? "fans.helper.reinstall_title" : "fans.helper.remove_title"),
+            isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+            titleVisibility: .visible, presenting: pending
+        ) { action in
+            switch action {
+            case .reinstall:
+                Button(state.t("fans.helper.reinstall")) { state.installSMCHelper() }
+                    .disabled(state.systemProfileBusy || !state.helperIsReady)
+            case .remove:
+                Button(state.t("fans.helper.uninstall"), role: .destructive) { state.uninstallSMCHelper() }
+                    .disabled(state.systemProfileBusy)
+            }
             Button(state.t("common.cancel"), role: .cancel) {}
-        } message: {
-            Text(state.t("fans.helper.remove_message"))
+        } message: { action in
+            Text(state.t(action == .reinstall ? "fans.helper.reinstall_message" : "fans.helper.remove_message"))
         }
     }
 }

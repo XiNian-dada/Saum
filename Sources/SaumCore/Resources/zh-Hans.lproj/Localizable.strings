@@ -230,6 +230,10 @@
 "fans.helper.upgrade_title" = "硬件控制已暂停";
 "fans.helper.upgrade_subtitle" = "仍可查看监测数据。升级助手后可恢复控制。";
 "fans.helper.options" = "助手选项";
+"fans.helper.reinstall_menu" = "重新安装助手…";
+"fans.helper.reinstall_title" = "重新安装 SMC 助手？";
+"fans.helper.reinstall_message" = "经管理员授权后，Saum 会用随应用提供的版本替换按需运行的助手。风扇和充电设置会保留。";
+"fans.helper.reinstall" = "重新安装";
 "fans.helper.remove_title" = "卸载助手？";
 "fans.helper.remove_message" = "Saum 会先将风扇和充电交还系统自动控制，再卸载助手。";
 "fans.control.title" = "手动风扇控制";

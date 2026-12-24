@@ -146,7 +146,7 @@ final class UIBenchmarkRunner {
             exit(2)
         }
         log("UI_BENCH_START pid=\(pid) filter=\(filter ?? "all")")
-        if filter == "motion_audit" { appState.motionBindings = MotionBindings() }
+        if filter == "motion_audit" || filter == "full_surface_audit" { appState.motionBindings = MotionBindings() }
 
         // Open popover and let real async AppState samplers (vitals, 950+ processes, battery, fans) populate.
         try? await Task.sleep(for: .milliseconds(200))
@@ -179,6 +179,7 @@ final class UIBenchmarkRunner {
 
         if filter == "full_surface_audit" {
             await runFullSurfaceAudit()
+            appState.motionBindings = nil
             log("FULL_SURFACE_AUDIT_DONE")
             await beforeExit()
             exit(exitStatus)

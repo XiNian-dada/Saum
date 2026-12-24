@@ -230,6 +230,10 @@
 "fans.helper.upgrade_title" = "Hardware controls paused";
 "fans.helper.upgrade_subtitle" = "Monitoring is still available. Upgrade the helper to resume control.";
 "fans.helper.options" = "Helper options";
+"fans.helper.reinstall_menu" = "Reinstall Helper…";
+"fans.helper.reinstall_title" = "Reinstall the SMC helper?";
+"fans.helper.reinstall_message" = "With administrator approval, Saum will replace the on-demand helper with the version included in this app. Your fan and charging settings will be kept.";
+"fans.helper.reinstall" = "Reinstall";
 "fans.helper.remove_title" = "Uninstall the helper?";
 "fans.helper.remove_message" = "Saum will restore automatic fan and charging control before uninstalling the helper.";
 "fans.control.title" = "Manual Fan Control";
