@@ -146,10 +146,13 @@
 "startup.scope.user" = "用户代理";
 "startup.scope.global_agent" = "全局代理";
 "startup.scope.daemon" = "系统守护进程";
-"startup.badge.crash_loop_fmt" = "崩溃循环 ×%d (%d)";
+"startup.badge.crash_loop_fmt" = "疑似反复退出 · %@";
 "startup.badge.broken" = "plist 损坏";
 "startup.badge.missing" = "文件缺失";
 "startup.badge.exit_fmt" = "退出码 %d";
+"startup.exit.signal_fmt" = "信号 %llu";
+"startup.exit.sigpipe" = "通信中断（SIGPIPE）";
+"startup.smc_helper" = "Saum SMC 助手";
 "startup.badge.disabled" = "已禁用";
 "startup.badge.running" = "运行中";
 "startup.badge.loaded" = "已加载";
@@ -158,7 +161,7 @@
 "startup.badge.enablement_unknown" = "启用状态未知";
 "startup.missing_binary_fmt" = "缺失目标文件：%@";
 "startup.pid_fmt" = "PID %d";
-"startup.runs_fmt" = "启动次数=%d";
+"startup.runs_fmt" = "累计启动 %d 次";
 "startup.reveal_plist" = "在访达中显示配置文件";
 "startup.enable" = "启用";
 "startup.disable" = "禁用";
@@ -280,12 +283,11 @@
 
 "anomaly.cpu.title_fmt" = "高 CPU 占用：%@ (%d)";
 "anomaly.cpu.detail_fmt" = "CPU %.0f%% 已持续 %@";
-"anomaly.startup.loop.title_fmt" = "自启项崩溃循环：%@";
-"anomaly.startup.loop.detail_fmt" = "已重启 %d 次（上次退出码 %d）";
+"anomaly.startup.loop.title_fmt" = "%@ 可能在反复退出";
+"anomaly.startup.loop.detail_fmt" = "累计启动 %d 次 · %@";
 "anomaly.startup.broken.title_fmt" = "plist 文件损坏：%@";
 "anomaly.startup.missing.title_fmt" = "自启目标文件缺失：%@";
-"anomaly.startup.exit.title_fmt" = "自启项异常退出：%@";
-"anomaly.startup.exit.detail_fmt" = "上次退出码 %d";
+"anomaly.startup.exit.title_fmt" = "%@ 上次异常退出";
 "anomaly.mem.crit.title" = "内存压力严重";
 "anomaly.mem.crit.detail_fmt" = "已用交换内存 %@";
 "anomaly.mem.warn.title" = "内存压力偏高";
@@ -567,10 +569,11 @@
 "anomaly.advice.mem_swap_normal" = "当前内存压力正常，系统已将不活跃数据移至交换内存；若无卡顿可暂缓提醒，或按内存排行检查高占用应用。";
 "anomaly.advice.disk_low" = "可用磁盘空间偏低会影响系统更新与交换内存，建议扫描开发缓存、清理大日志或打开系统储存设置。";
 "anomaly.advice.disk_write" = "检测到持续高磁盘写入，可能是构建、索引或同步任务所致，可排查活跃进程或暂缓提醒。";
-"anomaly.advice.startup_loop" = "该自启服务反复异常退出，可能持续消耗资源。建议禁用该自启项，或定位 plist 排查原因。";
+"anomaly.advice.startup_loop" = "系统可能正在重新启动此服务。请查看自启项详情并检查配置。";
 "anomaly.advice.startup_broken" = "自启配置文件无法正常解析，建议在访达中定位检查或清理残留 plist。";
 "anomaly.advice.startup_missing" = "对应的可执行文件已不存在，通常是卸载残留，建议禁用并清理该 plist。";
-"anomaly.advice.startup_exit" = "该自启项上次退出返回了非零状态码，可定位配置排查、禁用或忽略。";
+"anomaly.advice.startup_exit" = "请刷新自启列表。若再次异常退出，可在详情中查看配置文件。";
+"anomaly.advice.smc_helper_exit" = "助手按需运行。请在「电池」或「风扇」页刷新，检查硬件控制是否可用。";
 "anomaly.advice.port" = "网络可达性取决于路由和防火墙规则。可查看对应进程，或信任符合预期的监听项。";
 "anomaly.advice.log" = "该日志文件占用空间较大，建议在访达中定位确认是否可清理。";
 

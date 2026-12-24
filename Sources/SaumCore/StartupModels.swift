@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 // MARK: - Launchd Startup Agent & Daemon Models
@@ -79,6 +80,13 @@ public enum StartupIssue: Sendable, Equatable {
         severity != .healthy
     }
 
+    /// launchctl reports signal termination as a negative status. Keep the signal distinct from an exit code.
+    public static func exitDescription(_ code: Int, language: AppLanguage) -> String {
+        if code == -Int(SIGPIPE) { return L10n.string("startup.exit.sigpipe", language: language) }
+        if code < 0 { return L10n.format("startup.exit.signal_fmt", language: language, code.magnitude) }
+        return L10n.format("startup.badge.exit_fmt", language: language, code)
+    }
+
     public var severity: HealthLevel {
         switch self {
         case .none: return .healthy
@@ -107,6 +115,7 @@ public struct StartupItem: Sendable, Identifiable, Equatable {
     public let isThirdParty: Bool
 
     public var domain: StartupDomain { scope.domain }
+    public var isSMCHelper: Bool { domain == .system && label == SMCHelperProtocol.helperLabel }
     public var isLoaded: Bool { runtimeState == .loaded || runtimeState == .running }
     public var isRunning: Bool { runtimeState == .running }
     public var isDisabled: Bool { enablement == .disabled }
@@ -210,13 +219,15 @@ public struct StartupItem: Sendable, Identifiable, Equatable {
 
     /// Resolves display identities for a list of startup items, adding a compact suffix from `label`
     /// ONLY when multiple items share the same display title with distinct launchd labels.
-    public static func resolvedDisplayIdentities(for items: [StartupItem]) -> [String: DisplayIdentity] {
+    public static func resolvedDisplayIdentities(for items: [StartupItem], language: AppLanguage = .system) -> [String: DisplayIdentity] {
         var bases: [String: (title: String, identifier: String?)] = [:]
         bases.reserveCapacity(items.count)
         var groupsByTitle: [String: [StartupItem]] = [:]
 
         for item in items {
-            let base = item.baseDisplayIdentity
+            let base: (title: String, identifier: String?) = item.isSMCHelper
+                ? (L10n.string("startup.smc_helper", language: language), item.label)
+                : item.baseDisplayIdentity
             bases[item.id] = base
             groupsByTitle[base.title.lowercased(), default: []].append(item)
         }

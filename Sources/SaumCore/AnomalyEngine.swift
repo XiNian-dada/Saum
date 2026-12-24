@@ -241,6 +241,7 @@ public enum AnomalyEngine {
                 canToggle: item.canToggleInUserDomain && !item.isDisabled
             )
             let muteKey = startupMuteKey(label: item.label)
+            let name = item.isSMCHelper ? L10n.string("startup.smc_helper", language: language) : item.label
             switch item.issue {
             case .none:
                 break
@@ -250,8 +251,8 @@ public enum AnomalyEngine {
                         id: "startup-loop-\(item.id)",
                         muteKey: muteKey,
                         severity: .critical,
-                        title: L10n.format("anomaly.startup.loop.title_fmt", language: language, item.label),
-                        detail: L10n.format("anomaly.startup.loop.detail_fmt", language: language, runs, exitCode),
+                        title: L10n.format("anomaly.startup.loop.title_fmt", language: language, name),
+                        detail: L10n.format("anomaly.startup.loop.detail_fmt", language: language, runs, StartupIssue.exitDescription(exitCode, language: language)),
                         advice: L10n.string("anomaly.advice.startup_loop", language: language),
                         category: .startup,
                         target: target
@@ -263,7 +264,7 @@ public enum AnomalyEngine {
                         id: "startup-broken-\(item.id)",
                         muteKey: muteKey,
                         severity: .warning,
-                        title: L10n.format("anomaly.startup.broken.title_fmt", language: language, item.label),
+                        title: L10n.format("anomaly.startup.broken.title_fmt", language: language, name),
                         detail: reason,
                         advice: L10n.string("anomaly.advice.startup_broken", language: language),
                         category: .startup,
@@ -276,7 +277,7 @@ public enum AnomalyEngine {
                         id: "startup-missing-\(item.id)",
                         muteKey: muteKey,
                         severity: .warning,
-                        title: L10n.format("anomaly.startup.missing.title_fmt", language: language, item.label),
+                        title: L10n.format("anomaly.startup.missing.title_fmt", language: language, name),
                         detail: path,
                         advice: L10n.string("anomaly.advice.startup_missing", language: language),
                         category: .startup,
@@ -284,15 +285,16 @@ public enum AnomalyEngine {
                     )
                 )
             case .nonZeroExit(let code):
-                if code != -9 {
+                if item.issue.hasProblem {
+                    let advice = item.isSMCHelper ? "anomaly.advice.smc_helper_exit" : "anomaly.advice.startup_exit"
                     anomalies.append(
                         Anomaly(
                             id: "startup-exit-\(item.id)",
                             muteKey: muteKey,
                             severity: .warning,
-                            title: L10n.format("anomaly.startup.exit.title_fmt", language: language, item.label),
-                            detail: L10n.format("anomaly.startup.exit.detail_fmt", language: language, code),
-                            advice: L10n.string("anomaly.advice.startup_exit", language: language),
+                            title: L10n.format("anomaly.startup.exit.title_fmt", language: language, name),
+                            detail: StartupIssue.exitDescription(code, language: language),
+                            advice: L10n.string(advice, language: language),
                             category: .startup,
                             target: target
                         )

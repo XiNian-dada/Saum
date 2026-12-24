@@ -342,7 +342,7 @@ struct StartupTabView: View {
     private static func makeSearchEntries(
         from items: [StartupItem], language: AppLanguage, includeNormalizedSearch: Bool
     ) -> (entries: [StartupSearchEntry], issueCount: Int) {
-        let identities = StartupItem.resolvedDisplayIdentities(for: items)
+        let identities = StartupItem.resolvedDisplayIdentities(for: items, language: language)
         var entries: [StartupSearchEntry] = []
         entries.reserveCapacity(items.count)
         var issues = 0
@@ -351,7 +351,7 @@ struct StartupTabView: View {
             let identity = identities[item.id] ?? StartupItem.DisplayIdentity(
                 title: item.baseDisplayIdentity.title, identifier: item.baseDisplayIdentity.identifier, disambiguator: nil
             )
-            let folded = includeNormalizedSearch ? searchText(for: item) : nil
+            let folded = includeNormalizedSearch ? searchText(for: item, title: identity.title) : nil
             entries.append(StartupSearchEntry(
                 item: item, normalizedSearchText: folded, identity: identity,
                 scopeText: item.scope.localizedDisplayName(language: language),
@@ -365,12 +365,12 @@ struct StartupTabView: View {
     private static func populateNormalizedSearchText(_ entries: inout [StartupSearchEntry]) {
         for idx in entries.indices where entries[idx].normalizedSearchText == nil {
             let item = entries[idx].item
-            entries[idx].normalizedSearchText = searchText(for: item)
+            entries[idx].normalizedSearchText = searchText(for: item, title: entries[idx].identity.title)
         }
     }
 
-    private static func searchText(for item: StartupItem) -> String {
-        normalize("\(item.label) \(item.plistPath) \(item.executablePath ?? "")")
+    private static func searchText(for item: StartupItem, title: String) -> String {
+        normalize("\(title) \(item.label) \(item.plistPath) \(item.executablePath ?? "")")
     }
 
     private static func filter(_ entries: [StartupSearchEntry], trimmedQuery: String) -> (items: [StartupSearchEntry], issueCount: Int) {
@@ -391,14 +391,14 @@ struct StartupTabView: View {
 
     private func problemBadge(for item: StartupItem) -> (text: String, color: Color)? {
         switch item.issue {
-        case .crashLoop(let runs, let exitCode):
-            return (state.f("startup.badge.crash_loop_fmt", runs, exitCode), SaumPalette.critical)
+        case .crashLoop(_, let exitCode):
+            return (state.f("startup.badge.crash_loop_fmt", StartupIssue.exitDescription(exitCode, language: state.language)), SaumPalette.critical)
         case .brokenPlist:
             return (state.t("startup.badge.broken"), SaumPalette.warning)
         case .missingExecutable:
             return (state.t("startup.badge.missing"), SaumPalette.warning)
         case .nonZeroExit(let code):
-            return code == -9 ? nil : (state.f("startup.badge.exit_fmt", code), SaumPalette.warning)
+            return item.issue.hasProblem ? (StartupIssue.exitDescription(code, language: state.language), SaumPalette.warning) : nil
         case .none:
             return nil
         }

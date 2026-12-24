@@ -146,10 +146,13 @@
 "startup.scope.user" = "User Agent";
 "startup.scope.global_agent" = "Global Agent";
 "startup.scope.daemon" = "System Daemon";
-"startup.badge.crash_loop_fmt" = "Crash Loop ×%d (%d)";
+"startup.badge.crash_loop_fmt" = "Possible loop · %@";
 "startup.badge.broken" = "Broken Plist";
 "startup.badge.missing" = "Missing Binary";
 "startup.badge.exit_fmt" = "Exit %d";
+"startup.exit.signal_fmt" = "Signal %llu";
+"startup.exit.sigpipe" = "Broken pipe (SIGPIPE)";
+"startup.smc_helper" = "Saum SMC Helper";
 "startup.badge.disabled" = "Disabled";
 "startup.badge.running" = "Running";
 "startup.badge.loaded" = "Loaded";
@@ -158,7 +161,7 @@
 "startup.badge.enablement_unknown" = "Enablement unknown";
 "startup.missing_binary_fmt" = "Missing binary: %@";
 "startup.pid_fmt" = "PID %d";
-"startup.runs_fmt" = "runs=%d";
+"startup.runs_fmt" = "Total launches %d";
 "startup.reveal_plist" = "Show Config File in Finder";
 "startup.enable" = "Enable";
 "startup.disable" = "Disable";
@@ -280,12 +283,11 @@
 
 "anomaly.cpu.title_fmt" = "Runaway CPU: %@ (%d)";
 "anomaly.cpu.detail_fmt" = "%.0f%% CPU sustained for %@";
-"anomaly.startup.loop.title_fmt" = "LaunchAgent crash loop: %@";
-"anomaly.startup.loop.detail_fmt" = "Respawned %d times (last exit %d)";
+"anomaly.startup.loop.title_fmt" = "%@ may be restarting repeatedly";
+"anomaly.startup.loop.detail_fmt" = "Total launches %d · %@";
 "anomaly.startup.broken.title_fmt" = "Corrupt plist: %@";
 "anomaly.startup.missing.title_fmt" = "Missing binary: %@";
-"anomaly.startup.exit.title_fmt" = "Non-zero exit: %@";
-"anomaly.startup.exit.detail_fmt" = "Last exit code %d";
+"anomaly.startup.exit.title_fmt" = "%@ exited unexpectedly";
 "anomaly.mem.crit.title" = "Critical memory pressure";
 "anomaly.mem.crit.detail_fmt" = "Swap used %@";
 "anomaly.mem.warn.title" = "Elevated memory pressure";
@@ -567,10 +569,11 @@
 "anomaly.advice.mem_swap_normal" = "Memory pressure is currently normal while macOS holds inactive pages in swap. Inspect top RAM apps or snooze if performance feels smooth.";
 "anomaly.advice.disk_low" = "Low free disk space affects updates and swap. Scan dev caches, check large logs, or open Storage settings.";
 "anomaly.advice.disk_write" = "Sustained disk writes detected (often builds, indexing, or sync). Check active processes or snooze if expected.";
-"anomaly.advice.startup_loop" = "This launch item is repeatedly restarting after errors. Disable it safely or reveal its plist to investigate.";
+"anomaly.advice.startup_loop" = "macOS may be restarting this service. Open its details and check the configuration file.";
 "anomaly.advice.startup_broken" = "This plist could not be parsed. Reveal it in Finder to inspect or clean up leftovers.";
 "anomaly.advice.startup_missing" = "Target binary is missing, usually left behind by an uninstalled app. Disable or remove its plist.";
-"anomaly.advice.startup_exit" = "This launch item exited with a non-zero status. Reveal its plist, disable it, or ignore.";
+"anomaly.advice.startup_exit" = "Refresh the startup list. If the problem recurs, open the item's details and check its configuration file.";
+"anomaly.advice.smc_helper_exit" = "The helper runs on demand. Refresh the Battery or Fans tab to check whether hardware controls are available.";
 "anomaly.advice.port" = "Network reachability depends on routing and firewall rules. Trust the listener if expected, or inspect its process.";
 "anomaly.advice.log" = "This log file is taking significant disk space. Reveal it in Finder to inspect or trim.";
 

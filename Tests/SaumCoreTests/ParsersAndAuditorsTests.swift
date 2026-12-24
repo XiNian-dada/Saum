@@ -87,6 +87,9 @@ final class ParsersAndAuditorsTests: XCTestCase {
         XCTAssertEqual(summary.state, "spawn scheduled")
         XCTAssertEqual(summary.runs, 157)
         XCTAssertEqual(summary.lastExitCode, 1)
+        XCTAssertEqual(LaunchdAuditor.parseLaunchctlPrintSummary("last terminating signal = Broken pipe: 13").lastExitCode, -13)
+        XCTAssertNil(LaunchdAuditor.parseLaunchctlPrintSummary("last terminating signal = unknown").lastExitCode)
+        XCTAssertNil(LaunchdAuditor.parseLaunchctlPrintSummary("last terminating signal = 0").lastExitCode)
 
         let disabledSample = """
         disabled services = {
@@ -457,7 +460,7 @@ final class ParsersAndAuditorsTests: XCTestCase {
         XCTAssertEqual(entries[1].sustainedHighCPUSeconds, 900)
     }
 
-    func testClassifyLaunchdIssueDistinguishesOnDemandSIGKILLFromCrashLoops() {
+    func testClassifyLaunchdIssueDistinguishesOnDemandExitsFromRespawningServices() {
         // On-demand MachService (like com.sogou.SogouTaskManager): KeepAlive=false, not running,
         // accumulated 15 runs over uptime, last signal SIGKILL (-9) -> NOT a crash loop or alert problem.
         let onDemandSigkill = LaunchdAuditor.classifyIssue(
@@ -508,8 +511,8 @@ final class ParsersAndAuditorsTests: XCTestCase {
         )
         XCTAssertEqual(scheduledLoop, .crashLoop(runs: 4, exitCode: -9))
 
-        // On-demand service failing repeatedly with real non-zero exit code (e.g. 1) -> IS a crash loop.
-        let repeatedError = LaunchdAuditor.classifyIssue(
+        // The launch count includes successful activations. Only the latest exit status is known.
+        let onDemandError = LaunchdAuditor.classifyIssue(
             brokenReason: nil,
             isEmptyPlaceholder: false,
             isDisabled: false,
@@ -521,7 +524,89 @@ final class ParsersAndAuditorsTests: XCTestCase {
             exitCode: 1,
             state: "not running"
         )
-        XCTAssertEqual(repeatedError, .crashLoop(runs: 6, exitCode: 1))
+        XCTAssertEqual(onDemandError, .nonZeroExit(code: 1))
+        XCTAssertEqual(onDemandError.severity, .warning)
+    }
+
+    func testLaunchdLifetimeRunsAreNotAFailureCount() {
+        func classify(_ code: Int?, state: String = "not running", running: Bool = false, missing: Bool = false) -> StartupIssue {
+            LaunchdAuditor.classifyIssue(
+                brokenReason: nil, isEmptyPlaceholder: false, isDisabled: false,
+                executablePath: "/bin/example", executableExists: !missing,
+                keepAlive: false, isRunning: running, runs: 488, exitCode: code, state: state
+            )
+        }
+        XCTAssertEqual(classify(-13), .nonZeroExit(code: -13))
+        XCTAssertEqual(classify(-13).severity, .warning)
+        XCTAssertEqual(classify(-13, state: "spawn scheduled"), .crashLoop(runs: 488, exitCode: -13))
+        XCTAssertEqual(classify(-13, state: "running"), .none)
+        XCTAssertEqual(classify(-13, running: true), .none)
+        XCTAssertEqual(classify(0), .none)
+        XCTAssertEqual(classify(0, state: "spawn scheduled"), .none)
+        XCTAssertEqual(classify(nil, state: "spawn scheduled"), .none)
+        XCTAssertEqual(classify(nil, missing: true), .missingExecutable(path: "/bin/example"))
+        XCTAssertEqual(StartupIssue.exitDescription(-15, language: .zhHans), "信号 15")
+        XCTAssertEqual(StartupIssue.exitDescription(78, language: .en), "Exit 78")
+    }
+
+    func testConditionalKeepAliveDoesNotRequireConstantActivity() throws {
+        let data = try PropertyListSerialization.data(
+            fromPropertyList: ["Label": "com.example.conditional", "Program": "/usr/bin/true", "KeepAlive": ["SuccessfulExit": true]],
+            format: .xml, options: 0
+        )
+        let parsed = LaunchdAuditor.parsePlistData(data, path: "agent.plist", scope: .userAgent, fileExists: { _ in true })
+        guard case .valid(_, _, _, let unconditional, _, _) = parsed else { return XCTFail("Expected valid plist") }
+        XCTAssertFalse(unconditional)
+    }
+
+    @MainActor
+    func testSocketActivatedHelperExitAndRecovery() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let label = SMCHelperProtocol.helperLabel
+        let plist = try PropertyListSerialization.data(
+            fromPropertyList: ["Label": label, "Program": "/usr/bin/true", "Sockets": ["Listeners": ["SockType": "stream"]]],
+            format: .xml, options: 0
+        )
+        try plist.write(to: root.appendingPathComponent(label + ".plist"))
+        for recovered in [false, true] {
+            let detail = recovered ? "runs = 489\nlast exit code = 0" : "runs = 488\nlast terminating signal = Broken pipe: 13"
+            let replies: [[String]: String] = [
+                ["print", "gui/501"]: "gui/501 = {\n services = {\n }\n}",
+                ["print", "system"]: "system = {\n services = {\n  0 \(recovered ? -13 : 1) \(label)\n }\n}",
+                ["print-disabled", "gui/501"]: "disabled services = {\n}",
+                ["print-disabled", "system"]: "disabled services = {\n}",
+                ["print", "system/\(label)"]: "state = not running\n\(detail)"
+            ]
+            let audit = await LaunchdAuditor.auditSnapshot(userID: 501, directories: [(root.path, .globalDaemon)]) { args, _, _ in
+                CommandResult(exitCode: 0, stdout: replies[args] ?? "", stderr: "", timedOut: false)
+            }
+            XCTAssertTrue(audit.isComplete)
+            let item = try XCTUnwrap(audit.entries.first)
+            XCTAssertTrue(item.isSMCHelper)
+            XCTAssertFalse(item.canToggleInUserDomain)
+            XCTAssertEqual(item.runs, recovered ? 489 : 488)
+            XCTAssertEqual(item.lastExitCode, recovered ? 0 : -13)
+            XCTAssertEqual(item.issue, recovered ? .none : .nonZeroExit(code: -13))
+            for language in [AppLanguage.zhHans, .en] {
+                let alerts = AnomalyEngine.evaluateAuditAnomalies(startupItems: [item], listeningPorts: [], largeLogs: [], language: language)
+                if recovered {
+                    XCTAssertTrue(alerts.isEmpty)
+                } else {
+                    let alert = try XCTUnwrap(alerts.first)
+                    let identity = try XCTUnwrap(StartupItem.resolvedDisplayIdentities(for: [item], language: language)[item.id])
+                    XCTAssertEqual(identity.identifier, label)
+                    XCTAssertEqual(identity.title, language == .en ? "Saum SMC Helper" : "Saum SMC 助手")
+                    XCTAssertTrue(alert.title.contains(identity.title))
+                    XCTAssertEqual(alert.severity, .warning)
+                    XCTAssertTrue(alert.detail.contains("SIGPIPE"))
+                    XCTAssertFalse(alert.detail.contains("488"))
+                    XCTAssertFalse(alert.advice.lowercased().contains("disable"))
+                    XCTAssertFalse(alert.advice.contains("禁用"))
+                }
+            }
+        }
     }
 
     func testStartupDisplayIdentityDisambiguatesDuplicateAppNamesOnlyWhenNeeded() {

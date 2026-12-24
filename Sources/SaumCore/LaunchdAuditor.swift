@@ -232,8 +232,10 @@ public enum LaunchdAuditor {
         for item in prelims {
             let summary = printSummaries[item.serviceID]
             let runs = summary?.runs
-            let exitCode = item.lastExitCode ?? summary?.lastExitCode
+            // The later service snapshot can already describe a successful subsequent run.
+            let exitCode = summary?.lastExitCode ?? item.lastExitCode
 
+            let runtimeState: StartupRuntimeState = summary?.state == "running" ? .running : item.runtimeState
             let issue = classifyIssue(
                 brokenReason: item.brokenReason,
                 isEmptyPlaceholder: item.isEmptyPlaceholder,
@@ -241,7 +243,7 @@ public enum LaunchdAuditor {
                 executablePath: item.executablePath,
                 executableExists: item.executableExists,
                 keepAlive: item.keepAlive,
-                isRunning: item.runtimeState == .running,
+                isRunning: runtimeState == .running,
                 runs: runs,
                 exitCode: exitCode,
                 state: summary?.state
@@ -254,7 +256,7 @@ public enum LaunchdAuditor {
                     scope: item.scope,
                     plistPath: item.plistPath,
                     executablePath: item.executablePath,
-                    runtimeState: item.runtimeState,
+                    runtimeState: runtimeState,
                     pid: item.pid,
                     enablement: item.enablement,
                     lastExitCode: exitCode,
@@ -277,8 +279,8 @@ public enum LaunchdAuditor {
     }
 
     /// Classifies a LaunchAgent or LaunchDaemon's operational status.
-    /// Distinguishes genuine crash loops (`spawn scheduled`, `KeepAlive` respawn loops, or repeated non-SIGKILL errors)
-    /// from on-demand MachServices that accumulated runs over uptime and were reclaimed with `SIGKILL` (`-9`).
+    /// launchd counts all activations, including successful ones. Escalate a failed exit only
+    /// with evidence of a scheduled respawn or an unexpected gap in a KeepAlive service.
     public static func classifyIssue(
         brokenReason: String?,
         isEmptyPlaceholder: Bool,
@@ -298,25 +300,13 @@ public enum LaunchdAuditor {
             return .none
         }
         if !isDisabled, let execPath = executablePath, !executableExists {
-            if let r = runs, r >= 3 {
-                return .crashLoop(runs: r, exitCode: exitCode ?? 1)
-            }
             return .missingExecutable(path: execPath)
         }
-        if let r = runs {
-            let isSpawnScheduled = (state == "spawn scheduled")
-            let code = exitCode ?? 0
-            let isRealCrashLoop =
-                (isSpawnScheduled && r >= 3)
-                || (r >= 5 && code != 0 && (keepAlive || code != -9))
-            if isRealCrashLoop {
-                return .crashLoop(runs: r, exitCode: exitCode ?? 1)
-            }
+        guard !isRunning, state != "running", let exitCode, exitCode != 0 else { return .none }
+        if let runs, (state == "spawn scheduled" && runs >= 3) || (!isDisabled && keepAlive && runs >= 5) {
+            return .crashLoop(runs: runs, exitCode: exitCode)
         }
-        if let code = exitCode, code != 0, !isRunning {
-            return .nonZeroExit(code: code)
-        }
-        return .none
+        return .nonZeroExit(code: exitCode)
     }
 
     private static func sortRank(_ item: StartupItem) -> Int {
@@ -408,7 +398,7 @@ public enum LaunchdAuditor {
         return result
     }
 
-    /// Extracts `state`, `runs`, and `last exit code` from `launchctl print` output.
+    /// Normalizes a terminating signal to the negative status used by the domain listing.
     public static func parseLaunchctlPrintSummary(_ output: String) -> LaunchctlPrintSummary {
         var state: String?
         var runs: Int?
@@ -422,6 +412,10 @@ public enum LaunchdAuditor {
             } else if lastExitCode == nil, line.hasPrefix("last exit code = ") {
                 let rawVal = String(line.dropFirst("last exit code = ".count))
                 lastExitCode = Int(rawVal)
+            } else if lastExitCode == nil, line.hasPrefix("last terminating signal = "),
+                      let value = line.split(whereSeparator: \.isWhitespace).last,
+                      let signal = Int(value), (1..<Int(NSIG)).contains(signal) {
+                lastExitCode = -signal
             }
         }
         return LaunchctlPrintSummary(state: state, runs: runs, lastExitCode: lastExitCode)
@@ -483,14 +477,9 @@ public enum LaunchdAuditor {
             let args = dict["ProgramArguments"] as? [String]
             let program = (dict["Program"] as? String) ?? args?.first
 
-            let keepAlive: Bool
-            if let boolVal = dict["KeepAlive"] as? Bool {
-                keepAlive = boolVal
-            } else if dict["KeepAlive"] is [String: Any] {
-                keepAlive = true
-            } else {
-                keepAlive = false
-            }
+            // Only unconditional KeepAlive implies that an idle service should be running.
+            // A dictionary can depend on network state, previous exits or other conditions.
+            let keepAlive = dict["KeepAlive"] as? Bool ?? false
 
             let runAtLoad = (dict["RunAtLoad"] as? Bool) ?? false
             let plistDisabled = (dict["Disabled"] as? Bool) ?? false
