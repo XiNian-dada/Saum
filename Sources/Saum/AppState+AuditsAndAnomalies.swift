@@ -123,7 +123,13 @@ extension AppState {
         defer { runningAudits.remove(section) }
         switch section {
         case .startup:
-            let result = await LaunchdAuditor.auditSnapshot(printBudgetSeconds: 3.5)
+            let generation = helperHealthGeneration
+            var result = await LaunchdAuditor.auditSnapshot(printBudgetSeconds: 3.5)
+            // A refresh can start this scan and a helper ping together. Recheck stale exits once
+            // before publishing, since a second concurrent startup scan is otherwise coalesced.
+            if !Task.isCancelled, generation != helperHealthGeneration, result.entries.contains(where: \.hasSMCHelperExitIssue) {
+                result = await LaunchdAuditor.auditSnapshot(printBudgetSeconds: 3.5)
+            }
             guard !Task.isCancelled else { return }
             self.applyStartupAudit(result)
         case .ports:

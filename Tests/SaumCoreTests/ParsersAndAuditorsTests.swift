@@ -585,6 +585,7 @@ final class ParsersAndAuditorsTests: XCTestCase {
             XCTAssertTrue(audit.isComplete)
             let item = try XCTUnwrap(audit.entries.first)
             XCTAssertTrue(item.isSMCHelper)
+            XCTAssertEqual(item.hasSMCHelperExitIssue, !recovered)
             XCTAssertFalse(item.canToggleInUserDomain)
             XCTAssertEqual(item.runs, recovered ? 489 : 488)
             XCTAssertEqual(item.lastExitCode, recovered ? 0 : -13)

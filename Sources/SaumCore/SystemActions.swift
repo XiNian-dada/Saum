@@ -294,8 +294,9 @@ public enum SystemActions {
 
     /// Reports the current version only when the daemon accepts this running build.
     public static func checkHelperVersion() -> String? {
+        // Allow the same cold start and signature verification time as the post-install ping.
         guard isSMCHelperInstalled(),
-              case .success(SMCHelperProtocol.currentProtocolVersion) = SMCHelperClient.send(.ping, timeoutSeconds: 1.5)
+              case .success(SMCHelperProtocol.currentProtocolVersion) = SMCHelperClient.send(.ping, timeoutSeconds: 3.0)
         else { return nil }
         return SMCHelperProtocol.currentProtocolVersion
     }

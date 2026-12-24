@@ -116,6 +116,13 @@ public struct StartupItem: Sendable, Identifiable, Equatable {
 
     public var domain: StartupDomain { scope.domain }
     public var isSMCHelper: Bool { domain == .system && label == SMCHelperProtocol.helperLabel }
+    public var hasSMCHelperExitIssue: Bool {
+        guard isSMCHelper else { return false }
+        switch issue {
+        case .crashLoop, .nonZeroExit: return issue.hasProblem
+        default: return false
+        }
+    }
     public var isLoaded: Bool { runtimeState == .loaded || runtimeState == .running }
     public var isRunning: Bool { runtimeState == .running }
     public var isDisabled: Bool { enablement == .disabled }

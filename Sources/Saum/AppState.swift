@@ -394,6 +394,7 @@ public final class AppState {
     @ObservationIgnored var runningAudits: Set<AuditSection> = []
     @ObservationIgnored var isCheckingHelper = false
     @ObservationIgnored var pendingHelperRecheck = false
+    @ObservationIgnored var helperHealthGeneration = 0
     @ObservationIgnored var lastBatteryEnforceAt: Date?
     @ObservationIgnored var lastFanCurveCheckAt: Date?
     var lastCurveAppliedPercent: Double?
@@ -411,7 +412,7 @@ public final class AppState {
     @ObservationIgnored var workspaceLaunchObserver: NSObjectProtocol?
     @ObservationIgnored var workspaceTermObserver: NSObjectProtocol?
 
-    public init() {
+    public init(isBenchMode: Bool = false) {
         if let saved = UserDefaults.standard.string(forKey: Self.languageDefaultsKey),
            let parsed = AppLanguage(rawValue: saved) {
             self.language = parsed
@@ -420,9 +421,14 @@ public final class AppState {
         }
         self.prefs = UserPreferences.load()
         self.launchAtLogin = Self.readLaunchAtLoginStatus()
-        self.isSMCHelperInstalled = SystemActions.isSMCHelperInstalled()
-        if self.isSMCHelperInstalled {
-            refreshHelperStatusAsync()
+        // Isolate benchmarks before scheduling any tasks. Even a version check wakes the system helper.
+        if isBenchMode {
+            suppressPreferencesPersistence = true
+            hardwareControlEnabled = false
+            keepAwakeAssertionsEnabled = false
+        } else {
+            isSMCHelperInstalled = SystemActions.isSMCHelperInstalled()
+            if isSMCHelperInstalled { refreshHelperStatusAsync() }
         }
         let wsNC = NSWorkspace.shared.notificationCenter
         workspaceLaunchObserver = wsNC.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] _ in

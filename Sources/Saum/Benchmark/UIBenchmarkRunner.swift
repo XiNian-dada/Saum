@@ -153,6 +153,8 @@ final class UIBenchmarkRunner {
         openAction()
         await waitUntilDataReady(timeout: 5.0)
         try? await Task.sleep(for: .milliseconds(400))
+        checkBenchmark(!appState.hardwareControlEnabled && appState.lastHelperCheckAt == nil,
+                       "Benchmark setup or popover opening contacted the installed SMC helper")
 
         let rootCount = appState.processTreeRoots.count
         let procCount = appState.processTreeRoots.reduce(0) { $0 + $1.totalProcessCount }

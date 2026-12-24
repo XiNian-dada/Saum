@@ -156,7 +156,7 @@ extension AppState {
     // MARK: - Helper & Cache & Notifications
 
     public func installSMCHelper() {
-        guard !isManagingHelper else { return }
+        guard hardwareControlEnabled, !systemProfileBusy else { return }
         isManagingHelper = true
         fanActionMessage = nil
         batteryActionMessage = nil
@@ -183,7 +183,7 @@ extension AppState {
     }
 
     public func uninstallSMCHelper() {
-        guard !isManagingHelper, !isApplyingFan, !isApplyingBattery else { return }
+        guard hardwareControlEnabled, !systemProfileBusy else { return }
         isManagingHelper = true
         fanActionMessage = nil
         batteryActionMessage = nil

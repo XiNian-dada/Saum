@@ -231,6 +231,7 @@ extension AppState {
     }
 
     func refreshHelperStatusAsync(force: Bool = false) {
+        guard hardwareControlEnabled, !isManagingHelper else { return }
         if isCheckingHelper {
             if force {
                 pendingHelperRecheck = true
@@ -248,6 +249,7 @@ extension AppState {
             }.value
             guard let self else { return }
             self.isCheckingHelper = false
+            guard !self.isManagingHelper else { return }
             if self.isSMCHelperInstalled != status.0 {
                 self.isSMCHelperInstalled = status.0
             }
@@ -260,6 +262,11 @@ extension AppState {
             if self.pendingHelperRecheck {
                 self.pendingHelperRecheck = false
                 self.refreshHelperStatusAsync(force: false)
+            } else if status.1 != nil {
+                self.helperHealthGeneration &+= 1
+                if self.startupItems.contains(where: \.hasSMCHelperExitIssue) {
+                    await self.refreshAuditsOnce([.startup])
+                }
             }
         }
     }

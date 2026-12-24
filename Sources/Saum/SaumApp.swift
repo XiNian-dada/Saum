@@ -109,12 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             installTerminationSignalHandlers()
         }
 
-        let state = AppState()
-        if isBenchMode {
-            state.suppressPreferencesPersistence = true
-            state.hardwareControlEnabled = false
-            state.keepAwakeAssertionsEnabled = false
-        }
+        let state = AppState(isBenchMode: isBenchMode)
         self.appState = state
         installMainMenu()
 
