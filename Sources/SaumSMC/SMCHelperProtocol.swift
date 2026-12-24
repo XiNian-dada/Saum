@@ -179,8 +179,44 @@ public enum SMCHelperProtocol {
     }
 }
 
-/// Low-level POSIX socket line reader shared by the privileged daemon and user-space IPC client.
+/// Low-level POSIX socket I/O shared by the privileged daemon and user-space IPC client.
 public enum SMCSocketIO {
+    /// A peer can disconnect before accept returns, when setting SO_NOSIGPIPE can already fail.
+    /// Suppress SIGPIPE on each send and stop on disconnect without replaying the command.
+    /// Returns an errno value on failure, nil when the entire line has been sent.
+    public static func sendLine(_ line: String, fd: Int32, deadline: MonotonicDeadline) -> Int32? {
+        // Darwin can block on a large AF_UNIX send despite MSG_DONTWAIT. Both endpoints
+        // own their socket exclusively, so make the descriptor nonblocking for this write.
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0 else { return errno }
+        let wasBlocking = flags & O_NONBLOCK == 0
+        if wasBlocking && fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0 { return errno }
+        defer { if wasBlocking { _ = fcntl(fd, F_SETFL, flags) } }
+        let bytes = Array((line + "\n").utf8)
+        return bytes.withUnsafeBytes { buffer in
+            guard let base = buffer.baseAddress else { return EINVAL }
+            var offset = 0
+            while offset < buffer.count {
+                guard !deadline.isExpired() else { return ETIMEDOUT }
+                let sent = Darwin.send(fd, base.advanced(by: offset), buffer.count - offset, MSG_NOSIGNAL)
+                if sent > 0 {
+                    offset += sent
+                } else if sent == 0 {
+                    return EPIPE
+                } else if errno == EAGAIN || errno == EWOULDBLOCK {
+                    let wait = (deadline.remainingNanoseconds() + 999_999) / 1_000_000
+                    var descriptor = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                    let ready = poll(&descriptor, 1, Int32(clamping: wait))
+                    if ready == 0 { return ETIMEDOUT }
+                    if ready < 0 && errno != EINTR { return errno }
+                } else if errno != EINTR {
+                    return errno
+                }
+            }
+            return nil
+        }
+    }
+
     /// Reads up to `maxBytes` or the first newline (`\n`) from a socket within a strict monotonic deadline.
     public static func readLineWithDeadline(
         fd: Int32,

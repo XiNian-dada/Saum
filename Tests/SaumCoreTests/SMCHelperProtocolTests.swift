@@ -131,6 +131,40 @@ final class SMCHelperProtocolTests: XCTestCase {
         XCTAssertLessThanOrEqual(res.stdout.utf8.count, 4096)
     }
 
+    func testSocketReplySurvivesPeerClosingBeforeSetup() {
+        var pair: [Int32] = [-1, -1]
+        guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { return XCTFail("socketpair failed") }
+        defer { close(pair[0]) }
+        XCTAssertNil(SMCSocketIO.sendLine("PING", fd: pair[1], deadline: .after(seconds: 1)))
+        close(pair[1])
+
+        let request = SMCSocketIO.readLineWithDeadline(fd: pair[0], timeoutSeconds: 1)
+        XCTAssertEqual(String(decoding: request.data, as: UTF8.self), "PING\n")
+        // The request can still be buffered even though the peer has already gone away.
+        XCTAssertEqual(SMCSocketIO.sendLine("OK PONG", fd: pair[0], deadline: .after(seconds: 1)), EPIPE)
+    }
+
+    func testSocketSendRespectsDeadlineAndBackpressure() {
+        var pair: [Int32] = [-1, -1]
+        guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { return XCTFail("socketpair failed") }
+        defer { for fd in pair { close(fd) } }
+        XCTAssertEqual(SMCSocketIO.sendLine("expired", fd: pair[0], deadline: .after(seconds: 0)), ETIMEDOUT)
+        XCTAssertNil(SMCSocketIO.sendLine("OK PONG", fd: pair[0], deadline: .after(seconds: 1)))
+        let reply = SMCSocketIO.readLineWithDeadline(fd: pair[1], timeoutSeconds: 1)
+        XCTAssertEqual(String(decoding: reply.data, as: UTF8.self), "OK PONG\n")
+
+        // Bound the test independently of the deadline in the code under test.
+        var fallback = timeval(tv_sec: 2, tv_usec: 0)
+        XCTAssertEqual(setsockopt(pair[0], SOL_SOCKET, SO_SNDTIMEO, &fallback, socklen_t(MemoryLayout<timeval>.size)), 0)
+        var bufferSize: Int32 = 4096
+        XCTAssertEqual(setsockopt(pair[0], SOL_SOCKET, SO_SNDBUF, &bufferSize, socklen_t(MemoryLayout<Int32>.size)), 0)
+        let payload = String(repeating: "x", count: 256 * 1024)
+        let start = ContinuousClock.now
+        XCTAssertEqual(SMCSocketIO.sendLine(payload, fd: pair[0], deadline: .after(seconds: 0.1)), ETIMEDOUT)
+        XCTAssertLessThan(start.duration(to: .now), .seconds(1))
+        XCTAssertEqual(fcntl(pair[0], F_GETFL) & O_NONBLOCK, 0)
+    }
+
     func testSocketReadLineDeadlineBoundsSlowPeer() throws {
         var fds: [Int32] = [-1, -1]
         XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds), 0)

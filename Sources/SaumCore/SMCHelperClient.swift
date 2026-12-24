@@ -63,9 +63,6 @@ public enum SMCHelperClient {
         defer { close(fd) }
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
 
-        var noSigPipe: Int32 = 1
-        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
-
         guard applyRemainingSocketTimeouts(fd: fd, deadline: deadline) else {
             return .failure(.executionFailed(L10n.format("error.helper.socket_failed_fmt", "timed out")))
         }
@@ -106,24 +103,10 @@ public enum SMCHelperClient {
             return .failure(.executionFailed(L10n.format("error.helper.socket_failed_fmt", "timed out")))
         }
 
-        let payload = Array((SMCHelperProtocol.serialize(command) + "\n").utf8)
-        var totalSent = 0
-        while totalSent < payload.count {
-            guard !deadline.isExpired() else {
-                return .failure(.executionFailed(L10n.format("error.helper.socket_failed_fmt", "timed out")))
-            }
-            let sent = payload.withUnsafeBytes { buf -> Int in
-                guard let base = buf.baseAddress else { return -1 }
-                return write(fd, base.advanced(by: totalSent), buf.count - totalSent)
-            }
-            if sent > 0 {
-                totalSent += sent
-            } else if sent < 0 && errno == EINTR {
-                continue
-            } else {
-                let errMsg = (errno == EAGAIN || errno == EWOULDBLOCK) ? "timed out" : String(cString: strerror(errno))
-                return .failure(.executionFailed(L10n.format("error.helper.socket_failed_fmt", errMsg)))
-            }
+        if let error = SMCSocketIO.sendLine(SMCHelperProtocol.serialize(command), fd: fd, deadline: deadline) {
+            let timedOut = error == EAGAIN || error == EWOULDBLOCK || error == ETIMEDOUT
+            let message = timedOut ? "timed out" : String(cString: strerror(error))
+            return .failure(.executionFailed(L10n.format("error.helper.socket_failed_fmt", message)))
         }
 
         guard !deadline.isExpired() else {

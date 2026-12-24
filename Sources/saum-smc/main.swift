@@ -108,11 +108,8 @@ private func reportFanMutation(_ message: String, client: SMCClient) {
 }
 
 private func writeReply(_ fd: Int32, _ message: String) {
-    let bytes = Array((message + "\n").utf8)
-    _ = bytes.withUnsafeBytes { buf in
-        guard let base = buf.baseAddress else { return -1 }
-        return write(fd, base, buf.count)
-    }
+    // Each connection has one reply. A disconnected caller must not interrupt subsequent clients.
+    _ = SMCSocketIO.sendLine(message, fd: fd, deadline: .after(seconds: 1.5))
 }
 
 private func applyPrivilegedCommand(_ command: SMCHelperProtocol.Command, client: SMCClient) throws {
@@ -172,8 +169,6 @@ private func runDaemon(identity: SMCHelperIdentity, client: SMCClient) -> Int32 
             continue
         }
 
-        var noSigPipe: Int32 = 1
-        _ = setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
         var ioTimeout = timeval(tv_sec: 1, tv_usec: 500_000)
         withUnsafePointer(to: &ioTimeout) { ptr in
             _ = setsockopt(clientFD, SOL_SOCKET, SO_RCVTIMEO, ptr, socklen_t(MemoryLayout<timeval>.size))
