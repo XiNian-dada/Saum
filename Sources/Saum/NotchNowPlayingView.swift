@@ -8,10 +8,7 @@ import SaumCore
 /// Lifecycle invariant: Scrubbing state belongs to the card and is cleared only when the recording changes.
 /// Troubleshooting: If lyrics flash or controls jump, inspect the recording identity and animation transaction.
 
-/// Pure Metal `Canvas` 4-bar acoustic spectrum visualizer.
-/// Synthesizes non-repeating multi-harmonic organic wave motion (zero mechanical 2-keyframe looping,
-/// zero SwiftUI `.repeatForever` / `.blur` transition glitches on macOS 26), gently boosted by
-/// real syllable phrasing when timed lyrics are loaded, and pauses automatically to 0 Hz when paused.
+/// Only the expanded player drives the spectrum clock. The resting wing uses a static contour.
 struct NotchMiniSpectrumView: View {
     let tint: NSColor
     let isPlaying: Bool
@@ -21,6 +18,7 @@ struct NotchMiniSpectrumView: View {
     var maxHeight: CGFloat = 13.0
     var track: NowPlayingTrack? = nil
     var lyrics: SongLyrics? = nil
+    var isExpanded = false
 
     private static let restingFractions: [CGFloat] = [0.30, 0.50, 0.36, 0.26]
     // Center-weighted acoustic contour (bass/vocal punch in inner bars, crisp treble shimmer on outer bars).
@@ -33,13 +31,13 @@ struct NotchMiniSpectrumView: View {
     private static let phaseB: [Double] = [1.1, 2.9, 0.6, 4.3]
 
     var body: some View {
-        let active = isPlaying && !reduceMotion
+        let active = isExpanded && isPlaying && !reduceMotion
         let foreground = NotchLyricHighlightColor.resolve(tint)
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !active)) { timeline in
             let time = timeline.date.timeIntervalSinceReferenceDate
             let vocalEnergy = active ? vocalEnergyBoost(at: timeline.date) : 0.0
             let fractions: [CGFloat] = (0..<4).map { idx in
-                if reduceMotion { return max(0.42, Self.restingFractions[idx] * 1.4) }
+                if !active { return max(0.42, Self.restingFractions[idx] * 1.4) }
                 let waveA = sin(time * Self.freqA[idx] + Self.phaseA[idx])
                 let waveB = sin(time * Self.freqB[idx] + Self.phaseB[idx]) * 0.52
                 let waveC = sin(time * Self.freqC[idx] + Double(idx) * 1.3) * 0.34
@@ -114,9 +112,12 @@ struct NotchRestingArtworkBadge: View {
     let sourceSymbol: String
     var size: CGFloat = 20
     var cornerRadius: CGFloat? = nil
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let radius = cornerRadius ?? max(4.5, size * 0.25)
+        let cover = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let increased = contrast == .increased
         ZStack {
             if let artwork {
                 Image(nsImage: artwork)
@@ -127,21 +128,71 @@ struct NotchRestingArtworkBadge: View {
                     .transition(.opacity)
             } else {
                 LinearGradient(
-                    colors: [Color.white.opacity(0.14), accentColor.opacity(0.24)],
+                    colors: [Color.white.opacity(0.10), accentColor.opacity(0.14)],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
+                .background(Color.black)
                 Image(systemName: sourceSymbol)
                     .font(size > 20 ? NotchType.iconHero : NotchType.micro)
-                    .foregroundStyle(NotchInk.secondary)
+                    .foregroundStyle(NotchInk.primary)
             }
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5)
-        )
+        .clipShape(cover)
+        .overlay {
+            NotchTopLitBorder(
+                shape: cover,
+                topOpacity: increased ? 0.56 : 0.24,
+                bottomOpacity: increased ? 0.32 : 0.06,
+                lineWidth: increased ? SaumStroke.increased : SaumStroke.hairline
+            )
+        }
+    }
+}
+
+/// Anchored to the cover slot, independent of the shared artwork's flight between the ear and card.
+private struct NotchArtworkBloom: View {
+    let tint: Color
+    let isPlaying: Bool
+    let reduceMotion: Bool
+    let topBarHeight: CGFloat
+    let earRadius: CGFloat
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        if !reduceTransparency && contrast != .increased {
+            // Peak at x = 42 under the cover. Even a reverse skip starts the text at
+            // 48 + 13 - 8 = 53, leaving 3 pt of glyph overhang beyond the 8% stop.
+            let top = topBarHeight
+            let ear = earRadius
+            RadialGradient(
+                stops: [
+                    .init(color: tint.opacity(0.18), location: 0),
+                    .init(color: tint.opacity(0.08), location: 0.18),
+                    .init(color: tint.opacity(0.04), location: 0.72),
+                    .init(color: .clear, location: 1)
+                ],
+                center: .center, startRadius: 0, endRadius: 28
+            )
+            .frame(width: 56, height: 56)
+            .scaleEffect(x: 1.5, y: 1)
+            .frame(width: 84, height: 56)
+            .clipped()
+            .opacity(isPlaying ? 1 : 0.55)
+            .animation(SaumMotion.Notch.adaptive(SaumMotion.calmEase, reduceMotion: reduceMotion), value: isPlaying)
+            .animation(SaumMotion.Notch.adaptive(SaumMotion.calmEase, reduceMotion: reduceMotion), value: tint)
+            .visualEffect { bloom, proxy in
+                // Fade before either moving wall, the cutout or the curved foot can reach the light.
+                let surface = proxy.bounds(of: .named("notch.surface")) ?? .zero
+                let sides = min(-surface.minX, surface.maxX - proxy.size.width) - ear
+                let vertical = min(-surface.minY - top, surface.maxY - proxy.size.height - 16)
+                return bloom.opacity(max(0, min(1, (min(sides, vertical) - 1) / 2)))
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
     }
 }
 
@@ -177,8 +228,7 @@ struct NotchNowPlayingCardView: View {
     let onCollapse: () -> Void
 
     @State private var dragScrubFraction: Double?
-
-    private var accentColor: Color { Color(nsColor: NotchLyricHighlightColor.resolve(accentNSColor)) }
+    @Environment(\.colorSchemeContrast) private var contrast
 
     static func preferredWidth(
         notchWidth: CGFloat,
@@ -205,6 +255,7 @@ struct NotchNowPlayingCardView: View {
         let slideDir: CGFloat = skipDirection >= 0 ? 1 : -1
         let recording = MusicRecordingKey(track)
         let activeLyrics = sharedLyrics?.id == recording ? sharedLyrics?.lyrics : nil
+        let accentColor = Color(nsColor: NotchLyricHighlightColor.resolve(accentNSColor))
 
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 0) {
@@ -224,6 +275,7 @@ struct NotchNowPlayingCardView: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(NotchTactileButtonStyle())
+                .modifier(NotchMediaFocusRing(shape: Capsule()))
                 .help(L10n.string("notch.music.open_player", language: language))
                 .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.10))
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -247,6 +299,7 @@ struct NotchNowPlayingCardView: View {
                             )
                     }
                     .buttonStyle(NotchTactileButtonStyle())
+                    .modifier(NotchMediaFocusRing(shape: Circle()))
                     .help(L10n.string("notch.music.toggle_lyrics", language: language))
                     .accessibilityLabel(L10n.string("notch.music.toggle_lyrics", language: language))
 
@@ -255,6 +308,7 @@ struct NotchNowPlayingCardView: View {
                         helpText: L10n.string("notch.music.open_agenda", language: language),
                         action: onOpenAgenda
                     )
+                    .modifier(NotchMediaFocusRing(shape: Circle()))
 
                     NotchCircleIconButton(
                         systemName: "chevron.up",
@@ -262,6 +316,7 @@ struct NotchNowPlayingCardView: View {
                         helpText: L10n.string("notch.action.collapse", language: language),
                         action: onCollapse
                     )
+                    .modifier(NotchMediaFocusRing(shape: Circle()))
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
@@ -273,8 +328,9 @@ struct NotchNowPlayingCardView: View {
                     Color.clear.frame(width: 48, height: 48).contentShape(Rectangle())
                 }
                 .buttonStyle(NotchTactileButtonStyle(pressScale: 0.95))
-                .overlay(HoverHighlightBackdrop(cornerRadius: SaumRadius.subcard, hoverColor: .white, hoverAlpha: 0.12).allowsHitTesting(false))
+                .overlay(HoverHighlightBackdrop(cornerRadius: SaumRadius.tile, hoverColor: .white, hoverAlpha: 0.12))
                 .help(L10n.string("notch.music.open_player", language: language))
+                .accessibilityLabel(L10n.string("notch.music.open_player", language: language))
 
                 let subtitleText: String? = if !track.subtitle.isEmpty {
                     track.subtitle
@@ -290,8 +346,8 @@ struct NotchNowPlayingCardView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Text(verbatim: subtitleText ?? " ")
-                        .font(NotchType.callout.weight(.medium))
-                        .foregroundStyle(NotchInk.tertiary)
+                        .font(NotchType.calloutMedium)
+                        .foregroundStyle(contrast == .increased ? NotchInk.primary : Color.white.opacity(0.72))
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .opacity(subtitleText == nil ? 0 : 1)
@@ -313,10 +369,16 @@ struct NotchNowPlayingCardView: View {
                 NotchMiniSpectrumView(
                     tint: accentNSColor, isPlaying: track.isPlaying, reduceMotion: reduceMotion,
                     barWidth: 2.5, spacing: SaumSpace.xxs, maxHeight: 16,
-                    track: track, lyrics: activeLyrics
+                    track: track, lyrics: activeLyrics, isExpanded: true
                 )
                 .frame(width: 22, height: 18)
                 .modifier(NotchOptionalMatchedGeometry(id: "notch.nowPlaying.spectrum", namespace: matchedNamespace))
+            }
+            .background(alignment: .leading) {
+                NotchArtworkBloom(
+                    tint: accentColor, isPlaying: track.isPlaying, reduceMotion: reduceMotion,
+                    topBarHeight: topBarHeight, earRadius: earRadius
+                )
             }
 
             if track.duration > 1.0 {
@@ -436,6 +498,7 @@ private struct NotchTransportButton: View {
     let label: String
     let action: () -> Void
     @State private var taps = 0
+    @Environment(\.colorSchemeContrast) private var contrast
 
     private var symbolName: String {
         switch kind {
@@ -452,9 +515,9 @@ private struct NotchTransportButton: View {
         case .next: 1
         }
         let primary = direction == 0
-        let shape = RoundedRectangle(cornerRadius: primary ? SaumRadius.card : SaumRadius.tile, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
         Button {
-            taps &+= 1
+            if !primary { taps &+= 1 }
             action()
         } label: {
             ZStack {
@@ -466,25 +529,37 @@ private struct NotchTransportButton: View {
                         .opacity(symbol == symbolName ? 1 : 0)
                 }
             }
-                .font(NotchType.title)
-                .foregroundStyle(primary ? Color.black.opacity(0.92) : NotchInk.secondary)
-                .animation(SaumMotion.Notch.adaptive(SaumMotion.calmEase, reduceMotion: reduceMotion), value: kind)
-                .frame(width: primary ? 34 : 36, height: 34)
-                .keyframeAnimator(initialValue: CGFloat.zero, trigger: taps) { glyph, pulse in
-                    glyph
-                        .scaleEffect(reduceMotion ? 1 : 1 - pulse * 0.06)
-                        .offset(x: reduceMotion ? 0 : direction * 3.0 * pulse)
-                        .background(shape.fill(.white.opacity(0.18 * pulse)))
-                } keyframes: { _ in
-                    CubicKeyframe(1, duration: 0.08)
-                    CubicKeyframe(0, duration: 0.18)
+            .font(NotchType.iconLarge)
+            .foregroundStyle(primary ? Color.black : NotchInk.secondary)
+            .animation(SaumMotion.Notch.adaptive(SaumMotion.calmEase, reduceMotion: reduceMotion), value: kind)
+            .frame(width: primary ? 34 : 36, height: 34)
+            .keyframeAnimator(initialValue: CGFloat.zero, trigger: taps) { glyph, pulse in
+                glyph
+                    .scaleEffect(reduceMotion ? 1 : 1 - pulse * 0.06)
+                    .offset(x: reduceMotion ? 0 : direction * 3.0 * pulse)
+                    .background(shape.fill(.white.opacity(0.18 * pulse)))
+            } keyframes: { _ in
+                CubicKeyframe(1, duration: 0.08)
+                CubicKeyframe(0, duration: 0.18)
+            }
+            .background {
+                if primary {
+                    Circle()
+                        .fill(LinearGradient(
+                            colors: contrast == .increased ? [.white, .white] : [.white, NotchInk.primary, .white.opacity(0.84)],
+                            startPoint: .top, endPoint: .bottom
+                        ))
+                        .overlay { NotchTopLitBorder(shape: Circle(), topOpacity: 0.80, bottomOpacity: 0.18) }
                 }
-                .background(shape.fill(primary ? NotchInk.primary : Color.clear))
-                .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.tile, hoverColor: .white, hoverAlpha: 0.11))
-                .clipShape(shape)
-                .contentShape(shape)
+                HoverHighlightBackdrop(
+                    cornerRadius: SaumRadius.tile, isCapsule: primary,
+                    hoverColor: .white, hoverAlpha: primary ? 0.36 : 0.11
+                )
+            }
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NotchTactileButtonStyle(pressScale: primary && !reduceMotion ? 0.95 : 1))
+        .modifier(NotchMediaFocusRing(shape: RoundedRectangle(cornerRadius: primary ? 17 : SaumRadius.tile, style: .continuous), onLightFace: primary))
         .help(label)
         .accessibilityLabel(label)
     }
@@ -503,17 +578,23 @@ private struct NotchNowPlayingScrubberRow: View {
 
     @State private var isHovered = false
     @State private var hoverFraction: Double?
+    @FocusState private var isFocused: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        let isEngaged = canSeek && (dragScrubFraction != nil || isHovered)
-        let previewElapsed = canSeek && dragScrubFraction == nil ? hoverFraction.map { $0 * track.duration } ?? displayedElapsed : displayedElapsed
+        let isEngaged = canSeek && (dragScrubFraction != nil || isHovered || isFocused)
+        let previewFraction = canSeek && dragScrubFraction == nil ? hoverFraction : nil
+        let previewElapsed = previewFraction.map { $0 * track.duration } ?? displayedElapsed
         let remaining = MusicScrubPosition.remaining(duration: track.duration, elapsed: previewElapsed)
+        let clockWidth = max(38, CGFloat(NowPlayingTrack.formatClock(track.duration).count) * 7 + 10)
+        let clockInk = isEngaged || contrast == .increased ? NotchInk.primary : Color.white.opacity(0.68)
         HStack(spacing: 8) {
             Text(verbatim: (track.usesLyricClock ? "≈" : "") + NowPlayingTrack.formatClock(previewElapsed))
                 .font(NotchType.caption)
                 .monospacedDigit()
-                .foregroundStyle(isEngaged ? NotchInk.secondary : NotchInk.tertiary)
-                .frame(width: max(34, CGFloat(NowPlayingTrack.formatClock(track.duration).count) * 7 + 9), alignment: .leading)
+                .lineLimit(1)
+                .foregroundStyle(clockInk)
+                .frame(width: clockWidth, alignment: .leading)
 
             GeometryReader { geo in
                 let w = max(1, geo.size.width)
@@ -521,34 +602,45 @@ private struct NotchNowPlayingScrubberRow: View {
                     progress: CGFloat(liveFraction),
                     barHeight: isEngaged ? SaumSeam.engagedHeight : SaumSeam.standardHeight,
                     trackOpacity: isEngaged ? SaumSeam.engagedTrackOpacity : SaumSeam.trackOpacity,
-                    leadingColor: Color.white.opacity(isEngaged ? 0.96 : 0.84),
-                    trailingColor: Color.white.opacity(isEngaged ? 0.96 : 0.84),
-                    gleamIntensity: 0
+                    leadingColor: Color.white.opacity(contrast == .increased ? 1 : (isEngaged ? 0.88 : 0.72)),
+                    trailingColor: isEngaged || contrast == .increased ? .white : NotchInk.primary,
+                    gleamIntensity: 1
                 )
                 .frame(height: 24)
                 .overlay(alignment: .leading) {
-                    if let hoverFraction, canSeek, dragScrubFraction == nil {
-                        Rectangle().fill(.white.opacity(0.48))
-                            .frame(width: 1, height: 12)
-                            .offset(x: min(w - 1, max(0, w * hoverFraction)))
+                    if isEngaged {
+                        // Preview follows the pointer. During a fine scrub only the gesture's
+                        // adjusted fraction is authoritative, even if the pointer leaves the track.
+                        let diameter: CGFloat = min(w, 10)
+                        let x = w * CGFloat(previewFraction ?? liveFraction) - diameter / 2
+                        Circle()
+                            .fill(.white)
+                            .overlay { Circle().strokeBorder(.black.opacity(0.32), lineWidth: SaumStroke.hairline) }
+                            .frame(width: diameter, height: diameter)
+                            .offset(x: min(w - diameter, max(0, x)))
+                            .transition(.opacity)
                             .allowsHitTesting(false)
                     }
                 }
-                .animation(
-                    (reduceMotion || dragScrubFraction != nil) ? nil : SaumMotion.calmEase,
-                    value: liveFraction
-                )
+                .animation(reduceMotion || dragScrubFraction != nil ? nil : SaumMotion.calmEase, value: liveFraction)
                 .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: isEngaged)
                 .contentShape(Rectangle())
-                .onHover { hovering in
-                    guard canSeek else { return }
-                    isHovered = hovering
-                }
                 .onContinuousHover { phase in
                     guard canSeek else { return }
                     switch phase {
-                    case .active(let location): hoverFraction = min(max(Double(location.x / w), 0), 1)
-                    case .ended: hoverFraction = nil
+                    case .active(let location):
+                        hoverFraction = min(max(Double(location.x / w), 0), 1)
+                        if !isHovered { isHovered = true }
+                    case .ended:
+                        hoverFraction = nil
+                        isHovered = false
+                    }
+                }
+                .onChange(of: canSeek) { _, enabled in
+                    if !enabled {
+                        hoverFraction = nil
+                        isHovered = false
+                        dragScrubFraction = nil
                     }
                 }
                 .modifier(MusicScrubGesture(width: w, fraction: $dragScrubFraction, hover: $hoverFraction, onSeek: onSeek))
@@ -556,6 +648,8 @@ private struct NotchNowPlayingScrubberRow: View {
             }
             .frame(height: 24)
             .padding(.vertical, -4)
+            // The Canvas fill and pointer coordinates both measure from the physical left.
+            .environment(\.layoutDirection, .leftToRight)
             .allowsHitTesting(canSeek)
             .accessibilityElement()
             .accessibilityLabel(Text(verbatim: L10n.string("notch.music.progress", language: language)))
@@ -571,6 +665,14 @@ private struct NotchNowPlayingScrubberRow: View {
                 }
             }
             .focusable(canSeek && track.duration > 0)
+            .focused($isFocused)
+            .focusEffectDisabled()
+            .overlay {
+                if isFocused && canSeek {
+                    Capsule().strokeBorder(NotchInk.secondary, lineWidth: SaumStroke.regular)
+                        .allowsHitTesting(false)
+                }
+            }
             .onKeyPress(keys: [.leftArrow, .rightArrow], phases: [.down, .repeat]) { press in
                 guard canSeek, track.duration > 0, dragScrubFraction == nil,
                       press.modifiers.isDisjoint(with: [.command, .control, .shift]) else { return .ignored }
@@ -585,9 +687,9 @@ private struct NotchNowPlayingScrubberRow: View {
             Text(verbatim: "-\(NowPlayingTrack.formatClock(remaining))")
                 .font(NotchType.caption)
                 .monospacedDigit()
-                .foregroundStyle(isEngaged ? NotchInk.secondary : NotchInk.tertiary)
-                .appleNumericRoll(value: isEngaged ? 0 : remaining)
-                .frame(width: max(38, CGFloat(NowPlayingTrack.formatClock(track.duration).count) * 7 + 10), alignment: .trailing)
+                .lineLimit(1)
+                .foregroundStyle(clockInk)
+                .frame(width: clockWidth, alignment: .trailing)
         }
     }
 }

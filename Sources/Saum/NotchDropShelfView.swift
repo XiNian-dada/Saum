@@ -17,17 +17,52 @@ private func dropShelfControlTransition(reduceMotion: Bool) -> AnyTransition {
 @MainActor
 private func dropShelfUndoButton(
     language: AppLanguage,
-    opacity: Double,
     action: @escaping () -> Void
 ) -> some View {
     Button(action: action) {
         Text(verbatim: L10n.string("notch.drop.undo", language: language))
-            .font(NotchType.caption.weight(.semibold))
+            .font(NotchType.captionSemibold)
+            .foregroundStyle(NotchInk.primary)
             .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Color.white.opacity(opacity), in: Capsule())
+            .frame(height: 22)
+            .notchControlChrome(in: Capsule())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(NotchTactileButtonStyle())
+    .notchInsetFocus(in: Capsule())
+}
+
+private struct DropShelfWell: ViewModifier {
+    let targeted: Bool
+    let empty: Bool
+    let reduceMotion: Bool
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous)
+        content
+            .background {
+                if targeted {
+                    shape.fill(LinearGradient(
+                        colors: [Color.accentColor.opacity(0.20), Color.accentColor.opacity(0.06)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ))
+                }
+            }
+            .clipShape(shape)
+            .notchGlassInset(in: shape)
+            .overlay {
+                if targeted {
+                    shape.strokeBorder(Color.accentColor, lineWidth: SaumStroke.glyph)
+                        .allowsHitTesting(false)
+                } else if empty {
+                    shape.inset(by: 4)
+                        .stroke(NotchInk.quaternary, style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [4, 5]))
+                        .allowsHitTesting(false)
+                }
+            }
+            .scaleEffect(empty && targeted && !reduceMotion ? 1.015 : 1)
+            .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: targeted)
+    }
 }
 
 struct NotchDropShelfContentView: View {
@@ -56,7 +91,6 @@ struct NotchDropShelfContentView: View {
     var isBenchMode = false
 
     @State private var isDragAllPressed = false
-    @State private var isEmptyHovered = false
     @State private var selection = NotchDropShelfSelection()
     @State private var previewActions = DropShelfTileActions()
 
@@ -72,7 +106,7 @@ struct NotchDropShelfContentView: View {
                     Image(systemName: isDropTargeted ? "tray.and.arrow.down.fill" : "tray.full.fill")
                         .font(NotchType.captionSemibold)
                         .foregroundStyle(isDropTargeted ? Color.accentColor : NotchInk.secondary)
-                        .contentTransition(.symbolEffect(.replace))
+                        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                     Text(verbatim: L10n.string("notch.drop.title", language: language))
                         .font(NotchType.calloutTitle(for: language))
                         .foregroundStyle(NotchInk.primary)
@@ -85,7 +119,7 @@ struct NotchDropShelfContentView: View {
                             .appleNumericRoll(value: Double(items.count))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Color.white.opacity(0.14), in: Capsule())
+                            .notchGlassInset(in: Capsule(), fill: NotchSurface.tileFill)
                             .transition(shelfControlTransition)
                     }
                 }
@@ -101,6 +135,7 @@ struct NotchDropShelfContentView: View {
                         accessibilityText: L10n.string("notch.drop.paste", language: language),
                         action: onPasteFromClipboard
                     )
+                    .notchInsetFocus(in: Circle())
 
                     if !items.isEmpty {
                         Button(action: onClearAll) {
@@ -114,6 +149,7 @@ struct NotchDropShelfContentView: View {
                                 .notchControlChrome(in: Capsule())
                         }
                         .buttonStyle(NotchTactileButtonStyle())
+                        .notchInsetFocus(in: Capsule())
                         .transition(shelfControlTransition)
                     }
 
@@ -123,204 +159,87 @@ struct NotchDropShelfContentView: View {
                         helpText: L10n.string("notch.action.collapse", language: language),
                         action: onCollapse
                     )
+                    .notchInsetFocus(in: Circle())
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .frame(height: topBarHeight)
 
             if items.isEmpty {
-                // Clean Apple magnetic dashed drop well
-                VStack(spacing: 6) {
-                    Image(systemName: isDropTargeted ? "arrow.down.doc.fill" : "tray.and.arrow.down")
-                        .font(NotchType.iconHero)
-                        .foregroundStyle(isDropTargeted ? Color.accentColor : NotchInk.tertiary)
-                        .contentTransition(.symbolEffect(.replace))
-                        .scaleEffect(isDropTargeted && !reduceMotion ? 1.09 : 1.0)
-                        .offset(y: isDropTargeted && !reduceMotion ? 2.5 : 0)
-                        .animation(reduceMotion ? nil : SaumMotion.Notch.emphasis, value: isDropTargeted)
-                    let emptyLabel: String = {
-                        if isDropTargeted {
-                            return L10n.string("notch.drop.release_hint", language: language)
-                        }
-                        if let statusMessage, !statusMessage.isEmpty {
-                            return statusMessage
-                        }
-                        return L10n.string("notch.drop.empty_hint", language: language)
-                    }()
-                    HStack(spacing: 7) {
-                        Text(verbatim: emptyLabel)
-                            .font(NotchType.callout.weight(.medium))
-                            .foregroundStyle(isDropTargeted ? NotchInk.primary : NotchInk.tertiary)
-                            .lineLimit(1)
-                        if canUndoClear {
-                            dropShelfUndoButton(language: language, opacity: 0.14, action: onUndoClear)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 82)
-                .background(
-                    ZStack {
-                        RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous)
-                            .fill(isDropTargeted ? Color.accentColor.opacity(0.12) : Color.white.opacity(isEmptyHovered ? 0.09 : 0.05))
-                        if isDropTargeted {
-                            LinearGradient(
-                                colors: [Color.accentColor.opacity(0.18), .clear],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous))
-                        }
-                    }
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous)
-                        .strokeBorder(
-                            isDropTargeted ? Color.accentColor.opacity(0.76) : Color.white.opacity(0.16),
-                            style: StrokeStyle(lineWidth: isDropTargeted ? 1.25 : 1.05, dash: [5, 4])
-                        )
-                )
-                .scaleEffect(isDropTargeted && !reduceMotion ? 1.015 : 1.0)
-                .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: isDropTargeted)
-                .contentShape(RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous))
-                .onTapGesture(perform: onAddFiles)
-                .onHover { isEmptyHovered = $0 }
-                .help(L10n.string("notch.drop.add_files", language: language))
-                .transition(shelfControlTransition)
+                emptyWell
+                    .transition(shelfControlTransition)
             } else {
                 let selectedItems = selection.selectedItems(in: items)
                 VStack(spacing: 10) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(items) { item in
-                            DropShelfItemTile(
-                                item: item,
-                                icon: iconsByID[item.id],
-                                isThumbnail: thumbnailIDs.contains(item.id),
-                                language: language,
-                                reduceMotion: reduceMotion,
-                                onReveal: { onRevealItem(item) },
-                                onExportGIF: onExportGIF,
-                                onRemove: { onRemoveItem(item.id) },
-                                isSelected: selection.selectedIDs.contains(item.id),
-                                dragItems: selection.selectedIDs.contains(item.id) && !selectedItems.isEmpty ? selectedItems : [item],
-                                onCommandClick: {
-                                    selection.click(id: item.id, extending: true)
-                                    if !isBenchMode { previewActions.focusSelection() }
-                                },
-                                isBenchMode: isBenchMode
-                            )
-                            .transition(
-                                reduceMotion
-                                    ? .opacity
-                                    : .asymmetric(
-                                        insertion: .opacity
-                                            .combined(with: .scale(scale: 0.94, anchor: .top))
-                                            .combined(with: .offset(y: -6)),
-                                        removal: .opacity
-                                            .combined(with: .scale(scale: 0.94))
-                                            .animation(SaumMotion.Notch.exit)
-                                    )
-                            )
-                        }
-                    }
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 4)
-                }
-                .frame(height: 84)
-                .background(DropShelfTileAnchor(actions: previewActions, selectedURLs: selectedItems.map(\.url)))
-                .background(
-                    ZStack {
-                        RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous)
-                            .fill(isDropTargeted ? Color.accentColor.opacity(0.12) : NotchSurface.wellFill)
-                        if isDropTargeted {
-                            LinearGradient(
-                                colors: [Color.accentColor.opacity(0.14), .clear],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous))
-                        }
-                    }
-                )
-                .overlay {
-                    if isDropTargeted {
-                        RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous)
-                            .strokeBorder(Color.accentColor.opacity(0.72), lineWidth: 1.15)
-                    } else {
-                        NotchTopLitBorder(shape: RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous))
-                    }
-                }
-                .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: isDropTargeted)
-
-                HStack(spacing: 6) {
-                    Text(verbatim: statusMessage ?? L10n.string(selectedItems.isEmpty ? "notch.drop.drag_out_hint" : "notch.drop.space_preview", language: language))
-                        .font(NotchType.caption)
-                        .foregroundStyle(statusMessage != nil ? SaumPalette.warning : NotchInk.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .id(statusMessage != nil)
-                        .transition(.opacity)
-                    if canUndoClear {
-                        dropShelfUndoButton(language: language, opacity: 0.12, action: onUndoClear)
-                    }
-                    Spacer(minLength: 4)
-                    Button(action: onAirDropAll) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "dot.radiowaves.left.and.right")
-                                .font(NotchType.micro)
-                            Text(verbatim: "AirDrop")
-                                .font(NotchType.caption.weight(.semibold))
-                        }
-                        .foregroundStyle(Color.accentColor)
-                        .lineLimit(1)
-                        .fixedSize()
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(
-                            ZStack {
-                                Capsule().fill(Color.accentColor.opacity(0.16))
-                                HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
-                            }
-                        )
-                        .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.24), lineWidth: 0.5))
-                        .clipShape(Capsule())
-                    }
-                    .buttonStyle(NotchTactileButtonStyle())
-                    .help(L10n.string("notch.drop.airdrop_help", language: language))
-                    .transition(shelfControlTransition)
-
-                    if items.count >= 2 {
-                        ZStack {
-                            HStack(spacing: 4) {
-                                Image(systemName: "doc.on.doc.fill")
-                                    .font(NotchType.micro)
-                                Text(verbatim: L10n.format("notch.drop.drag_all_fmt", language: language, items.count))
-                                    .font(NotchType.caption.weight(.semibold))
-                                    .monospacedDigit()
-                            }
-                            .foregroundStyle(NotchInk.primary)
-                            .lineLimit(1)
-                            .fixedSize()
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .notchControlChrome(in: Capsule(), fill: Color.white.opacity(0.12))
-                            .overlay(
-                                NotchNativeFileDragOverlay(
-                                    urls: items.map(\.url),
-                                    previewIcons: items.map { iconsByID[$0.id] },
-                                    onTap: nil,
-                                    onPressChanged: { pressed in if isDragAllPressed != pressed { isDragAllPressed = pressed } },
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(items) { item in
+                                DropShelfItemTile(
+                                    item: item,
+                                    icon: iconsByID[item.id],
+                                    isThumbnail: thumbnailIDs.contains(item.id),
+                                    language: language,
+                                    reduceMotion: reduceMotion,
+                                    onReveal: { onRevealItem(item) },
+                                    onExportGIF: onExportGIF,
+                                    onRemove: { onRemoveItem(item.id) },
+                                    isSelected: selection.selectedIDs.contains(item.id),
+                                    dragItems: selection.selectedIDs.contains(item.id) && !selectedItems.isEmpty ? selectedItems : [item],
+                                    onCommandClick: {
+                                        selection.click(id: item.id, extending: true)
+                                        if !isBenchMode { previewActions.focusSelection() }
+                                    },
                                     isBenchMode: isBenchMode
                                 )
+                                .transition(
+                                    reduceMotion
+                                        ? .opacity
+                                        : .asymmetric(
+                                            insertion: .opacity
+                                                .combined(with: .scale(scale: 0.94, anchor: .top))
+                                                .combined(with: .offset(y: -6)),
+                                            removal: .opacity
+                                                .combined(with: .scale(scale: 0.94))
+                                                .animation(SaumMotion.Notch.exit)
+                                        )
+                                )
+                            }
+                        }
+                        .padding(4)
+                    }
+                    .frame(height: 84)
+                    .background(DropShelfTileAnchor(actions: previewActions, selectedURLs: selectedItems.map(\.url)))
+                    .modifier(DropShelfWell(targeted: isDropTargeted, empty: false, reduceMotion: reduceMotion))
+
+                    HStack(spacing: 6) {
+                        Text(verbatim: statusMessage ?? L10n.string(selectedItems.isEmpty ? "notch.drop.drag_out_hint" : "notch.drop.space_preview", language: language))
+                            .font(NotchType.caption)
+                            .foregroundStyle(statusMessage != nil ? SaumPalette.warning : NotchInk.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .id(statusMessage != nil)
+                            .transition(.opacity)
+                        if canUndoClear {
+                            dropShelfUndoButton(language: language, action: onUndoClear)
+                        }
+                        Spacer(minLength: 4)
+                        Button(action: onAirDropAll) {
+                            shelfActionLabel(
+                                symbol: "dot.radiowaves.left.and.right",
+                                title: "AirDrop",
+                                tint: .accentColor,
+                                fill: Color.accentColor.opacity(0.16)
                             )
                         }
-                        .fixedSize()
-                        .scaleEffect(isDragAllPressed && !reduceMotion ? 0.94 : 1.0)
-                        .animation(reduceMotion ? nil : SaumMotion.Notch.press, value: isDragAllPressed)
+                        .buttonStyle(NotchTactileButtonStyle())
+                        .notchInsetFocus(in: Capsule())
+                        .help(L10n.string("notch.drop.airdrop_help", language: language))
                         .transition(shelfControlTransition)
+
+                        if items.count >= 2 {
+                            dragAllPill.transition(shelfControlTransition)
+                        }
                     }
-                }
                 }
                 .transition(shelfControlTransition)
             }
@@ -329,7 +248,101 @@ struct NotchDropShelfContentView: View {
         .padding(.bottom, 12)
         .accessibilityIdentifier("notch.drop.shelf")
     }
+
+    private func shelfActionLabel(symbol: String, title: String, tint: Color, fill: Color) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol)
+                .font(NotchType.iconCompact)
+                .foregroundStyle(tint)
+                .accessibilityHidden(true)
+            Text(verbatim: title)
+                .font(NotchType.captionSemibold)
+                .monospacedDigit()
+                .foregroundStyle(NotchInk.primary)
+        }
+        .lineLimit(1)
+        .fixedSize()
+        .padding(.horizontal, 10)
+        .frame(height: 22)
+        .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12))
+        .notchGlassInset(in: Capsule(), fill: fill)
+        .clipShape(Capsule())
+        .contentShape(Capsule())
+    }
+
+    private var dragAllPill: some View {
+        shelfActionLabel(
+            symbol: "doc.on.doc.fill",
+            title: L10n.format("notch.drop.drag_all_fmt", language: language, items.count),
+            tint: NotchInk.secondary,
+            fill: NotchSurface.tileFill
+        )
+        .overlay(
+            NotchNativeFileDragOverlay(
+                urls: items.map(\.url),
+                previewIcons: items.map { iconsByID[$0.id] },
+                onTap: nil,
+                onPressChanged: { pressed in if isDragAllPressed != pressed { isDragAllPressed = pressed } },
+                isBenchMode: isBenchMode
+            )
+        )
+        .scaleEffect(isDragAllPressed && !reduceMotion ? 0.94 : 1)
+        .animation(reduceMotion ? nil : SaumMotion.Notch.press, value: isDragAllPressed)
+    }
+
+    private var emptyLabel: String {
+        if isDropTargeted { return L10n.string("notch.drop.release_hint", language: language) }
+        if let statusMessage, !statusMessage.isEmpty { return statusMessage }
+        return L10n.string("notch.drop.empty_hint", language: language)
+    }
+
+    private var emptyWell: some View {
+        let shape = RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous)
+        let addLabel = L10n.string("notch.drop.add_files", language: language)
+        return ZStack {
+            // Undo stays a sibling so activating it never presents the file picker.
+            Button(action: onAddFiles) {
+                Color.clear
+                    .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.subcard, hoverColor: .white, hoverAlpha: 0.04))
+                    .contentShape(shape)
+            }
+            .buttonStyle(.plain)
+            .notchInsetFocus(in: shape)
+            .accessibilityLabel(addLabel)
+            .accessibilityValue(emptyLabel)
+            .help(addLabel)
+
+            VStack(spacing: 6) {
+                Image(systemName: isDropTargeted ? "arrow.down.doc.fill" : "tray.and.arrow.down")
+                    .font(NotchType.iconHero)
+                    .foregroundStyle(isDropTargeted ? Color.accentColor : NotchInk.secondary)
+                    .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                    .frame(height: 24)
+                    .scaleEffect(isDropTargeted && !reduceMotion ? 1.09 : 1)
+                    .offset(y: isDropTargeted && !reduceMotion ? 2 : 0)
+                    .animation(reduceMotion ? nil : SaumMotion.Notch.emphasis, value: isDropTargeted)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                HStack(spacing: 7) {
+                    Text(verbatim: emptyLabel)
+                        .font(NotchType.calloutMedium)
+                        .foregroundStyle(isDropTargeted ? NotchInk.primary : NotchInk.secondary)
+                        .lineLimit(1)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    if canUndoClear {
+                        dropShelfUndoButton(language: language, action: onUndoClear)
+                    }
+                }
+            }
+            .padding(.horizontal, SaumSpace.content)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 82)
+        .modifier(DropShelfWell(targeted: isDropTargeted, empty: true, reduceMotion: reduceMotion))
+    }
 }
+
 private struct DropShelfItemTile: View {
     let item: NotchDropItem
     let icon: NSImage?
@@ -344,64 +357,69 @@ private struct DropShelfItemTile: View {
     let onCommandClick: () -> Void
     var isBenchMode = false
     @State private var isPressed = false
-    @State private var isHovered = false
     @State private var actions = DropShelfTileActions()
     @State private var isCopied = false
 
-    private var shelfControlTransition: AnyTransition { dropShelfControlTransition(reduceMotion: reduceMotion) }
+    private var fileIcon: some View {
+        let preview = RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous)
+        return Group {
+            if let icon {
+                Image(nsImage: icon)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: isThumbnail ? .fill : .fit)
+                    .frame(width: 40, height: 40)
+                    .clipShape(preview)
+                    .overlay {
+                        if isThumbnail {
+                            NotchTopLitBorder(shape: preview, topOpacity: 0.26, bottomOpacity: 0.10)
+                        }
+                    }
+                    .transition(.opacity.animation(SaumMotion.Notch.exit))
+            } else {
+                Image(systemName: item.isDirectory ? "folder.fill" : "doc.fill")
+                    .font(NotchType.iconHero)
+                    .imageScale(.large)
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(item.isDirectory ? Color.accentColor : NotchInk.secondary)
+            }
+        }
+        .frame(width: 40, height: 40)
+        .accessibilityHidden(true)
+    }
 
     var body: some View {
+        let tile = RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
+        let removeLabel = L10n.string("notch.drop.remove_item", language: language)
         ZStack(alignment: .topTrailing) {
             VStack(spacing: 4) {
-                Group {
-                    if let icon {
-                        Image(nsImage: icon)
-                            .resizable()
-                            .interpolation(.high)
-                            .aspectRatio(contentMode: isThumbnail ? .fill : .fit)
-                            .frame(width: 34, height: 34)
-                            .clipShape(RoundedRectangle(cornerRadius: isThumbnail ? SaumRadius.menuItem : 4, style: .continuous))
-                            .overlay {
-                                if isThumbnail {
-                                    RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous)
-                                        .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.5)
-                                }
-                            }
-                            .transition(.opacity.animation(SaumMotion.Notch.exit))
-                    } else {
-                        Image(systemName: item.isDirectory ? "folder.fill" : "doc.fill")
-                            .font(NotchType.numeral)
-                            .foregroundStyle(item.isDirectory ? Color.accentColor : NotchInk.secondary)
-                            .frame(width: 34, height: 34)
-                    }
-                }
-                .frame(width: 34, height: 34)
-
+                fileIcon
                 Text(verbatim: item.fileName)
-                    .font(NotchType.micro.weight(.medium))
+                    .font(NotchType.caption)
                     .foregroundStyle(NotchInk.primary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .frame(width: 84)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 7)
-            .background(
-                ZStack {
-                    RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
-                        .fill(NotchSurface.tileFill)
-                    HoverHighlightBackdrop(cornerRadius: SaumRadius.row, hoverColor: .white, hoverAlpha: 0.10)
-                }
-            )
+            .frame(width: 100, height: 76)
+            .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.row, hoverColor: .white, hoverAlpha: 0.08))
+            .background(Color.accentColor.opacity(isSelected ? 0.15 : 0), in: tile)
+            .notchGlassInset(in: tile, fill: NotchSurface.tileFill)
             .overlay {
                 if isSelected {
-                    RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
-                        .strokeBorder(Color.accentColor.opacity(0.9), lineWidth: 1.2)
+                    tile.strokeBorder(Color.accentColor, lineWidth: SaumStroke.glyph)
+                        .overlay(alignment: .topLeading) {
+                            Image(systemName: "checkmark")
+                                .font(NotchType.micro)
+                                .foregroundStyle(NotchInk.primary)
+                                .frame(width: 16, height: 16)
+                                .background(Color.accentColor, in: Circle())
+                                .padding(5)
+                        }
                         .allowsHitTesting(false)
-                } else {
-                    NotchTopLitBorder(shape: RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
                 }
             }
+            .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: isSelected)
             .overlay(
                 NotchNativeFileDragOverlay(
                     urls: dragItems.map(\.url),
@@ -412,24 +430,32 @@ private struct DropShelfItemTile: View {
                     isBenchMode: isBenchMode
                 )
             )
-            .scaleEffect(isPressed && !reduceMotion ? 0.94 : 1.0)
-            .animation(reduceMotion ? nil : SaumMotion.Notch.press, value: isPressed)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: item.fileName))
+            .accessibilityHint(L10n.string("notch.drop.reveal", language: language))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .accessibilityAction { onReveal() }
 
             Button(action: onRemove) {
                 Image(systemName: "xmark")
                     .font(NotchType.micro)
                     .foregroundStyle(NotchInk.secondary)
                     .frame(width: 16, height: 16)
-                    .background(Color.white.opacity(isHovered ? 0.18 : 0.10), in: Circle())
-                    .padding(4)
+                    .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.16))
+                    .notchGlassInset(in: Circle(), fill: .black.opacity(0.38))
+                    .clipShape(Circle())
+                    .padding(5)
                     .contentShape(Circle())
             }
             .buttonStyle(NotchTactileButtonStyle())
-            .help(L10n.string("notch.drop.remove_item", language: language))
-            .opacity(isHovered ? 1.0 : 0.70)
+            .notchInsetFocus(in: Circle())
+            .help(removeLabel)
+            .accessibilityLabel(Text(verbatim: "\(removeLabel) · \(item.fileName)"))
         }
+        .scaleEffect(isPressed && !reduceMotion ? 0.94 : 1)
+        .animation(reduceMotion ? nil : SaumMotion.Notch.press, value: isPressed)
         .help("\(item.fileName) · \(ByteCountFormatter.string(fromByteCount: item.fileSizeBytes ?? 0, countStyle: .file))")
-        .onHover { isHovered = $0 }
         .background(DropShelfTileAnchor(actions: actions))
         .overlay(alignment: .bottom) {
             if isCopied {

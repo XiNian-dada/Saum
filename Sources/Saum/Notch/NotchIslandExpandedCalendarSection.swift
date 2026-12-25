@@ -10,6 +10,7 @@ extension NotchIslandSurfaceView {
         let now = model.clockTick
         let agenda = model.currentDayAgenda
         let dayRange = NotchSchedulePlanner.defaultDayOffsetRange
+        let cardShape = RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous)
 
         VStack(alignment: .leading, spacing: 7) {
             if model.calendarAccess != .authorized {
@@ -22,17 +23,22 @@ extension NotchIslandSurfaceView {
                         .foregroundStyle(NotchInk.secondary)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    Button(appState.t(model.calendarAccess == .denied ? "notch.calendar.open_settings" : "notch.calendar.connect")) {
+                    Button {
                         actions.send(.requestCalendarAccess)
+                    } label: {
+                        Text(appState.t(model.calendarAccess == .denied ? "notch.calendar.open_settings" : "notch.calendar.connect"))
+                            .font(NotchType.captionSemibold)
+                            .foregroundStyle(.black)
+                            .lineLimit(1)
+                            .padding(.horizontal, 10)
+                            .frame(height: 22)
+                            .background(NotchInk.primary, in: Capsule())
+                            .contentShape(Capsule())
                     }
-                    .font(NotchType.caption.weight(.semibold))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(NotchInk.primary)
-                    .clipShape(Capsule())
                     .buttonStyle(NotchTactileButtonStyle())
+                    .notchInsetFocus(in: Capsule())
                 }
+                .frame(height: 26)
             } else {
                 // Sleek 7-day Switcher Header (Arrows + Relative Day Label | 7 Interactive Day Pips with Event Dots)
                 HStack(spacing: 6) {
@@ -82,7 +88,7 @@ extension NotchIslandSurfaceView {
                                         .foregroundStyle(
                                             isSelected
                                                 ? Color.black
-                                                : (isToday ? SaumPalette.critical : Color.white.opacity(item.isEmpty ? 0.40 : 0.78))
+                                                : (isToday ? SaumPalette.critical : (item.isEmpty ? NotchInk.tertiary : NotchInk.secondary))
                                         )
                                     Circle()
                                         .fill(
@@ -97,7 +103,7 @@ extension NotchIslandSurfaceView {
                                     ZStack {
                                         if isToday && !isSelected {
                                             RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous)
-                                                .fill(Color.white.opacity(0.10))
+                                                .fill(NotchSurface.tileFill)
                                         }
                                         if !isSelected {
                                             HoverHighlightBackdrop(cornerRadius: SaumRadius.menuItem, hoverColor: .white, hoverAlpha: 0.12)
@@ -118,6 +124,7 @@ extension NotchIslandSurfaceView {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(NotchTactileButtonStyle())
+                            .notchInsetFocus(in: RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
                             .accessibilityLabel(dayHeaderTitle(for: item))
                             .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
@@ -126,8 +133,8 @@ extension NotchIslandSurfaceView {
                 .frame(height: 28)
 
                 Rectangle()
-                    .fill(Color.white.opacity(0.08))
-                    .frame(height: 0.5)
+                    .fill(Color.white.opacity(0.12))
+                    .frame(height: SaumStroke.hairline)
 
                 // Vertically scrollable full-day event list with crisp directional glide transition
                 let dir: CGFloat = model.daySlideDirection >= 0 ? 1 : -1
@@ -154,7 +161,7 @@ extension NotchIslandSurfaceView {
                                     .foregroundStyle(NotchInk.tertiary)
                                 Text(appState.t(agenda.dayOffset == 0 ? "notch.calendar.empty" : "notch.calendar.day_empty"))
                                     .font(NotchType.caption)
-                                    .foregroundStyle(NotchInk.secondary.opacity(0.78))
+                                    .foregroundStyle(NotchInk.secondary)
                                 Spacer()
                             }
                             .padding(.horizontal, 6)
@@ -164,6 +171,8 @@ extension NotchIslandSurfaceView {
                             .contentShape(RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
                         }
                         .buttonStyle(NotchTactileButtonStyle(pressScale: 0.98))
+                        .notchInsetFocus(in: RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
+                        .frame(height: model.expandedEventListHeight)
                     } else {
                         ScrollView(.vertical, showsIndicators: true) {
                             LazyVStack(alignment: .leading, spacing: 6) {
@@ -173,9 +182,9 @@ extension NotchIslandSurfaceView {
                                     agendaEventRow(event, now: now, isHero: isHero, isDimmed: isPastDay)
                                     if event.id != agenda.primaryEvents.last?.id {
                                         Rectangle()
-                                            .fill(Color.white.opacity(0.06))
-                                            .frame(height: 0.5)
-                                            .padding(.leading, 12)
+                                            .fill(Color.white.opacity(0.08))
+                                            .frame(height: SaumStroke.hairline)
+                                            .padding(.leading, 16)
                                     }
                                 }
 
@@ -186,7 +195,7 @@ extension NotchIslandSurfaceView {
                                             .foregroundStyle(NotchInk.tertiary)
                                         Rectangle()
                                             .fill(Color.white.opacity(0.08))
-                                            .frame(height: 0.5)
+                                            .frame(height: SaumStroke.hairline)
                                     }
                                     .padding(.top, agenda.primaryEvents.isEmpty ? 0 : (agenda.primaryEvents.count == 3 ? 14 : 4))
 
@@ -194,9 +203,9 @@ extension NotchIslandSurfaceView {
                                         agendaEventRow(event, now: now, isHero: false, isDimmed: true)
                                         if event.id != agenda.completedEvents.last?.id {
                                             Rectangle()
-                                                .fill(Color.white.opacity(0.05))
-                                                .frame(height: 0.5)
-                                                .padding(.leading, 12)
+                                                .fill(Color.white.opacity(0.06))
+                                                .frame(height: SaumStroke.hairline)
+                                                .padding(.leading, 16)
                                         }
                                     }
                                 }
@@ -215,11 +224,8 @@ extension NotchIslandSurfaceView {
         .padding(.horizontal, 13)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(NotchSurface.cardFill)
-        .overlay(
-            NotchTopLitBorder(shape: RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous))
-        )
-        .clipShape(RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous))
+        .clipShape(cardShape)
+        .notchGlassInset(in: cardShape)
     }
 
     private func dayNavigationButton(direction: Int, dayRange: ClosedRange<Int>) -> some View {
@@ -248,6 +254,7 @@ extension NotchIslandSurfaceView {
                 .contentShape(Rectangle())
         }
         .buttonStyle(NotchTactileButtonStyle())
+        .notchInsetFocus(in: Circle())
         .disabled(!isEnabled)
         .help(label)
         .accessibilityLabel(label)
@@ -269,18 +276,19 @@ extension NotchIslandSurfaceView {
             } label: {
                 HStack(spacing: 9) {
                     RoundedRectangle(cornerRadius: SaumRadius.chip, style: .continuous)
-                        .fill(accent.tint.opacity(isDimmed ? 0.67 : 1.0))
+                        .fill(accent.tint.gradient)
+                        .opacity(isDimmed ? 0.67 : 1)
                         .frame(width: isHero ? 3.5 : 3.0, height: isHero ? 32 : 26)
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(event.title)
-                            .font(isHero ? NotchType.headline(for: appState.language) : NotchType.callout.weight(.medium))
+                            .font(isHero ? NotchType.headline(for: appState.language) : NotchType.calloutMedium)
                             .foregroundStyle(isDimmed ? NotchInk.tertiary : NotchInk.primary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                         Text(primaryEventSubtitle(event, now: now, omitCountdown: hasTrailingCountdown || isDimmed))
                             .font(NotchType.caption)
-                            .foregroundStyle(isDimmed ? Color.white.opacity(0.34) : NotchInk.tertiary)
+                            .foregroundStyle(isDimmed ? NotchInk.tertiary : NotchInk.secondary)
                             .monospacedDigit()
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -294,8 +302,8 @@ extension NotchIslandSurfaceView {
                 .clipShape(RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
             }
-            .padding(.horizontal, -4)
             .buttonStyle(NotchTactileButtonStyle(pressScale: 0.98))
+            .notchInsetFocus(in: RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
 
             if showJoin, let url = event.meetingURL {
                 calendarJoinButton(url: url, accent: accent, dismiss: .collapse)
@@ -329,8 +337,7 @@ extension NotchIslandSurfaceView {
                     .monospacedDigit()
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(accent.tint.opacity(0.12))
-                    .clipShape(Capsule())
+                    .notchGlassInset(in: Capsule(), fill: accent.tint.opacity(0.12))
             }
         }
         .padding(.vertical, isHero ? 2 : 1)

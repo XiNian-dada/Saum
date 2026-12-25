@@ -171,7 +171,7 @@ struct NotchSystemEventCard: View {
             let reading = Text(verbatim: "\(notice.chargePercent)%")
                 .font(metricFont)
                 .monospacedDigit()
-                .foregroundStyle(tint)
+                .foregroundStyle(tint.gradient)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
             if reduceMotion {
@@ -226,18 +226,20 @@ struct NotchSystemEventCard: View {
                 case .screenRecording: SaumPalette.screenRecordingInUse
                 }
                 Circle()
-                    .fill(tint)
+                    .fill(tint.gradient)
                     .frame(width: 7, height: 7)
+                    .overlay(NotchTopLitBorder(shape: Circle(), topOpacity: 0.30, bottomOpacity: 0.05))
                     .accessibilityHidden(true)
             } else {
                 Color.clear.frame(width: compact ? 1 : 2)
             }
 
         case .timerComplete(_, _, let isBreak):
+            let tint = isBreak ? SaumPalette.normal : SaumPalette.warning
             Text(verbatim: "0:00")
                 .font(metricFont)
                 .monospacedDigit()
-                .foregroundStyle(isBreak ? SaumPalette.normal : SaumPalette.warning)
+                .foregroundStyle(tint.gradient)
                 .fixedSize()
 
         case .processExited(let notice):
@@ -323,10 +325,8 @@ struct NotchSystemEventCard: View {
 
     private func eventActionPill(
         _ title: String,
-        foreground: Color = NotchInk.primary,
+        prominent: Bool = false,
         fill: Color,
-        stroke: Color? = nil,
-        horizontalPadding: CGFloat = 8,
         compactSymbol: String? = nil,
         action: @escaping () -> Void
     ) -> some View {
@@ -339,20 +339,18 @@ struct NotchSystemEventCard: View {
             }
             .font(NotchType.captionSemibold)
             .monospacedDigit()
-            .foregroundStyle(foreground)
+            .foregroundStyle(prominent ? Color.black : NotchInk.primary)
             .lineLimit(1)
-            .padding(.horizontal, horizontalPadding)
-            .padding(.vertical, 4)
-            .background(fill, in: Capsule())
-            .overlay {
-                if let stroke {
-                    Capsule().strokeBorder(stroke, lineWidth: 0.5)
-                }
-            }
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: prominent ? .black : .white, hoverAlpha: 0.10))
+            .notchGlassInset(in: Capsule(), fill: fill)
+            .clipShape(Capsule())
             .frame(minWidth: 24, minHeight: 24)
             .contentShape(Rectangle())
         }
         .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+        .notchInsetFocus(in: Capsule())
         .help(title)
         .accessibilityLabel(Text(verbatim: title))
         .accessibilityHint(Text(verbatim: L10n.string("notch.event.action_hint", language: language)))
@@ -410,36 +408,33 @@ struct NotchSystemEventCard: View {
         case .timerComplete(_, let duration, let isBreak):
             HStack(spacing: 6) {
                 eventTitle(accessibilityTitle, compact: compact)
+                    .layoutPriority(1)
 
                 if !compact {
                     Spacer(minLength: 4)
                     if isBreak {
                         eventActionPill(
                             L10n.format("notch.timer.focus_fmt", language: language, defaultFocusMinutes),
-                            fill: Color.white.opacity(0.14),
-                            stroke: Color.white.opacity(0.10),
+                            fill: SaumPalette.warning.opacity(0.16),
                             compactSymbol: "timer"
                         ) { onStartTimer?(TimeInterval(defaultFocusMinutes * 60), false) }
                     } else {
                         eventActionPill(
                             L10n.format("notch.timer.break_fmt", language: language, 5),
-                            fill: Color.white.opacity(0.14),
-                            stroke: Color.white.opacity(0.10),
+                            fill: SaumPalette.normal.opacity(0.16),
                             compactSymbol: "cup.and.saucer.fill"
                         ) { onStartTimer?(5 * 60, true) }
                     }
 
                     eventActionPill(
                         L10n.string("notch.timer.restart", language: language),
-                        foreground: NotchInk.primary,
-                        fill: Color.white.opacity(0.14),
-                        stroke: Color.white.opacity(0.10),
+                        fill: NotchSurface.tileFill,
                         compactSymbol: "arrow.clockwise"
                     ) { onStartTimer?(duration, isBreak) }
 
                     eventActionPill(
                         L10n.string("notch.timer.done", language: language),
-                        foreground: .black,
+                        prominent: true,
                         fill: .white,
                         compactSymbol: "checkmark"
                     ) { onDismiss?() }
@@ -453,10 +448,7 @@ struct NotchSystemEventCard: View {
                     Spacer(minLength: 4)
                     eventActionPill(
                         L10n.string("notch.process_exit.open", language: language),
-                        foreground: NotchInk.primary,
-                        fill: SaumPalette.normal.opacity(0.24),
-                        stroke: SaumPalette.normal.opacity(0.40),
-                        horizontalPadding: 8
+                        fill: SaumPalette.normal.opacity(0.16)
                     ) {
                         onActivateProcessApp?(appPID)
                         onDismiss?()
@@ -484,17 +476,51 @@ struct NotchSystemEventCard: View {
                     Spacer(minLength: 4)
                     eventActionPill(
                         L10n.string("notch.process_exit.open", language: language),
-                        fill: SaumPalette.normal.opacity(0.24),
-                        stroke: SaumPalette.normal.opacity(0.40)
+                        fill: SaumPalette.normal.opacity(0.16)
                     ) {
                         onActivateProcessApp(pid)
                         onDismiss?()
                     }
                 }
             }
+        case .privacy(let notice):
+            let state = privacyStateTitle(notice)
+            if let device = privacyDeviceName(notice) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    eventTitle(state, compact: compact)
+                        .layoutPriority(1)
+                    Text(verbatim: "· \(device)")
+                        .font(compact ? NotchType.micro : NotchType.caption)
+                        .foregroundStyle(NotchInk.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(verbatim: accessibilityTitle))
+            } else {
+                eventTitle(state, compact: compact)
+            }
         default:
             eventTitle(accessibilityTitle, compact: compact)
         }
+    }
+
+    private func privacyDeviceName(_ notice: PrivacySensorNotice) -> String? {
+        guard notice.isActive, let name = notice.deviceName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty else { return nil }
+        return name
+    }
+
+    private func privacyStateTitle(_ notice: PrivacySensorNotice) -> String {
+        let key = switch (notice.kind, notice.isActive) {
+        case (.camera, true): "notch.privacy.camera_active"
+        case (.camera, false): "notch.privacy.camera_off"
+        case (.microphone, true): "notch.privacy.mic_active"
+        case (.microphone, false): "notch.privacy.mic_off"
+        case (.screenRecording, true): "notch.privacy.screen_active"
+        case (.screenRecording, false): "notch.privacy.screen_off"
+        }
+        return L10n.string(key, language: language)
     }
 
     var accessibilityTitle: String {
@@ -525,16 +551,8 @@ struct NotchSystemEventCard: View {
             case .restoredOnline: return L10n.string("notch.network.online_title", language: language)
             }
         case .privacy(let notice):
-            let stateKey: String = switch (notice.kind, notice.isActive) {
-            case (.camera, true): "notch.privacy.camera_active"
-            case (.camera, false): "notch.privacy.camera_off"
-            case (.microphone, true): "notch.privacy.mic_active"
-            case (.microphone, false): "notch.privacy.mic_off"
-            case (.screenRecording, true): "notch.privacy.screen_active"
-            case (.screenRecording, false): "notch.privacy.screen_off"
-            }
-            let base = L10n.string(stateKey, language: language)
-            if notice.isActive, let dev = notice.deviceName?.trimmingCharacters(in: .whitespacesAndNewlines), !dev.isEmpty {
+            let base = privacyStateTitle(notice)
+            if let dev = privacyDeviceName(notice) {
                 return "\(base) · \(dev)"
             }
             return base

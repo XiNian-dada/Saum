@@ -82,12 +82,13 @@ struct NotchPowerHUD: View {
         }
     }
 
-    private var parsedPercent: Int {
-        let digits = hud.subtitle.prefix { $0.isNumber }
-        return min(100, max(0, Int(digits) ?? 0))
+    private var parsedPercent: Int? {
+        guard hud.subtitle.hasSuffix("%"), let value = Int(hud.subtitle.dropLast()) else { return nil }
+        return min(100, max(0, value))
     }
 
     private var batteryFillColor: Color {
+        guard let parsedPercent else { return NotchInk.primary }
         if parsedPercent <= 10 { return SaumPalette.critical }
         if parsedPercent <= 20 { return SaumPalette.warning }
         return NotchInk.primary
@@ -99,7 +100,7 @@ struct NotchPowerHUD: View {
                 if hud.motionKind == .powerDisconnected {
                     Image(systemName: hud.symbolName)
                         .symbolRenderingMode(.monochrome)
-                        .font(NotchType.callout.weight(.semibold))
+                        .font(NotchType.calloutSemibold)
                         .foregroundStyle(batteryFillColor)
                         .frame(width: 28, height: 20)
                 } else {
@@ -127,13 +128,27 @@ struct NotchPowerHUD: View {
     }
 
     private func level(alignment: Alignment = .center) -> some View {
-        Text(verbatim: hud.subtitle)
-            .font(NotchType.callout.weight(.medium).monospacedDigit())
+        let tint = hud.motionKind == .powerDisconnected ? batteryFillColor : SaumPalette.normal
+        return Text(verbatim: hud.subtitle)
+            .font(NotchType.calloutMedium.monospacedDigit())
             .foregroundStyle(hud.motionKind == .powerDisconnected ? hud.tint : NotchInk.secondary)
             .lineLimit(1)
             .fixedSize()
-            .frame(width: 36, alignment: alignment)
             .contentTransition(reduceMotion ? .identity : .numericText())
+            .frame(width: 36, height: 22, alignment: alignment)
+            .overlay(alignment: .bottom) {
+                if let parsedPercent {
+                    SaumSeamBar(
+                        progress: CGFloat(parsedPercent) / 100,
+                        barHeight: 2,
+                        leadingColor: tint.opacity(0.78),
+                        trailingColor: tint,
+                        gleamIntensity: 0.7
+                    )
+                    .frame(height: 2)
+                    .accessibilityHidden(true)
+                }
+            }
             .animation(reduceMotion ? nil : SaumMotion.Notch.content, value: hud.subtitle)
     }
 }

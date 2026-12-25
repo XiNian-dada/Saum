@@ -36,7 +36,8 @@ extension NotchIslandSurfaceView {
                 .fixedSize()
                 .padding(.horizontal, 6)
                 .frame(height: 22)
-                .background(tint.opacity(0.16), in: Capsule())
+                .notchGlassInset(in: Capsule(), fill: tint.opacity(0.15))
+                .notchInsetFocus(in: Capsule())
                 .accessibilityLabel(appState.t(NotchRailTool.timer.titleKey))
                 .accessibilityValue(timer.formattedClock(at: model.clockTick))
             }
@@ -78,9 +79,10 @@ extension NotchIslandSurfaceView {
                     .padding(.horizontal, 5)
                     .frame(minWidth: 22, minHeight: 22)
                     .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14))
-                    .background(Color.white.opacity(0.12), in: Capsule())
+                    .notchGlassInset(in: Capsule(), fill: NotchSurface.tileFill)
             }
             .buttonStyle(NotchTactileButtonStyle())
+            .notchInsetFocus(in: Capsule())
             .help(appState.t("notch.timer.add_5m"))
             .accessibilityLabel(appState.t("notch.timer.add_5m"))
 
@@ -94,12 +96,15 @@ extension NotchIslandSurfaceView {
                     .frame(width: 22, height: 22)
                     .contentShape(Circle())
                     .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.tile, hoverColor: .white, hoverAlpha: 0.14))
-                    .background(Color.white.opacity(0.12), in: Circle())
+                    .notchGlassInset(in: Circle(), fill: NotchSurface.tileFill)
+                    .clipShape(Circle())
             }
             .buttonStyle(NotchTactileButtonStyle())
+            .notchInsetFocus(in: Circle())
             .help(appState.t(timer.isPaused ? "notch.timer.resume" : "notch.timer.pause"))
+            .accessibilityLabel(appState.t(timer.isPaused ? "notch.timer.resume" : "notch.timer.pause"))
 
-            footerCircleDismissButton(
+            footerCircleButton(
                 minHitWidth: 26,
                 helpText: appState.t("notch.timer.cancel"),
                 action: actions.handler(.cancelTimer)
@@ -108,7 +113,7 @@ extension NotchIslandSurfaceView {
         .padding(.leading, 8)
         .padding(.trailing, 5)
         .background {
-            footerTintedPillBackground(tint: tint, borderOpacity: 0.32)
+            footerTintedPillBackground(tint: tint)
         }
         .fixedSize()
         .contextMenu { timerAdjustments(timer) }
@@ -148,7 +153,7 @@ extension NotchIslandSurfaceView {
                         }
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(statusTip)
-                        footerCircleDismissButton(
+                        footerCircleButton(
                             minHitWidth: 28,
                             helpText: appState.t("keep_awake.stop"),
                             action: actions.handler(.stopKeepAwake)
@@ -158,7 +163,7 @@ extension NotchIslandSurfaceView {
                     .padding(.leading, 8)
                     .padding(.trailing, 4)
                     .background {
-                        footerTintedPillBackground(tint: warmGold, borderOpacity: 0.34)
+                        footerTintedPillBackground(tint: warmGold)
                     }
                     .fixedSize()
                     .help(statusTip)
@@ -202,12 +207,12 @@ extension NotchIslandSurfaceView {
             .foregroundStyle(tint)
             .padding(.horizontal, label == nil ? 0 : 6)
             .frame(minWidth: 22, minHeight: 22)
-            .background(tint.opacity(0.18), in: Capsule())
-            .overlay(Capsule().strokeBorder(tint.opacity(0.36), lineWidth: 0.5))
+            .notchGlassInset(in: Capsule(), fill: tint.opacity(0.15))
             .frame(minWidth: 28, minHeight: 28)
             .contentShape(Rectangle())
         }
         .buttonStyle(NotchTactileButtonStyle())
+        .notchInsetFocus(in: Capsule())
         .fixedSize()
         .help(stopTip)
         .accessibilityLabel(stopTip)
@@ -240,48 +245,30 @@ extension NotchIslandSurfaceView {
     private func footerCircleButton(
         minHitWidth: CGFloat,
         helpText: String,
-        fill: Color,
-        scale: CGFloat,
-        litBorder: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Image(systemName: "xmark")
                 .font(NotchType.micro)
-                .scaleEffect(scale)
                 .foregroundStyle(NotchInk.secondary)
                 .frame(width: 22, height: 22)
                 .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.tile, hoverColor: .white, hoverAlpha: 0.14))
-                .background(fill, in: Circle())
-                .overlay {
-                    if litBorder {
-                        NotchTopLitBorder(
-                            shape: Circle(), topOpacity: NotchSurface.controlTopRimOpacity,
-                            bottomOpacity: NotchSurface.controlBottomRimOpacity
-                        )
-                    }
-                }
+                .notchGlassInset(in: Circle(), fill: NotchSurface.tileFill)
+                .clipShape(Circle())
                 .frame(minWidth: minHitWidth, minHeight: 28)
                 .contentShape(Rectangle())
         }
         .buttonStyle(NotchTactileButtonStyle())
+        .notchInsetFocus(in: Circle())
         .help(helpText)
+        .accessibilityLabel(helpText)
     }
 
-    private func footerCircleDismissButton(
-        minHitWidth: CGFloat, helpText: String, action: @escaping () -> Void
-    ) -> some View {
-        footerCircleButton(
-            minHitWidth: minHitWidth, helpText: helpText,
-            fill: Color.white.opacity(0.10), scale: 0.95, action: action
-        )
-    }
-
-    private func footerTintedPillBackground(tint: Color, borderOpacity: Double) -> some View {
-        Capsule()
-            .fill(tint.opacity(0.16))
-            .overlay(Capsule().strokeBorder(tint.opacity(borderOpacity), lineWidth: 0.5))
+    private func footerTintedPillBackground(tint: Color) -> some View {
+        Color.clear
+            .notchGlassInset(in: Capsule(), fill: tint.opacity(0.14))
             .frame(height: 26)
+            .allowsHitTesting(false)
     }
 
     func footerPresetPill(_ title: String, tint: Color, action: @escaping () -> Void) -> some View {
@@ -294,23 +281,17 @@ extension NotchIslandSurfaceView {
                 .fixedSize()
                 .padding(.horizontal, 8)
                 .frame(height: 22)
-                .background(
-                    ZStack {
-                        Capsule().fill(tint.opacity(0.18))
-                        HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.16)
-                    }
-                )
+                .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14))
+                .notchGlassInset(in: Capsule(), fill: tint.opacity(0.15))
                 .clipShape(Capsule())
                 .frame(minWidth: 28, minHeight: 28)
                 .contentShape(Rectangle())
         }
         .buttonStyle(NotchTactileButtonStyle())
+        .notchInsetFocus(in: Capsule())
     }
 
     func footerPresetCloseButton(action: @escaping () -> Void) -> some View {
-        footerCircleButton(
-            minHitWidth: 28, helpText: "",
-            fill: NotchSurface.controlFill, scale: 0.95, litBorder: true, action: action
-        )
+        footerCircleButton(minHitWidth: 28, helpText: appState.t("common.cancel"), action: action)
     }
 }

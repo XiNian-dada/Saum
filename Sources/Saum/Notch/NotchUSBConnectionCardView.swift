@@ -30,6 +30,29 @@ struct NotchUSBConnectionCardView: View {
         usbConnectionCard(device)
             .environment(\.notchUSBReduceMotion, reduceMotion)
     }
+
+    @ViewBuilder
+    private func usageMeter(text: String, fraction: Double) -> some View {
+        if fraction.isFinite, fraction > 0 {
+            NotchUSBUsageMeter(text: text, fraction: min(1, fraction))
+        } else {
+            // The shared meter gives positive readings a minimum width. An empty drive needs a bare track.
+            Text(text)
+                .font(NotchType.captionRegular)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .padding(.bottom, 7)
+                .overlay(alignment: .bottom) {
+                    Capsule()
+                        .fill(Color.white.opacity(SaumSeam.trackOpacity))
+                        .frame(height: SaumSeam.compactHeight)
+                        .accessibilityHidden(true)
+                }
+        }
+    }
+
     func usbConnectionCard(_ device: USBConnectionNotice) -> some View {
         let title = device.name.isEmpty ? appState.t(device.kind == .storageConnected ? "notch.usb.storage" : "notch.usb.unnamed") : device.name
         let status: String = switch device.kind {
@@ -56,10 +79,10 @@ struct NotchUSBConnectionCardView: View {
                 case .unsafeRemoval: SaumPalette.warning
                 case .displayConnected: SaumPalette.info
                 case .accessory where isAppleMobileConnected: SaumPalette.info
-                case .ejected: .white.opacity(0.84)
-                default: .secondary
+                case .ejected: NotchInk.secondary
+                default: NotchInk.tertiary
                 }
-                let image = Image(systemName: symbol).foregroundStyle(indicatorTint)
+                let image = Image(systemName: symbol).foregroundStyle(indicatorTint.gradient)
                 if reduceMotion {
                     image
                 } else {
@@ -72,11 +95,8 @@ struct NotchUSBConnectionCardView: View {
         .font(NotchType.headline)
         let captionTint: Color = switch device.kind {
         case .unsafeRemoval: SaumPalette.warning
-        case .volumeReady: .white.opacity(0.88)
-        case .displayConnected: .white.opacity(0.84)
-        case .accessory where device.category.isAppleMobileDevice: .white.opacity(0.84)
-        case .ejected: .white.opacity(0.76)
-        default: .secondary
+        case .volumeReady: NotchInk.primary
+        default: NotchInk.secondary
         }
         let statusTransition: AnyTransition = reduceMotion ? .opacity : .asymmetric(
             insertion: .opacity.combined(with: .offset(y: 3)).animation(SaumMotion.Notch.content.delay(SaumChoreography.wingDelay)),
@@ -103,6 +123,7 @@ struct NotchUSBConnectionCardView: View {
         )
         let name = Text(title)
             .font(NotchType.headline(for: appState.language))
+            .foregroundStyle(NotchInk.primary)
             .lineLimit(1)
             .truncationMode(.middle)
             .id(title)
@@ -115,7 +136,12 @@ struct NotchUSBConnectionCardView: View {
         let detail = VStack(spacing: 4) {
             ZStack { name }.frame(maxWidth: .infinity, minHeight: 17, alignment: .center)
             if let usage, let fraction = device.usage?.fraction {
-                NotchUSBUsageMeter(text: usage, fraction: fraction)
+                usageMeter(text: usage, fraction: fraction)
+                    .foregroundStyle(NotchInk.primary, NotchInk.secondary)
+                    .overlay(alignment: .bottom) {
+                        NotchTopLitBorder(shape: Capsule(), topOpacity: 0.10, bottomOpacity: 0.02)
+                            .frame(height: SaumSeam.compactHeight)
+                    }
                     .transition(
                         reduceMotion
                             ? .opacity
@@ -125,7 +151,7 @@ struct NotchUSBConnectionCardView: View {
             } else if device.kind == .unsafeRemoval {
                 Text(appState.t("notch.usb.eject_first"))
                     .font(NotchType.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(NotchInk.secondary)
                     .lineLimit(1)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -2)))
             }

@@ -31,9 +31,16 @@ struct NotchDownloadCardView: View {
                     .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: isCompleted)
                     .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(item.displayName).font(NotchType.headline).lineLimit(1).truncationMode(.middle)
+                        Text(item.displayName)
+                            .font(NotchType.headline(for: language))
+                            .foregroundStyle(NotchInk.primary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                             .help(item.displayName)
-                        Text(status).font(NotchType.callout).monospacedDigit().foregroundStyle(NotchInk.tertiary)
+                        Text(status)
+                            .font(NotchType.calloutMedium)
+                            .monospacedDigit()
+                            .foregroundStyle(isCompleted ? SaumPalette.normal : NotchInk.secondary)
                             .lineLimit(1)
                             .contentTransition(.identity)
                             .animation(nil, value: status)
@@ -57,25 +64,34 @@ struct NotchDownloadCardView: View {
                         accessibilityTitle: L10n.string("notch.download.choose_active", language: language),
                         onSelect: onSelect, onInteractionChanged: onInteractionChanged)
                         .frame(width: 30, height: 30)
+                        .notchInsetFocus(in: Circle())
                 }
                 Button(action: onOpenFolder) {
-                    Image(systemName: "magnifyingglass").font(NotchType.iconMedium)
-                        .foregroundStyle(NotchInk.secondary).frame(width: 30, height: 30, alignment: .trailing)
-                        .contentShape(Rectangle())
+                    Image(systemName: "magnifyingglass")
+                        .font(NotchType.iconRegular)
+                        .foregroundStyle(NotchInk.secondary)
+                        .frame(width: 26, height: 26)
+                        .notchControlChrome(in: Circle())
+                        .frame(width: 30, height: 30)
+                        .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(NotchTactileButtonStyle())
+                .notchInsetFocus(in: Circle())
+                .opacity(allowsFileAccess && !item.isPreview ? 1 : 0.5)
                 .disabled(!allowsFileAccess || item.isPreview)
                 .accessibilityLabel(L10n.string("notch.download.open_folder", language: language))
                 .help(L10n.string("notch.download.open_folder", language: language))
             }
             progressBar
             if !isCompleted {
-                HStack {
+                HStack(alignment: .firstTextBaseline) {
                     Text(item.formattedSizeSummary)
                     Spacer()
                     Text(item.formattedSpeed ?? "")
+                        .foregroundStyle(NotchInk.secondary)
                 }
                 .font(NotchType.caption.monospacedDigit())
+                .lineLimit(1)
                 .foregroundStyle(NotchInk.tertiary)
                 .transition(.identity)
             }
@@ -101,21 +117,16 @@ struct NotchDownloadCardView: View {
     private var progressBar: some View {
         let fraction = isCompleted ? 1 : item.fraction
         let fade = SaumMotion.quickFade.delay(isCompleted && !reduceMotion ? 0.12 : 0)
-        return GeometryReader { geometry in
-            let width = geometry.size.width
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.12))
-                if let fraction {
-                    Capsule().fill(Color.white.opacity(0.88))
-                        .frame(width: width * max(0, min(1, fraction)))
-                        .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: fraction)
-                } else {
-                    Capsule().fill(Color.white.opacity(0.28))
-                }
-            }
-            .clipShape(Capsule())
-        }
+        // Unknown size stays a quiet, unfilled track. Keep one canvas through completion.
+        return SaumSeamBar(
+            progress: CGFloat(fraction ?? 0),
+            barHeight: 3,
+            trackOpacity: fraction == nil ? SaumSeam.engagedTrackOpacity : SaumSeam.trackOpacity,
+            leadingColor: NotchInk.secondary,
+            trailingColor: NotchInk.primary
+        )
         .frame(height: 3)
+        .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: fraction)
         .opacity(isCompleted ? 0 : 1)
         .animation(reduceMotion ? nil : fade, value: isCompleted)
         .frame(height: isCompleted ? 0 : 3)
@@ -145,6 +156,7 @@ struct NotchDownloadWingView: View {
     let language: AppLanguage
     let onOpen: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var wingFocused: Bool
 
     private var activeRate: Double? {
         guard item.phase == .downloading, let rate = item.bytesPerSecond,
@@ -179,11 +191,17 @@ struct NotchDownloadWingView: View {
                 .contentShape(Rectangle())
             } else {
                 ZStack {
-                    Circle().stroke(NotchInk.quaternary, lineWidth: 1.5)
-                    if let fraction = item.fraction {
-                        Circle().trim(from: 0, to: fraction).stroke(NotchInk.secondary, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                    Circle().stroke(NotchInk.quaternary, lineWidth: SaumStroke.glyph)
+                    if item.fraction == 1 {
+                        Circle().stroke(NotchInk.primary, lineWidth: SaumStroke.glyph)
+                    } else if let fraction = item.fraction, fraction > 0 {
+                        Circle().trim(from: 0, to: fraction)
+                            .stroke(
+                                AngularGradient(colors: [NotchInk.secondary, .white], center: .center, startAngle: .degrees(0), endAngle: .degrees(360 * fraction)),
+                                style: StrokeStyle(lineWidth: SaumStroke.glyph, lineCap: .round)
+                            )
                             .rotationEffect(.degrees(-90))
-                    } else if item.phase == .downloading {
+                    } else if item.fraction == nil, item.phase == .downloading {
                         if !reduceMotion, activeRate != nil {
                             NotchDownloadOrbit()
                                 .transition(.identity)
@@ -202,6 +220,17 @@ struct NotchDownloadWingView: View {
             }
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .focused($wingFocused)
+        // An outline here would overpaint the 18 pt progress arc and imply completion.
+        .background {
+            if wingFocused {
+                RoundedRectangle(cornerRadius: SaumRadius.chip, style: .continuous)
+                    .fill(Color.white.opacity(0.24))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
         .help(item.wingHelpText(language: language))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: item.displayName))

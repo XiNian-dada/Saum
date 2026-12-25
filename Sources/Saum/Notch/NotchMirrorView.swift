@@ -25,21 +25,15 @@ struct NotchMirrorView: View {
     private var topBarHeight: CGFloat { hasHardwareNotch ? max(notchHeight, 32) : 30 }
 
     var body: some View {
+        let well = RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous)
         VStack(spacing: 8) {
             header
                 .frame(height: topBarHeight)
             previewContent
                 .frame(maxWidth: .infinity)
                 .frame(height: Self.previewHeight)
-                .background(NotchSurface.wellFill)
-                .clipShape(RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous))
-                .overlay {
-                    NotchTopLitBorder(
-                        shape: RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous),
-                        topOpacity: NotchSurface.cardTopRimOpacity,
-                        bottomOpacity: NotchSurface.cardBottomRimOpacity
-                    )
-                }
+                .clipShape(well)
+                .notchGlassInset(in: well)
         }
         .padding(.horizontal, earRadius + 12)
         .padding(.bottom, 12)
@@ -51,7 +45,7 @@ struct NotchMirrorView: View {
         HStack(spacing: 0) {
             HStack(spacing: 5) {
                 Circle()
-                    .fill(SaumPalette.cameraInUse)
+                    .fill(SaumPalette.cameraInUse.gradient)
                     .frame(width: 6, height: 6)
                     .opacity(controller.status == .running ? 1 : 0)
                     .animation(
@@ -81,8 +75,10 @@ struct NotchMirrorView: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(NotchTactileButtonStyle())
+                .notchInsetFocus(in: Circle())
                 .help(L10n.string("notch.mirror.flip_help", language: language))
                 .accessibilityLabel(L10n.string("notch.mirror.flip_help", language: language))
+                .accessibilityAddTraits(controller.isMirrored ? .isSelected : [])
 
                 NotchCircleIconButton(
                     systemName: "calendar",
@@ -90,6 +86,7 @@ struct NotchMirrorView: View {
                     helpText: L10n.string("notch.music.open_agenda", language: language),
                     action: onOpenAgenda
                 )
+                .notchInsetFocus(in: Circle())
                 NotchCircleIconButton(
                     systemName: "chevron.up",
                     fontSize: 10,
@@ -97,6 +94,7 @@ struct NotchMirrorView: View {
                     helpText: L10n.string("notch.action.collapse", language: language),
                     action: onCollapse
                 )
+                .notchInsetFocus(in: Circle())
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
@@ -132,6 +130,8 @@ struct NotchMirrorView: View {
                 Text(verbatim: L10n.string("notch.mirror.permission_denied", language: language))
                     .font(NotchType.caption)
                     .foregroundStyle(NotchInk.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, SaumSpace.content)
                 actionButton("notch.mirror.open_settings", action: controller.openCameraPrivacySettings)
             }
         case .noCamera, .failed, .idle:
@@ -162,23 +162,17 @@ struct NotchMirrorView: View {
     private func actionButton(_ key: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(verbatim: L10n.string(key, language: language))
-                .font(NotchType.micro)
+                .font(NotchType.captionSemibold)
                 .foregroundStyle(NotchInk.primary)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(NotchSurface.controlFill, in: Capsule())
-                .overlay {
-                    NotchTopLitBorder(
-                        shape: Capsule(), topOpacity: NotchSurface.controlTopRimOpacity,
-                        bottomOpacity: NotchSurface.controlBottomRimOpacity
-                    )
-                }
-                .overlay {
-                    HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
-                        .clipShape(Capsule())
-                }
+                .padding(.horizontal, 10)
+                .frame(height: 24)
+                .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12))
+                .notchGlassInset(in: Capsule(), fill: NotchSurface.tileFill)
+                .clipShape(Capsule())
+                .contentShape(Capsule())
         }
         .buttonStyle(NotchTactileButtonStyle())
+        .notchInsetFocus(in: Capsule())
     }
 }
 private struct NotchMirrorPreview: NSViewRepresentable {

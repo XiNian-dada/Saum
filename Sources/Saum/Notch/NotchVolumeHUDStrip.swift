@@ -84,6 +84,9 @@ struct NotchVolumeHUDStrip: View {
 
     var body: some View {
         let isMuted = state.kind == .volume && state.boundary == .minimum
+        let rawLevel = state.effectiveLevel
+        let level = rawLevel.isFinite ? min(max(rawLevel, 0), 1) : 0
+        let percent = rawLevel.isFinite && rawLevel == level ? state.percent : Int((level * 100).rounded())
         let topBandHeight: CGFloat = hasHardwareNotch
             ? (totalHeight == 38 ? 32 : max(32, totalHeight - 4))
             : totalHeight
@@ -93,18 +96,18 @@ struct NotchVolumeHUDStrip: View {
                 switch state.kind {
                 case .displayBrightness:
                     NotchBrightnessSunGlyph(
-                        level: state.effectiveLevel,
+                        level: level,
                         reduceMotion: reduceMotion
                     )
                 case .volume:
                     NotchVolumeSpeakerGlyph(
-                        level: state.effectiveLevel,
+                        level: level,
                         isMuted: isMuted,
                         reduceMotion: reduceMotion
                     )
                 case .keyboardBacklight:
                     NotchKeyboardBacklightGlyph(
-                        level: state.effectiveLevel,
+                        level: level,
                         reduceMotion: reduceMotion
                     )
                 }
@@ -126,12 +129,12 @@ struct NotchVolumeHUDStrip: View {
             // Single-pass Animatable Canvas liquid capsule bar: fixed 8pt frame prevents
             // GeometryReader height relayout and eliminates AnyShapeStyle shader crossfade flashes.
             LiquidHUDProgressBar(
-                progress: CGFloat(state.effectiveLevel),
+                progress: CGFloat(level),
                 thicknessBoost: reduceMotion ? 0 : barThicknessBoost,
                 muteFactor: isMuted ? 1 : 0
             )
             .frame(height: 8)
-            .animation(reduceMotion ? nil : SaumMotion.Notch.hud, value: state.effectiveLevel)
+            .animation(reduceMotion ? nil : SaumMotion.Notch.hud, value: level)
             .animation(reduceMotion ? nil : SaumMotion.quickFade, value: isMuted)
             .scaleEffect(
                 x: reduceMotion ? 1.0 : rubberStretch,
@@ -139,11 +142,11 @@ struct NotchVolumeHUDStrip: View {
                 anchor: boundaryImpulse >= 0 ? .leading : .trailing
             )
 
-            Text(verbatim: "\(state.percent)%")
+            Text(verbatim: "\(percent)%")
                 .font(NotchType.caption.monospacedDigit())
                 .foregroundStyle(isMuted ? NotchInk.tertiary : NotchInk.secondary)
                 .contentTransition(.identity)
-                .animation(nil, value: state.percent)
+                .animation(nil, value: percent)
                 .lineLimit(1)
                 .fixedSize()
                 .frame(width: 36, alignment: .trailing)
@@ -195,7 +198,7 @@ struct NotchVolumeHUDStrip: View {
                 }
             }
         }
-        .onChange(of: state.effectiveLevel) { _, _ in
+        .onChange(of: level) { _, _ in
             guard !reduceMotion, state.boundary == nil else { return }
             withAnimation(SaumMotion.Notch.micro) {
                 barThicknessBoost = 0.85
@@ -234,7 +237,7 @@ struct NotchVolumeHUDStrip: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier("notch.volume.hud")
-        .accessibilityLabel(Text(verbatim: "\(titleText) \(state.percent)%"))
+        .accessibilityLabel(Text(verbatim: "\(titleText) \(percent)%"))
     }
 }
 
@@ -258,12 +261,12 @@ struct LiquidHUDProgressBar: View, Animatable {
     }
 
     var body: some View {
-        let p = min(max(progress, 0), 1)
-        let boost = min(max(thicknessBoost, 0), 1.5)
-        let mute = min(max(muteFactor, 0), 1)
+        let p = progress.isFinite ? min(max(progress, 0), 1) : 0
+        let boost = thicknessBoost.isFinite ? min(max(thicknessBoost, 0), 1.5) : 0
+        let mute = muteFactor.isFinite ? min(max(muteFactor, 0), 1) : 0
 
         Canvas { ctx, size in
-            guard size.width > 1, size.height > 1 else { return }
+            guard size.width.isFinite, size.height.isFinite, size.width > 1, size.height > 1 else { return }
             let barH = min(size.height, SaumSeam.hudHeight + boost)
             let barY = (size.height - barH) * 0.5
             let trackRect = CGRect(x: 0, y: barY, width: size.width, height: barH)
@@ -277,13 +280,24 @@ struct LiquidHUDProgressBar: View, Animatable {
             let activeWidth = p > 0.005 ? max(min(4.5, size.width), fillWidth) : 0
             guard activeWidth > 0.5 else { return }
 
-            let fillColor = NotchInk.primary.opacity(1.0 - 0.66 * Double(mute))
+            let intensity = 1.0 - 0.66 * Double(mute)
+            let ramp = Gradient(colors: [
+                NotchInk.secondary.opacity(intensity),
+                NotchInk.primary.opacity(intensity)
+            ])
             let fillRect = CGRect(x: 0, y: barY, width: activeWidth, height: barH)
             let fillPath = Path(roundedRect: fillRect, cornerRadius: corner, style: .continuous)
 
             ctx.drawLayer { layerCtx in
                 layerCtx.clip(to: trackPath)
-                layerCtx.fill(fillPath, with: .color(fillColor))
+                layerCtx.fill(
+                    fillPath,
+                    with: .linearGradient(
+                        ramp,
+                        startPoint: CGPoint(x: fillRect.minX, y: barY),
+                        endPoint: CGPoint(x: fillRect.maxX, y: barY)
+                    )
+                )
 
                 let sheenVis = min(1, max(0, (p - 0.04) / 0.08)) * (1 - mute)
                 if sheenVis > 0.01 {

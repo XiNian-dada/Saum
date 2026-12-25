@@ -2,6 +2,63 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+// Keep lighting inside the inner modules so the hardware cutout and shell stay black.
+extension View {
+    func notchGlassInset<S: InsettableShape>(in shape: S, fill: Color = NotchSurface.cardFill) -> some View {
+        modifier(NotchGlassInset(shape: shape, fill: fill))
+    }
+
+    func notchInsetFocus<S: InsettableShape>(in shape: S) -> some View {
+        modifier(NotchInsetFocus(shape: shape))
+    }
+}
+
+private struct NotchGlassInset<S: InsettableShape>: ViewModifier {
+    let shape: S
+    let fill: Color
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        content
+            .background(fill, in: shape)
+            .background {
+                // Keep the foreground tint, including the opaque calendar Join color.
+                if reduceTransparency { shape.fill(Color.black) }
+            }
+            .overlay {
+                if contrast == .increased {
+                    shape.strokeBorder(SaumSurface.increasedDarkRim, lineWidth: SaumStroke.increased)
+                        .allowsHitTesting(false)
+                } else {
+                    NotchTopLitBorder(shape: shape, topOpacity: reduceTransparency ? 0.24 : 0.16, bottomOpacity: reduceTransparency ? 0.12 : 0.05)
+                }
+            }
+    }
+}
+
+/// Follow the existing control's focus, keeping the indicator inside clipped cards and scroll views.
+private struct NotchInsetFocus<S: InsettableShape>: ViewModifier {
+    let shape: S
+    @Environment(\.colorSchemeContrast) private var contrast
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .focusEffectDisabled()
+            .focused($focused)
+            .overlay {
+                if focused {
+                    let increased = contrast == .increased
+                    shape.strokeBorder(Color.black, lineWidth: increased ? SaumStroke.ring : SaumStroke.focus)
+                        .overlay(shape.strokeBorder(Color.white, lineWidth: increased ? SaumStroke.glyph : SaumStroke.regular))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+}
+
 /// Expanded content anchors side controls to the hardware notch and reveals the agenda before the utility footer.
 /// Troubleshooting: reduced motion disables wall fades while the same layout and actions remain available.
 extension NotchIslandSurfaceView {
@@ -26,7 +83,7 @@ extension NotchIslandSurfaceView {
                     if privacySnap.screenRecordingActive {
                         HStack(spacing: 4) {
                             Circle()
-                                .fill(SaumPalette.screenRecordingInUse)
+                                .fill(SaumPalette.screenRecordingInUse.gradient)
                                 .frame(width: 6, height: 6)
                             Text(appState.t("notch.privacy.state.recording"))
                                 .font(NotchType.micro)
@@ -35,8 +92,7 @@ extension NotchIslandSurfaceView {
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(SaumPalette.screenRecordingInUse.opacity(0.18))
-                        .clipShape(Capsule())
+                        .notchGlassInset(in: Capsule(), fill: SaumPalette.screenRecordingInUse.opacity(0.15))
                         .help(appState.t("notch.privacy.screen_active"))
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(appState.t("notch.privacy.screen_active"))
@@ -63,6 +119,7 @@ extension NotchIslandSurfaceView {
                         helpText: appState.t("header.settings.help"),
                         action: actions.handler(.openSettings)
                     )
+                    .notchInsetFocus(in: Circle())
 
                     NotchCircleIconButton(
                         systemName: "chevron.up",
@@ -70,6 +127,7 @@ extension NotchIslandSurfaceView {
                         helpText: appState.t("notch.action.collapse"),
                         action: actions.handler(.collapse)
                     )
+                    .notchInsetFocus(in: Circle())
                 }
                 .frame(width: sideContentWidth, alignment: .trailing)
             }
@@ -112,15 +170,12 @@ extension NotchIslandSurfaceView {
                         }
                         .padding(.horizontal, 8)
                         .frame(height: 22)
-                        .background(
-                            ZStack {
-                                Capsule().fill(musicTint.opacity(0.18))
-                                HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14)
-                            }
-                        )
+                        .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.14))
+                        .notchGlassInset(in: Capsule(), fill: musicTint.opacity(0.16))
                         .clipShape(Capsule())
                     }
                     .buttonStyle(NotchTactileButtonStyle())
+                    .notchInsetFocus(in: Capsule())
                     .help(appState.t("notch.music.open_card"))
                     .accessibilityLabel(appState.t("notch.music.open_card"))
                     .transition(footerSubBarTransition)
@@ -167,8 +222,7 @@ extension NotchIslandSurfaceView {
                     .font(NotchType.micro)
                     .foregroundStyle(tint)
                     .frame(width: 20, height: 20)
-                    .background(tint.opacity(0.18))
-                    .clipShape(Circle())
+                    .notchGlassInset(in: Circle(), fill: tint.opacity(0.16))
                     .help(model.focusState.displayName)
             }
         } else if model.focusState.isActive {
@@ -182,8 +236,7 @@ extension NotchIslandSurfaceView {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
-                .background(tint.opacity(0.18))
-                .clipShape(Capsule())
+                .notchGlassInset(in: Capsule(), fill: tint.opacity(0.16))
 
                 name.font(NotchType.micro)
             }
@@ -231,6 +284,7 @@ extension NotchIslandSurfaceView {
             .notchControlChrome(in: Capsule())
         }
         .buttonStyle(NotchTactileButtonStyle())
+        .notchInsetFocus(in: Capsule())
         .help(appState.t("notch.action.open_saum"))
     }
 
@@ -255,6 +309,7 @@ extension NotchIslandSurfaceView {
             .fixedSize()
         }
         .buttonStyle(NotchTactileButtonStyle())
+        .notchInsetFocus(in: Capsule())
     }
 
     @ViewBuilder
@@ -271,12 +326,12 @@ extension NotchIslandSurfaceView {
             HStack(spacing: 4) {
                 if privacySnap.cameraActive {
                     Circle()
-                        .fill(SaumPalette.cameraInUse)
+                        .fill(SaumPalette.cameraInUse.gradient)
                         .frame(width: 6.5, height: 6.5)
                 }
                 if privacySnap.microphoneActive {
                     Circle()
-                        .fill(SaumPalette.microphoneInUse)
+                        .fill(SaumPalette.microphoneInUse.gradient)
                         .frame(width: 6.5, height: 6.5)
                 }
             }
@@ -333,6 +388,7 @@ extension NotchIslandSurfaceView {
                 .menuIndicator(.hidden)
                 .frame(minWidth: 28, minHeight: 28)
                 .contentShape(Rectangle())
+                .notchInsetFocus(in: Capsule())
                 .help(appState.t("footer.more"))
                 .accessibilityLabel(appState.t("footer.more"))
             }
@@ -340,10 +396,10 @@ extension NotchIslandSurfaceView {
         .padding(.horizontal, 2)
         .frame(minHeight: 28)
         .background {
-            Capsule()
-                .fill(NotchSurface.controlFill)
-                .overlay(NotchTopLitBorder(shape: Capsule(), topOpacity: NotchSurface.controlTopRimOpacity, bottomOpacity: NotchSurface.controlBottomRimOpacity))
+            Color.clear
+                .notchGlassInset(in: Capsule(), fill: NotchSurface.tileFill)
                 .frame(height: 22)
+                .allowsHitTesting(false)
         }
         .fixedSize()
     }
@@ -383,6 +439,7 @@ extension NotchIslandSurfaceView {
     private func pinnedButton(_ tool: NotchRailTool) -> some View {
         let symbol = tool == .shelf && !model.dropShelfItems.isEmpty ? "tray.full.fill" : tool.symbol
         return NotchRailIconButton(symbolName: symbol, help: toolTitle(tool), action: toolAction(tool))
+            .notchInsetFocus(in: Capsule())
     }
 
     var footerAudioControls: some View {
@@ -399,6 +456,7 @@ extension NotchIslandSurfaceView {
                 onSelectDevice: { actions.send(.selectAudioOutputDevice($0)) },
                 onMenuPresentationChanged: { actions.send(.audioOutputMenuPresentationChanged($0)) }
             )
+            .notchInsetFocus(in: Circle())
             NotchMicMuteButton(
                 micState: model.audioRoutingSnapshot.micState,
                 isMicActiveInUse: model.privacySensorSnapshot.microphoneActive,
@@ -406,6 +464,7 @@ extension NotchIslandSurfaceView {
                 isBenchMode: bench,
                 onToggleMute: actions.handler(.toggleMicMute)
             )
+            .notchInsetFocus(in: Circle())
         }
         .fixedSize()
     }

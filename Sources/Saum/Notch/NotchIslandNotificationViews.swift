@@ -27,11 +27,12 @@ extension NotchIslandSurfaceView {
                     if totalCount >= 2 {
                         Text("\(totalCount)")
                             .font(NotchType.micro)
+                            .monospacedDigit()
                             .foregroundStyle(NotchInk.secondary)
                             .appleNumericRoll(value: Double(totalCount))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Color.white.opacity(0.14), in: Capsule())
+                            .notchGlassInset(in: Capsule(), fill: NotchSurface.tileFill)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -51,6 +52,7 @@ extension NotchIslandSurfaceView {
                         helpText: appState.t(totalCount == 1 ? "notch.notif.dismiss_one" : "notch.notif.clear_all"),
                         action: actions.handler(.dismissAllNotifications)
                     )
+                    .notchInsetFocus(in: Circle())
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.trailing, earRadius + NotchLayout.cardInset)
@@ -88,8 +90,8 @@ extension NotchIslandSurfaceView {
 
                     if row.id != items.last?.id {
                         Rectangle()
-                            .fill(Color.white.opacity(0.08))
-                            .frame(height: 0.6)
+                            .fill(Color.white.opacity(0.12))
+                            .frame(height: SaumStroke.hairline)
                             .padding(.leading, 52)
                             .padding(.trailing, 8)
                             .frame(height: 5)
@@ -104,16 +106,18 @@ extension NotchIslandSurfaceView {
                             Image(systemName: "chevron.right")
                                 .font(NotchType.micro)
                         }
-                        .font(NotchType.micro.weight(.medium))
-                        .foregroundStyle(NotchInk.tertiary)
+                        .font(NotchType.caption)
+                        .foregroundStyle(NotchInk.secondary)
                         .monospacedDigit()
                         .padding(.horizontal, 8)
                         .frame(height: 22)
                         .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12))
+                        .notchGlassInset(in: Capsule())
                         .clipShape(Capsule())
                         .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(NotchTactileButtonStyle())
+                    .notchInsetFocus(in: Capsule())
                     .frame(maxWidth: .infinity, alignment: .center)
                     .layoutPriority(1)
                     .visualEffect { content, proxy in
@@ -134,8 +138,8 @@ extension NotchIslandSurfaceView {
 /// Single Apple-style notification row rendered inside the Notch Island vertical stack.
 /// Troubleshooting: copy-code auto-dismiss waits for its task and is cancelled when the row disappears.
 struct NotchNotificationRowView: View {
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var alertSettled = false
-    @State private var isHovered = false
     @State private var copied = false
     let reduceMotion: Bool
     let item: NotchNotificationItem
@@ -151,10 +155,21 @@ struct NotchNotificationRowView: View {
     let onOpen: () -> Void
     let onDismiss: () -> Void
 
-    private var fallbackTint: Color {
-        if let severity = item.severity {
-            return severity == .critical ? .red : (severity == .warning ? .orange : .accentColor)
+    private var alertTint: Color {
+        guard let severity = item.severity else { return NotchInk.secondary }
+        return SaumPalette.color(for: severity)
+    }
+
+    private var alertSymbol: String {
+        switch item.severity {
+        case .critical: "exclamationmark.octagon.fill"
+        case .warning: "exclamationmark.triangle.fill"
+        default: "waveform.path.ecg"
         }
+    }
+
+    private var fallbackTint: Color {
+        if item.severity != nil { return alertTint }
         // Tasteful deterministic Apple palette tint per app name so fallback monograms feel distinct yet calm.
         let palette: [Color] = [
             .blue,
@@ -175,22 +190,17 @@ struct NotchNotificationRowView: View {
         return String(first).uppercased()
     }
 
-    private var fallbackGlyph: String {
-        if item.source == .saum {
-            return item.severity == .critical ? "exclamationmark.octagon.fill" : "waveform.path.ecg"
-        }
-        return "app.badge.fill"
-    }
-
     var body: some View {
         HStack(spacing: 6) {
             VStack(alignment: .leading, spacing: 4) {
                 Button(action: onOpen) {
                     notificationContent
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                        .padding(.horizontal, 3)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(NotchTactileButtonStyle(pressScale: 0.97))
+                .notchInsetFocus(in: RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
                 if !hidePreview, privateTitle == nil,
                    let code = NotchOTPExtractor.extract(from: item.displayHeadline + "\n" + item.displayBody) {
                     Button {
@@ -202,16 +212,19 @@ struct NotchNotificationRowView: View {
                     } label: {
                         Label(String(format: L10n.string("notch.notif.copy_code_fmt", language: language), code),
                             systemImage: copied ? "checkmark" : "doc.on.doc")
-                            .font(NotchType.caption)
+                            .font(NotchType.captionSemibold)
+                            .foregroundStyle(copied ? SaumPalette.normal : NotchInk.primary)
                             .monospacedDigit()
                             .lineLimit(1)
                             .padding(.horizontal, 8)
                             .frame(height: 21)
                             .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.16))
-                            .background(.white.opacity(0.10), in: Capsule())
+                            .notchGlassInset(in: Capsule(), fill: copied ? SaumPalette.normal.opacity(0.14) : NotchSurface.tileFill)
+                            .clipShape(Capsule())
                     }
                     .buttonStyle(NotchTactileButtonStyle())
-                    .padding(.leading, 44)
+                    .notchInsetFocus(in: Capsule())
+                    .padding(.leading, 47)
                     .layoutPriority(1)
                     .task(id: copied) {
                         guard copied else { return }
@@ -225,18 +238,20 @@ struct NotchNotificationRowView: View {
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
                         .font(NotchType.micro)
+                        .foregroundStyle(NotchInk.secondary)
+                        .frame(width: 20, height: 20)
+                        .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12))
+                        .background(NotchSurface.wellFill, in: Circle())
+                        .clipShape(Circle())
                         .frame(width: 24, height: 24)
                         .contentShape(Circle())
-                        .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.control, hoverColor: .white, hoverAlpha: 0.12))
                 }
                 .buttonStyle(NotchTactileButtonStyle())
-                .opacity(isHovered ? 0.8 : 0)
-                .allowsHitTesting(isHovered)
-                .accessibilityHidden(!isHovered)
+                .notchInsetFocus(in: Circle())
                 .accessibilityLabel(dismissLabel)
+                .help(dismissLabel)
             }
         }
-        .onHover { isHovered = $0 }
         .contextMenu {
             if !hidePreview, privateTitle == nil {
                 Button(L10n.string("notch.notif.copy_text", language: language)) {
@@ -247,7 +262,8 @@ struct NotchNotificationRowView: View {
             Button(dismissLabel, action: onDismiss)
         }
         .accessibilityAction(named: Text(dismissLabel), onDismiss)
-        .padding(.horizontal, 8)
+        .padding(.leading, 5)
+        .padding(.trailing, showDismiss ? 8 : 5)
         .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.row, hoverColor: .white, hoverAlpha: 0.085))
     }
 
@@ -259,12 +275,19 @@ struct NotchNotificationRowView: View {
                         Image(systemName: "bell.fill")
                             .font(NotchType.iconMedium)
                             .foregroundStyle(NotchInk.secondary)
-                            .frame(width: 34, height: 34)
+                            .frame(width: 32, height: 32)
+                            .notchGlassInset(in: RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
+                            .accessibilityHidden(true)
                     } else if item.source == .saum {
-                        Image(systemName: item.severity == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
+                        Image(systemName: alertSymbol)
                             .font(NotchType.iconLarge)
-                            .foregroundStyle(item.severity == .critical ? SaumPalette.critical : SaumPalette.warning)
-                            .frame(width: 34, height: 34)
+                            .foregroundStyle(alertTint.gradient)
+                            .frame(width: 32, height: 32)
+                            .notchGlassInset(
+                                in: RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous),
+                                fill: alertTint.opacity(0.14)
+                            )
+                            .accessibilityLabel(Text(verbatim: item.severity?.localizedLabel(language: language) ?? item.appName))
                     } else if let icon {
                         // Native macOS `.icns` icons already carry Apple's squircle mask and margin. Render centered
                         // with `.fit` and no conflicting outer border box so icons align cleanly with text baselines.
@@ -279,7 +302,7 @@ struct NotchNotificationRowView: View {
                             RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
                                 .fill(
                                     LinearGradient(
-                                        colors: [fallbackTint.opacity(0.92), fallbackTint.opacity(0.62)],
+                                        colors: [fallbackTint.opacity(contrast == .increased ? 0.35 : 0.50), fallbackTint.opacity(0.26)],
                                         startPoint: .topLeading,
                                         endPoint: .bottomTrailing
                                     )
@@ -289,17 +312,14 @@ struct NotchNotificationRowView: View {
                                     .font(NotchType.numeralCompact)
                                     .foregroundStyle(NotchInk.primary)
                             } else {
-                                Image(systemName: fallbackGlyph)
+                                Image(systemName: "app.badge.fill")
                                     .symbolRenderingMode(.monochrome)
                                     .font(NotchType.iconMedium)
                                     .foregroundStyle(NotchInk.primary)
                             }
                         }
                         .frame(width: 32, height: 32)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5)
-                        )
+                        .overlay(NotchTopLitBorder(shape: RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous), topOpacity: 0.22, bottomOpacity: 0.07))
                     }
                 }
 
@@ -322,7 +342,7 @@ struct NotchNotificationRowView: View {
             .frame(width: 34, height: 34)
             .symbolEffect(.bounce, value: alertSettled && !reduceMotion)
             .onAppear {
-                guard !reduceMotion, item.severity == .warning || item.severity == .critical else { return }
+                guard !reduceMotion, privateTitle == nil, item.severity == .warning || item.severity == .critical else { return }
                 withAnimation(SaumMotion.Notch.micro) {
                     alertSettled = true
                 }
@@ -331,7 +351,7 @@ struct NotchNotificationRowView: View {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(privateTitle ?? item.displayHeadline)
-                        .font(NotchType.headline)
+                        .font(NotchType.headline(for: language))
                         .foregroundStyle(NotchInk.primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -342,24 +362,24 @@ struct NotchNotificationRowView: View {
                         if item.source == .saum {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
                                 Text(L10n.string("notch.notif.view", language: language))
-                                    .foregroundStyle(NotchInk.secondary)
+                                    .foregroundStyle(NotchInk.primary)
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
-                                    .background(Color.white.opacity(0.12), in: Capsule())
+                                    .notchGlassInset(in: Capsule(), fill: alertTint.opacity(0.16))
                                 Text(justNowLabel)
                                     .foregroundStyle(NotchInk.tertiary)
                             }
-                            .font(NotchType.micro.weight(.medium))
+                            .font(NotchType.micro)
                             .lineLimit(1)
                             .fixedSize()
                             .layoutPriority(1)
                         } else {
                             Text(item.secondaryAppTag ?? justNowLabel)
-                                .font(NotchType.micro.weight(.medium))
+                                .font(NotchType.caption)
                                 .foregroundStyle(NotchInk.tertiary)
                                 .lineLimit(1)
                                 .frame(maxWidth: 96, alignment: .trailing)
-                                .fixedSize()
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                     }
                 }

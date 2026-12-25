@@ -43,20 +43,23 @@ struct NotchCalendarAccent {
 
 extension NotchIslandSurfaceView {
     func calendarJoinButton(url: String, accent: NotchCalendarAccent, dismiss: NotchSurfaceAction) -> some View {
-        Button(appState.t("notch.calendar.join")) {
+        Button {
             SystemActions.openURLString(url)
             actions.send(dismiss)
+        } label: {
+            Text(appState.t("notch.calendar.join"))
+                .font(NotchType.captionSemibold)
+                .foregroundStyle(accent.usesDarkInk ? Color.black : Color.white)
+                .lineLimit(1)
+                .padding(.horizontal, 9)
+                .frame(height: 22)
+                .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: accent.usesDarkInk ? .white : .black, hoverAlpha: 0.08))
+                .notchGlassInset(in: Capsule(), fill: accent.joinFill)
+                .clipShape(Capsule())
+                .contentShape(Capsule())
         }
-        .font(NotchType.captionSemibold)
-        .foregroundStyle(accent.usesDarkInk ? Color.black : Color.white)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 4)
-        .background {
-            Capsule().fill(accent.joinFill)
-            HoverHighlightBackdrop(isCapsule: true, hoverColor: accent.usesDarkInk ? .white : .black, hoverAlpha: 0.08)
-        }
-        .clipShape(Capsule())
         .buttonStyle(NotchTactileButtonStyle())
+        .notchInsetFocus(in: Capsule())
     }
 
     func subNotchSchedulePeek(_ event: CalendarEventSummary) -> some View {
@@ -96,7 +99,7 @@ extension NotchIslandSurfaceView {
                         symbolName: isFinalCountdown ? "timer" : "bell.badge.fill",
                         color: accent.tint,
                         triggerID: event.id,
-                        shouldSwing: !isFinalCountdown
+                        shouldSwing: !reduceMotion && !isFinalCountdown
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.leading, earRadius + 15)
@@ -113,6 +116,7 @@ extension NotchIslandSurfaceView {
                             helpText: appState.t("notch.action.collapse"),
                             action: actions.handler(.dismissSchedulePeek)
                         )
+                        .notchInsetFocus(in: Circle())
                     }
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.trailing, earRadius + 15)
@@ -131,49 +135,54 @@ extension NotchIslandSurfaceView {
                         helpText: appState.t("notch.action.collapse"),
                         action: actions.handler(.dismissSchedulePeek)
                     )
+                    .notchInsetFocus(in: Circle())
                 }
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(event.title)
-                        .font(NotchType.calloutTitle(for: appState.language))
-                        .foregroundStyle(NotchInk.primary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    HStack(spacing: 4) {
-                        if displayLoc != nil && !event.isAllDay {
-                            Image(systemName: "mappin")
-                                .font(.caption2)
-                                .foregroundStyle(NotchInk.tertiary)
+                Button {
+                    SystemActions.openCalendarApp()
+                    actions.send(.dismissSchedulePeek)
+                } label: {
+                    HStack(spacing: 9) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(event.title)
+                                .font(NotchType.calloutTitle(for: appState.language))
+                                .foregroundStyle(NotchInk.primary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            HStack(spacing: 4) {
+                                if displayLoc != nil && !event.isAllDay {
+                                    Image(systemName: "mappin")
+                                        .font(NotchType.micro)
+                                        .foregroundStyle(NotchInk.tertiary)
+                                }
+                                Text(compactSubtitle)
+                                    .font(NotchType.caption)
+                                    .foregroundStyle(NotchInk.tertiary)
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
                         }
-                        Text(compactSubtitle)
-                            .font(NotchType.caption)
-                            .foregroundStyle(NotchInk.tertiary)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+
+                        Spacer(minLength: 4)
+
+                        if isFinalCountdown {
+                            Text(String(format: "%d:%02d", remainingSeconds / 60, remainingSeconds % 60))
+                                .font(NotchType.headline.monospacedDigit())
+                                .foregroundStyle(remainingSeconds <= 60 ? SaumPalette.warning : NotchInk.secondary)
+                                .contentTransition(reduceMotion ? .identity : .numericText(value: Double(remainingSeconds)))
+                                .lineLimit(1)
+                        }
                     }
+                    .padding(.horizontal, 3)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.98))
+                .notchInsetFocus(in: RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
 
-                Spacer(minLength: 4)
-
-                HStack(spacing: 6) {
-                    if isFinalCountdown {
-                        Text(String(format: "%d:%02d", remainingSeconds / 60, remainingSeconds % 60))
-                            .font(NotchType.headline.monospacedDigit())
-                            .foregroundStyle(remainingSeconds <= 60 ? SaumPalette.warning : NotchInk.secondary)
-                            .contentTransition(.numericText(value: Double(remainingSeconds)))
-                            .lineLimit(1)
-                    }
-
-                    if let url = event.meetingURL {
-                        calendarJoinButton(url: url, accent: accent, dismiss: .dismissSchedulePeek)
-                    }
+                if let url = event.meetingURL {
+                    calendarJoinButton(url: url, accent: accent, dismiss: .dismissSchedulePeek)
                 }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                SystemActions.openCalendarApp()
-                actions.send(.dismissSchedulePeek)
             }
             .padding(.top, model.hasHardwareNotch ? 2 : 10)
             .padding(.horizontal, earRadius + 15)
