@@ -208,21 +208,20 @@ struct SettingsView: View {
                 Image(nsImage: NSApp.applicationIconImage)
                     .resizable()
                     .interpolation(.high)
-                    .frame(width: 58, height: 58)
-                    .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .frame(width: 64, height: 64)
+                    .clipShape(RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous))
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text(verbatim: "Saum \(installed.displayVersion)")
+                        Text(verbatim: "Saum")
                             .font(.headline)
-                            .monospacedDigit()
                         if installed.version.isPrerelease {
                             StatusBadge(text: state.t("settings.updates.prerelease_badge"), color: SaumPalette.warning)
                         }
                     }
                     Text(verbatim: "\(state.t("settings.updates.current_version")) · v\(installed.version.semanticVersion) (\(installed.buildNumber))")
-                        .font(.caption)
+                        .font(.subheadline)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }

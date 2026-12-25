@@ -179,7 +179,7 @@ struct DiskDetailView: View {
 
     private func item(_ key: String, _ value: String?) -> some View {
         HStack(spacing: 4) {
-            Text(state.t(key)).foregroundStyle(Color.readableSecondary)
+            Text(state.t(key)).foregroundStyle(Color.readableSecondary).layoutPriority(1)
             Spacer(minLength: 0)
             Text(value ?? "—")
                 .fontWeight(.medium)
@@ -188,7 +188,6 @@ struct DiskDetailView: View {
         }
         .font(.subheadline)
         .lineLimit(1)
-        .minimumScaleFactor(0.86)
         .accessibilityElement(children: .combine)
     }
 

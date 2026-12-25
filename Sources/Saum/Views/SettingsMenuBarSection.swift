@@ -44,8 +44,7 @@ extension SettingsView {
                 Text(state.t("settings.shelf.mode.yield")).tag(MenuBarShelfMode.yieldSpace)
                 Text(state.t("settings.shelf.mode.bartender")).tag(MenuBarShelfMode.bartenderBar)
             }
-            .labelsHidden()
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
             .settingsAnchor("settings.section.shelf")
 
             if state.prefs.menuBarShelfMode != .off {
@@ -107,14 +106,7 @@ extension SettingsView {
                     }
                 }
 
-                if state.prefs.menuBarShelfMode != .bartenderBar {
-                    Button(state.t(state.isYieldingMenuBarSpace ? "settings.shelf.restore_now" : "settings.shelf.test_yield")) {
-                        state.onToggleYieldSpace?()
-                    }
-                }
             }
-        } header: {
-            Text(state.t("settings.section.shelf"))
         } footer: {
             Text(shelfModeDescription)
         }
@@ -124,33 +116,6 @@ extension SettingsView {
 
         if state.prefs.menuBarShelfMode == .bartenderBar {
             Section(state.t("settings.shelf.subsection.permissions")) {
-                if state.prefs.menuBarLayoutStyle == .append {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(state.f("settings.shelf.right_zone_fmt", Int(state.prefs.menuBarOverflowRightZonePt.rounded())))
-                                .monospacedDigit()
-                            Spacer()
-                            if let detected = state.detectedRightSafeZonePt {
-                                Text(state.f("settings.shelf.notch_ref_fmt", Int(detected.rounded())))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .monospacedDigit()
-                            }
-                            Button(state.t("settings.shelf.auto_fit")) {
-                                state.onAutoFitRightZone?()
-                            }
-                            .controlSize(.small)
-                        }
-
-                        Slider(value: $state.prefs.menuBarOverflowRightZonePt, in: 360...1100, step: 10)
-
-                        Text(state.t("settings.shelf.right_zone.subtitle"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-
                 capabilityPermissionRow(
                     title: state.t("settings.shelf.perm.screen"),
                     subtitle: state.t("settings.shelf.perm.screen.subtitle"),
@@ -164,18 +129,51 @@ extension SettingsView {
                     action: { state.onRequestAccessibilityPermission?() }
                 )
 
-                HStack(spacing: 8) {
-                    Button(state.t("settings.shelf.preview_bar")) {
-                        state.onPreviewOverflowBar?()
+                Button {
+                    state.onRefreshOverflowPermissions?()
+                } label: {
+                    Label(state.t("settings.shelf.refresh_perms"), systemImage: "arrow.clockwise")
+                }
+            }
+        }
+
+        if state.prefs.menuBarShelfMode != .off {
+            Section {
+                DisclosureGroup(state.t("settings.shelf.advanced")) {
+                    if state.prefs.menuBarShelfMode == .bartenderBar, state.prefs.menuBarLayoutStyle == .append {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(state.f("settings.shelf.right_zone_fmt", Int(state.prefs.menuBarOverflowRightZonePt.rounded())))
+                                    .monospacedDigit()
+                                Spacer()
+                                if let detected = state.detectedRightSafeZonePt {
+                                    Text(state.f("settings.shelf.notch_ref_fmt", Int(detected.rounded())))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .monospacedDigit()
+                                }
+                                Button(state.t("settings.shelf.auto_fit")) {
+                                    state.onAutoFitRightZone?()
+                                }
+                                .controlSize(.small)
+                            }
+                            Slider(value: $state.prefs.menuBarOverflowRightZonePt, in: 360...1100, step: 10)
+                                .accessibilityLabel(state.f("settings.shelf.right_zone_fmt", Int(state.prefs.menuBarOverflowRightZonePt.rounded())))
+                            Text(state.t("settings.shelf.right_zone.subtitle"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
-                    Button(state.t("settings.shelf.test_yield")) {
-                        state.onToggleYieldSpace?()
-                    }
-                    Spacer()
-                    Button {
-                        state.onRefreshOverflowPermissions?()
-                    } label: {
-                        Label(state.t("settings.shelf.refresh_perms"), systemImage: "arrow.clockwise")
+                    HStack(spacing: 8) {
+                        if state.prefs.menuBarShelfMode == .bartenderBar {
+                            Button(state.t("settings.shelf.preview_bar")) {
+                                state.onPreviewOverflowBar?()
+                            }
+                        }
+                        Button(state.t(state.isYieldingMenuBarSpace ? "settings.shelf.restore_now" : "settings.shelf.test_yield")) {
+                            state.onToggleYieldSpace?()
+                        }
                     }
                 }
             }

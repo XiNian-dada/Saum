@@ -482,7 +482,6 @@ struct ClipboardPanelView: View {
                             .accessibilityHidden(true)
                     }
                 }
-                .saumGlassButton(prominent: true)
                 .keyboardShortcut(.defaultAction)
             } leadingActions: {
                 if willAutoPaste {

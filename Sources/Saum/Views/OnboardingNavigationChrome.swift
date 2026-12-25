@@ -2,7 +2,6 @@ import SwiftUI
 import SaumCore
 
 /// Owns onboarding's step progress indicator, navigation footer, and animated step changes.
-/// The content closure remains between the two chrome bars so the original layout and anchors stay intact.
 /// Troubleshooting: Check the active step and reduced-motion transaction when navigation feels discontinuous.
 struct OnboardingNavigationChrome<Content: View>: View {
     @Bindable var state: AppState
@@ -13,7 +12,6 @@ struct OnboardingNavigationChrome<Content: View>: View {
     let onSkip: () -> Void
     let onComplete: () -> Void
     let content: Content
-    @Namespace private var progressNamespace
 
     init(
         state: AppState,
@@ -43,11 +41,19 @@ struct OnboardingNavigationChrome<Content: View>: View {
         model.currentStep == steps.last
     }
 
+    private var stepTitle: String {
+        switch model.currentStep {
+        case .welcome: state.t("onboarding.step.welcome")
+        case .permissions: state.t("onboarding.step.permissions")
+        case .ready: state.t("onboarding.step.ready")
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             topProgressBar
             content
-            SaumHairlineDivider(prominent: true)
+            Divider()
             bottomNavigationBar
         }
     }
@@ -60,33 +66,18 @@ struct OnboardingNavigationChrome<Content: View>: View {
                     let idx = steps.firstIndex(of: step) ?? 0
                     let active = (step == model.currentStep)
                     let passed = idx < currentStepIndex
-                    Button {
-                        guard step != model.currentStep else { return }
-                        let dir: CGFloat = idx > currentStepIndex ? 1 : -1
-                        go(to: step, direction: dir)
-                    } label: {
-                        ZStack {
-                            if active {
-                                Capsule(style: .continuous)
-                                    .fill(Color.accentColor)
-                                    .matchedGeometryEffect(id: "onboardingActiveStepPill", in: progressNamespace)
-                            } else {
-                                Capsule(style: .continuous)
-                                    .fill(passed
-                                        ? Color.accentColor.opacity(isHighContrast ? 0.65 : 0.45)
-                                        : Color.primary.opacity(isHighContrast ? 0.30 : 0.16)
-                                    )
-                            }
-                        }
+                    let inactive = passed
+                        ? Color.accentColor.opacity(isHighContrast ? 0.65 : 0.45)
+                        : Color.primary.opacity(isHighContrast ? 0.30 : 0.16)
+                    Capsule(style: .continuous)
+                        .fill(active ? Color.accentColor : inactive)
                         .frame(width: active ? 26 : 7, height: 6)
                         .padding(.vertical, 6)
                         .padding(.horizontal, SaumSpace.xxs)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
-                    .accessibilityLabel(Text(verbatim: "\(idx + 1) / \(steps.count)"))
                 }
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: state.f("onboarding.progress.step_fmt", currentStepIndex + 1, steps.count, stepTitle)))
             .animation(reduceMotion ? nil : SaumMotion.panel, value: model.currentStep)
 
             HStack {
@@ -95,10 +86,10 @@ struct OnboardingNavigationChrome<Content: View>: View {
                     Button(state.t("onboarding.action.skip")) { onSkip() }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
+                        .transition(.opacity)
                 }
             }
-            .animation(reduceMotion ? nil : SaumMotion.gentle, value: isLastStep)
+            .animation(SaumMotion.adaptive(SaumMotion.panel, reduceMotion: reduceMotion), value: isLastStep)
         }
         .padding(.horizontal, 28)
         .padding(.top, 14)
@@ -110,11 +101,11 @@ struct OnboardingNavigationChrome<Content: View>: View {
             ZStack(alignment: .leading) {
                 if let prev = OnboardingStepPlanner.previousStep(before: model.currentStep, in: steps) {
                     Button(state.t("onboarding.action.back")) {
-                        go(to: prev, direction: -1)
+                        go(to: prev)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.large)
-                    .transition(bottomLeftTransition)
+                    .transition(.opacity)
                 } else {
                     Picker(state.t("settings.language"), selection: $state.language) {
                         Text(state.t("settings.language.system")).tag(AppLanguage.system)
@@ -122,30 +113,20 @@ struct OnboardingNavigationChrome<Content: View>: View {
                         Text(state.t("settings.language.en")).tag(AppLanguage.en)
                     }
                     .labelsHidden()
-                    .pickerStyle(.segmented)
+                    .pickerStyle(.menu)
                     .controlSize(.regular)
                     .fixedSize()
-                    .transition(bottomLeftTransition)
+                    .transition(.opacity)
                 }
             }
 
             Spacer()
 
-            HStack(spacing: 3) {
-                Text(verbatim: "\(currentStepIndex + 1)")
-                    .monospacedDigit()
-                    .contentTransition(.identity)
-                Text(verbatim: "/ \(steps.count)")
-                    .monospacedDigit()
-            }
-            .readableSecondaryText(font: .callout.weight(.medium))
-            .fixedSize()
-
             let next = OnboardingStepPlanner.nextStep(after: model.currentStep, in: steps)
             let advanceKey = "onboarding.action.next"
             Button {
                 if let next {
-                    go(to: next, direction: 1)
+                    go(to: next)
                 } else {
                     onComplete()
                 }
@@ -162,7 +143,7 @@ struct OnboardingNavigationChrome<Content: View>: View {
                 .transaction { $0.animation = nil }
                 .contentTransition(.identity)
             }
-            .saumGlassButton(prominent: true)
+            .buttonStyle(.borderedProminent)
             .controlSize(.large)
             .keyboardShortcut(.defaultAction)
         }
@@ -171,25 +152,8 @@ struct OnboardingNavigationChrome<Content: View>: View {
         .padding(.vertical, 16)
     }
 
-    private var bottomLeftTransition: AnyTransition {
-        reduceMotion
-            ? .opacity
-            : .asymmetric(
-                insertion: .opacity.animation(.easeOut(duration: 0.14).delay(0.06)),
-                removal: .opacity.animation(.easeIn(duration: 0.07))
-            )
-    }
-
-    private func go(to step: OnboardingStep, direction: CGFloat) {
-        model.slideDirection = direction
-        if step != .ready { model.readyBadgePopped = false }
-        if reduceMotion {
-            model.currentStep = step
-        } else {
-            withAnimation(SaumMotion.panel) {
-                model.currentStep = step
-            }
-        }
+    private func go(to step: OnboardingStep) {
+        guard model.select(step) else { return }
         if step == .permissions { model.refreshStatus(state) }
     }
 }

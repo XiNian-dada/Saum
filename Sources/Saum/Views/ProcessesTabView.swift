@@ -247,7 +247,7 @@ private struct ProcessControlsCard: View {
                         .font(.subheadline)
                         .readableSecondaryNumericText()
                         .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                        .truncationMode(.tail)
                 }
             }
         }
@@ -297,7 +297,7 @@ private struct ProcessRowsListCard: View {
                     Label(state.t("processes.col.name"), systemImage: isTreeMode ? "list.bullet.indent" : "list.bullet")
                         .readableSecondaryText(font: .caption.weight(.semibold))
                         .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isTreeMode)
+                        .animation(reduceMotion ? nil : SaumMotion.quickFade, value: isTreeMode)
                         .padding(.leading, 8)
 
                     Spacer()
@@ -308,7 +308,7 @@ private struct ProcessRowsListCard: View {
                 .padding(.horizontal, 6)
                 .padding(.bottom, 2)
 
-                SaumHairlineDivider(prominent: true)
+                Divider()
 
                 LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(display.rows) { row in

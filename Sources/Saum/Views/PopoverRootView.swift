@@ -45,11 +45,11 @@ struct PopoverRootView: View {
         let modalAnimation: Animation? = reduceMotion ? nil : SaumMotion.panel
         let overlayTransition: AnyTransition = reduceMotion ? .identity : .asymmetric(
             insertion: .opacity.combined(with: .scale(scale: 0.988, anchor: .center)),
-            removal: .opacity.combined(with: .scale(scale: 0.988, anchor: .center)).animation(.easeOut(duration: 0.10))
+            removal: .opacity.combined(with: .scale(scale: 0.988, anchor: .center)).animation(SaumMotion.quickFade)
         )
         let mainTransition: AnyTransition = reduceMotion ? .opacity : .asymmetric(
             insertion: .opacity.combined(with: .scale(scale: 0.988, anchor: .center)),
-            removal: .opacity.animation(.easeOut(duration: 0.10))
+            removal: .opacity.animation(SaumMotion.quickFade)
         )
 
         ZStack {
@@ -105,12 +105,12 @@ struct PopoverRootView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 10)
 
-            SaumHairlineDivider(prominent: true)
+            Divider()
 
             AppKitTabDeckView(state: state)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            SaumHairlineDivider(prominent: true)
+            Divider()
 
             PopoverFooterBar(state: state) {
                 withAnimation(reduceMotion ? nil : SaumMotion.panel) { showingReport = true }
@@ -456,7 +456,7 @@ struct PopoverTabBar: View {
                     HStack(spacing: 3) {
                         Text(title)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.82)
+                            .truncationMode(.tail)
                             .font(.callout)
                             .foregroundStyle(isSelected ? Color.primary : Color.readableSecondary)
                         if let alertLevel {

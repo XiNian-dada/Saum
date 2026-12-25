@@ -116,6 +116,8 @@ struct ClipboardPreviewActionsView<PrimaryAction: View, LeadingActions: View, Tr
                 .help(L10n.string("footer.more", language: language))
                 .accessibilityLabel(L10n.string("footer.more", language: language))
                 primaryAction()
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.regular)
             }
             .animation(SaumMotion.adaptive(SaumMotion.gentle, reduceMotion: reduceMotion), value: feedbackKey)
         }

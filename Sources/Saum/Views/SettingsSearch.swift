@@ -208,7 +208,7 @@ struct SearchableSettings<Content: View>: View {
             .padding(.top, 10)
             .padding(.bottom, 8)
 
-            SaumHairlineDivider()
+            Divider()
 
             if let active, let prerequisite {
                 HStack {

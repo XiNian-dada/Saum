@@ -4,9 +4,7 @@ import SaumCore
 
 // MARK: - Onboarding Root View
 
-/// Architecture: Sequences onboarding steps through model state and shares permission, motion, and icon geometry.
-/// Performance: Reveal state is scoped to the current step and respects Reduce Motion without timers.
-/// Troubleshooting: Check step identity, reveal stage, and permission refresh callbacks when progress appears stuck.
+/// The selected page and its icon transition together for both navigation and audit selections.
 struct OnboardingView: View {
     @Bindable var state: AppState
     @Bindable var model: OnboardingModel
@@ -18,13 +16,10 @@ struct OnboardingView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var revealStage: Int = 0
-    @State private var entranceTask: Task<Void, Never>?
-    @State private var stepRevealTask: Task<Void, Never>?
-    @State private var permissionRefreshSpinNonce: Int = 0
-    @State private var displayedStep: OnboardingStep?
-    @State private var pageOpacity: Double = 1
-    @State private var lastIconAnchorStep: OnboardingStep = .welcome
+    private var pageTransition: AnyTransition {
+        let movingForward = model.slideDirection > 0
+        return reduceMotion ? .opacity : .push(from: movingForward ? .trailing : .leading)
+    }
 
     var steps: [OnboardingStep] { model.steps }
 
@@ -41,62 +36,24 @@ struct OnboardingView: View {
                 onSkip: onSkip,
                 onComplete: onComplete
             ) {
-                let activeStep = displayedStep ?? model.currentStep
-                Group {
-                    switch activeStep {
-                    case .welcome: welcomeStep
-                    case .permissions: permissionsStep
-                    case .ready: readyStep
-                    }
-                }
-                .id(activeStep)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .opacity(pageOpacity)
-                .allowsHitTesting(activeStep == model.currentStep)
-                .disabled(activeStep != model.currentStep)
-                .overlayPreferenceValue(OnboardingIconBounds.self) { bounds in
-                    GeometryReader { proxy in
-                        if let anchor = bounds[model.currentStep] ?? bounds[activeStep] ?? bounds[lastIconAnchorStep] ?? bounds[.welcome] {
-                            sharedAppIcon(in: proxy[anchor])
+                ZStack {
+                    Group {
+                        switch model.currentStep {
+                        case .welcome: welcomeStep
+                        case .permissions: permissionsStep
+                        case .ready: readyStep
                         }
                     }
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .id(model.currentStep)
+                    .transition(pageTransition)
                 }
+                .animation(SaumMotion.adaptive(SaumMotion.panel, reduceMotion: reduceMotion), value: model.currentStep)
                 .clipped()
             }
             .ignoresSafeArea(.container, edges: .top)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear {
-            displayedStep = model.currentStep
-            if model.currentStep == .welcome || model.currentStep == .ready {
-                lastIconAnchorStep = model.currentStep
-            }
-            if reduceMotion {
-                revealStage = 3
-                setStepRevealStage(3, for: model.currentStep)
-                markReadyBadgePoppedIfNeeded(for: model.currentStep)
-            } else {
-                startKeynoteEntrance()
-                triggerStepReveal(for: model.currentStep)
-            }
-        }
-        .onChange(of: model.currentStep) { _, newStep in
-            if newStep == .welcome || newStep == .ready {
-                lastIconAnchorStep = newStep
-            }
-            if newStep != .ready {
-                model.readyBadgePopped = false
-            }
-            triggerStepReveal(for: newStep)
-        }
-        .onDisappear {
-            entranceTask?.cancel()
-            entranceTask = nil
-            stepRevealTask?.cancel()
-            stepRevealTask = nil
-        }
     }
 
     var onboardingWindowSurface: some View {
@@ -105,93 +62,18 @@ struct OnboardingView: View {
             .ignoresSafeArea()
     }
 
-    func startKeynoteEntrance() {
-        entranceTask?.cancel()
-        if reduceMotion {
-            revealStage = 3
-            return
-        }
-        revealStage = 0
-        entranceTask = Task { @MainActor in
-            for (index, bounce) in [0.14, 0.10, 0.12].enumerated() {
-                if index > 0 {
-                    try? await Task.sleep(for: .milliseconds(60))
-                    guard !Task.isCancelled else { return }
-                }
-                withAnimation(.spring(duration: 0.26, bounce: bounce)) { revealStage = index + 1 }
-            }
-        }
-    }
-
-    func triggerStepReveal(for step: OnboardingStep) {
-        stepRevealTask?.cancel()
-        if reduceMotion {
-            displayedStep = step
-            pageOpacity = 1
-            setStepRevealStage(3, for: step)
-            markReadyBadgePoppedIfNeeded(for: step)
-            return
-        }
-        stepRevealTask = Task { @MainActor in
-            if displayedStep != step {
-                // The icon starts moving on selection. Exchange the two text layers
-                // once the outgoing one is clear and the icon has passed the title.
-                withAnimation(.easeOut(duration: 0.075)) { pageOpacity = 0 }
-                try? await Task.sleep(for: .milliseconds(step == .ready ? 125 : 80))
-                guard !Task.isCancelled else { return }
-                displayedStep = step
-            }
-            withAnimation(.easeOut(duration: 0.11)) { pageOpacity = 1 }
-            if stepRevealStage(for: step) >= 3 {
-                markReadyBadgePoppedIfNeeded(for: step)
-                return
-            }
-            for (index, bounce) in [0.08, 0.10, 0.14].enumerated() {
-                let stage = index + 1
-                if stage == 3 || stepRevealStage(for: step) < stage {
-                    withAnimation(.spring(duration: stage == 2 ? 0.28 : 0.26, bounce: bounce)) {
-                        setStepRevealStage(stage, for: step)
-                        if stage == 3 { markReadyBadgePoppedIfNeeded(for: step) }
-                    }
-                }
-                if stage < 3 {
-                    try? await Task.sleep(for: .milliseconds(45))
-                    guard !Task.isCancelled else { return }
-                }
-            }
-        }
-    }
-
-    func stepRevealStage(for step: OnboardingStep) -> Int {
-        model.stepRevealStages[step.rawValue] ?? 0
-    }
-
-    func setStepRevealStage(_ stage: Int, for step: OnboardingStep) {
-        model.stepRevealStages[step.rawValue] = max(model.stepRevealStages[step.rawValue] ?? 0, stage)
-    }
-
-    func markReadyBadgePoppedIfNeeded(for step: OnboardingStep) {
-        if step == .ready {
-            model.readyBadgePopped = true
-        }
-    }
-
     // MARK: - Step 1: Welcome
 
     var welcomeStep: some View {
         VStack(spacing: 18) {
             Spacer(minLength: 0)
-            Color.clear.frame(width: 82, height: 82)
-                .anchorPreference(key: OnboardingIconBounds.self, value: .bounds) { [.welcome: $0] }
+            appIcon(size: 82)
             VStack(spacing: 6) {
                 Text(state.t("welcome.title")).font(.largeTitle.bold())
                 Text(state.t("welcome.subtitle")).foregroundStyle(.secondary)
             }
-            .opacity(revealStage >= 2 ? 1 : 0)
             WelcomeExperienceView(state: state, model: model)
                 .padding(.top, 6)
-                .opacity(revealStage >= 3 ? 1 : 0)
-                .offset(y: revealStage >= 3 ? 0 : 6)
             Spacer(minLength: 0)
         }
     }
@@ -206,8 +88,6 @@ struct OnboardingView: View {
                 title: state.t("onboarding.permissions.title"),
                 subtitle: state.t("onboarding.permissions.subtitle")
             )
-            .opacity(stepRevealStage(for: .permissions) >= 1 ? 1.0 : 0.0)
-            .offset(y: stepRevealStage(for: .permissions) >= 1 ? 0 : 6)
 
             SurfaceCard(padding: 16) {
                 let rows: [(permission: OnboardingPermission, symbol: String, titleKey: String, reason: String,
@@ -234,9 +114,6 @@ struct OnboardingView: View {
                     }
                 }
             }
-            .scaleEffect(stepRevealStage(for: .permissions) >= 2 ? 1.0 : 0.985)
-            .opacity(stepRevealStage(for: .permissions) >= 2 ? 1.0 : 0.0)
-            .offset(y: stepRevealStage(for: .permissions) >= 2 ? 0 : 8)
 
             HStack(spacing: 8) {
                 Image(systemName: "checkmark.shield.fill")
@@ -244,23 +121,8 @@ struct OnboardingView: View {
                     .foregroundStyle(SaumPalette.normal)
                 secondaryText(state.t("onboarding.permissions.reassurance"))
                     .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 6)
-                Button {
-                    permissionRefreshSpinNonce += 1
-                    model.refreshStatus(state)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.clockwise")
-                            .rotationEffect(.degrees(Double(permissionRefreshSpinNonce) * 360))
-                            .animation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.12), value: permissionRefreshSpinNonce)
-                        Text(state.t("settings.notch.refresh_status"))
-                    }
-                }
-                .buttonStyle(.bordered)
             }
             .padding(.horizontal, 2)
-            .opacity(stepRevealStage(for: .permissions) >= 3 ? 1.0 : 0.0)
-            .offset(y: stepRevealStage(for: .permissions) >= 3 ? 0 : 6)
 
             Spacer(minLength: 10)
         }
@@ -297,15 +159,8 @@ struct OnboardingView: View {
                 )
 
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(title)
-                        .font(.headline)
-                    Text(state.t("onboarding.permissions.optional_badge"))
-                        .readableSecondaryText(font: .caption.weight(.medium))
-                        .padding(.horizontal, SaumSpace.sm)
-                        .padding(.vertical, SaumSpace.xxs)
-                        .background(Color.primary.opacity(0.065), in: Capsule())
-                }
+                Text(title)
+                    .font(.headline)
                 secondaryText(reason)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -338,8 +193,7 @@ struct OnboardingView: View {
         VStack(spacing: 0) {
             Spacer(minLength: 14)
 
-            Color.clear.frame(width: 84, height: 84)
-                .anchorPreference(key: OnboardingIconBounds.self, value: .bounds) { [.ready: $0] }
+            appIcon(size: 84, ready: model.readyBadgePopped)
 
             VStack(spacing: 6) {
                 Text(state.t("onboarding.ready.title"))
@@ -350,8 +204,6 @@ struct OnboardingView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.top, 8)
-            .opacity(stepRevealStage(for: .ready) >= 2 ? 1.0 : 0.0)
-            .offset(y: stepRevealStage(for: .ready) >= 2 ? 0 : 6)
 
             Spacer(minLength: 20)
 
@@ -380,40 +232,37 @@ struct OnboardingView: View {
                         .controlSize(.small)
                     }
 
-                    SaumHairlineDivider()
+                    Divider()
 
-                    Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 13) {
+                    readyGestureRow(
+                        symbol: "cursorarrow.click",
+                        title: state.t("onboarding.ready.gesture.click.badge"),
+                        detail: state.t("onboarding.ready.gesture.click.detail")
+                    )
+                    if state.prefs.menuBarShelfMode != .off {
                         readyGestureRow(
-                            badge: state.t("onboarding.ready.gesture.click.badge"),
-                            detail: state.t("onboarding.ready.gesture.click.detail")
+                            symbol: "cursorarrow.click.2",
+                            title: state.t("onboarding.ready.gesture.shelf.badge"),
+                            detail: state.t(state.prefs.menuBarShelfMode == .bartenderBar ? "onboarding.ready.gesture.shelf.detail" : "onboarding.ready.gesture.yield.detail")
                         )
-                        if state.prefs.menuBarShelfMode != .off {
-                            readyGestureRow(
-                                badge: state.t("onboarding.ready.gesture.shelf.badge"),
-                                detail: state.t(state.prefs.menuBarShelfMode == .bartenderBar ? "onboarding.ready.gesture.shelf.detail" : "onboarding.ready.gesture.yield.detail")
-                            )
-                        }
                     }
                 }
             }
             .padding(.horizontal, 32)
-            .scaleEffect(stepRevealStage(for: .ready) >= 3 ? 1.0 : 0.985)
-            .opacity(stepRevealStage(for: .ready) >= 3 ? 1.0 : 0.0)
-            .offset(y: stepRevealStage(for: .ready) >= 3 ? 0 : 8)
 
             Spacer(minLength: 24)
         }
     }
 
-    func readyGestureRow(badge: String, detail: String) -> some View {
-        GridRow {
-            Text(badge)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(Color.readableSecondary)
-                .frame(minWidth: 150, alignment: .leading)
-                .gridColumnAlignment(.center)
-            secondaryText(detail, font: .callout)
+    func readyGestureRow(symbol: String, title: String, detail: String) -> some View {
+        LabeledContent {
+            Text(detail)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.trailing)
                 .fixedSize(horizontal: false, vertical: true)
+        } label: {
+            Label(title, systemImage: symbol)
+                .font(.body)
         }
     }
 
@@ -455,34 +304,20 @@ struct OnboardingView: View {
         return NSImage(cgImage: cgImage, size: pointSize)
     }()
 
-    func sharedAppIcon(in rect: CGRect) -> some View {
-        let activeStep = model.currentStep
-        let ready = activeStep == .ready
-        let revealed = revealStage >= 1 || (ready && stepRevealStage(for: .ready) >= 1)
-        return Image(nsImage: Self.downsampledAppIcon)
+    private func appIcon(size: CGFloat, ready: Bool = false) -> some View {
+        Image(nsImage: Self.downsampledAppIcon)
             .resizable()
             .interpolation(.high)
             .aspectRatio(contentMode: .fit)
-            .frame(width: rect.width, height: rect.height)
+            .frame(width: size, height: size)
             .overlay(alignment: .bottomTrailing) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.title2.weight(.semibold))
-                    .foregroundStyle(.white, SaumPalette.normal)
-                    .symbolEffect(.bounce.up.byLayer, options: .nonRepeating, value: reduceMotion ? false : model.readyBadgePopped)
-                    .scaleEffect(model.readyBadgePopped ? 1.0 : 0.94)
-                    .opacity(ready && model.readyBadgePopped ? 1 : 0)
-                    .offset(x: 5, y: 3)
+                if ready {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.title2.weight(.semibold))
+                        .foregroundStyle(.white, SaumPalette.normal)
+                        .offset(x: 5, y: 3)
+                }
             }
-            .scaleEffect(revealed ? 1 : 0.94)
-            .position(x: rect.midX, y: rect.midY)
-            .opacity(revealed && activeStep != .permissions ? 1 : 0)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: activeStep)
-    }
-}
-
-private struct OnboardingIconBounds: PreferenceKey {
-    static var defaultValue: [OnboardingStep: Anchor<CGRect>] { [:] }
-    static func reduce(value: inout [OnboardingStep: Anchor<CGRect>], nextValue: () -> [OnboardingStep: Anchor<CGRect>]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+            .accessibilityHidden(true)
     }
 }

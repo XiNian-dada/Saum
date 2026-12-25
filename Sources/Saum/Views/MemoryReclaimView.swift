@@ -25,7 +25,7 @@ struct MemoryReclaimView: View {
         let candidates = state.memoryReclaimCandidates()
         VStack(spacing: 0) {
             header
-            SaumHairlineDivider(prominent: true)
+            Divider()
             ScrollView {
                 VStack(spacing: 12) {
                     if state.memoryReclaim.lastOutcome != nil || state.memoryReclaim.lastErrorMessage != nil {
@@ -281,7 +281,7 @@ struct MemoryReclaimView: View {
                     VStack(spacing: 2) {
                         ForEach(candidates) { candidate in
                             candidateRow(candidate)
-                            if candidate.id != candidates.last?.id { SaumHairlineDivider(leadingInset: 34) }
+                            if candidate.id != candidates.last?.id { Divider().padding(.leading, 34) }
                         }
                     }
                 }

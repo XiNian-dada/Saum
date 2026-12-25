@@ -105,7 +105,7 @@ struct OverflowShelfPanelView: View {
                         rotation: reduceMotion ? 0 : Double(refreshSpinCount) * 360
                     ) {
                         if !reduceMotion {
-                            withAnimation(.spring(duration: 0.28, bounce: 0.16)) {
+                            withAnimation(SaumMotion.smooth) {
                                 refreshSpinCount += 1
                             }
                         }
@@ -125,7 +125,7 @@ struct OverflowShelfPanelView: View {
                         .frame(width: 20, height: 20)
                         .background(.quaternary, in: Circle())
                         .frame(width: 28, height: 28)
-                        .interactiveRow(cornerRadius: 14)
+                        .interactiveRow(cornerRadius: SaumRadius.card)
                 }
                 .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                 .help(state.t("overflow.action.close"))
@@ -223,7 +223,7 @@ struct OverflowShelfPanelView: View {
                 .readableSecondaryText(font: .subheadline.weight(.medium))
                 .rotationEffect(.degrees(rotation))
                 .frame(width: 26, height: 26)
-                .interactiveRow(cornerRadius: 13)
+                .interactiveRow(cornerRadius: SaumRadius.subcard)
         }
         .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
         .help(help)
@@ -261,7 +261,7 @@ struct OverflowIconTile: View {
         }
         .accessibilityHidden(true)
         .frame(width: tileWidth, height: 28)
-        .interactiveRow(cornerRadius: 12)
+        .interactiveRow(cornerRadius: SaumRadius.subcard)
         .scaleEffect(isPressed && !reduceMotion ? 0.94 : 1.0)
         .opacity(isPressed && !reduceMotion ? 0.82 : 1.0)
         .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: isPressed)

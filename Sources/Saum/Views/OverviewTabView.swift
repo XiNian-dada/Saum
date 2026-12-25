@@ -100,7 +100,7 @@ private struct OverviewPrimaryVitalsSection: View {
         SurfaceCard(padding: 0) {
             VStack(alignment: .leading, spacing: 3, content: content)
                 .lineLimit(1)
-                .minimumScaleFactor(0.85)
+                .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
                 .interactiveRow(cornerRadius: SaumRadius.card)
@@ -337,7 +337,7 @@ struct OverviewCapacityRow: View {
         }
         .font(.subheadline)
         .lineLimit(1)
-        .minimumScaleFactor(0.84)
+        .truncationMode(.tail)
         .monospacedDigit()
         .padding(.horizontal, 12)
         .padding(.vertical, 9)

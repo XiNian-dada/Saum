@@ -117,7 +117,7 @@ struct ProcessRowCell: View, Equatable {
             }
 
             if row.showDividerAfter {
-                SaumHairlineDivider(leadingInset: 40)
+                Divider().padding(.leading, 40)
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -226,14 +226,14 @@ struct ProcessRowCell: View, Equatable {
             if highlightActive {
                 RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
                     .fill(Color.accentColor.opacity(isSpotlighted || isSelected ? 0.22 : 0.09))
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.28), value: isSpotlighted)
+                    .animation(reduceMotion ? nil : SaumMotion.swiftEase, value: isSpotlighted)
             }
         }
         .overlay {
             if highlightActive {
                 RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
                     .strokeBorder(Color.accentColor.opacity(isSpotlighted || isSelected ? 0.62 : 0.0), lineWidth: 1.2)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.28), value: isSpotlighted)
+                    .animation(reduceMotion ? nil : SaumMotion.swiftEase, value: isSpotlighted)
             }
         }
         .interactiveRow(cornerRadius: SaumRadius.row)

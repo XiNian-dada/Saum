@@ -15,7 +15,6 @@ struct MenuBarAppearanceView: View {
         let icons = state.prefs.menuBarIcons
         let samples = MenuBarMetric.allCases.map { MenuBarReading.example(for: $0).item(icon: icons[$0]) }
         let hairline = 1.0 / max(1, displayScale)
-        let rowSeparatorColor = Color.primary.opacity(contrast == .increased ? 0.22 : 0.09)
         let barBorderColor = Color.primary.opacity(
             contrast == .increased ? 0.28 : (colorScheme == .dark ? 0.14 : 0.10)
         )
@@ -27,9 +26,7 @@ struct MenuBarAppearanceView: View {
                     previewStrip(samples)
                     VStack(spacing: 4) {
                         previewStrip(Array(samples.prefix(4)))
-                        Rectangle()
-                            .fill(rowSeparatorColor)
-                            .frame(height: hairline)
+                        Divider()
                             .padding(.horizontal, 8)
                         previewStrip(Array(samples.dropFirst(4)))
                     }
@@ -67,7 +64,6 @@ struct MenuBarAppearanceView: View {
             ForEach(MenuBarMetric.allCases, id: \.self) { metric in
                 LabeledContent(state.t(metric.titleKey)) {
                     iconPicker(for: metric)
-                        .frame(maxWidth: 340, alignment: .trailing)
                 }
             }
         }
@@ -127,7 +123,6 @@ private struct IconMenu: NSViewRepresentable {
         let control = NSPopUpButton()
         control.target = context.coordinator
         control.action = #selector(Coordinator.choose(_:))
-        control.font = .systemFont(ofSize: 12)
         control.imagePosition = .imageLeading
         populate(control)
         return control

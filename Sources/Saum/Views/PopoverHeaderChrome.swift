@@ -19,7 +19,7 @@ struct PopoverRefreshButton: View {
         let help = state.t(state.showingCaches ? "caches.scan" : "header.refresh.help")
         Button {
             if !reduceMotion {
-                withAnimation(.easeOut(duration: 0.28)) { turns += 1 }
+                withAnimation(SaumMotion.swiftEase) { turns += 1 }
             }
             state.refreshCurrentPage()
         } label: {

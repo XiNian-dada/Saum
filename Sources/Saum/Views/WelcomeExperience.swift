@@ -116,7 +116,7 @@ struct WelcomeExperienceView: View {
                 VStack(spacing: 10) {
                     switchRow("settings.hotkeys.enable", isOn: $state.prefs.globalHotkeysEnabled)
                         .font(.headline)
-                    SaumHairlineDivider()
+                    Divider()
                     Group {
                         SettingsHotkeyRow(state: state, action: .togglePopover, isOn: $state.prefs.hotkeyTogglePopover)
                         SettingsHotkeyRow(state: state, action: .captureScreenshot, isOn: $state.prefs.hotkeyCaptureScreenshot)

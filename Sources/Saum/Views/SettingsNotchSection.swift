@@ -104,6 +104,7 @@ extension SettingsView {
                     .settingsAnchor("settings.notch.pinned_tools")
             } header: {
                 Text(state.t("settings.notch.section.tools"))
+                    .settingsAnchor("settings.notch.section.tools")
             }
 
             Section {
@@ -119,6 +120,7 @@ extension SettingsView {
                 .settingsAnchor("settings.notch.countdown_hints")
             } header: {
                 Text(state.t("settings.notch.section.agenda"))
+                    .settingsAnchor("settings.notch.section.agenda")
             }
         }
 
@@ -387,9 +389,6 @@ extension SettingsView {
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Color.primary.opacity(0.06), in: Capsule())
                 }
             }
             .disclosureGroupStyle(SettingsNotchPreviewDisclosureStyle(state: state))
@@ -526,7 +525,8 @@ extension SettingsView {
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: selected ? "checkmark.circle.fill" : "mappin.circle")
-                                    .foregroundStyle(selected ? SaumPalette.normal : .secondary)
+                                    .foregroundStyle(selected ? Color.accentColor : .secondary)
+                                    .accessibilityHidden(true)
                                 Text(city.displayLabel)
                                     .font(.subheadline.weight(selected ? .semibold : .regular))
                                     .foregroundStyle(.primary)
@@ -536,11 +536,11 @@ extension SettingsView {
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
-                            .background(Color.primary.opacity(selected ? 0.08 : 0.035))
-                            .clipShape(RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
-                            .contentShape(Rectangle())
+                            .interactiveRow()
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .help(city.displayLabel)
                     }
                 }
             } else if weatherSearchNoResults {
@@ -696,8 +696,9 @@ private struct SettingsNotchPreviewRowView: View, @MainActor Equatable {
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.9)
-                .frame(width: 108, alignment: .leading)
+                .truncationMode(.tail)
+                .frame(minWidth: 108, maxWidth: 132, alignment: .leading)
+                .help(categoryTitle)
                 .padding(.top, 3)
 
             SettingsPreviewFlowLayout(horizontalSpacing: 5, verticalSpacing: 5) {

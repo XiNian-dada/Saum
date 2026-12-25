@@ -22,13 +22,20 @@ final class OnboardingModel {
     var currentStep: OnboardingStep = .welcome
     var slideDirection: CGFloat = 1
     var permissions: Set<OnboardingPermission> = []
-    var stepRevealStages: [Int: Int] = [:]
+    var stepRevealStages: [Int: Int] = [OnboardingStep.welcome.rawValue: 3]
     var readyBadgePopped = false
     var steps: [OnboardingStep] { OnboardingStepPlanner.orderedSteps(pendingPermissions: permissions) }
 
     @discardableResult
     func select(_ step: OnboardingStep) -> Bool {
-        guard steps.contains(step) else { return false }
+        let ordered = steps
+        guard let destination = ordered.firstIndex(of: step) else { return false }
+        if let source = ordered.firstIndex(of: currentStep), source != destination {
+            slideDirection = destination > source ? 1 : -1
+        }
+        // Each page is fully revealed at insertion, including direct audit selections.
+        stepRevealStages[step.rawValue] = 3
+        readyBadgePopped = step == .ready
         currentStep = step
         return true
     }
@@ -80,10 +87,9 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     }
 
     func show(initialStep: OnboardingStep = .welcome, activateApp: Bool = true) {
-        model.currentStep = .welcome
+        model.select(.welcome)
         model.refreshStatus(appState)
         model.select(initialStep)
-        model.slideDirection = 1
 
         if let existing = window {
             existing.makeKeyAndOrderFront(nil)

@@ -103,7 +103,7 @@ struct ClipboardFilterBar: View {
                     }
                     .font(.subheadline.weight(isSelected ? .medium : .regular))
                     .foregroundStyle(isSelected ? Color.primary : Color.readableSecondary)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isSelected)
+                    .animation(reduceMotion ? nil : SaumMotion.quickFade, value: isSelected)
                     .frame(minWidth: 0, maxWidth: .infinity)
                     .padding(.vertical, 5)
                     .padding(.horizontal, 4)
@@ -265,7 +265,7 @@ struct ClipboardPanelFooter: View {
 
     var body: some View {
         VStack(spacing: SaumSpace.sm) {
-            SaumHairlineDivider()
+            Divider()
             HStack(spacing: SaumSpace.md) {
                 if canUndoDelete {
                     HStack(spacing: SaumSpace.sm) {

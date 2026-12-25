@@ -171,11 +171,11 @@ struct BatteryTabView: View {
 
                         if state.prefs.chargeLimitEnabled {
                             Capsule()
-                                .fill(colorScheme == .dark ? Color.white : Color.primary)
+                                .fill(Color.primary)
                                 .overlay(
                                     Capsule()
                                         .stroke(
-                                            colorScheme == .dark ? Color.black.opacity(0.70) : Color.white.opacity(0.95),
+                                            Color(nsColor: .windowBackgroundColor),
                                             lineWidth: 0.9
                                         )
                                 )

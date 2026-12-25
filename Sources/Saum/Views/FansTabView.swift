@@ -208,7 +208,7 @@ struct FansTabView: View {
                             .monospacedDigit()
                             .appleNumericRoll(value: fan.actualRPM.rounded())
                             .lineLimit(1)
-                            .minimumScaleFactor(0.85)
+                            .truncationMode(.tail)
                     }
                     Spacer(minLength: 4)
                     VStack(alignment: .trailing, spacing: 1) {
@@ -221,7 +221,7 @@ struct FansTabView: View {
                             .foregroundStyle(Color.readableSecondary)
                             .appleNumericRoll(value: fan.targetRPM.rounded())
                             .lineLimit(1)
-                            .minimumScaleFactor(0.85)
+                            .truncationMode(.tail)
                     }
                 }
 
@@ -500,7 +500,7 @@ struct FansTabView: View {
                         .foregroundStyle(Color.readableSecondary)
                 } else if state.prefs.fanAutoCurveEnabled {
                     VStack(alignment: .leading, spacing: 10) {
-                        SaumHairlineDivider()
+                        Divider()
 
                         VStack(alignment: .leading, spacing: 3) {
                             Text(state.f("fans.curve.start_temp_fmt", PopoverTemperatureFormatter.format(state.prefs.fanCurveStartTempC))).font(.callout).monospacedDigit()

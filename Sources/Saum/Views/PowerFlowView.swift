@@ -237,7 +237,7 @@ struct PowerFlowView: View {
                 .font(.caption)
                 .foregroundStyle(Color.readableSecondary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.85)
+                .truncationMode(.tail)
         }
         .padding(.horizontal, 10)
         .frame(width: 148, height: height)
@@ -268,7 +268,7 @@ struct PowerFlowView: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(Color.readableSecondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .truncationMode(.tail)
                 Spacer(minLength: 4)
                 if let watts {
                     Text(L10n.format("overview.power_fmt", language: language, watts))

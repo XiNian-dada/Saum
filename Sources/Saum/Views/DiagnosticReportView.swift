@@ -23,7 +23,7 @@ struct DiagnosticReportView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
 
-            SaumHairlineDivider(prominent: true)
+            Divider()
 
             VStack(alignment: .leading, spacing: 12) {
                 SurfaceCard(padding: 12) {
@@ -33,7 +33,7 @@ struct DiagnosticReportView: View {
                             .controlSize(.small)
                             .font(.callout)
 
-                        SaumHairlineDivider()
+                        Divider()
 
                         ScrollView {
                             Text(redacted ? summary : full)
