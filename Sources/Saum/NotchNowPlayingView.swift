@@ -8,7 +8,10 @@ import SaumCore
 /// Lifecycle invariant: Scrubbing state belongs to the card and is cleared only when the recording changes.
 /// Troubleshooting: If lyrics flash or controls jump, inspect the recording identity and animation transaction.
 
-/// Only the expanded player drives the spectrum clock. The resting wing uses a static contour.
+/// Pure Metal `Canvas` 4-bar acoustic spectrum visualizer.
+/// Synthesizes non-repeating multi-harmonic organic wave motion (zero mechanical 2-keyframe looping,
+/// zero SwiftUI `.repeatForever` / `.blur` transition glitches on macOS 26), gently boosted by
+/// real syllable phrasing when timed lyrics are loaded, and pauses automatically to 0 Hz when paused.
 struct NotchMiniSpectrumView: View {
     let tint: NSColor
     let isPlaying: Bool
@@ -18,7 +21,6 @@ struct NotchMiniSpectrumView: View {
     var maxHeight: CGFloat = 13.0
     var track: NowPlayingTrack? = nil
     var lyrics: SongLyrics? = nil
-    var isExpanded = false
 
     private static let restingFractions: [CGFloat] = [0.30, 0.50, 0.36, 0.26]
     // Center-weighted acoustic contour (bass/vocal punch in inner bars, crisp treble shimmer on outer bars).
@@ -31,13 +33,13 @@ struct NotchMiniSpectrumView: View {
     private static let phaseB: [Double] = [1.1, 2.9, 0.6, 4.3]
 
     var body: some View {
-        let active = isExpanded && isPlaying && !reduceMotion
+        let active = isPlaying && !reduceMotion
         let foreground = NotchLyricHighlightColor.resolve(tint)
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !active)) { timeline in
             let time = timeline.date.timeIntervalSinceReferenceDate
             let vocalEnergy = active ? vocalEnergyBoost(at: timeline.date) : 0.0
             let fractions: [CGFloat] = (0..<4).map { idx in
-                if !active { return max(0.42, Self.restingFractions[idx] * 1.4) }
+                if reduceMotion { return max(0.42, Self.restingFractions[idx] * 1.4) }
                 let waveA = sin(time * Self.freqA[idx] + Self.phaseA[idx])
                 let waveB = sin(time * Self.freqB[idx] + Self.phaseB[idx]) * 0.52
                 let waveC = sin(time * Self.freqC[idx] + Double(idx) * 1.3) * 0.34
@@ -369,7 +371,7 @@ struct NotchNowPlayingCardView: View {
                 NotchMiniSpectrumView(
                     tint: accentNSColor, isPlaying: track.isPlaying, reduceMotion: reduceMotion,
                     barWidth: 2.5, spacing: SaumSpace.xxs, maxHeight: 16,
-                    track: track, lyrics: activeLyrics, isExpanded: true
+                    track: track, lyrics: activeLyrics
                 )
                 .frame(width: 22, height: 18)
                 .modifier(NotchOptionalMatchedGeometry(id: "notch.nowPlaying.spectrum", namespace: matchedNamespace))

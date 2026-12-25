@@ -167,7 +167,7 @@ struct NotchCompactTimedLyricLine: View {
     }
     var body: some View {
         let highlightColor = NSColor.white
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !shouldRunDisplayLink)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !shouldRunDisplayLink)) { timeline in
             let elapsed = track.estimatedElapsed(at: timeline.date)
             Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: false) { ctx, size in
                 drawCompactLine(ctx: ctx, size: size, elapsed: elapsed, highlightColor: highlightColor)

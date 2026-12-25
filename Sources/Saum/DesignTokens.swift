@@ -262,6 +262,10 @@ extension SaumMotion {
         static let glyphEmphasis: Animation = .spring(duration: 0.30, bounce: 0.08)
         /// Continuous GPU orbital sweep strictly while a slow storage volume is actively mounting.
         static let pendingOrbit: Animation = .linear(duration: 0.85).repeatForever(autoreverses: false)
+        /// Critically damped vertical rail glide for expanded Apple Music-style lyric lines.
+        static let lyricRail: Animation = .spring(duration: 0.30, bounce: 0.0)
+        /// Gentle 3-dot breathing wave for instrumental lyric interludes while actively playing.
+        static let interludeDotPulse: Animation = .easeInOut(duration: 0.72).repeatForever(autoreverses: true)
 
         static let reducedFade: Animation = SaumMotion.reducedFade
 
