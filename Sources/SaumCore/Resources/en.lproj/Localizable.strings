@@ -184,7 +184,7 @@
 "ports.badge.unknown" = "Binding unknown";
 "ports.badge.system" = "System";
 "ports.badge.local" = "Local";
-"ports.copy_tooltip" = "Copy address:port";
+"ports.copy_tooltip" = "Copy address and port";
 "ports.copied_fmt" = "Copied %@";
 "ports.unknown_process_fmt" = "Process %d";
 "logs.title" = "Large Logs (~/Library/Logs ≥ 50 MB)";
@@ -199,7 +199,7 @@
 "unit.power_fmt" = "%.2f W";
 "unit.power_integer_fmt" = "%d W";
 
-"fans.not_present" = "No controllable SMC fans detected on this Mac.";
+"fans.not_present" = "No controllable fans detected on this Mac.";
 "fans.name.left" = "Left Fan";
 "fans.name.right" = "Right Fan";
 "fans.name.numbered_fmt" = "Fan #%d";
@@ -231,7 +231,7 @@
 "fans.helper.upgrade_subtitle" = "Monitoring is still available. Upgrade the helper to resume control.";
 "fans.helper.options" = "Helper options";
 "fans.helper.reinstall_menu" = "Reinstall Helper…";
-"fans.helper.reinstall_title" = "Reinstall the SMC helper?";
+"fans.helper.reinstall_title" = "Reinstall the hardware helper?";
 "fans.helper.reinstall_message" = "With administrator approval, Saum will replace the on-demand helper with the version included in this app. Your fan and charging settings will be kept.";
 "fans.helper.reinstall" = "Reinstall";
 "fans.helper.remove_title" = "Uninstall the helper?";
@@ -253,8 +253,8 @@
 "fans.msg.restored" = "Restored automatic fan control.";
 "fans.msg.applied_rpm_fmt" = "Applied target %d RPM.";
 "fans.msg.applied_batch_fmt" = "Applied %@ RPM.";
-"fans.msg.helper_installed" = "Passwordless SMC helper installed.";
-"fans.msg.helper_uninstalled" = "SMC helper uninstalled.";
+"fans.msg.helper_installed" = "Hardware helper installed.";
+"fans.msg.helper_uninstalled" = "Hardware helper uninstalled.";
 "fans.msg.helper_uninstall_restore_failed" = "Could not confirm hardware overrides were restored. The helper remains installed.";
 
 "pressure.normal" = "Normal";
@@ -316,7 +316,7 @@
 "error.helper.cancelled" = "Administrator authorization cancelled.";
 "error.helper.timeout" = "Authorization timed out.";
 "error.helper.osascript_exit_fmt" = "osascript exited with code %d.";
-"error.helper.publisher" = "Ask an administrator to enroll the verified publisher certificate. See 「Enable AppleSMC Writes」 in the Saum README.";
+"error.helper.publisher" = "Ask an administrator to enroll the verified publisher certificate. See “Enable AppleSMC Writes” in the Saum README.";
 "error.helper.app_signature" = "This build could not be verified for hardware control. Open a release signed by the enrolled publisher.";
 "error.helper.path" = "The helper installation directories are missing or have unsafe permissions.";
 "error.helper.stage" = "Saum could not prepare verified helper files. Check the system drive and try again.";
@@ -325,10 +325,10 @@
 "error.helper.start" = "macOS could not start the new helper. Try installing it again.";
 "error.helper.version_fmt" = "The activated helper reported an unexpected version (%@). Upgrade the helper and try again.";
 "error.helper.unexpected_health" = "The new helper could not verify this build. Try upgrading or uninstall the helper.";
-"error.helper.untrusted_service" = "The SMC helper service could not be authenticated.";
-"error.helper.busy" = "The SMC helper is busy. Try again after helper maintenance finishes.";
+"error.helper.untrusted_service" = "The hardware helper service could not be authenticated.";
+"error.helper.busy" = "The hardware helper is busy. Try again after helper maintenance finishes.";
 "error.helper.upgrade_required" = "Upgrade the installed helper to use hardware controls with this build.";
-"error.helper.service_required" = "This automatic action requires an installed, verified SMC helper.";
+"error.helper.service_required" = "This automatic action requires an installed, verified hardware helper.";
 "error.helper.fan_targets" = "One or more fan targets are invalid.";
 "error.helper.fan_recovery_fmt" = "Fan control failed and Saum could not verify restoration of these SMC keys: %@.";
 
@@ -446,7 +446,7 @@
 "overview.power_fmt" = "%.1f W";
 
 "battery.not_present" = "No internal battery detected on this Mac.";
-"battery.aldente_conflict" = "AlDente is running. Keep Saum charge limit off or quit AlDente to avoid conflicting SMC writes.";
+"battery.aldente_conflict" = "AlDente is running. Keep Saum charge limit off or quit AlDente to avoid conflicting charge controls.";
 "battery.limit.title" = "Charge Limit";
 "battery.limit.enable" = "Charge Limit";
 "battery.limit.disable" = "Disable Charge Limit";
@@ -473,7 +473,7 @@
 "battery.power.system" = "System";
 "battery.power.battery" = "Battery";
 "battery.power.top_app" = "Top Consumer";
-"battery.health.title" = "Battery Health & Telemetry";
+"battery.health.title" = "Battery Health & Details";
 "battery.health.details_toggle" = "Battery & Adapter Details";
 "battery.health.design_cap" = "Design Capacity";
 "battery.health.raw_max" = "Actual Max Capacity";
@@ -495,27 +495,27 @@
 "battery.adapter.name" = "Adapter Name";
 "battery.adapter.manufacturer" = "Manufacturer";
 "battery.adapter.serial" = "Adapter Serial";
-"battery.msg.paused" = "Charging paused via SMC.";
-"battery.msg.allowed" = "Charging allowed via SMC.";
+"battery.msg.paused" = "Charging paused.";
+"battery.msg.allowed" = "Charging resumed.";
 "battery.action_busy" = "Hardware control is busy. Try again after it finishes.";
 "battery.msg.discharge_on" = "Discharge mode enabled (auto-stops at limit or 15%).";
 "battery.msg.discharge_off" = "Discharge mode disabled; restored AC power.";
 "battery.msg.discharge_enable_failed" = "Discharge could not be enabled. The previous charging state was restored; verify the battery status before retrying.";
 "battery.msg.discharge_rollback_failed" = "Discharge failed and charging rollback could not be verified. Battery state may be unknown. Check the battery status, try disabling Force Discharge again, or restart your Mac to restore charging.";
 "battery.msg.topup_started" = "Top-up to 100% started.";
-"battery.msg.limit_requires_helper" = "Install the passwordless SMC helper for automatic background limit control.";
-"battery.unsupported" = "This Mac does not expose supported SMC charge/discharge keys.";
+"battery.msg.limit_requires_helper" = "Install the hardware helper for automatic background limit control.";
+"battery.unsupported" = "This Mac does not support software charge or discharge control.";
 
 "fans.soc_temp_fmt" = "SoC Peak %@";
 "fans.curve.title" = "Simple Auto Fan Curve";
 "fans.curve.enable" = "Auto Curve";
-"fans.curve.requires_helper" = "Requires the passwordless SMC helper installed above.";
+"fans.curve.requires_helper" = "Requires the hardware helper installed above.";
 "fans.curve.start_temp_fmt" = "Ramp Start: %@";
 "fans.curve.high_temp_fmt" = "Max Target Temp: %@";
 "fans.curve.high_pct_fmt" = "Max Fan Speed: %.0f%%";
 "fans.curve.hysteresis_note" = "Restores Auto automatically below Start Temp - 5°C.";
 "fans.helper.upgrade" = "Upgrade Helper";
-"fans.helper.managing" = "Managing the SMC helper…";
+"fans.helper.managing" = "Updating the hardware helper…";
 
 "ports.inspect_process" = "Inspect process tree";
 "ports.terminate_process" = "Terminate process";
@@ -624,39 +624,39 @@
 "alerts.rule.cpu_fmt" = "High CPU: %@";
 "alerts.rule.log_fmt" = "Large Log: %@";
 
-"overflow.yield.tooltip" = "Saum yielded menu bar space — click to restore";
+"overflow.yield.tooltip" = "Saum made room in the menu bar. Click to restore.";
 "overflow.barrier.tooltip_expanded" = "Click to re-hide left menu bar icons";
 "overflow.barrier.tooltip_place_left" = "Hold ⌘ and drag this divider to the left of Saum to hide icons past it";
-"overflow.loading" = "Scanning overflow menu bar items…";
+"overflow.loading" = "Scanning hidden menu bar items…";
 "overflow.empty" = "All menu bar icons fit";
-"overflow.action.yield_native" = "Temporarily yield space for native bar";
+"overflow.action.yield_native" = "Show Hidden Menu Bar Items";
 "overflow.action.open_original" = "Open Original Menu";
 "overflow.action.close" = "Close Overflow Bar";
-"overflow.action.refresh" = "Rescan overflow items";
-"overflow.action.settings" = "Configure overflow threshold & permissions";
+"overflow.action.refresh" = "Rescan Hidden Items";
+"overflow.action.settings" = "Configure overflow bar & permissions";
 "overflow.perm.hint_both" = "Enable Screen Recording for live icons and Accessibility to open menus here.";
-"overflow.perm.hint_screen" = "Grant Screen Recording to render live snapshots of hidden icons";
+"overflow.perm.hint_screen" = "Allow Screen Recording to show real icons in the overflow bar.";
 "overflow.perm.hint_ax" = "Enable Accessibility to open menus here.";
-"overflow.perm.grant_screen" = "Screen Recording";
-"overflow.perm.grant_ax" = "Accessibility";
+"overflow.perm.grant_screen" = "Allow Screen Recording…";
+"overflow.perm.grant_ax" = "Allow Accessibility…";
 "overflow.feedback.native_click_unavailable" = "Could not open %@ from the shelf.";
 "overflow.feedback.menu_action_failed" = "Could not complete the selected action for %@.";
 
 "settings.section.shelf" = "Menu Bar Shelf";
 "settings.shelf.trigger_badge" = "Force Click / Right-Click";
 "settings.shelf.mode.off" = "Off";
-"settings.shelf.mode.yield" = "Temporary Space Yield";
+"settings.shelf.mode.yield" = "Make Room Temporarily";
 "settings.shelf.mode.bartender" = "Overflow Bar";
 "settings.shelf.layout_style" = "Menu Bar Style";
-"settings.shelf.style.append" = "Append";
-"settings.shelf.style.clean" = "Clean Bar";
+"settings.shelf.style.append" = "Standard";
+"settings.shelf.style.clean" = "Minimal";
 "settings.shelf.style.desc.append" = "Keep your existing menu bar layout and collect only icons hidden by the notch or outside the right safe zone.";
 "settings.shelf.style.desc.clean" = "Auto-anchor Saum beside macOS system icons and tuck all other third-party app icons into the overflow bar for a cleaner menu bar.";
 "settings.shelf.clean_ready" = "Clean Bar active: only system icons & Saum remain on top; third-party icons live in the overflow bar";
-"settings.shelf.clean_needs_align" = "Divider shifted out of position — click Re-align to snap back beside system icons";
-"settings.shelf.realign" = "Re-align";
+"settings.shelf.clean_needs_align" = "The divider has moved. Click Realign to put it back next to the system icons.";
+"settings.shelf.realign" = "Realign";
 "settings.shelf.desc.off" = "Disable shelf actions. Click Saum normally to open the main panel.";
-"settings.shelf.desc.yield" = "Force Click or right-click Saum to temporarily yield space for hidden native icons.";
+"settings.shelf.desc.yield" = "Force click or right-click Saum to show menu bar items hidden by the notch.";
 "settings.shelf.desc.bartender" = "Force click or right-click Saum to toggle the overflow bar. It stays open while the pointer is over it or you’re using its menu.";
 "settings.shelf.auto_hide" = "Hide When Idle";
 "settings.shelf.auto_restore" = "Auto-Restore";
@@ -669,9 +669,9 @@
 "settings.shelf.hide_barrier.help" = "Zero permissions required. Prevents left-side menu bar icons from overlapping the notch or tools like Atoll.";
 "settings.shelf.barrier_ready" = "⇤ divider active (left of Saum); left-side icons auto-hidden";
 "settings.shelf.barrier_place_hint" = "Hold ⌘ and drag the ⇤ divider icon in the menu bar to the left of Saum to activate";
-"settings.shelf.right_zone_fmt" = "Right Safe Zone Cutoff: %d pt";
+"settings.shelf.right_zone_fmt" = "Collapse items %d pt from the right";
 "settings.shelf.notch_ref_fmt" = "Right of notch %d pt";
-"settings.shelf.auto_fit" = "Auto Fit";
+"settings.shelf.auto_fit" = "Fit to Notch";
 "settings.shelf.right_zone.subtitle" = "Other menu bar items extending further than this distance from the right edge (or hidden behind the notch/divider) appear in the overflow bar.";
 "settings.shelf.perm.screen" = "Screen Recording";
 "settings.shelf.perm.screen.subtitle" = "Authorize to render real icons in the overflow bar";
@@ -680,8 +680,8 @@
 "settings.shelf.perm.granted" = "Granted";
 "settings.shelf.perm.authorize" = "Open System Settings…";
 "settings.shelf.preview_bar" = "Preview Bar";
-"settings.shelf.test_yield" = "Test Space Yield";
-"settings.shelf.restore_now" = "Restore Bar";
+"settings.shelf.test_yield" = "Test Making Room";
+"settings.shelf.restore_now" = "Restore Menu Bar";
 "settings.shelf.refresh_perms" = "Refresh Permissions";
 
 "notch.focus.dnd" = "Do Not Disturb";
@@ -709,8 +709,8 @@
 "notch.preview.sample_location" = "Room B305";
 "notch.calendar.connect_hint" = "Connect Calendar to show today's events & reminders";
 "notch.calendar.denied_hint" = "Calendar access denied — enable in System Settings";
-"notch.calendar.connect" = "Connect";
-"notch.calendar.open_settings" = "Settings";
+"notch.calendar.connect" = "Connect…";
+"notch.calendar.open_settings" = "Open Settings…";
 "notch.calendar.empty" = "No events today";
 "notch.calendar.day_empty" = "No events on this day";
 "notch.calendar.day.yesterday" = "Yesterday";
@@ -723,7 +723,7 @@
 "notch.action.open_saum" = "Open Saum";
 "notch.action.collapse" = "Collapse Notch Island";
 "notch.action.overflow_bar" = "Overflow Bar";
-"notch.action.yield_bar" = "Yield Bar";
+"notch.action.yield_bar" = "Show Hidden Items";
 "notch.notif.just_now" = "now";
 "notch.notif.hidden_preview" = "New notification · Hover to read";
 "notch.notif.more_fmt" = "+%d more";
@@ -766,7 +766,7 @@
 "notch.countdown_hint.hours_minutes_left_fmt" = "%dh %dm left";
 "notch.countdown_hint.minutes_left_fmt" = "%d min left";
 "notch.countdown_hint.seconds_left_fmt" = "%ds left";
-"settings.notch.system_pulse" = "Expanded Battery Pill";
+"settings.notch.system_pulse" = "Show Battery When Expanded";
 "settings.notch.perm.calendar" = "Calendar";
 "settings.notch.perm.calendar.granted" = "Shows today's events and upcoming reminders";
 "settings.notch.perm.calendar.missing" = "Authorize to show today's events and reminders";
@@ -855,7 +855,7 @@
 "settings.notch.notif_mode.off" = "Off";
 "settings.notch.notif_mode.saum" = "Saum Alerts Only";
 "settings.notch.notif_mode.ax" = "System Banners (Accessibility)";
-"settings.notch.notif_mode.db" = "Notification Center (Full Disk)";
+"settings.notch.notif_mode.db" = "Notification Center (Requires Full Disk Access)";
 "settings.notch.notif_desc.saum" = "Zero extra permissions. Shows Saum alerts in the Notch Island with burst stacking and accelerated dismissal.";
 "settings.notch.notif_desc.ax" = "Event-driven listener for macOS notification banners with click forwarding; pauses on hover and tucks away briskly.";
 "settings.notch.notif_desc.db" = "Watches Notification Center database changes so notifications appear in the Notch even with native banners disabled.";
@@ -999,7 +999,7 @@
 "settings.notch.preview.count_fmt" = "%d effects";
 "settings.section.interface" = "Interface Display";
 "settings.shelf.subsection.behavior" = "Shelf Behavior";
-"settings.shelf.subsection.permissions" = "Permissions & Testing";
+"settings.shelf.subsection.permissions" = "Permissions";
 "notch.weather.tip.storm" = "Storms expected — stay safe outdoors";
 "notch.weather.tip.snow" = "Snow today — watch your step and bundle up";
 "notch.weather.tip.rain" = "Rain today — bring an umbrella";
@@ -1025,7 +1025,7 @@
 "settings.notch.volume_hud" = "Volume Liquid HUD";
 "settings.notch.brightness_hud" = "Brightness Liquid HUD";
 "settings.notch.privacy_indicators" = "Camera, Mic & Screen Recording";
-"settings.notch.drop_shelf" = "Notch Drop Shelf";
+"settings.notch.drop_shelf" = "File Shelf";
 "settings.notch.now_playing" = "Now Playing";
 "notch.music.qq" = "QQ Music";
 "notch.music.netease" = "NetEase Cloud Music";
@@ -1109,7 +1109,6 @@
 "notch.timer.break_title" = "Break";
 "notch.timer.complete_title" = "Timer complete";
 "notch.timer.break_complete_title" = "Break complete";
-"notch.timer.complete_badge" = "Done";
 "notch.timer.restart" = "Repeat";
 "notch.timer.break_fmt" = "%dm Break";
 "notch.timer.focus_fmt" = "%dm Focus";
@@ -1183,7 +1182,7 @@
 "settings.profiles.subtitle" = "Switch charge limit, fan curve, and Notch privacy together in one click.";
 "settings.profiles.confirm.title" = "Apply system profile?";
 "settings.profiles.busy" = "Hardware settings are updating. Select the profile again when the update finishes.";
-"settings.profiles.confirm.message" = "This profile changes charge-limit or fan-curve settings and may adjust SMC hardware.";
+"settings.profiles.confirm.message" = "This profile changes charge-limit or fan-curve settings and may adjust fan or charging hardware.";
 "settings.profiles.selection_fmt" = "%@ · %@";
 "settings.profiles.status.saved" = "Preferences saved";
 "settings.profiles.status.waiting" = "Saved · Waiting for helper";
@@ -1203,7 +1202,7 @@
 "profile.travel.subtitle" = "Full charge · Auto fan";
 "settings.section.hotkeys" = "Global Shortcuts";
 "settings.hotkeys.enable" = "Enable Global Shortcuts";
-"settings.hotkeys.subtitle" = "System-wide shortcuts that work immediately without Accessibility permissions.";
+"settings.hotkeys.subtitle" = "Work in any app. No Accessibility permission needed.";
 "settings.hotkeys.toggle_popover" = "Toggle Saum Panel";
 "settings.hotkeys.toggle_shelf" = "Toggle Overflow Bar";
 "settings.hotkeys.toggle_timer" = "Start / Pause Focus Timer";
@@ -1240,17 +1239,17 @@
 "onboarding.permissions.title" = "Optional System Permissions";
 "onboarding.permissions.subtitle" = "Saum works out of the box with zero permissions. Grant only what matches the enhancements you use.";
 "onboarding.permissions.optional_badge" = "Optional";
-"onboarding.permissions.screen.reason" = "Used only to render live previews of hidden menu bar icons in the extended shelf.";
+"onboarding.permissions.screen.reason" = "Shows real icons in the overflow bar. Also used when you take screenshots, record the screen, or mirror notification icons.";
 "onboarding.permissions.calendar.reason" = "Shows subtle upcoming meeting reminders and countdowns inside the Notch Island.";
 "onboarding.permissions.location.reason" = "On-demand city-level lookup for weather greetings and shift alerts; never tracked continuously.";
 "onboarding.permissions.reassurance" = "Status updates automatically when you return from System Settings, and can be changed anytime.";
 "onboarding.permissions.calendar.connect" = "Connect Calendar…";
 "onboarding.permissions.location.use" = "Use My Location…";
-"onboarding.ready.title" = "Ready at the Edge";
+"onboarding.ready.title" = "Saum Is Ready";
 "onboarding.ready.subtitle" = "Click Saum in the menu bar to open the main panel.";
 "onboarding.ready.login_hint" = "Open Saum in the menu bar when you log in.";
 "onboarding.ready.gesture.click.badge" = "Click Saum";
-"onboarding.ready.gesture.click.detail" = "Open live telemetry, process tree, battery, and thermal controls";
+"onboarding.ready.gesture.click.detail" = "See CPU, memory, processes, battery, and temperatures";
 "onboarding.ready.gesture.shelf.badge" = "Right-Click or Force Click";
 "onboarding.ready.gesture.shelf.detail" = "Show or hide the floating overflow bar";
 "onboarding.ready.gesture.yield.detail" = "Temporarily make room for hidden menu bar icons";
@@ -1364,7 +1363,7 @@
 "cleaning.settings.local_detail" = "Locks the screen and local input. Allow Accessibility access to also block media keys and global shortcuts.";
 "cleaning.settings.benchmark" = "Input locking is disabled during UI tests.";
 "cleaning.local_detail" = "Screen and local input are locked. Allow Accessibility access to also block media keys and global shortcuts.";
-"cleaning.authorize" = "Allow Accessibility Access…";
+"cleaning.authorize" = "Open System Settings…";
 "settings.tab.clipboard" = "Clipboard";
 "settings.clipboard.section.general" = "General";
 "settings.clipboard.enable" = "Clipboard History";
@@ -1579,7 +1578,7 @@
 "notch.mirror.starting" = "Starting camera…";
 "notch.mirror.requesting_permission" = "Waiting for camera access…";
 "notch.mirror.permission_denied" = "Camera access denied";
-"notch.mirror.open_settings" = "Open System Settings";
+"notch.mirror.open_settings" = "Open System Settings…";
 "notch.mirror.no_camera" = "No camera available";
 "notch.mirror.failed" = "Unable to start camera";
 "notch.mirror.retry" = "Retry";
@@ -1687,3 +1686,12 @@
 "welcome.wait" = "Waiting for the menu bar item…";
 "welcome.island.try" = "Preview Notch Island";
 "notch.notif.private_body" = "Notification content hidden";
+"clipboard.undo.deleted" = "Deleted";
+"clipboard.undo.action" = "Undo";
+"settings.clipboard.excluded_apps.remove_fmt" = "Remove %@";
+"notch.download.wing_hint" = "Show download progress";
+"screenshot.ocr.char_count_fmt" = "%d chars";
+"screenshot.ocr.open_host_fmt" = "Open %@";
+"screenshot.error.no_display" = "No display available for screenshot.";
+"ports.terminate_process_with_ellipsis" = "Terminate process…";
+"settings.disk.limit_fmt" = "%d MB/s";

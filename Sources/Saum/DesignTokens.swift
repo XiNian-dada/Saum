@@ -34,6 +34,8 @@ enum SaumPalette {
         }
     }
 
+    static let nsInfo = NSColor.systemBlue
+
     /// AppKit equivalents for CALayer / CGContext drawing. Resolve `cgColor` inside
     /// `NSAppearance.performAsCurrentDrawingAppearance` of the view that draws it.
     static func nsColor(for level: HealthLevel) -> NSColor {
@@ -47,18 +49,36 @@ enum SaumPalette {
 
 /// Shared spacing for popover groups. Inset rows follow the outer card's curvature.
 enum SaumSpace {
+    static let xxs: CGFloat = 2
+    static let xs: CGFloat = 4
+    static let sm: CGFloat = 6
+    static let md: CGFloat = 8
     static let section: CGFloat = 12
     static let content: CGFloat = 14
+    static let lg: CGFloat = 16
+    static let xl: CGFloat = 20
     static let list: CGFloat = SaumRadius.card - SaumRadius.row
 }
 
 enum SaumStroke {
     static let hairline: CGFloat = 0.5
     static let increased: CGFloat = 1
+    static let regular: CGFloat = 1
+    static let glyph: CGFloat = 1.5
+    static let ring: CGFloat = 2.5
+}
+
+/// Shared Notch geometry insets after accounting for top concave earRadius.
+enum NotchLayout {
+    static let wingOuterInset: CGFloat = 12
+    static let cardInset: CGFloat = 14
+    static let cutoutGap: CGFloat = 8
 }
 
 /// Corner radius scale. Inner shapes use a smaller step than the container they sit in.
 enum SaumRadius {
+    /// Floating utility panels (Clipboard, Overflow shelf).
+    static let panel: CGFloat = 20
     /// Popover cards and grouped sections.
     static let card: CGFloat = 16
     /// Nested secondary cards and inspector drawers inside a card.
@@ -71,6 +91,8 @@ enum SaumRadius {
     static let control: CGFloat = 8
     /// Menu items inside popovers/dropdowns.
     static let menuItem: CGFloat = 7
+    /// Concentric inset rows inside tile containers (10 - 4 = 6).
+    static let insetRow: CGFloat = 6
     /// Small chips and badges.
     static let chip: CGFloat = 5
 }
@@ -90,6 +112,8 @@ enum NotchType {
     static let caption = Font.system(size: 11, weight: .medium)
     /// 10 semibold: the floor, for units and badges.
     static let micro = Font.system(size: 10, weight: .semibold)
+    /// 9 semibold rounded: strictly reserved for compact numerals inside tiny circular battery rings.
+    static let glyphNumeral = Font.system(size: 9, weight: .semibold, design: .rounded).monospacedDigit()
     /// Large numerals: timers, temperatures, hero percentages.
     static let numeral = Font.system(size: 22, weight: .semibold, design: .rounded).monospacedDigit()
 
@@ -147,59 +171,57 @@ enum SaumSeam {
     static let hudHeight: CGFloat = 5.5
 }
 
-/// Signature edge-light, completion-sheen, and bottom ambient-wash tokens inspired by the diagonal foil crease in AppIcon.
+/// Signature edge-light tokens retained temporarily until remaining tile/glyph sheens are retired.
 enum SaumEdgeLight {
     static let sheenAngleDegrees: Double = 18
-    static let cardSweepDuration: Double = 0.56
-    static let compactSweepDuration: Double = 0.44
+    static let compactSweepDuration: Double = 0.30
     static let cardSheenOpacity: Double = 0.09
     static let tileSheenOpacity: Double = 0.11
-    static let glyphSheenOpacity: Double = 0.34
-    static let semanticWashOpacity: Double = 0.085
-    static let semanticWashStartY: CGFloat = 0.62
-    static let semanticRimOpacity: Double = 0.14
 }
 
 /// Canonical reveal-stagger timings for Notch Island transitions:
-/// outer silhouette starts at t = 0 -> flanking wings / header unfold at +35ms -> Bento tiers micro-stagger +15ms each.
+/// outer silhouette starts at t = 0 -> flanking wings / header unfold at +35ms -> content / footer stagger.
 enum SaumChoreography {
     static let wingDelay: Double = 0.035
     static let trailingWingDelay: Double = 0.05
-    static let tierStepDelay: Double = 0.015
     static let contentDelay: Double = 0.05
     static let footerDelay: Double = 0.065
     static let contentDelayMs: Int = 55
-    static let completionSheenDelay: Double = 0.12
 }
 
 extension SaumMotion {
     /// Reduce Motion replacement: a short fade carries the same change without movement.
-    static let reducedFade: Animation = .easeOut(duration: 0.16)
+    static let reducedFade: Animation = .easeOut(duration: 0.15)
 
     static func adaptive(_ animation: Animation, reduceMotion: Bool) -> Animation {
         reduceMotion ? reducedFade : animation
     }
 
-    /// Unified asymmetric motion ramp for the Notch Island (dampingRatio = 1 - bounce):
-    /// - Expand breathes lightly (ζ ≈ 0.82, 0.33s); Collapse is strictly critically damped (ζ = 1.0, 0.24s) with zero bezel rebound.
+    /// Unified asymmetric motion ramp for the Notch Island (dampingRatio = 1 - bounce, all <= 0.30s):
+    /// - Expand breathes lightly (0.30s); Collapse is strictly critically damped (0.24s) with zero bezel rebound.
     enum Notch {
         // Container geometry
         static let hoverPeek: Animation = .spring(duration: 0.26, bounce: 0.12)
-        static let expand: Animation = .spring(duration: 0.33, bounce: 0.18)
+        static let expand: Animation = .spring(duration: 0.30, bounce: 0.14)
         static let collapse: Animation = .spring(duration: 0.24, bounce: 0.0)
         static let hud: Animation = .spring(duration: 0.28, bounce: 0.12)
-        static let morph: Animation = .spring(duration: 0.29, bounce: 0.13)
+        static let morph: Animation = .spring(duration: 0.28, bounce: 0.12)
 
         // Subview rhythm tiers
         static let content: Animation = .spring(duration: 0.26, bounce: 0.10)
-        static let micro: Animation = .spring(duration: 0.19, bounce: 0.14)
-        static let press: Animation = .spring(duration: 0.18, bounce: 0.16)
+        static let micro: Animation = .spring(duration: 0.19, bounce: 0.12)
+        static let press: Animation = .spring(duration: 0.18, bounce: 0.14)
         static let exit: Animation = .easeOut(duration: 0.105)
-        static let emphasis: Animation = .spring(duration: 0.24, bounce: 0.20)
-        /// Slightly softer trailing spring for bottom corner expansion, lending subtle liquid settle without horizontal bounce.
-        static let cornerLag: Animation = .spring(duration: 0.32, bounce: 0.06).delay(0.018)
+        static let emphasis: Animation = .spring(duration: 0.24, bounce: 0.16)
+        /// Slightly softer trailing spring for bottom corner expansion (total <= 0.30s).
+        static let cornerLag: Animation = .spring(duration: 0.28, bounce: 0.06).delay(0.018)
 
-        static let reducedFade: Animation = .easeOut(duration: 0.13)
+        // Glyph choreography (unified from NotchMotionTokens)
+        static let glyphSettle: Animation = .spring(duration: 0.26, bounce: 0.10)
+        static let glyphSequence: Animation = .spring(duration: 0.27, bounce: 0.08)
+        static let glyphEmphasis: Animation = .spring(duration: 0.30, bounce: 0.08)
+
+        static let reducedFade: Animation = SaumMotion.reducedFade
 
         static func adaptive(_ animation: Animation, reduceMotion: Bool) -> Animation {
             reduceMotion ? reducedFade : animation

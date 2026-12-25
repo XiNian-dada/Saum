@@ -8,7 +8,7 @@ import SaumCore
 /// Troubleshooting: If hover sticks, inspect tracking-area teardown and effective-appearance color resolution.
 enum SaumMotion {
     /// Tactile spring for interactive disclosures, pills, and presets.
-    static let snappy: Animation = .spring(duration: 0.28, bounce: 0.22)
+    static let snappy: Animation = .spring(duration: 0.26, bounce: 0.14)
     /// Fluid spring for layout expansion and card transitions.
     static let smooth: Animation = .spring(duration: 0.28, bounce: 0.14)
     /// Crisp macOS navigation spring for switching primary surfaces (Main <-> Settings <-> Report).
@@ -61,25 +61,6 @@ private struct AppleNumericRollModifier: ViewModifier {
             .monospacedDigit()
             .contentTransition(.numericText(value: value))
             .animation(reduceMotion ? nil : SaumMotion.numericRoll, value: value)
-    }
-}
-
-/// Damped horizontal shake conveying warning or rejection (Apple HIG Purposeful Motion), zero timers.
-struct ErrorShakeEffect: ViewModifier, Animatable {
-    var progress: CGFloat
-    var amplitude: CGFloat = 3.5
-
-    nonisolated var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    func body(content: Content) -> some View {
-        let clamped = min(max(progress, 0), 1)
-        // Exponentially damped harmonic shake (matches macOS rejection shake rather than a rigid sine wave).
-        let decay = exp(-clamped * 2.5) * (1.0 - clamped)
-        let dx = sin(clamped * .pi * 4.0) * decay * amplitude * 1.25
-        return content.offset(x: dx)
     }
 }
 
@@ -187,11 +168,11 @@ struct StatusBadge: View {
             .lineLimit(1)
             .monospacedDigit()
             .foregroundStyle(color)
-            .padding(.horizontal, 8.5)
-            .padding(.vertical, 3.5)
+            .padding(.horizontal, SaumSpace.md)
+            .padding(.vertical, SaumSpace.xs)
             .background {
                 capsule.fill(color.opacity(isHighContrast ? 0.24 : 0.16))
-                    .overlay(capsule.strokeBorder(color.opacity(isHighContrast ? 0.68 : 0.30), lineWidth: isHighContrast ? 1.0 : 0.6))
+                    .overlay(capsule.strokeBorder(color.opacity(isHighContrast ? 0.68 : 0.30), lineWidth: isHighContrast ? SaumStroke.increased : SaumStroke.hairline))
             }
             .fixedSize(horizontal: true, vertical: false)
     }
@@ -332,7 +313,14 @@ private struct HoverHighlightRepresentable: NSViewRepresentable {
 
 @MainActor
 final class HoverBackdropNSView: NSView {
+    private struct HoverColorKey: Hashable {
+        let appearanceName: NSAppearance.Name
+        let colorHash: Int
+        let alphaMilli: Int
+    }
+
     private static let clearCGColor = NSColor.clear.cgColor
+    private static var resolvedColorCache: [HoverColorKey: CGColor] = [:]
 
     private var cornerRadius: CGFloat = 10
     private var isCapsule = false
@@ -383,10 +371,23 @@ final class HoverBackdropNSView: NSView {
     }
 
     private func refreshResolvedHoverColor() {
+        let key = HoverColorKey(
+            appearanceName: effectiveAppearance.name,
+            colorHash: hoverColor.hash,
+            alphaMilli: Int((hoverAlpha * 1000).rounded())
+        )
+        if let cached = Self.resolvedColorCache[key] {
+            cachedHoverCGColor = cached
+            return
+        }
         var resolved = Self.clearCGColor
         effectiveAppearance.performAsCurrentDrawingAppearance {
             resolved = hoverColor.withAlphaComponent(hoverAlpha).cgColor
         }
+        if Self.resolvedColorCache.count >= 64 {
+            Self.resolvedColorCache.removeAll(keepingCapacity: true)
+        }
+        Self.resolvedColorCache[key] = resolved
         cachedHoverCGColor = resolved
     }
 
@@ -397,9 +398,8 @@ final class HoverBackdropNSView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let existing = trackingArea {
-            removeTrackingArea(existing)
-        }
+        // `.inVisibleRect` automatically tracks bounds and scroll visibility without tearing down & re-registering.
+        guard trackingArea == nil else { return }
         let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
                                   owner: self, userInfo: nil)
         addTrackingArea(area)
@@ -535,8 +535,7 @@ extension View {
                 .controlSize(.regular)
         case .destructive:
             frame(maxWidth: fullWidth ? .infinity : nil)
-                .buttonStyle(.borderedProminent)
-                .tint(SaumPalette.critical)
+                .buttonStyle(.bordered)
                 .controlSize(.regular)
         case .neutral, .positive:
             frame(maxWidth: fullWidth ? .infinity : nil)

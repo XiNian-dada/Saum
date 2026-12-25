@@ -184,7 +184,7 @@
 "ports.badge.unknown" = "绑定范围未知";
 "ports.badge.system" = "系统";
 "ports.badge.local" = "仅本机";
-"ports.copy_tooltip" = "复制 地址:端口";
+"ports.copy_tooltip" = "复制地址和端口";
 "ports.copied_fmt" = "已复制 %@";
 "ports.unknown_process_fmt" = "进程 %d";
 "logs.title" = "大日志文件 (~/Library/Logs ≥ 50 MB)";
@@ -199,7 +199,7 @@
 "unit.power_fmt" = "%.2f W";
 "unit.power_integer_fmt" = "%d W";
 
-"fans.not_present" = "当前 Mac 未检测到可控的 SMC 风扇。";
+"fans.not_present" = "当前 Mac 未检测到可控的风扇。";
 "fans.name.left" = "左风扇";
 "fans.name.right" = "右风扇";
 "fans.name.numbered_fmt" = "风扇 #%d";
@@ -231,7 +231,7 @@
 "fans.helper.upgrade_subtitle" = "仍可查看监测数据。升级助手后可恢复控制。";
 "fans.helper.options" = "助手选项";
 "fans.helper.reinstall_menu" = "重新安装助手…";
-"fans.helper.reinstall_title" = "重新安装 SMC 助手？";
+"fans.helper.reinstall_title" = "重新安装硬件助手？";
 "fans.helper.reinstall_message" = "经管理员授权后，Saum 会用随应用提供的版本替换按需运行的助手。风扇和充电设置会保留。";
 "fans.helper.reinstall" = "重新安装";
 "fans.helper.remove_title" = "卸载助手？";
@@ -253,9 +253,9 @@
 "fans.msg.restored" = "已恢复自动温控模式。";
 "fans.msg.applied_rpm_fmt" = "已应用目标转速 %d RPM。";
 "fans.msg.applied_batch_fmt" = "已应用目标转速 %@ RPM。";
-"fans.msg.helper_installed" = "免密 SMC 助手安装成功，后续调速无需密码。";
-"fans.msg.helper_uninstalled" = "已卸载 SMC 免密助手。";
-"fans.msg.helper_uninstall_restore_failed" = "无法确认硬件覆盖已恢复，已保留 SMC 助手。";
+"fans.msg.helper_installed" = "硬件助手安装成功，后续控制无需密码。";
+"fans.msg.helper_uninstalled" = "已卸载硬件助手。";
+"fans.msg.helper_uninstall_restore_failed" = "无法确认硬件覆盖已恢复，已保留硬件助手。";
 
 "pressure.normal" = "正常";
 "pressure.warning" = "警告";
@@ -325,10 +325,10 @@
 "error.helper.start" = "macOS 无法启动新版助手。请重试安装。";
 "error.helper.version_fmt" = "助手启动后报告了意外版本（%@）。请升级助手后重试。";
 "error.helper.unexpected_health" = "新版助手无法核验当前应用。请重试升级或卸载助手。";
-"error.helper.untrusted_service" = "无法验证 SMC 助手服务的身份。";
-"error.helper.busy" = "SMC 助手正忙，请在助手维护完成后重试。";
+"error.helper.untrusted_service" = "无法验证硬件助手服务的身份。";
+"error.helper.busy" = "硬件助手正忙，请在维护完成后重试。";
 "error.helper.upgrade_required" = "请升级已安装的助手，以在当前版本中控制硬件。";
-"error.helper.service_required" = "此自动操作需要已安装并通过验证的 SMC 助手。";
+"error.helper.service_required" = "此自动操作需要已安装并通过验证的硬件助手。";
 "error.helper.fan_targets" = "一个或多个风扇目标无效。";
 "error.helper.fan_recovery_fmt" = "风扇控制失败，无法确认以下 SMC 键已恢复：%@。";
 
@@ -446,7 +446,7 @@
 "overview.power_fmt" = "%.1f W";
 
 "battery.not_present" = "当前 Mac 未检测到内置电池。";
-"battery.aldente_conflict" = "检测到 AlDente 正在运行：请保持本功能关闭或退出 AlDente，以免双方同时改写 SMC 冲突。";
+"battery.aldente_conflict" = "检测到 AlDente 正在运行：请保持本功能关闭或退出 AlDente，以免双方充电控制冲突。";
 "battery.limit.title" = "充电限制";
 "battery.limit.enable" = "启用限充";
 "battery.limit.disable" = "关闭充电限制";
@@ -473,7 +473,7 @@
 "battery.power.system" = "系统负载";
 "battery.power.battery" = "电池";
 "battery.power.top_app" = "高耗能应用";
-"battery.health.title" = "电池健康与遥测";
+"battery.health.title" = "电池健康与详情";
 "battery.health.details_toggle" = "电池与适配器详情";
 "battery.health.design_cap" = "设计容量";
 "battery.health.raw_max" = "实际最大容量";
@@ -495,7 +495,7 @@
 "battery.adapter.name" = "适配器名称";
 "battery.adapter.manufacturer" = "制造商";
 "battery.adapter.serial" = "适配器序列号";
-"battery.msg.paused" = "已通过 SMC 暂停充电。";
+"battery.msg.paused" = "已暂停充电。";
 "battery.msg.allowed" = "已恢复允许充电。";
 "battery.action_busy" = "硬件控制正在进行，请在完成后重试。";
 "battery.msg.discharge_on" = "已开启放电模式（降至目标上限或 15% 时自动停用）。";
@@ -503,19 +503,19 @@
 "battery.msg.discharge_enable_failed" = "无法开启放电。原充电状态已恢复；请先确认电池状态再重试。";
 "battery.msg.discharge_rollback_failed" = "放电失败且无法确认充电状态已回滚，电池状态可能未知。请检查电池状态，并重试关闭强制放电或重启电脑以恢复充电。";
 "battery.msg.topup_started" = "已开始单次充满至 100%。";
-"battery.msg.limit_requires_helper" = "开启自动限充需先安装免密 SMC 助手，避免后台弹窗要密码。";
-"battery.unsupported" = "当前机型未暴露受支持的 SMC 充放电控制键。";
+"battery.msg.limit_requires_helper" = "开启自动限充需先安装硬件助手，避免后台弹窗询问密码。";
+"battery.unsupported" = "当前机型不支持软件充放电控制。";
 
 "fans.soc_temp_fmt" = "芯片峰值 %@";
 "fans.curve.title" = "极简温控自动曲线";
 "fans.curve.enable" = "启用温控曲线";
-"fans.curve.requires_helper" = "需先在上方安装免密 SMC 助手才可自动调速。";
+"fans.curve.requires_helper" = "需先在上方安装硬件助手才可自动调速。";
 "fans.curve.start_temp_fmt" = "起转温度：%@";
 "fans.curve.high_temp_fmt" = "满档温度：%@";
 "fans.curve.high_pct_fmt" = "目标高档转速：%.0f%%";
 "fans.curve.hysteresis_note" = "温度回落至起转温度 - 5°C 以下自动恢复系统控制。";
 "fans.helper.upgrade" = "升级助手";
-"fans.helper.managing" = "正在处理 SMC 助手…";
+"fans.helper.managing" = "正在更新硬件助手…";
 
 "ports.inspect_process" = "查看所属进程树";
 "ports.terminate_process" = "终止进程";
@@ -624,39 +624,39 @@
 "alerts.rule.cpu_fmt" = "高 CPU 进程：%@";
 "alerts.rule.log_fmt" = "大日志：%@";
 
-"overflow.yield.tooltip" = "Saum 已折叠让出菜单栏空间 — 点击恢复完整显示";
+"overflow.yield.tooltip" = "Saum 已临时腾出菜单栏空间，点按恢复完整显示。";
 "overflow.barrier.tooltip_expanded" = "点击重新收起左侧菜单栏图标";
 "overflow.barrier.tooltip_place_left" = "按住 ⌘ 将此图标拖到 Saum 左侧，即可自动隐藏左侧菜单栏图标";
-"overflow.loading" = "正在扫描溢出菜单栏图标…";
+"overflow.loading" = "正在扫描隐藏的菜单栏图标…";
 "overflow.empty" = "菜单栏图标均已显示";
-"overflow.action.yield_native" = "临时让位露出原生菜单栏";
+"overflow.action.yield_native" = "显示隐藏的菜单栏图标";
 "overflow.action.open_original" = "打开原始菜单";
 "overflow.action.close" = "关闭扩展栏";
 "overflow.action.refresh" = "重新扫描图标";
-"overflow.action.settings" = "调整收纳阈值与权限";
+"overflow.action.settings" = "调整扩展栏与权限设置";
 "overflow.perm.hint_both" = "屏幕录制用于显示真实图标，辅助功能用于在扩展栏中打开菜单。";
-"overflow.perm.hint_screen" = "授予「屏幕录制」权限即可在扩展栏中显示真实图标";
+"overflow.perm.hint_screen" = "允许「屏幕录制」权限即可在扩展栏中显示真实图标。";
 "overflow.perm.hint_ax" = "授权辅助功能后，可在扩展栏中打开菜单。";
-"overflow.perm.grant_screen" = "屏幕录制";
-"overflow.perm.grant_ax" = "辅助功能";
+"overflow.perm.grant_screen" = "允许屏幕录制…";
+"overflow.perm.grant_ax" = "允许辅助功能…";
 "overflow.feedback.native_click_unavailable" = "无法从扩展栏打开 %@。";
 "overflow.feedback.menu_action_failed" = "无法执行 %@ 的所选菜单操作。";
 
 "settings.section.shelf" = "菜单栏收纳";
 "settings.shelf.trigger_badge" = "用力点按 / 右键";
 "settings.shelf.mode.off" = "关闭";
-"settings.shelf.mode.yield" = "临时让位";
+"settings.shelf.mode.yield" = "临时腾出空间";
 "settings.shelf.mode.bartender" = "扩展栏";
 "settings.shelf.layout_style" = "菜单栏收纳风格";
-"settings.shelf.style.append" = "追加模式";
-"settings.shelf.style.clean" = "简洁菜单栏";
+"settings.shelf.style.append" = "标准";
+"settings.shelf.style.clean" = "简洁";
 "settings.shelf.style.desc.append" = "保留现有菜单栏图标顺序，仅收纳被刘海遮挡或超出右侧保留区的图标。";
 "settings.shelf.style.desc.clean" = "自动将 Saum 对齐至系统图标旁并隐藏其余第三方图标，菜单栏仅保留系统图标与 Saum，所有第三方应用统一收进扩展栏。";
 "settings.shelf.clean_ready" = "简洁菜单栏已生效：菜单栏仅保留系统图标与 Saum，第三方图标已收入扩展栏";
-"settings.shelf.clean_needs_align" = "隐藏推杆位置已偏移，点按「重新对齐」即可自动归位至系统图标左侧";
+"settings.shelf.clean_needs_align" = "分隔符已移位。点按「重新对齐」将其移回系统图标左侧。";
 "settings.shelf.realign" = "重新对齐";
 "settings.shelf.desc.off" = "关闭菜单栏收纳。轻按图标正常打开主面板。";
-"settings.shelf.desc.yield" = "用力点按或右键点按菜单栏项目，临时腾出空间以露出被遮挡的原生图标。";
+"settings.shelf.desc.yield" = "用力点按或右键点按 Saum 图标，可暂时显示被刘海遮住的菜单栏图标。";
 "settings.shelf.desc.bartender" = "用力点按或右键点按 Saum 可展开或收起扩展栏。鼠标停在栏上或使用弹出菜单时，扩展栏会保持打开。";
 "settings.shelf.auto_hide" = "闲置后收起";
 "settings.shelf.auto_restore" = "自动恢复";
@@ -669,9 +669,9 @@
 "settings.shelf.hide_barrier.help" = "零系统权限。可防止左侧菜单栏图标与刘海或 Atoll 等工具重叠。";
 "settings.shelf.barrier_ready" = "⇤ 推杆已就绪（位于 Saum 左侧），常态自动隐藏左侧图标";
 "settings.shelf.barrier_place_hint" = "请按住 ⌘ 将菜单栏中的 ⇤ 推杆图标拖到 Saum 左侧即可生效（放右侧不会误隐藏）";
-"settings.shelf.right_zone_fmt" = "距右边界收纳阈值：%d pt";
+"settings.shelf.right_zone_fmt" = "收纳位置：距右侧 %d pt";
 "settings.shelf.notch_ref_fmt" = "刘海右侧 %d pt";
-"settings.shelf.auto_fit" = "自动避让";
+"settings.shelf.auto_fit" = "自动适配刘海";
 "settings.shelf.right_zone.subtitle" = "距离屏幕右边界超过此宽度（或被刘海/推杆遮挡）的其他菜单栏图标，都会自动收入扩展栏。";
 "settings.shelf.perm.screen" = "屏幕录制";
 "settings.shelf.perm.screen.subtitle" = "授权后可在扩展栏中显示真实图标";
@@ -680,7 +680,7 @@
 "settings.shelf.perm.granted" = "已授权";
 "settings.shelf.perm.authorize" = "打开系统设置…";
 "settings.shelf.preview_bar" = "预览扩展栏";
-"settings.shelf.test_yield" = "测试让位";
+"settings.shelf.test_yield" = "测试腾出空间";
 "settings.shelf.restore_now" = "恢复菜单栏";
 "settings.shelf.refresh_perms" = "刷新权限";
 
@@ -709,8 +709,8 @@
 "notch.preview.sample_location" = "会议室 B305";
 "notch.calendar.connect_hint" = "连接日历以在灵动半岛显示今日日程与提醒";
 "notch.calendar.denied_hint" = "日历权限未开启，前往系统设置授权即可显示日程";
-"notch.calendar.connect" = "连接日历";
-"notch.calendar.open_settings" = "前往设置";
+"notch.calendar.connect" = "连接日历…";
+"notch.calendar.open_settings" = "打开设置…";
 "notch.calendar.empty" = "今日暂无日程";
 "notch.calendar.day_empty" = "该日暂无日程";
 "notch.calendar.day.yesterday" = "昨天";
@@ -723,10 +723,10 @@
 "notch.action.open_saum" = "打开 Saum";
 "notch.action.collapse" = "收起灵动半岛";
 "notch.action.overflow_bar" = "扩展菜单栏";
-"notch.action.yield_bar" = "菜单栏让位";
+"notch.action.yield_bar" = "显示隐藏图标";
 "notch.notif.just_now" = "刚刚";
 "notch.notif.hidden_preview" = "收到 1 条通知 · 悬停查看";
-"notch.notif.more_fmt" = "还有 +%d 条通知";
+"notch.notif.more_fmt" = "还有 %d 条通知";
 "notch.notif.clear_all" = "清除全部通知";
 "notch.notif.dismiss_one" = "收起此通知";
 "notch.notif.view" = "查看";
@@ -766,7 +766,7 @@
 "notch.countdown_hint.hours_minutes_left_fmt" = "剩余 %d 小时 %d 分";
 "notch.countdown_hint.minutes_left_fmt" = "剩余 %d 分钟";
 "notch.countdown_hint.seconds_left_fmt" = "剩余 %d 秒";
-"settings.notch.system_pulse" = "展开显示电量胶囊";
+"settings.notch.system_pulse" = "展开时显示电量";
 "settings.notch.perm.calendar" = "日历";
 "settings.notch.perm.calendar.granted" = "已显示今日日程与临近提醒";
 "settings.notch.perm.calendar.missing" = "授权后可显示今日日程与临近提醒";
@@ -855,7 +855,7 @@
 "settings.notch.notif_mode.off" = "关闭";
 "settings.notch.notif_mode.saum" = "仅 Saum 告警";
 "settings.notch.notif_mode.ax" = "系统横幅（辅助功能）";
-"settings.notch.notif_mode.db" = "通知中心（完全磁盘访问）";
+"settings.notch.notif_mode.db" = "通知中心（需要完全磁盘访问权限）";
 "settings.notch.notif_desc.saum" = "零额外权限，仅在灵动半岛弹出 Saum 告警；多条连发时纵向扩展并自动加速消退。";
 "settings.notch.notif_desc.ax" = "事件驱动监听系统横幅，毫秒级同步显示并支持点按直达；悬停暂停，移开即收起。";
 "settings.notch.notif_desc.db" = "监听通知中心数据库，即使关闭系统右上角横幅也能在灵动半岛弹出并解析应用图标。";
@@ -999,7 +999,7 @@
 "settings.notch.preview.count_fmt" = "%d 项动效";
 "settings.section.interface" = "界面显示";
 "settings.shelf.subsection.behavior" = "收纳行为";
-"settings.shelf.subsection.permissions" = "权限与调试";
+"settings.shelf.subsection.permissions" = "权限";
 "notch.weather.tip.storm" = "雷雨天气，出行注意安全";
 "notch.weather.tip.snow" = "今日有雪，注意防滑保暖";
 "notch.weather.tip.rain" = "今天有雨，出门记得带伞";
@@ -1025,7 +1025,7 @@
 "settings.notch.volume_hud" = "音量液态提示";
 "settings.notch.brightness_hud" = "亮度液态提示";
 "settings.notch.privacy_indicators" = "相机、麦克风与录屏提示";
-"settings.notch.drop_shelf" = "刘海文件暂存托盘";
+"settings.notch.drop_shelf" = "文件暂存区";
 "settings.notch.now_playing" = "正在播放";
 "notch.music.qq" = "QQ 音乐";
 "notch.music.netease" = "网易云音乐";
@@ -1109,7 +1109,6 @@
 "notch.timer.break_title" = "休息倒计时";
 "notch.timer.complete_title" = "倒计时结束";
 "notch.timer.break_complete_title" = "休息结束";
-"notch.timer.complete_badge" = "时间到";
 "notch.timer.restart" = "再来一次";
 "notch.timer.break_fmt" = "休息 %d分";
 "notch.timer.focus_fmt" = "专注 %d分";
@@ -1183,7 +1182,7 @@
 "settings.profiles.subtitle" = "一键联动切换电池限充、风扇曲线与灵动半岛静音隐私策略。";
 "settings.profiles.confirm.title" = "应用系统预设？";
 "settings.profiles.busy" = "硬件设置正在更新，请稍后重新选择预设。";
-"settings.profiles.confirm.message" = "此预设会更改充电限制或风扇曲线设置，并可能调整 SMC 硬件。";
+"settings.profiles.confirm.message" = "此预设会更改充电限制或风扇曲线设置，并可能调整风扇或充电硬件设置。";
 "settings.profiles.selection_fmt" = "%@ · %@";
 "settings.profiles.status.saved" = "偏好已保存";
 "settings.profiles.status.waiting" = "已保存，等待助手";
@@ -1203,7 +1202,7 @@
 "profile.travel.subtitle" = "解除限充 · 自动风扇";
 "settings.section.hotkeys" = "全局快捷键";
 "settings.hotkeys.enable" = "启用全局快捷键";
-"settings.hotkeys.subtitle" = "走原生系统接口，无需辅助功能权限，空闲零占用。";
+"settings.hotkeys.subtitle" = "在任何 App 中都可使用，无需辅助功能权限。";
 "settings.hotkeys.toggle_popover" = "呼出 / 收起主面板";
 "settings.hotkeys.toggle_shelf" = "展开 / 收起扩展菜单栏";
 "settings.hotkeys.toggle_timer" = "开始 / 暂停专注计时";
@@ -1240,17 +1239,17 @@
 "onboarding.permissions.title" = "按需开启系统权限";
 "onboarding.permissions.subtitle" = "核心监控无需授权。你可以为已开启的功能授予权限，也可以稍后在设置中调整。";
 "onboarding.permissions.optional_badge" = "可选";
-"onboarding.permissions.screen.reason" = "仅用于在扩展菜单栏中预览被隐藏的第三方菜单栏图标。";
+"onboarding.permissions.screen.reason" = "用于在扩展栏中显示真实菜单栏图标，并在使用截图、录屏或镜像通知图标时生效。";
 "onboarding.permissions.calendar.reason" = "仅在灵动半岛中温和提醒即将开始的日程与会议倒计时。";
 "onboarding.permissions.location.reason" = "按需单次获取所在城市天气与突变预警，不常驻后台追踪位置。";
 "onboarding.permissions.reassurance" = "授权后返回此窗口将自动更新状态；也可随时在「设置」中调整。";
 "onboarding.permissions.calendar.connect" = "连接日历…";
 "onboarding.permissions.location.use" = "使用我的位置…";
-"onboarding.ready.title" = "一切就绪";
+"onboarding.ready.title" = "Saum 已就绪";
 "onboarding.ready.subtitle" = "点按菜单栏中的 Saum 即可打开主面板。";
 "onboarding.ready.login_hint" = "登录时自动在菜单栏打开 Saum。";
 "onboarding.ready.gesture.click.badge" = "点按 Saum";
-"onboarding.ready.gesture.click.detail" = "打开实时系统脉搏、进程树、电池与温控面板";
+"onboarding.ready.gesture.click.detail" = "查看 CPU、内存、进程、电池和温度";
 "onboarding.ready.gesture.shelf.badge" = "右键 / 用力点按";
 "onboarding.ready.gesture.shelf.detail" = "显示或隐藏扩展菜单栏";
 "onboarding.ready.gesture.yield.detail" = "暂时收起 Saum，为隐藏的菜单栏图标让出空间";
@@ -1364,7 +1363,7 @@
 "cleaning.settings.local_detail" = "锁定屏幕和本地输入。允许辅助功能访问后，还能锁定媒体键和全局快捷键。";
 "cleaning.settings.benchmark" = "界面测试期间无法锁定输入。";
 "cleaning.local_detail" = "已锁定屏幕与本地输入；授权辅助功能可同时锁定媒体键与全局快捷键。";
-"cleaning.authorize" = "授权辅助功能…";
+"cleaning.authorize" = "打开系统设置…";
 "settings.tab.clipboard" = "剪贴板";
 "settings.clipboard.section.general" = "通用";
 "settings.clipboard.enable" = "剪贴板历史";
@@ -1541,7 +1540,7 @@
 "quick.dashboard" = "打开主面板";
 "quick.notch" = "灵动半岛";
 "quick.settings" = "设置…";
-"settings.clipboard.choose_app" = "选择应用…";
+"settings.clipboard.choose_app" = "选择 App…";
 "settings.hotkeys.conflict" = "该快捷键可能已被系统或其他应用占用";
 "settings.hotkeys.recording" = "按下快捷键…";
 "settings.hotkeys.reset" = "恢复默认快捷键";
@@ -1550,7 +1549,7 @@
 "notch.drop.removed_count" = "已移出 %d 项";
 "notch.drop.duplicate_hint" = "文件已在托盘中";
 "notch.drop.copied" = "已复制";
-"notch.drop.copy" = "拷贝";
+"notch.drop.copy" = "复制";
 "notch.drop.quick_look" = "快速查看";
 "notch.drop.reveal" = "在访达中显示";
 "notch.drop.share" = "共享…";
@@ -1573,13 +1572,13 @@
 "notch.audio.mic_mute" = "静音麦克风";
 "notch.audio.mic_unmute" = "取消麦克风静音";
 "notch.audio.mic_unavailable" = "当前麦克风不支持静音";
-"notch.mirror.title" = "整理镜";
+"notch.mirror.title" = "镜子";
 "notch.mirror.open_help" = "会议前整理镜";
 "notch.mirror.flip_help" = "切换左右镜像";
 "notch.mirror.starting" = "正在启动摄像头…";
 "notch.mirror.requesting_permission" = "等待摄像头授权…";
 "notch.mirror.permission_denied" = "未获得摄像头权限";
-"notch.mirror.open_settings" = "前往系统设置";
+"notch.mirror.open_settings" = "打开系统设置…";
 "notch.mirror.no_camera" = "未检测到可用摄像头";
 "notch.mirror.failed" = "摄像头启动失败";
 "notch.mirror.retry" = "重试";
@@ -1687,3 +1686,12 @@
 "welcome.wait" = "正在读取菜单栏状态…";
 "welcome.island.try" = "预览灵动半岛";
 "notch.notif.private_body" = "已隐藏通知内容";
+"clipboard.undo.deleted" = "已删除";
+"clipboard.undo.action" = "撤销";
+"settings.clipboard.excluded_apps.remove_fmt" = "移除 %@";
+"notch.download.wing_hint" = "查看下载进度";
+"screenshot.ocr.char_count_fmt" = "%d 字";
+"screenshot.ocr.open_host_fmt" = "打开 %@";
+"screenshot.error.no_display" = "未找到可用于截图的显示器。";
+"ports.terminate_process_with_ellipsis" = "终止进程…";
+"settings.disk.limit_fmt" = "%d MB/s";
