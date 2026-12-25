@@ -25,6 +25,10 @@ actor DesktopPlayerReader {
     private var mediaRemoteLastAttemptUptime: TimeInterval?
     private var cachedMediaRemoteTrack: NowPlayingTrack?
     private let mediaRemoteMinimumRefreshInterval: TimeInterval = 5
+    private var mediaRemoteRefreshInterval: TimeInterval = 5
+    private var mediaRemoteWasInactive = false
+    private var lastWindowlessQQPlaybackState: Bool?
+    private var mediaRemoteGeneration: UInt64 = 0
 
     func read(_ sessions: [NowPlayingSource: pid_t], includeLyrics: Bool = false) async -> [NowPlayingSource: NowPlayingTrack] {
         await readRetainingWindowlessQQ(sessions, includeLyrics: includeLyrics, previousTracks: [:]).tracks
@@ -82,14 +86,22 @@ actor DesktopPlayerReader {
     private func readWindowlessQQ(pid: pid_t, playbackState: Bool?) async -> WindowlessQQReadResult {
         if mediaRemoteProcessIdentifier != pid {
             mediaRemoteProcessIdentifier = pid
-            mediaRemoteLastAttemptUptime = nil
-            cachedMediaRemoteTrack = nil
+            invalidateWindowlessQQSample(for: pid)
+        }
+        if let playbackState {
+            if playbackState {
+                mediaRemoteRefreshInterval = mediaRemoteMinimumRefreshInterval
+                if lastWindowlessQQPlaybackState != true { mediaRemoteLastAttemptUptime = nil }
+            }
+            lastWindowlessQQPlaybackState = playbackState
         }
 
         let uptime = ProcessInfo.processInfo.systemUptime
         if let mediaRemoteLastAttemptUptime,
-           uptime - mediaRemoteLastAttemptUptime < mediaRemoteMinimumRefreshInterval {
-            guard let cachedTrack = cachedMediaRemoteTrack else { return .unavailable }
+           uptime - mediaRemoteLastAttemptUptime < mediaRemoteRefreshInterval {
+            guard let cachedTrack = cachedMediaRemoteTrack else {
+                return mediaRemoteWasInactive ? .inactive : .unavailable
+            }
             let now = Date()
             let cached = cachedTrack.updating(
                 isPlaying: playbackState ?? cachedTrack.isPlaying,
@@ -103,17 +115,16 @@ actor DesktopPlayerReader {
 
         guard let resources = Bundle.main.resourceURL,
               let frameworks = Bundle.main.privateFrameworksURL else {
-            cachedMediaRemoteTrack = nil
-            return .unavailable
+            return finishWindowlessQQRead(.unavailable, playbackState: playbackState)
         }
         let script = resources.appendingPathComponent("mediaremote-qq-helper.pl")
         let bundledLibrary = frameworks.appendingPathComponent("libSaumMediaRemote.dylib")
         guard FileManager.default.isReadableFile(atPath: script.path),
               let library = prepareMediaRemoteLibraryCopy(from: bundledLibrary) else {
-            cachedMediaRemoteTrack = nil
-            return .unavailable
+            return finishWindowlessQQRead(.unavailable, playbackState: playbackState)
         }
 
+        let generation = mediaRemoteGeneration
         let result = await CommandRunner.run(
             executable: "/usr/bin/perl",
             arguments: [script.path, library.path, String(pid)],
@@ -122,22 +133,20 @@ actor DesktopPlayerReader {
             maxOutputBytes: 16 * 1024,
             qos: .utility
         )
+        guard generation == mediaRemoteGeneration else { return .unavailable }
         guard result.exitCode == 0, !result.timedOut, !result.truncated, !result.cancelled,
               let data = result.stdout.data(using: .utf8),
               let response = try? JSONDecoder().decode(DesktopNowPlayingResponse.self, from: data),
               NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == NowPlayingSource.qqMusic.bundleIdentifier
         else {
-            cachedMediaRemoteTrack = nil
-            return .unavailable
+            return finishWindowlessQQRead(.unavailable, playbackState: playbackState)
         }
 
         switch response.status {
         case .inactive:
-            cachedMediaRemoteTrack = nil
-            return .inactive
+            return finishWindowlessQQRead(.inactive, playbackState: playbackState)
         case .unavailable:
-            cachedMediaRemoteTrack = nil
-            return .unavailable
+            return finishWindowlessQQRead(.unavailable, playbackState: playbackState)
         case .available:
             guard let snapshot = response.snapshot,
                   let track = DesktopPlayerMetadata.qqWindowlessTrack(
@@ -147,18 +156,39 @@ actor DesktopPlayerReader {
                       playbackState: playbackState,
                       previous: cachedMediaRemoteTrack
                   ) else {
-                cachedMediaRemoteTrack = nil
-                return .unavailable
+                return finishWindowlessQQRead(.unavailable, playbackState: playbackState)
             }
-            cachedMediaRemoteTrack = track
-            return .mediaRemote(track)
+            return finishWindowlessQQRead(.mediaRemote(track), playbackState: playbackState)
         }
+    }
+
+    private func finishWindowlessQQRead(
+        _ result: WindowlessQQReadResult,
+        playbackState: Bool?
+    ) -> WindowlessQQReadResult {
+        mediaRemoteWasInactive = false
+        switch result {
+        case .mediaRemote(let track):
+            cachedMediaRemoteTrack = track
+            mediaRemoteRefreshInterval = track.isPlaying
+                ? mediaRemoteMinimumRefreshInterval : min(mediaRemoteRefreshInterval * 3, 60)
+        case .inactive, .unavailable:
+            cachedMediaRemoteTrack = nil
+            mediaRemoteRefreshInterval = min(mediaRemoteRefreshInterval * 3, 60)
+            if case .inactive = result { mediaRemoteWasInactive = true }
+        }
+        if playbackState == true { mediaRemoteRefreshInterval = mediaRemoteMinimumRefreshInterval }
+        return result
     }
 
     func invalidateWindowlessQQSample(for pid: pid_t) {
         guard mediaRemoteProcessIdentifier == pid else { return }
+        mediaRemoteGeneration &+= 1
         mediaRemoteLastAttemptUptime = nil
         cachedMediaRemoteTrack = nil
+        mediaRemoteRefreshInterval = mediaRemoteMinimumRefreshInterval
+        mediaRemoteWasInactive = false
+        lastWindowlessQQPlaybackState = nil
     }
 
     private func prepareMediaRemoteLibraryCopy(from source: URL) -> URL? {

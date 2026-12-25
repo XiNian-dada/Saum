@@ -597,6 +597,12 @@ extension AppDelegate {
     }
 
     func scheduleAuxiliaryWindowReclaim() {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled else { return }
+            CATransaction.flush()
+            malloc_zone_pressure_relief(nil, 0)
+        }
         // Do not postpone an already scheduled popover teardown. A visible
         // popover owns its own deadline when it closes.
         guard popover?.isShown != true, popover?.contentViewController == nil,

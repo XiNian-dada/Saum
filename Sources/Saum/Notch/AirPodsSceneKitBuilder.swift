@@ -393,7 +393,7 @@ enum AirPodsSceneKitBuilder {
         templateByModel[model] = template
         templateOrder.removeAll { $0 == model }
         templateOrder.append(model)
-        while templateOrder.count > 4 {
+        while templateOrder.count > 1 {
             templateByModel[templateOrder.removeFirst()] = nil
         }
     }
@@ -514,7 +514,7 @@ enum AirPodsSceneKitBuilder {
         return AirPodsSceneKitMaterials.withoutImplicitActions {
             let cfg = bundledConfig(for: model)
             guard let url = bundledSceneURL(named: cfg.assetName),
-                  let loadedScene = try? SCNScene(url: url, options: nil),
+                  let loadedScene = autoreleasepool(invoking: { try? SCNScene(url: url, options: nil) }),
                   let modelRoot = loadedScene.rootNode.childNode(withName: "modelRoot", recursively: true) else {
                 return nil
             }
@@ -604,62 +604,64 @@ enum AirPodsSceneKitBuilder {
     /// 3/4 right, front left-lifted or side profile for over-ear headsets, top-down, side).
     @MainActor
     static func renderMultiAngleVerificationSheet(for model: AirPodsModel, to url: URL) {
-        let rig = buildRig(for: model)
-        let renderer = SCNRenderer(device: MTLCreateSystemDefaultDevice(), options: nil)
-        renderer.scene = rig.scene
-        renderer.autoenablesDefaultLighting = false
+        autoreleasepool {
+            let rig = buildRig(for: model)
+            let renderer = SCNRenderer(device: MTLCreateSystemDefaultDevice(), options: nil)
+            renderer.scene = rig.scene
+            renderer.autoenablesDefaultLighting = false
 
-        let tileW = 352
-        let tileH = 224
-        let sheetW = tileW * (model.hasChargingCase ? 4 : 3)
-        let sheetH = tileH * 2
-        let cs = CGColorSpaceCreateDeviceRGB()
-        guard let ctx = CGContext(
-            data: nil,
-            width: sheetW,
-            height: sheetH,
-            bitsPerComponent: 8,
-            bytesPerRow: sheetW * 4,
-            space: cs,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return }
+            let tileW = 352
+            let tileH = 224
+            let sheetW = tileW * (model.hasChargingCase ? 4 : 3)
+            let sheetH = tileH * 2
+            let cs = CGColorSpaceCreateDeviceRGB()
+            guard let ctx = CGContext(
+                data: nil,
+                width: sheetW,
+                height: sheetH,
+                bitsPerComponent: 8,
+                bytesPerRow: sheetW * 4,
+                space: cs,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return }
 
-        ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
-        ctx.fill(CGRect(x: 0, y: 0, width: sheetW, height: sheetH))
+            ctx.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: sheetW, height: sheetH))
 
-        var poses: [(pitch: Float, yaw: Float, leftLift: CGFloat, col: Int, row: Int)] = [
-            (0.06, 0.0, 0.0, 0, 1),     // Front, seated
-            (0.14, -0.38, 0.0, 1, 1),   // 3/4 left, seated
-            (0.14, 0.38, 0.0, 0, 0),    // 3/4 right, seated
-            model.isOverEar
-                ? (0.08, Float.pi * 0.48, 0.0, 1, 0) // Side profile for over-ear headsets
-                : (0.0, 0.0, 1.0, 1, 0),             // Front, left earbud lifted
-            (Float.pi * 0.5, 0.0, 0.0, 2, 1),        // Top-down, both buds seated
-            (0.08, Float.pi * 0.5, 0.0, 2, 0)        // Side profile, both buds seated
-        ]
+            var poses: [(pitch: Float, yaw: Float, leftLift: CGFloat, col: Int, row: Int)] = [
+                (0.06, 0.0, 0.0, 0, 1),     // Front, seated
+                (0.14, -0.38, 0.0, 1, 1),   // 3/4 left, seated
+                (0.14, 0.38, 0.0, 0, 0),    // 3/4 right, seated
+                model.isOverEar
+                    ? (0.08, Float.pi * 0.48, 0.0, 1, 0) // Side profile for over-ear headsets
+                    : (0.0, 0.0, 1.0, 1, 0),             // Front, left earbud lifted
+                (Float.pi * 0.5, 0.0, 0.0, 2, 1),        // Top-down, both buds seated
+                (0.08, Float.pi * 0.5, 0.0, 2, 0)        // Side profile, both buds seated
+            ]
 
-        if model.hasChargingCase {
-            poses.append((0, 0, 0, 3, 1))
-            poses.append((0, 0, 1, 3, 0))
-        }
-        for p in poses {
-            SCNTransaction.begin()
-            SCNTransaction.animationDuration = 0
-            let pitch = model.hasChargingCase && p.col < 2 ? 0 : p.pitch
-            rig.pivotNode.eulerAngles = SCNVector3(pitch, p.yaw, 0)
-            rig.applyPose(lidOpen: 1.0, leftLift: p.leftLift, rightLift: p.col == 3 ? 1 : 0)
-            SCNTransaction.commit()
-
-            let snap = renderer.snapshot(atTime: 0, with: CGSize(width: tileW, height: tileH), antialiasingMode: .multisampling4X)
-            if let cg = snap.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-                ctx.draw(cg, in: CGRect(x: p.col * tileW, y: p.row * tileH, width: tileW, height: tileH))
+            if model.hasChargingCase {
+                poses.append((0, 0, 0, 3, 1))
+                poses.append((0, 0, 1, 3, 0))
             }
-        }
+            for p in poses {
+                SCNTransaction.begin()
+                SCNTransaction.animationDuration = 0
+                let pitch = model.hasChargingCase && p.col < 2 ? 0 : p.pitch
+                rig.pivotNode.eulerAngles = SCNVector3(pitch, p.yaw, 0)
+                rig.applyPose(lidOpen: 1.0, leftLift: p.leftLift, rightLift: p.col == 3 ? 1 : 0)
+                SCNTransaction.commit()
 
-        if let outImage = ctx.makeImage() {
-            let rep = NSBitmapImageRep(cgImage: outImage)
-            if let data = rep.representation(using: .png, properties: [:]) {
-                try? data.write(to: url)
+                let snap = renderer.snapshot(atTime: 0, with: CGSize(width: tileW, height: tileH), antialiasingMode: .multisampling4X)
+                if let cg = snap.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                    ctx.draw(cg, in: CGRect(x: p.col * tileW, y: p.row * tileH, width: tileW, height: tileH))
+                }
+            }
+
+            if let outImage = ctx.makeImage() {
+                let rep = NSBitmapImageRep(cgImage: outImage)
+                if let data = rep.representation(using: .png, properties: [:]) {
+                    try? data.write(to: url)
+                }
             }
         }
     }

@@ -1,5 +1,6 @@
 import AppKit
 import OSLog
+import QuartzCore
 import SwiftUI
 import SaumCore
 
@@ -558,8 +559,16 @@ final class NotchIslandController {
         preview.panel?.contentView = nil
         preview.panel = nil
         settingsPreview = nil
+        if !(model.phase == .nowPlaying && model.showLyrics) && !(model.isResting && model.hasCollapsedLyricContent) {
+            NotchLyricGlyphCache.clear()
+            NotchLyricLayoutCache.clear()
+        }
+        CATransaction.flush()
         if model.phase != .airPodsShowcase {
-            AirPodsSceneKitBuilder.releaseIdleCaches()
+            // SwiftUI must dismantle the preview's SCNView before its stage cache can be released.
+            Task { @MainActor in
+                AirPodsSceneKitBuilder.releaseIdleCaches()
+            }
         }
         return true
     }

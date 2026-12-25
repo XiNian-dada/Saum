@@ -37,7 +37,12 @@ final class NotchNowPlayingMonitor {
         }
     }
 
-    var isRunning = false
+    var isRunning = false {
+        didSet {
+            guard oldValue != isRunning else { return }
+            updateDesktopActivationObserver()
+        }
+    }
     var musicObserver: NSObjectProtocol?
     var spotifyObserver: NSObjectProtocol?
     var terminateObserver: NSObjectProtocol?
@@ -57,6 +62,7 @@ final class NotchNowPlayingMonitor {
     var desktopRead: Task<Void, Never>?
     var desktopFallbackRetry: Task<Void, Never>?
     var launchObserver: NSObjectProtocol?
+    private var desktopActivationObserver: NSObjectProtocol?
     let desktopReader = DesktopPlayerReader()
     private let coverCache = LRUCache<URL, NSImage>(capacity: 16)
     var desktopArtworkEnabled = false {
@@ -87,6 +93,30 @@ final class NotchNowPlayingMonitor {
         cfg.urlCache = nil
         cfg.httpCookieAcceptPolicy = .never
         self.urlSession = URLSession(configuration: cfg)
+    }
+
+    private func updateDesktopActivationObserver() {
+        let center = NSWorkspace.shared.notificationCenter
+        if let desktopActivationObserver { center.removeObserver(desktopActivationObserver) }
+        desktopActivationObserver = nil
+        guard isRunning else { return }
+        desktopActivationObserver = center.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.bundleIdentifier == NowPlayingSource.qqMusic.bundleIdentifier else { return }
+            let pid = app.processIdentifier
+            MainActor.assumeIsolated {
+                guard let self, self.isRunning, self.desktopSessions[.qqMusic] == pid else { return }
+                Task { [weak self, desktopReader = self.desktopReader] in
+                    await desktopReader.invalidateWindowlessQQSample(for: pid)
+                    guard let self, self.isRunning, self.desktopSessions[.qqMusic] == pid else { return }
+                    self.desktopFallbackRetry?.cancel()
+                    self.desktopFallbackRetry = nil
+                    self.sampleDesktopPlayers()
+                }
+            }
+        }
     }
 
     func sampleDesktopPlayers() {
@@ -394,32 +424,32 @@ final class NotchNowPlayingMonitor {
         case .appleMusic:
             script = """
             try {
-              var app = Application("com.apple.Music");
-              if (!app.running()) { "unavailable"; }
+              var app = Application("com.apple.Music")
+              if (!app.running()) { "unavailable" }
               else {
-                var s = String(app.playerState());
-                if (s === "stopped") { "stopped"; }
+                var s = String(app.playerState())
+                if (s === "stopped") { "stopped" }
                 else {
-                  var t = app.currentTrack();
-                  [s, t.name(), t.artist(), t.album(), t.persistentID(), t.duration(), app.playerPosition()].join("\\t");
+                  var t = app.currentTrack()
+                  [s, t.name(), t.artist(), t.album(), t.persistentID(), t.duration(), app.playerPosition()].join("\\t")
                 }
               }
-            } catch (e) { "unavailable"; }
+            } catch (e) { "unavailable" }
             """
         case .spotify:
             script = """
             try {
-              var app = Application("com.spotify.client");
-              if (!app.running()) { "unavailable"; }
+              var app = Application("com.spotify.client")
+              if (!app.running()) { "unavailable" }
               else {
-                var s = String(app.playerState());
-                if (s === "stopped") { "stopped"; }
+                var s = String(app.playerState())
+                if (s === "stopped") { "stopped" }
                 else {
-                  var t = app.currentTrack();
-                  [s, t.name(), t.artist(), t.album(), t.id(), t.duration(), app.playerPosition()].join("\\t");
+                  var t = app.currentTrack()
+                  [s, t.name(), t.artist(), t.album(), t.id(), t.duration(), app.playerPosition()].join("\\t")
                 }
               }
-            } catch (e) { "unavailable"; }
+            } catch (e) { "unavailable" }
             """
         default: return .ignored
         }
@@ -541,7 +571,7 @@ final class NotchNowPlayingMonitor {
                 changed = true
             } else if self.currentArtwork == nil, cur.duration > 0 {
                 // Only settle away from the held previous accent once the track metadata is complete
-                // and confirmed to have no cover; use calm neutral platinum instead of jarring player green.
+                // and confirmed to have no cover, use calm neutral platinum instead of jarring player green.
                 if self.currentTint != Self.neutralLoadingTint {
                     self.currentTint = Self.neutralLoadingTint
                     changed = true

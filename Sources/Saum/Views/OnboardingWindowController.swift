@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import ServiceManagement
 import SwiftUI
 import SaumCore
@@ -152,6 +153,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
             win.contentView = nil
             window = nil
         }
+        CATransaction.flush()
         onFinished?(completedNormally)
     }
 

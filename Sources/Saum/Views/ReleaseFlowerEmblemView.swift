@@ -23,6 +23,11 @@ struct ReleaseFlowerEmblemView: View {
     }
 
     @MainActor
+    static func clearCache() {
+        imageCache.removeAll(keepingCapacity: false)
+    }
+
+    @MainActor
     static func cachedImage(for codename: String?) -> NSImage? {
         guard let key = ReleaseFlowerAsset.resourceName(forCodename: codename) else {
             return nil

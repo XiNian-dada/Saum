@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 import SaumCore
 
@@ -190,6 +191,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         toolbar = nil
         displayedSection = nil
         scrollOffsets.removeAll()
+        ReleaseFlowerEmblemView.clearCache()
+        CATransaction.flush()
         onClose?()
         if appState.showSettings {
             appState.showSettings = false

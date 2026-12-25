@@ -46,6 +46,7 @@ final class NotchPrivacySensorMonitor {
     private var screenRecordingProbeInFlight = false
     private var hasSeededScreenRecording = false
     private var confirmedScreenRecordingActive = false
+    private var hasScreenRecordingWindowCandidate = false
     private var confirmedScreenRecordingSourceName: String?
     private var pendingScreenRecordingActivation = false
     private var pendingScreenRecordingDeactivation = false
@@ -72,6 +73,7 @@ final class NotchPrivacySensorMonitor {
         screenRecordingProbeInFlight = false
         hardware = PrivacyHardwareCache()
         confirmedScreenRecordingActive = false
+        hasScreenRecordingWindowCandidate = false
         confirmedScreenRecordingSourceName = nil
         pendingScreenRecordingActivation = false
         pendingScreenRecordingDeactivation = false
@@ -183,7 +185,12 @@ final class NotchPrivacySensorMonitor {
                 await self.performScreenRecordingProbe(generation: gen)
             }
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(2500))
+                let hasCaptureApp = self.cachedPIDBundles.values.contains {
+                    Self.isScreenCaptureRelatedApp(bundleID: $0.lowercased(), name: "")
+                }
+                let idle = !self.confirmedScreenRecordingActive && !self.pendingScreenRecordingActivation
+                    && !self.hasScreenRecordingWindowCandidate && !hasCaptureApp
+                try? await Task.sleep(for: .milliseconds(idle ? 5000 : 2500))
                 guard !Task.isCancelled, self.isRunning, self.generation == gen else { return }
                 guard !self.isDisplaySleeping else { continue }
                 await self.performScreenRecordingProbe(generation: gen)
@@ -207,6 +214,7 @@ final class NotchPrivacySensorMonitor {
         hasSeededScreenRecording = false
         pendingScreenRecordingActivation = false
         confirmedScreenRecordingActive = false
+        hasScreenRecordingWindowCandidate = false
         confirmedScreenRecordingSourceName = nil
         hardware = PrivacyHardwareCache()
         pendingScreenRecordingDeactivation = false
@@ -312,11 +320,11 @@ final class NotchPrivacySensorMonitor {
             && !confirmedScreenRecordingActive && !pendingScreenRecordingActivation && !isSafetyReconcile
         let cachedNegative = canShortCircuit ? lastNegativeStatusFingerprint : nil
         let shouldScanProcessCommands = isInitialBaseline || forceProcessCommandScan
-            || confirmedScreenRecordingActive || isSafetyReconcile || screenRecordingProbeCount.isMultiple(of: 5)
+            || confirmedScreenRecordingActive || isSafetyReconcile || screenRecordingProbeCount.isMultiple(of: 4)
         let pidBundles = cachedPIDBundles
         let axTrusted = AXIsProcessTrusted()
 
-        let (result, fingerprint) = await Task.detached(priority: .utility) {
+        let (result, fingerprint, hasWindowCandidate) = await Task.detached(priority: .utility) {
             Self.probeScreenRecordingOffMainThread(
                 displayTopMinY: origin.y, displayMinX: origin.x, bundleIDsByPID: pidBundles,
                 checkAXExtras: axTrusted, cameraActive: hw.cameraActive, microphoneActive: hw.microphoneActive,
@@ -333,6 +341,7 @@ final class NotchPrivacySensorMonitor {
             requestFastScreenRecordingCheck()
             return
         }
+        hasScreenRecordingWindowCandidate = hasWindowCandidate
         if isInitialBaseline {
             hasSeededScreenRecording = true
             confirmedScreenRecordingActive = result.isActive
@@ -440,7 +449,7 @@ final class NotchPrivacySensorMonitor {
         checkAXExtras: Bool, cameraActive: Bool, microphoneActive: Bool,
         allowAudioVideoModuleFallback: Bool, scanProcessCommands: Bool,
         cachedNegativeFingerprint: StatusBarFingerprint?
-    ) -> (ScreenRecordingDetectionResult, StatusBarFingerprint) {
+    ) -> (ScreenRecordingDetectionResult, StatusBarFingerprint, Bool) {
         var statusWindows: [ScreenRecordingWindowSample] = []
         if let rawList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) {
             statusWindows.reserveCapacity(24)
@@ -502,7 +511,7 @@ final class NotchPrivacySensorMonitor {
         }
         let fingerprintUnchanged = !hasWindowCandidate && cachedNegativeFingerprint == currentFingerprint
         if fingerprintUnchanged && !scanProcessCommands {
-            return (ScreenRecordingDetectionResult(isActive: false, sourceName: nil), currentFingerprint)
+            return (ScreenRecordingDetectionResult(isActive: false, sourceName: nil), currentFingerprint, hasWindowCandidate)
         }
         let axExtras = (!fingerprintUnchanged && checkAXExtras)
             ? readControlCenterAXExtras(bundleIDsByPID: bundleIDsByPID)
@@ -516,7 +525,7 @@ final class NotchPrivacySensorMonitor {
             controlCenterAXExtras: axExtras, screencaptureCommandLines: cliCommands, cameraActive: cameraActive,
             microphoneActive: microphoneActive, allowAudioVideoModuleFallback: allowAudioVideoModuleFallback
         )
-        return (detection, currentFingerprint)
+        return (detection, currentFingerprint, hasWindowCandidate)
     }
 
     nonisolated private static func readControlCenterAXExtras(bundleIDsByPID: [pid_t: String]) -> [ScreenRecordingAXExtraSample] {
