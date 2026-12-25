@@ -253,8 +253,12 @@ extension AppState {
     private func fansEquivalentAtWholeRPM(_ lhs: [FanInfo], _ rhs: [FanInfo]) -> Bool {
         guard lhs.count == rhs.count else { return false }
         return zip(lhs, rhs).allSatisfy { previous, next in
-            Int(previous.actualRPM.rounded()) == Int(next.actualRPM.rounded())
+            previous.id == next.id
+                && previous.name == next.name
+                && Int(previous.actualRPM.rounded()) == Int(next.actualRPM.rounded())
                 && Int(previous.targetRPM.rounded()) == Int(next.targetRPM.rounded())
+                && Int(previous.minRPM.rounded()) == Int(next.minRPM.rounded())
+                && Int(previous.maxRPM.rounded()) == Int(next.maxRPM.rounded())
                 && previous.mode == next.mode
         }
     }
@@ -279,11 +283,16 @@ extension AppState {
     }
     func refreshFansOnly() {
         let smc = self.smcClient
-        Task { [weak self] in
+        fanRefreshTask?.cancel()
+        fanRefreshGeneration &+= 1
+        let generation = fanRefreshGeneration
+        fanRefreshTask = Task { [weak self] in
             let readFans = await Task.detached(priority: .userInitiated) {
                 try? smc.readFans()
             }.value
-            if let self, let readFans {
+            guard !Task.isCancelled, let self, self.fanRefreshGeneration == generation else { return }
+            self.fanRefreshTask = nil
+            if let readFans {
                 let now = Date()
                 self.lastFansHardwareSampleAt = now
                 self.lastFanTargetsSampleAt = now

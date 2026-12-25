@@ -265,7 +265,24 @@ extension NotchIslandController {
 
     func updateAirPodsShowcase(_ update: AirPodsProximityMonitor.ShowcaseUpdate) {
         guard isSurfaceActive, model.phase == .airPodsShowcase, !model.isAirPodsShowcaseHandingOff else { return }
+        // The proximity monitor already refreshed lastSeenAt for this packet. RSSI has no visual effect.
+        if let current = model.airPodsShowcase, Self.sameShowcasePresentation(current, update) { return }
         model.airPodsShowcase = update
+    }
+
+    private static func sameShowcasePresentation(
+        _ current: AirPodsProximityMonitor.ShowcaseUpdate,
+        _ next: AirPodsProximityMonitor.ShowcaseUpdate
+    ) -> Bool {
+        let a = current.packet
+        let b = next.packet
+        return current.displayName == next.displayName && current.isPairedToThisMac == next.isPairedToThisMac
+            && a.productID == b.productID && a.model == b.model
+            && a.isLidOpen == b.isLidOpen && a.lidOpenCounter == b.lidOpenCounter
+            && a.leftInEar == b.leftInEar && a.rightInEar == b.rightInEar
+            && a.leftInCase == b.leftInCase && a.rightInCase == b.rightInCase
+            && a.leftPercent == b.leftPercent && a.rightPercent == b.rightPercent && a.casePercent == b.casePercent
+            && a.leftCharging == b.leftCharging && a.rightCharging == b.rightCharging && a.caseCharging == b.caseCharging
     }
 
     func handoffAirPodsShowcaseToConnected(

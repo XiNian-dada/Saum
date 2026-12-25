@@ -29,6 +29,8 @@ extension AppState {
         if hovering {
             guard processHoverOrder == nil else { return }
             processHoverOrder = ProcessHoverOrder(rows: derivedProcessDisplay.rows)
+            // Retain the search revision and replace any derivation started before the freeze.
+            refreshPendingDerivationForHover()
             return
         }
 
@@ -53,6 +55,32 @@ extension AppState {
         next.include(rows: derivedProcessDisplay.rows)
         guard next != processHoverOrder else { return }
         processHoverOrder = next
+    }
+
+    func pruneProcessHoverOrder(livePIDs: Set<Int32>) {
+        guard let order = processHoverOrder else { return }
+        let rows = derivedProcessDisplay.rows
+        if ProcessHoverOrder(rows: rows) == order {
+            if rows.contains(where: { !livePIDs.contains($0.id) }) {
+                processHoverOrder = ProcessHoverOrder(rows: rows.filter { livePIDs.contains($0.id) })
+            }
+            return
+        }
+
+        // A collapsed child can still have a rank. Compare against an impossible PID
+        // to distinguish already ranked survivors from live processes never displayed.
+        let unrankedPID: Int32 = -1
+        let survivors = livePIDs.lazy.filter { order.precedes($0, unrankedPID) == true }
+            .sorted { order.precedes($0, $1) == true }
+        // SaumCore accepts rows as rank inputs and consumes only their IDs.
+        let compact = ProcessHoverOrder(rows: survivors.map { pid in
+            DerivedProcessRow(
+                id: pid, depth: 0, executablePath: "", title: "", subtitle: "", cpuText: "",
+                isHighCPU: false, rssText: "", hasChildren: false, childBadge: nil, hotBadge: nil,
+                isExpanded: false, isInspected: false, showDividerAfter: false
+            )
+        })
+        if compact != order { processHoverOrder = compact }
     }
 
     private func scheduleDeferredProcessHoverClear() {

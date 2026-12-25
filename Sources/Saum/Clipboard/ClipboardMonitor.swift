@@ -10,6 +10,33 @@ private enum ClipboardImageCaptureLimits {
     static let thumbnailMaximumSide = 2048
 }
 
+private struct ClipboardCapture: Sendable {
+    enum Payload: Sendable {
+        case text(String, rtf: Data?, html: Data?)
+        case files([URL])
+        case image(Data, isPNG: Bool)
+
+        var isImage: Bool {
+            if case .image = self { return true }
+            return false
+        }
+    }
+
+    let payload: Payload
+    let appName: String?
+    let bundleID: String?
+    let generation: UInt64
+    let capturedAt = Date()
+}
+
+private extension ClipboardHistoryStore {
+    func upsertCapture(_ item: ClipboardItem, imageData: Data?, limit: Int) throws {
+        // A capture can be cancelled while waiting for the store actor.
+        try Task.checkCancellation()
+        try upsert(item, imageData: imageData, maxUnpinnedCount: limit, maxImageDiskBytes: ClipboardCaptureLimits.maxTotalImageDiskBytes)
+    }
+}
+
 /// Architecture: owns pasteboard polling, privacy policy, persisted history, and bounded preview caches.
 /// Lifecycle: stop invalidates generation-bound tasks before removing observers and timers.
 /// Troubleshooting: recheck pasteboard change counts after each monitor pause or resume.
@@ -40,7 +67,8 @@ final class ClipboardMonitor {
     private var timer: DispatchSourceTimer?
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var startTask: Task<Void, Never>?
-    private var ingestTask: Task<Void, Never>?
+    @ObservationIgnored private var ingestTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingCaptures: [ClipboardCapture] = []
     private var historyClearTask: Task<Void, Never>?
     private var pendingUndo: PendingClipboardUndo?
     private var undoExpiryTask: Task<Void, Never>?
@@ -114,8 +142,7 @@ final class ClipboardMonitor {
         stopTimer()
         observers.forEach { $0.0.removeObserver($0.1) }
         observers.removeAll()
-        ingestTask?.cancel()
-        ingestTask = nil
+        invalidateCaptures()
         resumeTask?.cancel()
         resumeTask = nil
         clearPendingUndo()
@@ -134,15 +161,10 @@ final class ClipboardMonitor {
         sourceAppName: String? = "Saum",
         sourceBundleID: String? = Bundle.main.bundleIdentifier
     ) {
-        guard isMonitoring, recording.canRecord,
-              let item = ClipboardItem.makeText(
-                  text,
-                  sourceAppName: sourceAppName,
-                  sourceAppBundleID: sourceBundleID
-              ) else {
-            return
-        }
-        persist(item, imageData: nil)
+        guard isMonitoring, recording.canRecord, text.utf8.count <= ClipboardCaptureLimits.maxTextBytes else { return }
+        enqueue(ClipboardCapture(
+            payload: .text(text, rtf: nil, html: nil), appName: sourceAppName, bundleID: sourceBundleID, generation: ingestionBoundary.generation
+        ))
     }
 
     func copyItem(_ item: ClipboardItem, plainTextOnly: Bool = false) async -> Bool {
@@ -256,22 +278,13 @@ final class ClipboardMonitor {
         canUndoDelete = false
     }
 
-    func clearUnpinned() {
-        clearPendingUndo()
-        let previousClearTask = historyClearTask
-        let inFlightIngestTask = ingestTask
-        let limit = unpinnedRetentionLimit
-        advanceHistoryClearBoundary()
-        historyClearTask = Task { [weak self] in
-            await previousClearTask?.value
-            await inFlightIngestTask?.value
-            guard let self else { return }
-            let result = await operationCoordinator.clearUnpinned(limit: limit)
-            applyMutationResult(result)
-        }
-    }
+    private enum HistoryClear { case unpinned, all, retry }
 
-    func clearAll() {
+    func clearUnpinned() { scheduleHistoryClear(.unpinned) }
+
+    func clearAll() { scheduleHistoryClear(.all) }
+
+    private func scheduleHistoryClear(_ operation: HistoryClear) {
         clearPendingUndo()
         let previousClearTask = historyClearTask
         let inFlightIngestTask = ingestTask
@@ -281,7 +294,11 @@ final class ClipboardMonitor {
             await previousClearTask?.value
             await inFlightIngestTask?.value
             guard let self else { return }
-            let result = await operationCoordinator.clearAll(limit: limit)
+            let result = switch operation {
+            case .unpinned: await operationCoordinator.clearUnpinned(limit: limit)
+            case .all: await operationCoordinator.clearAll(limit: limit)
+            case .retry: await operationCoordinator.retryFailedOperation(limit: limit)
+            }
             applyMutationResult(result)
         }
     }
@@ -308,6 +325,10 @@ final class ClipboardMonitor {
 
     func retryStoreOperation() {
         if storeOpened {
+            if storeError == .clearAllFailed || storeError == .clearUnpinnedFailed {
+                scheduleHistoryClear(.retry)
+                return
+            }
             Task { [weak self] in
                 guard let self else { return }
                 let result = await operationCoordinator.retryFailedOperation(limit: unpinnedRetentionLimit)
@@ -397,35 +418,6 @@ final class ClipboardMonitor {
         return result
     }
 
-    private func persist(
-        _ item: ClipboardItem,
-        imageData: Data?,
-        ingestionGeneration: UInt64? = nil
-    ) {
-        let generation = ingestionGeneration ?? self.ingestionBoundary.generation
-        let previousIngestTask = ingestTask
-        let pendingClearTask = historyClearTask
-        previousIngestTask?.cancel()
-        ingestTask = Task { [weak self] in
-            await previousIngestTask?.value
-            await pendingClearTask?.value
-            guard let self else { return }
-            guard !Task.isCancelled, isMonitoring, self.ingestionBoundary.accepts(generation) else { return }
-            do {
-                try await store.upsert(
-                    item,
-                    imageData: imageData,
-                    maxUnpinnedCount: unpinnedRetentionLimit,
-                    maxImageDiskBytes: ClipboardCaptureLimits.maxTotalImageDiskBytes
-                )
-                guard !Task.isCancelled, self.ingestionBoundary.accepts(generation) else { return }
-                await refreshFromStore()
-            } catch {
-                // Ignore transient store errors without disrupting foreground work.
-            }
-        }
-    }
-
     func setPanelVisible(_ visible: Bool) {
         guard isPanelVisible != visible else { return }
         isPanelVisible = visible
@@ -513,79 +505,102 @@ final class ClipboardMonitor {
             )
         }) else { return }
 
-        if pasteboardTypes.contains(.fileURL),
-           let urls = pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL] {
-            let paths = urls.filter(\.isFileURL).map(\.path)
-            if !paths.isEmpty,
-               let item = ClipboardItem.makeFiles(
-                   paths,
-                   sourceAppName: sourceAppName,
-                   sourceAppBundleID: sourceBundleID
-               ) {
-                persist(item, imageData: nil, ingestionGeneration: ingestionGeneration)
-                return
-            }
+        guard let payload = readPayload(types: pasteboardTypes), pasteboard.changeCount == changeCount,
+              isMonitoring, recording.canRecord, ingestionBoundary.accepts(ingestionGeneration) else { return }
+        enqueue(ClipboardCapture(payload: payload, appName: sourceAppName, bundleID: sourceBundleID, generation: ingestionGeneration))
+    }
+
+    private func readPayload(types: [NSPasteboard.PasteboardType]) -> ClipboardCapture.Payload? {
+        if types.contains(.fileURL), let urls = pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL],
+           urls.contains(where: { $0.isFileURL && !$0.path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            return .files(urls)
         }
 
         if currentPrefs.clipboardStoreImages {
             let imageTypes: [(NSPasteboard.PasteboardType, Bool)] = [(.png, true), (.tiff, false)]
             for (type, isPNG) in imageTypes {
                 guard let imageData = pasteboard.data(forType: type) else { continue }
-                guard imageData.count <= ClipboardImageCaptureLimits.maximumRawInputBytes else { return }
-                captureImage(
-                    imageData,
-                    isPNG: isPNG,
-                    appName: sourceAppName,
-                    bundleID: sourceBundleID,
-                    ingestionGeneration: ingestionGeneration
-                )
-                return
+                guard imageData.count <= ClipboardImageCaptureLimits.maximumRawInputBytes else { return nil }
+                return .image(imageData, isPNG: isPNG)
             }
         }
 
-        if let text = pasteboard.string(forType: .string),
-           text.utf8.count <= ClipboardCaptureLimits.maxTextBytes,
-           let item = ClipboardItem.makeText(
-               text,
-               sourceAppName: sourceAppName,
-               sourceAppBundleID: sourceBundleID,
-               rtfData: pasteboard.data(forType: .rtf),
-               htmlData: pasteboard.data(forType: .html)
-           ) {
-            persist(item, imageData: nil, ingestionGeneration: ingestionGeneration)
+        guard let text = pasteboard.string(forType: .string), text.utf8.count <= ClipboardCaptureLimits.maxTextBytes else { return nil }
+        func richData(_ type: NSPasteboard.PasteboardType) -> Data? {
+            guard let data = pasteboard.data(forType: type), data.count <= ClipboardCaptureLimits.maxRichRepresentationBytes else { return nil }
+            return data
+        }
+        return .text(text, rtf: richData(.rtf), html: richData(.html))
+    }
+
+    private func enqueue(_ capture: ClipboardCapture) {
+        // Keep the newest eight waiting copies, with at most one raw image among them.
+        if capture.payload.isImage { pendingCaptures.removeAll { $0.payload.isImage } }
+        if pendingCaptures.count >= 8 { pendingCaptures.removeFirst() }
+        pendingCaptures.append(capture)
+        startNextCaptureIfNeeded()
+    }
+
+    private func startNextCaptureIfNeeded() {
+        guard ingestTask == nil, !pendingCaptures.isEmpty else { return }
+        let capture = pendingCaptures.removeFirst()
+        // A later clear waits for this worker, so only wait for clears already requested.
+        let previousClear = historyClearTask
+        ingestTask = Task.detached(priority: .utility) { [weak self] in
+            let result = autoreleasepool { Self.prepareCapture(capture) }
+            await previousClear?.value
+            await self?.finishCapture(result, generation: capture.generation)
         }
     }
 
-    private func captureImage(
-        _ data: Data,
-        isPNG: Bool,
-        appName: String?,
-        bundleID: String?,
-        ingestionGeneration: UInt64
-    ) {
-        Task.detached(priority: .utility) { [weak self] in
-            guard let prepared = Self.prepareImagePayload(data, isPNG: isPNG),
-                  let item = ClipboardItem.makeImage(
-                      pngOrCompressedData: prepared.data,
-                      width: prepared.width,
-                      height: prepared.height,
-                      blobExtension: prepared.ext,
-                      sourceAppName: appName,
-                      sourceAppBundleID: bundleID
-                  ) else {
-                return
+    private func finishCapture(_ result: (ClipboardItem, Data?)?, generation: UInt64) async {
+        defer {
+            ingestTask = nil
+            startNextCaptureIfNeeded()
+        }
+        guard !Task.isCancelled, isMonitoring, ingestionBoundary.accepts(generation), let (item, data) = result else { return }
+        do {
+            try await store.upsertCapture(item, imageData: data, limit: unpinnedRetentionLimit)
+            guard !Task.isCancelled, isMonitoring, ingestionBoundary.accepts(generation) else { return }
+            await refreshFromStore()
+        } catch {
+            // A failed write must not block subsequent copies.
+        }
+    }
+
+    private nonisolated static func prepareCapture(_ capture: ClipboardCapture) -> (ClipboardItem, Data?)? {
+        guard !Task.isCancelled else { return nil }
+        let name = capture.appName, bundle = capture.bundleID, date = capture.capturedAt
+        switch capture.payload {
+        case let .text(text, rtf, html):
+            return ClipboardItem.makeText(text, sourceAppName: name, sourceAppBundleID: bundle, now: date, rtfData: rtf, htmlData: html).map { ($0, nil) }
+        case let .files(urls):
+            var paths: [String] = []
+            paths.reserveCapacity(urls.count)
+            for url in urls {
+                guard !Task.isCancelled else { return nil }
+                if url.isFileURL { paths.append(url.path) }
             }
-            await MainActor.run {
-                guard let self, self.isMonitoring,
-                      self.ingestionBoundary.accepts(ingestionGeneration) else { return }
-                self.persist(item, imageData: prepared.data, ingestionGeneration: ingestionGeneration)
-            }
+            guard !Task.isCancelled else { return nil }
+            return ClipboardItem.makeFiles(paths, sourceAppName: name, sourceAppBundleID: bundle, now: date).map { ($0, nil) }
+        case let .image(data, isPNG):
+            guard let prepared = prepareImagePayload(data, isPNG: isPNG), !Task.isCancelled else { return nil }
+            return ClipboardItem.makeImage(
+                pngOrCompressedData: prepared.data, width: prepared.width, height: prepared.height,
+                blobExtension: prepared.ext, sourceAppName: name, sourceAppBundleID: bundle, now: date
+            ).map { ($0, prepared.data) }
         }
     }
 
     private func advanceHistoryClearBoundary() {
-        _ = ingestionBoundary.advance()
+        invalidateCaptures()
         lastChangeCount = pasteboard.changeCount
+    }
+
+    private func invalidateCaptures() {
+        ingestionBoundary.advance()
+        pendingCaptures.removeAll()
+        // Keep the slot until the current synchronous preparation or store call returns.
         ingestTask?.cancel()
     }
 
@@ -593,13 +608,13 @@ final class ClipboardMonitor {
         _ data: Data,
         isPNG: Bool
     ) -> (data: Data, width: Int, height: Int, ext: String)? {
-        guard data.count <= ClipboardImageCaptureLimits.maximumRawInputBytes,
+        guard !Task.isCancelled, data.count <= ClipboardImageCaptureLimits.maximumRawInputBytes,
               let source = CGImageSourceCreateWithData(data as CFData, nil),
               let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = props[kCGImagePropertyPixelWidth] as? Int,
               let height = props[kCGImagePropertyPixelHeight] as? Int,
               width > 0, height > 0,
-              width <= ClipboardImageCaptureLimits.maximumPixels / height else {
+              width <= ClipboardImageCaptureLimits.maximumPixels / height, !Task.isCancelled else {
             return nil
         }
         if isPNG, data.count <= ClipboardCaptureLimits.maxImageBytes {
@@ -617,11 +632,13 @@ final class ClipboardMonitor {
         ) else {
             return nil
         }
+        guard !Task.isCancelled else { return nil }
         if let png = ScreenshotImageEncoder.encode(image, type: UTType.png.identifier as CFString),
            png.count <= ClipboardCaptureLimits.maxImageBytes {
             return (png, image.width, image.height, "png")
         }
         for maximumSide in [2048, 1600, 1200, 800] {
+            guard !Task.isCancelled else { return nil }
             let scale = min(1, CGFloat(maximumSide) / CGFloat(max(image.width, image.height)))
             let width = max(1, Int(CGFloat(image.width) * scale))
             let height = max(1, Int(CGFloat(image.height) * scale))
@@ -639,8 +656,10 @@ final class ClipboardMonitor {
             }
             context.interpolationQuality = .high
             context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            guard !Task.isCancelled else { return nil }
             guard let scaled = context.makeImage() else { continue }
             for quality in [0.82, 0.68, 0.54, 0.4] {
+                guard !Task.isCancelled else { return nil }
                 if let jpeg = ScreenshotImageEncoder.encode(
                     scaled, type: UTType.jpeg.identifier as CFString, quality: quality
                 ),

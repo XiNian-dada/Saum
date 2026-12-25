@@ -29,9 +29,9 @@ extension NotchNowPlayingMonitor {
             guard NowPlayingBaselineGate.shouldQuery(isPlayerRunning: !NSRunningApplication.runningApplications(withBundleIdentifier: source.bundleIdentifier).isEmpty) else { continue }
             let generation = baselineGate.generation(for: source)
             baselineTasks[source] = Task { [weak self] in
-                guard let self else { return }
-                let outcome = await self.queryBaselineForObserver(source: source)
-                guard !Task.isCancelled, self.isRunning, self.baselineGate.acceptsBaseline(for: source, capturedGeneration: generation) else { return }
+                guard !Task.isCancelled else { return }
+                let outcome = await Self.queryPlaybackBaseline(source: source)
+                guard !Task.isCancelled, let self, isRunning, baselineGate.acceptsBaseline(for: source, capturedGeneration: generation) else { return }
                 self.baselineTasks[source] = nil
                 switch outcome {
                 case .track(let track): self.acceptTransportTrack(track)
@@ -48,8 +48,14 @@ extension NotchNowPlayingMonitor {
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                   let source = [NowPlayingSource.qqMusic, .netEase].first(where: { $0.bundleIdentifier == app.bundleIdentifier }) else { return }
             MainActor.assumeIsolated {
-                self?.desktopSessions[source] = app.processIdentifier
-                self?.sampleDesktopPlayers()
+                guard let self, self.isRunning else { return }
+                if let oldPID = self.desktopSessions[source], oldPID != app.processIdentifier {
+                    self.removeDesktopSession(source, pid: oldPID)
+                }
+                self.desktopSessions[source] = app.processIdentifier
+                self.desktopRead?.cancel()
+                self.desktopRead = nil
+                self.sampleDesktopPlayers()
             }
         }
         sampleDesktopPlayers()
@@ -59,25 +65,32 @@ extension NotchNowPlayingMonitor {
             object: nil,
             queue: .main
         ) { [weak self] note in
-            let bid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  let bid = app.bundleIdentifier else { return }
+            let pid = app.processIdentifier
             MainActor.assumeIsolated {
-                guard let self, let bid else { return }
+                guard let self, self.isRunning else { return }
                 if let source = self.desktopSessions.keys.first(where: { $0.bundleIdentifier == bid }) {
-                    if let pid = self.desktopSessions[source] { self.removeDesktopObserver(pid) }
-                    self.desktopSessions[source] = nil
-                    self.desktopSnapshots[source] = nil
-                    self.windowlessDesktopSources.remove(source)
-                    self.desktopClockCalibrator.reset(source: source)
-                    self.missingDesktopSince[source] = nil
-                    if source == .qqMusic {
-                        self.desktopFallbackRetry?.cancel()
-                        self.desktopFallbackRetry = nil
-                    }
+                    guard self.desktopSessions[source] == pid else { return }
+                    self.removeDesktopSession(source, pid: pid)
+                } else if let source = [NowPlayingSource.appleMusic, .spotify].first(where: { $0.bundleIdentifier == bid }) {
+                    self.baselineGate.noteUpdate(for: source)
+                    self.baselineTasks.removeValue(forKey: source)?.cancel()
+                    if self.currentTrack?.source == source { self.clearTrackForTransport() }
                 }
-                guard self.currentTrack?.source.bundleIdentifier == bid else { return }
-                self.clearTrackForTransport()
             }
         }
+    }
+
+    private func removeDesktopSession(_ source: NowPlayingSource, pid: pid_t) {
+        removeDesktopObserver(pid)
+        desktopSessions[source] = nil
+        desktopSnapshots[source] = nil
+        windowlessDesktopSources.remove(source)
+        desktopClockCalibrator.reset(source: source)
+        missingDesktopSince[source] = nil
+        if source == .qqMusic { cancelDesktopFallback() }
+        if currentTrack?.source == source { clearTrackForTransport() }
     }
 
 
@@ -86,24 +99,36 @@ extension NotchNowPlayingMonitor {
         desktopSnapshots[source] = nil
         desktopClockCalibrator.reset(source: source)
         missingDesktopSince[source] = nil
-        desktopFallbackRetry?.cancel()
-        desktopFallbackRetry = nil
-        if currentTrack?.source == source {
-            clearTrackForTransport()
-        }
+        // A suspended read may still hold the old track and project it again after a skip.
+        desktopRead?.cancel()
+        desktopRead = nil
+        cancelDesktopFallback()
+        if currentTrack?.source == source { clearTrackForTransport() }
     }
 
-    private func confirmationTask(
-        delays: [Duration],
-        isValid: @escaping @MainActor () -> Bool,
-        isConfirmed: @escaping @MainActor () -> Bool
-    ) -> Task<Void, Never> {
-        Task { [weak self] in
+    func cancelTransportTasks() {
+        latestCommandID = nil
+        for task in pendingCommands.values { task.cancel() }
+        pendingCommands.removeAll()
+        commandConfirmation?.cancel()
+        commandConfirmation = nil
+    }
+
+    private func confirmTransport(_ action: DesktopPlayerCommand, previous: NowPlayingTrack?, delays: [Duration]) {
+        let sessions = desktopSessions
+        commandConfirmation?.cancel()
+        commandConfirmation = Task { [weak self] in
+            defer { if !Task.isCancelled { self?.commandConfirmation = nil } }
             for delay in delays {
                 try? await Task.sleep(for: delay)
-                guard !Task.isCancelled, isValid(), let self else { return }
-                if isConfirmed() { return }
-                self.sampleDesktopPlayers()
+                guard !Task.isCancelled, let self, isRunning, !isDisplayAsleep, !desktopSessions.isEmpty else { return }
+                if let source = previous?.source, desktopSessions[source] != sessions[source] { return }
+                // A skip deliberately clears windowless presentation. Only a real sample can confirm it.
+                if let current = currentTrack {
+                    if current.source != previous?.source || current.trackID != previous?.trackID { return }
+                    if action == .toggle, current.isPlaying != previous?.isPlaying { return }
+                }
+                sampleDesktopPlayers()
             }
         }
     }
@@ -128,10 +153,7 @@ extension NotchNowPlayingMonitor {
         }
         if let launchObserver { NSWorkspace.shared.notificationCenter.removeObserver(launchObserver) }
         launchObserver = nil
-        commandConfirmation?.cancel()
-        commandConfirmation = nil
-        mediaKeyConfirmation?.cancel()
-        mediaKeyConfirmation = nil
+        cancelTransportTasks()
         if let mediaKeyMonitor {
             NSEvent.removeMonitor(mediaKeyMonitor)
             self.mediaKeyMonitor = nil
@@ -142,8 +164,7 @@ extension NotchNowPlayingMonitor {
         for pid in Array(desktopObservers.keys) { removeDesktopObserver(pid) }
         desktopRead?.cancel()
         desktopRead = nil
-        desktopFallbackRetry?.cancel()
-        desktopFallbackRetry = nil
+        cancelDesktopFallback()
         desktopSessions.removeAll()
         desktopSnapshots.removeAll()
         windowlessDesktopSources.removeAll()
@@ -157,7 +178,7 @@ extension NotchNowPlayingMonitor {
             guard let context else { return }
             MainActor.assumeIsolated {
                 let monitor = Unmanaged<NotchNowPlayingMonitor>.fromOpaque(context).takeUnretainedValue()
-                guard monitor.eventRefresh == nil else { return }
+                guard monitor.isRunning, !monitor.isDisplayAsleep, monitor.eventRefresh == nil else { return }
                 monitor.eventRefresh = Task { [weak monitor] in
                     try? await Task.sleep(for: .milliseconds(45))
                     guard !Task.isCancelled, let monitor else { return }
@@ -212,35 +233,19 @@ extension NotchNowPlayingMonitor {
     }
 
     private func handleHardwareMediaKey(_ action: DesktopPlayerCommand) {
-        guard isRunning, !desktopSessions.isEmpty else { return }
-        // Only act when a desktop player is active or retained (avoid interfering with Apple Music / Spotify).
-        if let current = currentTrack, !current.source.usesAccessibility { return }
+        guard isRunning, !isDisplayAsleep, !desktopSessions.isEmpty else { return }
+        let previous = currentTrack
+        if let previous, !previous.source.usesAccessibility { return }
+        if action != .toggle { invalidateWindowlessTrack(for: .qqMusic) }
 
-        if action == .next || action == .previous {
-            invalidateWindowlessTrack(for: .qqMusic)
-        }
-
-        let previousTrackID = currentTrack?.trackID
-        let previousPlaying = currentTrack?.isPlaying
-        mediaKeyConfirmation?.cancel()
-        let refreshWindowlessQQ = windowlessDesktopSources.contains(.qqMusic)
-        mediaKeyConfirmation = Task { [weak self, desktopReader] in
-            if refreshWindowlessQQ, let pid = self?.desktopSessions[.qqMusic] {
-                await desktopReader.invalidateWindowlessQQSample(for: pid)
-            }
-            guard !Task.isCancelled, let self else { return }
-            mediaKeyConfirmation = confirmationTask(
-                delays: [.milliseconds(75), .milliseconds(180), .milliseconds(360), .milliseconds(750)],
-                isValid: { [weak self] in
-                    guard let self else { return false }
-                    return self.isRunning && !self.desktopSessions.isEmpty
-                },
-                isConfirmed: { [weak self] in
-                    guard let self else { return false }
-                    if action == .toggle { return self.currentTrack?.isPlaying != previousPlaying }
-                    return previousTrackID.map { self.currentTrack?.trackID != $0 } ?? false
-                }
-            )
+        latestCommandID = nil
+        commandConfirmation?.cancel()
+        let pid = windowlessDesktopSources.contains(.qqMusic) ? desktopSessions[.qqMusic] : nil
+        commandConfirmation = Task { [weak self, desktopReader] in
+            guard !Task.isCancelled else { return }
+            if let pid { await desktopReader.invalidateWindowlessQQSample(for: pid) }
+            guard !Task.isCancelled, let self, isRunning, !isDisplayAsleep else { return }
+            confirmTransport(action, previous: previous, delays: [.milliseconds(75), .milliseconds(180), .milliseconds(360), .milliseconds(750)])
         }
     }
 
@@ -248,49 +253,53 @@ extension NotchNowPlayingMonitor {
     /// throttles the Perl adapter to one query per five seconds; these one-second retries use the
     /// cached snapshot and native Accessibility menu state, so pause/resume does not wait for it.
     func scheduleDesktopFallbackRetry() {
-        guard desktopFallbackRetry == nil else { return }
+        guard pollsWindowlessQQ, desktopRead == nil, desktopFallbackRetry == nil else { return }
         desktopFallbackRetry = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled, let self, isRunning else { return }
+            guard !Task.isCancelled, let self else { return }
             desktopFallbackRetry = nil
+            guard pollsWindowlessQQ else { return }
             sampleDesktopPlayers()
         }
     }
 
     private func desktopControl(_ command: DesktopPlayerCommand, track: NowPlayingTrack) {
         guard let pid = desktopSessions[track.source] else { return }
-        if command == .next || command == .previous {
-            invalidateWindowlessTrack(for: track.source)
-        }
-        Task { [weak self, desktopReader] in
-            if track.source == .qqMusic {
-                await desktopReader.invalidateWindowlessQQSample(for: pid)
-            }
+        if command != .toggle { invalidateWindowlessTrack(for: track.source) }
+        // Preserve consecutive presses, but only the newest command owns a confirmation timer.
+        let id = UUID()
+        latestCommandID = id
+        commandConfirmation?.cancel()
+        commandConfirmation = nil
+        pendingCommands[id] = Task { [weak self, desktopReader] in
+            defer { self?.pendingCommands[id] = nil }
+            guard !Task.isCancelled else { return }
+            if track.source == .qqMusic { await desktopReader.invalidateWindowlessQQSample(for: pid) }
+            guard !Task.isCancelled, self?.desktopSessions[track.source] == pid else { return }
             await desktopReader.press(command, source: track.source, pid: pid)
-            guard let self, isRunning, desktopSessions[track.source] == pid else { return }
-            commandConfirmation?.cancel()
-            commandConfirmation = confirmationTask(
-                delays: [
-                    .milliseconds(0), .milliseconds(60), .milliseconds(100), .milliseconds(160),
-                    .milliseconds(260), .milliseconds(400), .milliseconds(700), .milliseconds(1_000),
-                    .milliseconds(1_500), .milliseconds(1_500)
-                ],
-                isValid: { [weak self] in
-                    self?.isRunning == true && self?.desktopSessions[track.source] == pid
-                },
-                isConfirmed: { [weak self] in
-                    guard let self else { return false }
-                    return self.currentTrack?.trackID != track.trackID
-                        || (command == .toggle && self.currentTrack?.isPlaying != track.isPlaying)
-                }
-            )
+            guard !Task.isCancelled, let self, isRunning, !isDisplayAsleep,
+                  latestCommandID == id, desktopSessions[track.source] == pid else { return }
+            confirmTransport(command, previous: track, delays: [
+                .milliseconds(0), .milliseconds(60), .milliseconds(100), .milliseconds(160),
+                .milliseconds(260), .milliseconds(400), .milliseconds(700), .milliseconds(1_000),
+                .milliseconds(1_500), .milliseconds(1_500)
+            ])
+        }
+    }
+
+    private func runAppleScriptForTransport(_ script: String) {
+        let id = UUID()
+        pendingCommands[id] = Task(priority: .userInitiated) { [weak self] in
+            defer { self?.pendingCommands[id] = nil }
+            guard !Task.isCancelled else { return }
+            _ = await CommandRunner.run(executable: "/usr/bin/osascript", arguments: ["-e", script], timeout: 1.5, maxOutputBytes: 4096)
         }
     }
 
     // MARK: - Playback Controls (Official AppleEvents, Only If Source App Is Running)
 
     func togglePlayPause() {
-        guard let track = currentTrack, isAppRunningForTransport(track.source.bundleIdentifier) else { return }
+        guard isRunning, !isDisplayAsleep, let track = currentTrack, isAppRunningForTransport(track.source.bundleIdentifier) else { return }
         if track.source.usesAccessibility {
             desktopControl(.toggle, track: track)
             return
@@ -308,7 +317,7 @@ extension NotchNowPlayingMonitor {
     func previousTrack() { skip(.previous) }
 
     private func skip(_ direction: DesktopPlayerCommand) {
-        guard let track = currentTrack, isAppRunningForTransport(track.source.bundleIdentifier) else { return }
+        guard isRunning, !isDisplayAsleep, let track = currentTrack, isAppRunningForTransport(track.source.bundleIdentifier) else { return }
         if track.source.usesAccessibility {
             desktopControl(direction, track: track)
         } else {

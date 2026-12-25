@@ -54,7 +54,7 @@ final class NotchNotificationMonitor {
     static let maxLocalizedAppCacheEntries = 128
     var localizedAppCache = LRUCache<String, LocalizedAppInfo>(capacity: NotchNotificationMonitor.maxLocalizedAppCacheEntries)
 
-    struct LocalizedAppInfo {
+    struct LocalizedAppInfo: Sendable {
         let url: URL?
         let name: String?
     }
@@ -64,6 +64,7 @@ final class NotchNotificationMonitor {
     var dbFileSource: DispatchSourceFileSystemObject?
     var dbWalSource: DispatchSourceFileSystemObject?
     var dbInitTask: Task<Void, Never>?
+    var dbWatchTask: Task<Void, Never>?
     var dbReadTask: Task<Void, Never>?
     var dbPendingRescan = false
     var dbHighWaterRecID: Int64?
@@ -92,37 +93,32 @@ final class NotchNotificationMonitor {
             stop()
             mode = newMode
         }
-        let access = mode.probeAccess(accessibility: AXIsProcessTrusted) {
-            Self.locateUserNotedDatabasePath().flatMap { Self.canOpenReadOnly($0) ? $0 : nil }
-        }
-        switch access {
-        case .accessibility(let granted):
+        switch mode {
+        case .accessibilityBanner:
+            let granted = AXIsProcessTrusted()
             updateAccessStatus(ax: granted, db: false)
             if granted && axObserver == nil {
                 startAXBackend()
             } else if !granted && (axObserver != nil || workspaceLaunchObserver != nil) {
                 stopAXBackend()
             }
-        case .database(let path):
-            if path != resolvedDBPath {
-                stopDBBackend()
-                resolvedDBPath = path
-            }
-            updateAccessStatus(ax: nil, db: path != nil)
-            if let path, dbInitTask == nil, dbDirSource == nil, dbFileSource == nil, dbWalSource == nil {
-                startDBBackend(path: path)
-            }
-        case .none:
+        case .notificationDatabase:
+            refreshDBBackend()
+        case .off, .saumOnly:
             break
         }
     }
 
+    isolated deinit {
+        onAXSubscriptionChanged = nil
+        onAccessStatusChanged = nil
+        stop()
+    }
+
     func stop() {
         mode = .off
-        cancelPendingIconLoads()
         stopAXBackend()
         stopDBBackend()
-        resolvedDBPath = nil
         updateAccessStatus(ax: nil, db: false)
         iconCache.removeAll(keepingCapacity: false)
     }
@@ -274,11 +270,10 @@ final class NotchNotificationMonitor {
         // never cancel the in-flight scan timer (which previously starved display by 1–2s).
         if axDebounceTask != nil {
             axPendingRescan = true
-            let incomingSubrole = AXElementHelpers.string(element, kAXSubroleAttribute)
-            let isHighPriority = isImmediateCreate
-                || incomingSubrole == "AXNotificationCenterBanner"
-                || incomingSubrole == "AXNotificationCenterAlert"
-            if axPendingElement == nil || isHighPriority {
+            if isImmediateCreate || axPendingElement == nil {
+                axPendingElement = element
+            } else if let pending = axPendingElement, !CFEqual(pending, element),
+                      Self.isBannerSubrole(AXElementHelpers.string(element, kAXSubroleAttribute)) {
                 axPendingElement = element
             }
             return
@@ -302,6 +297,10 @@ final class NotchNotificationMonitor {
         }
     }
 
+    private static func isBannerSubrole(_ subrole: String?) -> Bool {
+        subrole == "AXNotificationCenterBanner" || subrole == "AXNotificationCenterAlert"
+    }
+
     func inspectAXBannerCandidate(_ element: AXUIElement) {
         guard AXIsProcessTrusted() else { return }
 
@@ -309,65 +308,59 @@ final class NotchNotificationMonitor {
         // On macOS 15/26, NotificationCenter renders banners inside a full-screen `AXWindow/AXSystemDialog`
         // (e.g. 1728x1117), while desktop widgets live in `AXWindow/AXUnknown`.
         var windowsToCheck: [AXUIElement] = []
-        let role = AXElementHelpers.string(element, kAXRoleAttribute)
         let subrole = AXElementHelpers.string(element, kAXSubroleAttribute)
-        if subrole == "AXNotificationCenterBanner" || subrole == "AXNotificationCenterAlert" {
-            emitParsedBanner(from: element)
+        if Self.isBannerSubrole(subrole) {
+            emitParsedBanner((element, AXElementHelpers.string(element, kAXIdentifierAttribute), subrole))
             return
-        } else if role == (kAXWindowRole as String) {
+        }
+        let isWindow = AXElementHelpers.string(element, kAXRoleAttribute) == (kAXWindowRole as String)
+        if isWindow {
             windowsToCheck.append(element)
         }
 
         if let appEl = axAppElement {
             for window in Self.axElements(appEl, kAXWindowsAttribute).prefix(8) {
-                    let windowSubrole = AXElementHelpers.string(window, kAXSubroleAttribute)
-                    if windowSubrole == (kAXSystemDialogSubrole as String)
-                        || windowSubrole == "AXNotificationCenterBanner"
-                        || windowSubrole == "AXNotificationCenterAlert" {
-                        windowsToCheck.append(window)
-                    } else if Self.isStandaloneBannerWindow(window) {
-                        windowsToCheck.append(window)
-                    }
+                guard !windowsToCheck.contains(where: { CFEqual($0, window) }) else { continue }
+                windowsToCheck.append(window)
             }
         }
 
-        var bannerNodes: [AXUIElement] = []
+        var bannerNodes: [AXBannerCandidate] = []
         for window in windowsToCheck {
-            let scan = Self.scanAXWindow(window)
-            if scan.isSidebarOpen { continue }
-            if Self.isStandaloneBannerWindow(window),
-               scan.containsDesktopWidget {
-                continue
-            }
+            let isEventWindow = isWindow && CFEqual(element, window)
+            let windowSubrole = isEventWindow ? subrole : AXElementHelpers.string(window, kAXSubroleAttribute)
+            let standalone = Self.isStandaloneBannerWindow(window)
+            guard isEventWindow || standalone || windowSubrole == (kAXSystemDialogSubrole as String)
+                || Self.isBannerSubrole(windowSubrole) else { continue }
+            let scan = Self.scanAXWindow(window, subrole: windowSubrole)
+            if scan.isSidebarOpen || (standalone && scan.containsDesktopWidget) { continue }
             if !scan.bannerNodes.isEmpty {
                 bannerNodes.append(contentsOf: scan.bannerNodes)
-            } else if Self.isStandaloneBannerWindow(window),
-                      !scan.containsDesktopWidget {
+            } else if standalone {
                 // Legacy macOS 14 standalone small banner window fallback.
-                bannerNodes.append(window)
+                bannerNodes.append((window, scan.windowIdentifier, windowSubrole))
             }
         }
 
-        for bannerEl in bannerNodes {
-            emitParsedBanner(from: bannerEl)
+        for candidate in bannerNodes {
+            emitParsedBanner(candidate)
         }
     }
 
-    func emitParsedBanner(from bannerEl: AXUIElement) {
+    private func emitParsedBanner(_ candidate: AXBannerCandidate) {
         let now = Date()
+        let bannerEl = candidate.element
+        let bannerID = candidate.identifier?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let bannerID, !bannerID.isEmpty, let seenAt = seenBannerUUIDs[bannerID],
+           now.timeIntervalSince(seenAt) < 120 { return }
+
+        let extracted = Self.extractAXBanner(from: candidate)
+        guard let item = NotificationCenterAXParser.parse(extracted, now: now) else { return }
+        // An incomplete slide-in can be retried on the next layout notification.
         if !seenBannerUUIDs.isEmpty {
             seenBannerUUIDs = seenBannerUUIDs.filter { now.timeIntervalSince($0.value) < 120 }
         }
-
-        let extracted = Self.extractAXBanner(from: bannerEl)
-        if let rawID = extracted.identifier, !rawID.isEmpty {
-            if seenBannerUUIDs[rawID] != nil {
-                return
-            }
-            seenBannerUUIDs[rawID] = now
-        }
-
-        guard let item = NotificationCenterAXParser.parse(extracted, now: now) else { return }
+        if let bannerID, !bannerID.isEmpty { seenBannerUUIDs[bannerID] = now }
 
         let iconKey = Self.iconCacheKey(bundleIdentifier: item.bundleIdentifier, appName: item.appName)
         let localIcon = iconCache.get(iconKey)
@@ -379,7 +372,7 @@ final class NotchNotificationMonitor {
 
         // Capture is serialized and the latest pending banner replaces older requests.
         if localIcon == nil && CGPreflightScreenCaptureAccess() {
-            let identity = extracted.identifier.flatMap { $0.isEmpty ? nil : $0 } ?? item.id
+            let identity = bannerID.flatMap { $0.isEmpty ? nil : $0 } ?? item.id
             let request = IconCaptureRequest(
                 identity: identity,
                 itemID: item.id,
@@ -437,7 +430,7 @@ final class NotchNotificationMonitor {
     }
 
     private func finishIconCapture(_ request: IconCaptureRequest) {
-        guard activeIconCaptureIdentity == request.identity else { return }
+        guard activeIconCaptureIdentity == request.identity, activeIconCaptureGeneration == request.generation else { return }
         iconCaptureTask = nil
         activeIconCaptureIdentity = nil
         activeIconCaptureGeneration = nil
@@ -450,18 +443,22 @@ final class NotchNotificationMonitor {
         }
     }
 
+    private typealias AXBannerCandidate = (element: AXUIElement, identifier: String?, subrole: String?)
+
     private struct AXWindowScan {
-        var bannerNodes: [AXUIElement] = []
+        var windowIdentifier: String?
+        var bannerNodes: [AXBannerCandidate] = []
         var containsDesktopWidget = false
         var isSidebarOpen = false
     }
 
     /// Reads each node's identifier, subrole, frame and child list at most once per window scan.
-    private static func scanAXWindow(_ window: AXUIElement) -> AXWindowScan {
+    private static func scanAXWindow(_ window: AXUIElement, subrole windowSubrole: String?) -> AXWindowScan {
         var result = AXWindowScan()
-        walkAXTree(window, maxDepth: 7, maxNodes: 80) { node, _ in
+        walkAXTree(window, maxDepth: 7, maxNodes: 80) { node, depth in
             guard !result.isSidebarOpen else { return false }
             let identifier = AXElementHelpers.string(node, kAXIdentifierAttribute)
+            if depth == 0 { result.windowIdentifier = identifier }
             if identifier?.hasPrefix("widget-local:") == true {
                 result.containsDesktopWidget = true
             }
@@ -470,9 +467,9 @@ final class NotchNotificationMonitor {
                 result.isSidebarOpen = true
                 return false
             }
-            let subrole = AXElementHelpers.string(node, kAXSubroleAttribute)
-            if subrole == "AXNotificationCenterBanner" || subrole == "AXNotificationCenterAlert" {
-                result.bannerNodes.append(node)
+            let subrole = depth == 0 ? windowSubrole : AXElementHelpers.string(node, kAXSubroleAttribute)
+            if isBannerSubrole(subrole) {
+                result.bannerNodes.append((node, identifier, subrole))
                 return false
             }
             return identifier != "widgets-overlay-view" && identifier?.hasPrefix("widget-local:") != true
@@ -481,21 +478,19 @@ final class NotchNotificationMonitor {
         return result
     }
 
-    static func extractAXBanner(from root: AXUIElement) -> NotificationCenterAXParser.ExtractedBanner {
+    private static func extractAXBanner(from candidate: AXBannerCandidate) -> NotificationCenterAXParser.ExtractedBanner {
         var texts: [String] = []
         var descriptions: [String] = []
         var appHint: String?
-        let subrole = AXElementHelpers.string(root, kAXSubroleAttribute)
-        let bannerID = AXElementHelpers.string(root, kAXIdentifierAttribute)
+        let (root, bannerID, subrole) = candidate
         let bannerDesc = AXElementHelpers.string(root, kAXDescriptionAttribute)
         var explicitTitle: String?
         var explicitSubtitle: String?
         var explicitBody: String?
 
-        walkAXTree(root, maxDepth: 7, maxNodes: 64) { node, _ in
+        walkAXTree(root, maxDepth: 7, maxNodes: 64) { node, depth in
             let role = AXElementHelpers.string(node, kAXRoleAttribute)
-            let ident = AXElementHelpers.string(node, kAXIdentifierAttribute)
-            let desc = AXElementHelpers.string(node, kAXDescriptionAttribute)
+            let desc = depth == 0 ? bannerDesc : AXElementHelpers.string(node, kAXDescriptionAttribute)
             if let desc, !desc.isEmpty {
                 descriptions.append(desc)
                 if role == (kAXImageRole as String), appHint == nil { appHint = desc }
@@ -505,6 +500,7 @@ final class NotchNotificationMonitor {
                 let text = AXElementHelpers.string(node, kAXValueAttribute) ?? AXElementHelpers.string(node, kAXTitleAttribute)
                 if let text, !text.isEmpty {
                     texts.append(text)
+                    let ident = depth == 0 ? bannerID : AXElementHelpers.string(node, kAXIdentifierAttribute)
                     switch ident {
                     case "title": if explicitTitle == nil { explicitTitle = text }
                     case "subtitle": if explicitSubtitle == nil { explicitSubtitle = text }
@@ -603,8 +599,17 @@ final class NotchNotificationMonitor {
             let cropX = min(max(0, Int(((relMinX + 12) * scaleX).rounded())), max(0, fullImage.width - iconW))
             let cropY = min(max(0, Int(((relMinY + (expectedFrame.height - iconPt) * 0.5) * scaleY).rounded())), max(0, fullImage.height - iconH))
             let cropRect = CGRect(x: cropX, y: cropY, width: iconW, height: iconH)
-            guard let cropped = fullImage.cropping(to: cropRect) else { return nil }
-            return NSImage(cgImage: cropped, size: NSSize(width: 32, height: 32))
+            // A subimage retains its parent. Cache only pixels drawn into an icon-sized bitmap.
+            guard let cropped = fullImage.cropping(to: cropRect),
+                  let bitmap = CGContext(
+                      data: nil, width: cropped.width, height: cropped.height,
+                      bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else { return nil }
+            bitmap.setBlendMode(.copy)
+            bitmap.draw(cropped, in: CGRect(x: 0, y: 0, width: cropped.width, height: cropped.height))
+            guard let icon = bitmap.makeImage() else { return nil }
+            return NSImage(cgImage: icon, size: NSSize(width: 32, height: 32))
         } catch {
             return nil
         }

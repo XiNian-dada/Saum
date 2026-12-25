@@ -375,6 +375,10 @@ public final class AppState {
     public internal(set) var terminatingPIDs: Set<Int32> = []
     public internal(set) var forceKillEligibleTargetsByPID: [Int32: SystemActions.ProcessTerminationTarget] = [:]
     @ObservationIgnored var terminationMonitorTasks: [Int32: Task<Void, Never>] = [:]
+    @ObservationIgnored var terminationMonitorTokens: [Int32: UInt64] = [:]
+    @ObservationIgnored var nextTerminationMonitorToken: UInt64 = 0
+    @ObservationIgnored var fanRefreshTask: Task<Void, Never>?
+    @ObservationIgnored var fanRefreshGeneration: UInt64 = 0
     @ObservationIgnored let processExitWatcher = ProcessExitWatcher()
     public internal(set) var watchedExitProcessesByPID: [Int32: WatchedProcessInfo] = [:]
     public internal(set) var keepAwakeState: KeepAwakeState?

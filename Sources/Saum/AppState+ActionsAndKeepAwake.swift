@@ -26,9 +26,17 @@ extension AppState {
             terminatingPIDs.insert(process.pid)
             forceKillEligibleTargetsByPID.removeValue(forKey: process.pid)
             terminationMonitorTasks[process.pid]?.cancel()
+            nextTerminationMonitorToken &+= 1
+            let monitorToken = nextTerminationMonitorToken
+            terminationMonitorTokens[process.pid] = monitorToken
             terminationMonitorTasks[process.pid] = Task { [weak self] in
                 guard let self else { return }
-                defer { self.terminationMonitorTasks.removeValue(forKey: process.pid) }
+                defer {
+                    if self.terminationMonitorTokens[process.pid] == monitorToken {
+                        self.terminationMonitorTokens.removeValue(forKey: process.pid)
+                        self.terminationMonitorTasks.removeValue(forKey: process.pid)
+                    }
+                }
 
                 try? await Task.sleep(for: .milliseconds(350))
                 guard !Task.isCancelled else { return }
@@ -61,6 +69,7 @@ extension AppState {
     public func forceTerminateProcess(_ process: SystemActions.ProcessTerminationTarget) {
         terminationMonitorTasks[process.pid]?.cancel()
         terminationMonitorTasks.removeValue(forKey: process.pid)
+        terminationMonitorTokens.removeValue(forKey: process.pid)
         terminatingPIDs.remove(process.pid)
         forceKillEligibleTargetsByPID.removeValue(forKey: process.pid)
 
@@ -185,6 +194,9 @@ extension AppState {
             task.cancel()
         }
         terminationMonitorTasks.removeAll(keepingCapacity: false)
+        terminationMonitorTokens.removeAll(keepingCapacity: false)
+        fanRefreshTask?.cancel()
+        fanRefreshTask = nil
         watchedExitProcessesByPID.removeAll(keepingCapacity: false)
         stopKeepAwake(reason: .manual, silent: true)
         processExitWatcher.cancelAll()

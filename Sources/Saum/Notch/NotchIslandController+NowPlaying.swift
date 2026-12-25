@@ -87,7 +87,9 @@ extension NotchIslandController {
         if changedTrack, rawNowPlayingLyrics?.id != MusicRecordingKey(track) {
             rawNowPlayingLyrics = nil
         }
-        observeQQMusicLyricScriptIfAvailable(for: track)
+        if updateQQMusicLyricPreference(for: track), let raw = rawNowPlayingLyrics {
+            model.nowPlayingLyrics = (raw.id, displayedLyrics(raw.lyrics, for: track))
+        }
         syncNowPlayingLyricsIfNeeded()
         syncNowPlayingTick()
         syncPanelMousePassThrough()
@@ -137,61 +139,42 @@ extension NotchIslandController {
         if !isPreviewSurface && !appState.suppressPreferencesPersistence { installDismissMonitors() }
     }
 
-    func syncNowPlayingTick() {
-        guard isSurfaceActive, let track = model.nowPlayingTrack else {
-            nowPlayingTickTask?.cancel()
-            nowPlayingTickTask = nil
-            return
+    private var shouldPollDesktopPlayer: Bool {
+        !isPreviewSurface && !appState.suppressPreferencesPersistence && !nowPlayingMonitor.pollsWindowlessQQ
+    }
+
+    private var nowPlayingTickInterval: Duration? {
+        guard isSurfaceActive, !nowPlayingMonitor.isDisplayAsleep, let track = model.nowPlayingTrack else { return nil }
+        if model.phase == .nowPlaying {
+            if track.source.usesAccessibility {
+                // The expanded clock still advances locally when the monitor owns windowless sampling.
+                if track.isPlaying { return .milliseconds(200) }
+                return shouldPollDesktopPlayer ? .seconds(2) : nil
+            }
+            return track.isPlaying && track.duration > 0 ? .seconds(1) : nil
         }
-        let expandedNeedsTick = model.phase == .nowPlaying
-            && (track.source.usesAccessibility || (track.isPlaying && track.duration > 0))
-        let collapsedNeedsDesktopSync = model.isResting
-            && model.showCollapsedLyrics
-            && track.source.usesAccessibility
-            && track.isPlaying
-            && !isPreviewSurface
-            && !appState.suppressPreferencesPersistence
-        guard expandedNeedsTick || collapsedNeedsDesktopSync else {
+        guard model.isResting, model.showCollapsedLyrics, track.source.usesAccessibility,
+              track.isPlaying, shouldPollDesktopPlayer else { return nil }
+        return .seconds(1)
+    }
+
+    func syncNowPlayingTick() {
+        if nowPlayingMonitor.onPollingStateChanged == nil {
+            nowPlayingMonitor.onPollingStateChanged = { [weak self] in self?.syncNowPlayingTick() }
+        }
+        guard nowPlayingTickInterval != nil else {
             nowPlayingTickTask?.cancel()
             nowPlayingTickTask = nil
             return
         }
         guard nowPlayingTickTask == nil else { return }
-        var lastDesktopSampleAt = ContinuousClock.now
         nowPlayingTickTask = Task { [weak self] in
-            while !Task.isCancelled {
-                let desktop = self?.model.nowPlayingTrack?.source.usesAccessibility == true
-                let isExpanded = self?.model.phase == .nowPlaying
-                let isPlaying = self?.model.nowPlayingTrack?.isPlaying == true
-                let tickInterval: Duration
-                if desktop, isExpanded, isPlaying {
-                    tickInterval = .milliseconds(200)
-                } else if desktop, isExpanded {
-                    // A paused desktop player only needs an occasional fallback sample to notice resume.
-                    tickInterval = .seconds(2)
-                } else {
-                    tickInterval = .seconds(1)
-                }
-                try? await Task.sleep(for: tickInterval)
+            var lastDesktopSampleAt = ContinuousClock.now
+            while !Task.isCancelled, let interval = self?.nowPlayingTickInterval {
+                try? await Task.sleep(for: interval)
                 guard !Task.isCancelled, let self else { return }
-                guard isSurfaceActive, let current = model.nowPlayingTrack else {
-                    nowPlayingTickTask = nil
-                    return
-                }
-                let stillExpanded = model.phase == .nowPlaying
-                    && (current.source.usesAccessibility || (current.isPlaying && current.duration > 0))
-                let stillCollapsedDesktop = model.isResting
-                    && model.showCollapsedLyrics
-                    && current.source.usesAccessibility
-                    && current.isPlaying
-                    && !isPreviewSurface
-                    && !appState.suppressPreferencesPersistence
-                guard stillExpanded || stillCollapsedDesktop else {
-                    nowPlayingTickTask = nil
-                    return
-                }
-                let isDesktop = current.source.usesAccessibility
-                if isDesktop && !isPreviewSurface && !appState.suppressPreferencesPersistence {
+                guard nowPlayingTickInterval != nil, let current = model.nowPlayingTrack else { break }
+                if current.source.usesAccessibility && shouldPollDesktopPlayer {
                     let sampleInterval: Duration = current.isPlaying ? .seconds(1) : .seconds(2)
                     let now = ContinuousClock.now
                     if lastDesktopSampleAt.duration(to: now) >= sampleInterval {
@@ -203,6 +186,7 @@ extension NotchIslandController {
                     updateNowPlayingClockIfNeeded(current)
                 }
             }
+            if !Task.isCancelled { self?.nowPlayingTickTask = nil }
         }
     }
 
@@ -391,18 +375,11 @@ extension NotchIslandController {
 
     func applyLoadedLyrics(_ entry: (id: MusicRecordingKey, lyrics: SongLyrics?), failed: Bool) {
         rawNowPlayingLyrics = entry
-        if let track = model.nowPlayingTrack, MusicRecordingKey(track) == entry.id {
-            observeQQMusicLyricScriptIfAvailable(for: track)
+        if let track = model.nowPlayingTrack {
+            _ = updateQQMusicLyricPreference(for: track)
         }
-        let displayedLyrics: SongLyrics? = {
-            guard let raw = entry.lyrics else { return nil }
-            if model.nowPlayingTrack?.source == .qqMusic && qqPrefersTraditionalLyrics {
-                return raw.convertingToTraditionalChinese()
-            }
-            return raw
-        }()
-        let displayedEntry = (id: entry.id, lyrics: displayedLyrics)
-        let hasTimedLyrics = displayedLyrics.map { !$0.lines.isEmpty } ?? false
+        let displayedEntry = (id: entry.id, lyrics: displayedLyrics(entry.lyrics, for: model.nowPlayingTrack))
+        let hasTimedLyrics = displayedEntry.lyrics.map { !$0.lines.isEmpty } ?? false
         let durationReady = (model.nowPlayingTrack?.duration ?? 0) > 1.0
         let shouldReleaseHold = hasTimedLyrics || durationReady
         let shouldAnimateChin = model.isResting && model.showCollapsedLyrics
@@ -420,15 +397,19 @@ extension NotchIslandController {
         syncPanelMousePassThrough()
     }
 
-    /// Automatically tracks whether QQ Music is configured for Traditional Chinese lyrics whenever
-    /// its foreground lyric table is visible, so minimizing QQ Music preserves Traditional script seamlessly.
-    func observeQQMusicLyricScriptIfAvailable(for track: NowPlayingTrack) {
+    private func displayedLyrics(_ raw: SongLyrics?, for track: NowPlayingTrack?) -> SongLyrics? {
+        guard track?.source == .qqMusic, qqPrefersTraditionalLyrics else { return raw }
+        return raw?.convertingToTraditionalChinese()
+    }
+
+    /// Learn the visible QQ script without publishing. The caller owns conversion and the UI transaction.
+    private func updateQQMusicLyricPreference(for track: NowPlayingTrack) -> Bool {
         guard track.source == .qqMusic,
               let cue = track.liveLyric,
               let rawEntry = rawNowPlayingLyrics,
               rawEntry.id == MusicRecordingKey(track),
               let rawLyrics = rawEntry.lyrics,
-              !rawLyrics.lines.isEmpty else { return }
+              !rawLyrics.lines.isEmpty else { return false }
         let elapsed = track.estimatedElapsed(at: Date())
         let nearLines: [SongLyrics.Line] = {
             if let idx = rawLyrics.frame(at: elapsed, trackDuration: track.duration)?.activeIndex {
@@ -440,17 +421,15 @@ extension NotchIslandController {
         }()
         for line in nearLines {
             if let prefersTraditional = SongLyrics.detectsTraditionalPreference(displayed: cue.text, source: line.text) {
-                if qqPrefersTraditionalLyrics != prefersTraditional {
-                    qqPrefersTraditionalLyrics = prefersTraditional
-                    if !appState.suppressPreferencesPersistence && !isPreviewSurface {
-                        UserDefaults.standard.set(prefersTraditional, forKey: Self.qqTraditionalLyricsKey)
-                    }
-                    let refreshed = prefersTraditional ? rawLyrics.convertingToTraditionalChinese() : rawLyrics
-                    model.nowPlayingLyrics = (rawEntry.id, refreshed)
+                guard qqPrefersTraditionalLyrics != prefersTraditional else { return false }
+                qqPrefersTraditionalLyrics = prefersTraditional
+                if !appState.suppressPreferencesPersistence && !isPreviewSurface {
+                    UserDefaults.standard.set(prefersTraditional, forKey: Self.qqTraditionalLyricsKey)
                 }
-                return
+                return true
             }
         }
+        return false
     }
 
     func excludedBarrierWindowIDs() -> Set<CGWindowID> {

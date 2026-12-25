@@ -1,8 +1,10 @@
 import AppKit
+import ImageIO
 import SaumCore
 
 extension NotchNowPlayingMonitor {
     nonisolated static func queryAppleMusicPositionAndArtwork() async -> (position: NowPlayingPositionSample?, artwork: NSImage?) {
+        guard !Task.isCancelled else { return (nil, nil) }
         let tempPath = (NSTemporaryDirectory() as NSString).appendingPathComponent("saum-am-art-\(UUID().uuidString).dat")
         defer { try? FileManager.default.removeItem(atPath: tempPath) }
 
@@ -13,8 +15,10 @@ extension NotchNowPlayingMonitor {
                 if (count of artworks of current track) > 0 then
                     set rawData to raw data of artwork 1 of current track
                     set fRef to open for access POSIX file "\(tempPath)" with write permission
-                    set eof fRef to 0
-                    write rawData to fRef
+                    try
+                        set eof fRef to 0
+                        write rawData to fRef
+                    end try
                     close access fRef
                 end if
             end try
@@ -22,19 +26,18 @@ extension NotchNowPlayingMonitor {
         end tell
         """
         let res = await CommandRunner.run(executable: "/usr/bin/osascript", arguments: ["-e", script], timeout: 1.8, maxOutputBytes: 1024)
-        let ok = (res.exitCode == 0 && !res.timedOut && !res.cancelled)
-        let elapsed = ok ? Double(res.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) : nil
+        guard !Task.isCancelled, !res.cancelled, !res.timedOut else { return (nil, nil) }
+        let elapsed = res.exitCode == 0 ? Double(res.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) : nil
         let pos = NowPlayingPositionSample(elapsed: elapsed, sampledAt: Date())
-        var image: NSImage?
-        if let data = try? Data(contentsOf: URL(fileURLWithPath: tempPath)),
-           data.count > 64 && data.count <= 4 * 1024 * 1024,
-           let rawImg = NSImage(data: data) {
-            image = downscaleArtwork(rawImg, maxSide: 128)
-        }
-        return (pos, image)
+        let limit = 4 * 1024 * 1024
+        guard let file = FileHandle(forReadingAtPath: tempPath) else { return (pos, nil) }
+        defer { try? file.close() }
+        guard let data = try? file.read(upToCount: limit + 1), data.count <= limit else { return (pos, nil) }
+        return (pos, downscaleArtwork(data))
     }
 
     nonisolated static func querySpotifyPositionAndArtworkURL() async -> (position: NowPlayingPositionSample?, artworkURL: URL?) {
+        guard !Task.isCancelled else { return (nil, nil) }
         let script = """
         tell application id "com.spotify.client"
             if player state is stopped then return ""
@@ -43,7 +46,7 @@ extension NotchNowPlayingMonitor {
         end tell
         """
         let res = await CommandRunner.run(executable: "/usr/bin/osascript", arguments: ["-e", script], timeout: 1.8, maxOutputBytes: 4096)
-        guard res.exitCode == 0 && !res.timedOut && !res.cancelled else { return (nil, nil) }
+        guard !Task.isCancelled, res.exitCode == 0, !res.timedOut, !res.cancelled, !res.truncated else { return (nil, nil) }
         let parts = res.stdout.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "|", maxSplits: 1)
         let pos = NowPlayingPositionSample(elapsed: parts.first.flatMap { Double($0) }, sampledAt: Date())
         let url = parts.count > 1 ? URL(string: String(parts[1])) : nil
@@ -51,18 +54,27 @@ extension NotchNowPlayingMonitor {
     }
 
     nonisolated static func downloadArtwork(url: URL, session: URLSession) async -> NSImage? {
-        guard let data = try? await DesktopMusicCatalog.data(for: URLRequest(url: url), in: session, limit: 1024 * 1024),
-              !Task.isCancelled, data.count > 64,
-              let raw = NSImage(data: data) else {
-            return nil
-        }
-        return downscaleArtwork(raw, maxSide: 128)
+        guard !Task.isCancelled, url.scheme?.lowercased() == "https", url.host?.isEmpty == false,
+              let data = try? await DesktopMusicCatalog.data(for: URLRequest(url: url), in: session, limit: 1024 * 1024) else { return nil }
+        return downscaleArtwork(data)
     }
 
-    private nonisolated static func downscaleArtwork(_ image: NSImage, maxSide: CGFloat) -> NSImage {
-        let side = max(1, Int(maxSide.rounded()))
-        let target = NSSize(width: CGFloat(side), height: CGFloat(side))
-        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+    /// Compressed byte limits alone do not bound decoded pixels. Keep only the first frame's square crop.
+    private nonisolated static func downscaleArtwork(_ data: Data) -> NSImage? {
+        let side = 128
+        let target = NSSize(width: side, height: side)
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard !Task.isCancelled, data.count > 64,
+              let source = CGImageSourceCreateWithData(data as CFData, options),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0, width <= 16_777_216 / height, !Task.isCancelled,
+              let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: side * 2
+              ] as CFDictionary), !Task.isCancelled,
               let ctx = CGContext(
                   data: nil,
                   width: side,
@@ -72,7 +84,7 @@ extension NotchNowPlayingMonitor {
                   space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
               ) else {
-            return image
+            return nil
         }
         ctx.interpolationQuality = .high
         let srcW = CGFloat(cgImage.width)
@@ -83,7 +95,7 @@ extension NotchNowPlayingMonitor {
             let h = srcH * scale
             ctx.draw(cgImage, in: CGRect(x: (target.width - w) * 0.5, y: (target.height - h) * 0.5, width: w, height: h))
         }
-        guard let scaledCG = ctx.makeImage() else { return image }
+        guard !Task.isCancelled, let scaledCG = ctx.makeImage() else { return nil }
         return NSImage(cgImage: scaledCG, size: target)
     }
 
@@ -105,16 +117,15 @@ extension NotchNowPlayingMonitor {
         guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
         let dim = 16
         var pixels = [UInt8](repeating: 0, count: dim * dim * 4)
-        guard let ctx = CGContext(
-            data: &pixels,
-            width: dim,
-            height: dim,
-            bitsPerComponent: 8,
-            bytesPerRow: dim * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return nil }
-        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: dim, height: dim))
+        let drawn = pixels.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) -> Bool in
+            guard let ctx = CGContext(
+                data: bytes.baseAddress, width: dim, height: dim, bitsPerComponent: 8, bytesPerRow: dim * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: dim, height: dim))
+            return true
+        }
+        guard drawn else { return nil }
 
         struct HueBin {
             var count: Int = 0

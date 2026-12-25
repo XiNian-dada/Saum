@@ -22,60 +22,99 @@ import SaumCore
 extension NotchNotificationMonitor {
     // MARK: - Scheme B: usernoted SQLite WAL DispatchSource (Zero Polling, Read-Only)
 
-    func startDBBackend(path dbPath: String) {
+    func refreshDBBackend() {
+        guard mode == .notificationDatabase, dbInitTask == nil else { return }
         let reader = dbReader
         let generation = dbGeneration
         dbInitTask = Task { [weak self] in
-            let baseline = await reader.read(generation: generation) { Self.readMaxRecordID(dbPath: dbPath) }
-            guard !Task.isCancelled, let self, self.mode == .notificationDatabase else { return }
-            self.dbInitTask = nil
-            self.dbHighWaterRecID = baseline
-            self.installDBFileWatchers(dbPath: dbPath)
-            self.scheduleDBIncrementalRead()
+            let path = await reader.read(generation: generation) {
+                Self.locateUserNotedDatabasePath().flatMap { Self.canOpenReadOnly($0) ? $0 : nil }
+            }
+            guard !Task.isCancelled, let self, dbGeneration == generation, mode == .notificationDatabase else { return }
+            dbInitTask = nil
+            if resolvedDBPath != path {
+                stopDBBackend()
+                resolvedDBPath = path
+            }
+            updateAccessStatus(ax: nil, db: path != nil)
+            guard let path else { return }
+            installDBFileWatchers(dbPath: path)
+            scheduleDBIncrementalRead()
         }
     }
 
-    /// Vnode sources are resumed only after both handlers exist. Each cancellation closes its own FD.
-    private func watchDBPath(
-        _ path: String,
-        events: DispatchSource.FileSystemEvent,
+    /// Only the event callbacks run on main. Opening and closing descriptors shares SQLite's serial queue.
+    private func watchDBFile(
+        _ fd: Int32,
         onEvent: @escaping @MainActor @Sendable (NotchNotificationMonitor, DispatchSource.FileSystemEvent) -> Void
     ) -> DispatchSourceFileSystemObject? {
-        let fd = Darwin.open(path, O_EVTONLY)
         guard fd >= 0 else { return nil }
         let generation = dbGeneration
+        let events: DispatchSource.FileSystemEvent = [.write, .extend, .attrib, .delete, .rename]
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: events, queue: .main)
         source.setEventHandler { [weak self, weak source] in
-            guard let self, self.dbGeneration == generation else { return }
-            onEvent(self, source?.data ?? [])
+            guard let self, let source, !source.isCancelled, self.dbGeneration == generation else { return }
+            onEvent(self, source.data)
         }
-        source.setCancelHandler { Darwin.close(fd) }
+        source.setCancelHandler { [dbReader] in dbReader.closeDescriptor(fd) }
         source.resume()
         return source
     }
 
-    func installDBFileWatchers(dbPath: String) {
-        let walPath = dbPath + "-wal"
-        dbDirSource = watchDBPath((dbPath as NSString).deletingLastPathComponent, events: [.write, .extend, .rename, .attrib]) { monitor, _ in
-            if monitor.dbWalSource == nil { monitor.attachWALWatcher(walPath: walPath) }
-            monitor.scheduleDBIncrementalRead()
-        }
-        dbFileSource = watchDBPath(dbPath, events: [.write, .extend, .attrib]) { monitor, _ in
-            monitor.scheduleDBIncrementalRead()
-        }
-        attachWALWatcher(walPath: walPath)
-    }
-
-    func attachWALWatcher(walPath: String) {
-        dbWalSource?.cancel()
-        dbWalSource = nil
-        dbWalSource = watchDBPath(walPath, events: [.write, .extend, .attrib, .delete, .rename]) { monitor, flags in
-            if flags.contains(.delete) || flags.contains(.rename) {
-                monitor.dbWalSource?.cancel()
-                monitor.dbWalSource = nil
-                monitor.attachWALWatcher(walPath: walPath)
+    private func installDBFileWatchers(dbPath: String) {
+        guard dbWatchTask == nil else { return }
+        let directory = dbDirSource == nil
+        let database = dbFileSource == nil
+        let wal = dbWalSource == nil
+        guard directory || database || wal else { return }
+        let generation = dbGeneration
+        dbWatchTask = Task { [weak self, dbReader] in
+            guard let fds = await dbReader.read(generation: generation, {
+                (
+                    directory ? Darwin.open((dbPath as NSString).deletingLastPathComponent, O_EVTONLY | O_CLOEXEC) : -1,
+                    database ? Darwin.open(dbPath, O_EVTONLY | O_CLOEXEC) : -1,
+                    wal ? Darwin.open(dbPath + "-wal", O_EVTONLY | O_CLOEXEC) : -1
+                )
+            }) else { return }
+            guard !Task.isCancelled, let self, dbGeneration == generation else {
+                for fd in [fds.0, fds.1, fds.2] where fd >= 0 { dbReader.closeDescriptor(fd) }
+                return
             }
-            monitor.scheduleDBIncrementalRead()
+            dbWatchTask = nil
+            if directory {
+                dbDirSource = watchDBFile(fds.0) { monitor, flags in
+                    if !flags.isDisjoint(with: [.rename, .delete]) {
+                        monitor.stopDBBackend()
+                        monitor.refreshDBBackend()
+                        return
+                    }
+                    monitor.installDBFileWatchers(dbPath: dbPath)
+                    monitor.scheduleDBIncrementalRead()
+                }
+            }
+            if database {
+                dbFileSource = watchDBFile(fds.1) { monitor, flags in
+                    if !flags.isDisjoint(with: [.rename, .delete]) {
+                        // A replacement database may restart rec_id. Keep watching its parent during the gap.
+                        monitor.stopDBBackend()
+                        monitor.resolvedDBPath = dbPath
+                        monitor.installDBFileWatchers(dbPath: dbPath)
+                    }
+                    monitor.scheduleDBIncrementalRead()
+                }
+            }
+            if wal {
+                dbWalSource = watchDBFile(fds.2) { monitor, flags in
+                    if !flags.isDisjoint(with: [.rename, .delete]) {
+                        monitor.dbWalSource?.cancel()
+                        monitor.dbWalSource = nil
+                        monitor.installDBFileWatchers(dbPath: dbPath)
+                    }
+                    monitor.scheduleDBIncrementalRead()
+                }
+            }
+            // Cover commits between the first read and registration, including WAL rotation.
+            if fds.1 >= 0 || fds.2 >= 0 { scheduleDBIncrementalRead() }
         }
     }
 
@@ -91,6 +130,9 @@ extension NotchNotificationMonitor {
         cancelPendingIconLoads()
         dbInitTask?.cancel()
         dbInitTask = nil
+        dbWatchTask?.cancel()
+        dbWatchTask = nil
+        resolvedDBPath = nil
         dbReadTask?.cancel()
         dbReadTask = nil
         dbPendingRescan = false
@@ -111,40 +153,58 @@ extension NotchNotificationMonitor {
             return
         }
         let generation = dbGeneration
-        dbReadTask = Task { [weak self] in
-            guard let self, !Task.isCancelled else { return }
-            defer { if !Task.isCancelled { self.dbReadTask = nil } }
-            if self.dbHighWaterRecID == nil {
-                let baseline = await self.dbReader.read(generation: generation) { Self.readMaxRecordID(dbPath: dbPath) }
-                guard !Task.isCancelled, let baseline else { return }
-                self.dbHighWaterRecID = baseline
+        dbReadTask = Task { [weak self, dbReader] in
+            defer {
+                if !Task.isCancelled, let self, self.dbGeneration == generation {
+                    self.dbReadTask = nil
+                    if self.dbPendingRescan { self.scheduleDBIncrementalRead() }
+                }
             }
-            // A vnode event can precede SQLite's commit marker. Read immediately, then
-            // recheck once after the burst. There is no timer while the database is idle.
+            guard !Task.isCancelled, self != nil else { return }
+            self?.dbPendingRescan = false
+            if self?.dbHighWaterRecID == nil {
+                let baseline = await dbReader.readWithRetry(generation: generation) { Self.readMaxRecordID(dbPath: dbPath) }
+                guard !Task.isCancelled, let baseline, self?.dbGeneration == generation else { return }
+                self?.dbHighWaterRecID = baseline
+            }
+            // A vnode event can precede SQLite's commit marker. Recheck once after each burst.
             var needsCommitCheck = true
-            while let sinceID = self.dbHighWaterRecID {
-                if self.dbPendingRescan { needsCommitCheck = true }
-                self.dbPendingRescan = false
-                let rows = await self.dbReader.read(generation: generation) {
+            while let sinceID = self?.dbHighWaterRecID, !Task.isCancelled {
+                if self?.dbPendingRescan == true { needsCommitCheck = true }
+                self?.dbPendingRescan = false
+                let rows = await dbReader.readWithRetry(generation: generation) {
                     Self.readAndParseNewRecords(dbPath: dbPath, afterRecID: sinceID)
                 }
-                guard !Task.isCancelled, let rows else { return }
+                guard !Task.isCancelled, let rows, self?.dbGeneration == generation else { return }
                 for row in rows {
-                    self.dbHighWaterRecID = row.recID
-                    if let item = row.item { self.deliverRecord(item) }
+                    guard !Task.isCancelled, let self, dbGeneration == generation else { return }
+                    dbHighWaterRecID = row.recID
+                    if let item = row.item { await deliverRecord(item, generation: generation) }
                 }
                 if rows.count == Self.dbPageSize { continue }
-                if !self.dbPendingRescan && !needsCommitCheck { break }
+                if self?.dbPendingRescan != true && !needsCommitCheck { break }
                 needsCommitCheck = false
                 try? await Task.sleep(for: .milliseconds(30))
-                guard !Task.isCancelled else { return }
             }
         }
     }
 
-    func deliverRecord(_ parsedItem: NotchNotificationItem) {
-        let bundleID = LocalAppIconLookup.normalizedBundleIdentifier(parsedItem.bundleIdentifier)
-        let appInfo = bundleID.flatMap { localizedAppInfo(for: $0) }
+    private func deliverRecord(_ parsedItem: NotchNotificationItem, generation: UInt64) async {
+        var appInfo: LocalizedAppInfo?
+        if let bundleID = LocalAppIconLookup.normalizedBundleIdentifier(parsedItem.bundleIdentifier) {
+            let key = bundleID.lowercased()
+            if let cached = localizedAppCache.get(key) {
+                appInfo = cached
+            } else {
+                appInfo = await dbReader.read(generation: generation) {
+                    let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+                    let name = url.map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") }
+                    return LocalizedAppInfo(url: url, name: name)
+                }
+                guard !Task.isCancelled, dbGeneration == generation else { return }
+                if let appInfo { localizedAppCache.set(key, value: appInfo) }
+            }
+        }
         let item = localizedNotificationItem(
             parsedItem,
             localizedName: appInfo?.name,
@@ -152,24 +212,10 @@ extension NotchNotificationMonitor {
         )
         let key = Self.iconCacheKey(bundleIdentifier: item.bundleIdentifier, appName: item.appName)
         let cached = iconCache.get(key)
-        // Text can be shown with the built-in placeholder, keeping cold icon loading off the UI executor.
         onNotificationReceived?(item, cached, nil)
-        if cached == nil {
+        if cached == nil, dbGeneration == generation {
             loadNotificationIcon(for: item, key: key, knownURL: appInfo?.url)
         }
-    }
-
-    private func localizedAppInfo(for bundleID: String) -> LocalizedAppInfo {
-        let key = bundleID.lowercased()
-        if let cached = localizedAppCache.get(key) { return cached }
-        let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
-        let name = url.map {
-            FileManager.default.displayName(atPath: $0.path)
-                .replacingOccurrences(of: ".app", with: "")
-        }
-        let result = LocalizedAppInfo(url: url, name: name)
-        localizedAppCache.set(key, value: result)
-        return result
     }
 
     private func localizedNotificationItem(
@@ -255,6 +301,8 @@ extension NotchNotificationMonitor {
     }
 
     nonisolated static let dbPageSize = 8
+    private nonisolated static let maxPayloadBytes = 512 * 1024
+    private nonisolated static let maxIdentifierBytes = 1024
 
     struct RawDBRecord: Sendable {
         let recID: Int64
@@ -270,11 +318,23 @@ extension NotchNotificationMonitor {
 
     final class DBReader: Sendable {
         let generation = OSAllocatedUnfairLock(initialState: UInt64(0))
-        private let queue = DispatchQueue(label: "com.leeinx.saum.notch.usernoted", qos: .userInitiated)
+        private static let queue = DispatchQueue(label: "com.leeinx.saum.notch.usernoted", qos: .userInitiated)
+
+        func closeDescriptor(_ fd: Int32) {
+            Self.queue.async { Darwin.close(fd) }
+        }
+
+        func readWithRetry<Result: Sendable>(generation: UInt64, _ operation: @escaping @Sendable () -> Result?) async -> Result? {
+            if let value = await read(generation: generation, operation) { return value }
+            guard !Task.isCancelled, self.generation.withLock({ $0 == generation }) else { return nil }
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return nil }
+            return await read(generation: generation, operation)
+        }
 
         func read<Result: Sendable>(generation: UInt64, _ read: @escaping @Sendable () -> Result?) async -> Result? {
             await withCheckedContinuation { continuation in
-                queue.async { [self] in
+                Self.queue.async { [self] in
                     // A stopped source may have already queued a read behind another SQLite operation.
                     guard self.generation.withLock({ $0 == generation }) else {
                         continuation.resume(returning: nil)
@@ -290,7 +350,7 @@ extension NotchNotificationMonitor {
     /// SQLite must see WAL commits normally. Immutable mode, checkpoints and journal-mode changes
     /// would either hide new notifications or interfere with the system writer. The serial DBReader
     /// confines each NOMUTEX connection, and the bounded busy timeout keeps contention short.
-    private nonisolated static func withNotificationDatabase<T>(_ path: String, read: (OpaquePointer) -> T) -> T? {
+    private nonisolated static func withNotificationDatabase<T>(_ path: String, read: (OpaquePointer) -> T?) -> T? {
         var db: OpaquePointer?
         guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK,
               let db else {
@@ -298,13 +358,13 @@ extension NotchNotificationMonitor {
             return nil
         }
         defer { sqlite3_close(db) }
-        sqlite3_busy_timeout(db, 150)
+        guard sqlite3_busy_timeout(db, 150) == SQLITE_OK else { return nil }
         return read(db)
     }
 
     /// Finalizes both successful and failed preparations before the connection is closed.
     private nonisolated static func withNotificationStatement<T>(
-        _ db: OpaquePointer, sql: String, read: (OpaquePointer) -> T
+        _ db: OpaquePointer, sql: String, read: (OpaquePointer) -> T?
     ) -> T? {
         var statement: OpaquePointer?
         defer { if let statement { sqlite3_finalize(statement) } }
@@ -316,16 +376,19 @@ extension NotchNotificationMonitor {
         withNotificationDatabase(dbPath) { db in
             withNotificationStatement(db, sql: "SELECT COALESCE(MAX(rec_id), 0) FROM record") { statement in
                 sqlite3_step(statement) == SQLITE_ROW ? sqlite3_column_int64(statement, 0) : nil
-            } ?? nil
-        } ?? nil
+            }
+        }
     }
 
-    nonisolated static func readNewRecords(dbPath: String, afterRecID: Int64) -> [RawDBRecord] {
+    nonisolated static func readNewRecords(dbPath: String, afterRecID: Int64) -> [RawDBRecord]? {
         withNotificationDatabase(dbPath) { db in
-            // Older schemas omit delivered_date. Preparation failure selects the compatible query.
+            var prepared = false
             func records(deliveredColumn: String) -> [RawDBRecord]? {
                 let sql = """
-                SELECT r.rec_id, a.identifier, r.data, \(deliveredColumn)
+                SELECT r.rec_id,
+                       CASE WHEN length(CAST(a.identifier AS BLOB)) BETWEEN 1 AND \(maxIdentifierBytes) THEN a.identifier END,
+                       CASE WHEN length(r.data) BETWEEN 1 AND \(maxPayloadBytes) THEN r.data END,
+                       \(deliveredColumn)
                 FROM record r
                 LEFT JOIN app a ON r.app_id = a.app_id
                 WHERE r.rec_id > ?
@@ -333,31 +396,41 @@ extension NotchNotificationMonitor {
                 LIMIT \(dbPageSize)
                 """
                 return withNotificationStatement(db, sql: sql) { statement in
-                    sqlite3_bind_int64(statement, 1, afterRecID)
+                    prepared = true
+                    guard sqlite3_bind_int64(statement, 1, afterRecID) == SQLITE_OK else { return nil }
                     var results: [RawDBRecord] = []
-                    while sqlite3_step(statement) == SQLITE_ROW {
+                    while true {
+                        let status = sqlite3_step(statement)
+                        if status == SQLITE_DONE { return results }
+                        guard status == SQLITE_ROW else { return nil }
+                        // Keep the ID even for oversized or malformed payloads so pagination always advances.
+                        let identifierLength = Int(sqlite3_column_bytes(statement, 1))
+                        let identifier = (1...maxIdentifierBytes).contains(identifierLength)
+                            ? sqlite3_column_text(statement, 1).map { String(decoding: UnsafeBufferPointer(start: $0, count: identifierLength), as: UTF8.self) } : nil
                         let blobLength = Int(sqlite3_column_bytes(statement, 2))
-                        let data = (1...512 * 1024).contains(blobLength)
+                        let data = (1...maxPayloadBytes).contains(blobLength)
                             ? sqlite3_column_blob(statement, 2).map { Data(bytes: $0, count: blobLength) } : nil
                         results.append(RawDBRecord(
                             recID: sqlite3_column_int64(statement, 0),
-                            appIdentifier: sqlite3_column_text(statement, 1).map { String(cString: $0) },
+                            appIdentifier: identifier,
                             data: data,
                             deliveredDate: sqlite3_column_type(statement, 3) == SQLITE_NULL ? nil : sqlite3_column_double(statement, 3)
                         ))
                     }
-                    return results
                 }
             }
-            return records(deliveredColumn: "r.delivered_date") ?? records(deliveredColumn: "NULL") ?? []
-        } ?? []
+            let rows = records(deliveredColumn: "r.delivered_date")
+            // Only a schema error during preparation can indicate the older table format.
+            guard !prepared, sqlite3_errcode(db) == SQLITE_ERROR else { return rows }
+            return records(deliveredColumn: "NULL")
+        }
     }
 
     nonisolated static func readAndParseNewRecords(
         dbPath: String,
         afterRecID: Int64
-    ) -> [ParsedDBRecord] {
-        readNewRecords(dbPath: dbPath, afterRecID: afterRecID).map { row in
+    ) -> [ParsedDBRecord]? {
+        readNewRecords(dbPath: dbPath, afterRecID: afterRecID)?.map { row in
             let item = row.data.flatMap { data in
                 UserNotedRecordParser.parseRecordPayload(
                     recordID: row.recID,
@@ -394,7 +467,7 @@ extension NotchNotificationMonitor {
     }
 
     nonisolated static func canOpenReadOnly(_ path: String) -> Bool {
-        let fd = Darwin.open(path, O_RDONLY)
+        let fd = Darwin.open(path, O_RDONLY | O_CLOEXEC)
         guard fd >= 0 else { return false }
         Darwin.close(fd)
         return true

@@ -8,19 +8,7 @@ extension AppState {
     // MARK: - Private Polling & Enforcement
     func startLoops() {
         registerSleepWakeObservers()
-        vitalsTask = Task { [weak self] in
-            guard let self else { return }
-            // Zero-SMC CPU tick baseline warmup.
-            _ = await self.vitalsSampler.sample(includeThermalPower: false, lightweightClosedMode: true)
-            try? await Task.sleep(for: .milliseconds(250))
-            while !Task.isCancelled {
-                let sleepingClosed = self.isDisplaySleeping && !self.isPopoverOpen
-                if !sleepingClosed || self.requiresSleepHardwareSafetyCheck { await self.refreshVitalsOnce() }
-                let interval: Duration = sleepingClosed ? (self.requiresSleepHardwareSafetyCheck ? .seconds(30) : .seconds(15))
-                    : (self.isPopoverOpen ? .milliseconds(2500) : .seconds(4))
-                try? await Task.sleep(for: interval)
-            }
-        }
+        rescheduleVitalsLoop(warmUp: true)
         rescheduleProcessLoop()
         rescheduleAuditLoop()
     }
@@ -55,37 +43,37 @@ extension AppState {
             }
         }
     }
-    func rescheduleProcessLoop() {
+    func rescheduleProcessLoop(afterWake: Bool = false) {
         processTask?.cancel()
+        guard !isDisplaySleeping else { return }
+        let earliestSample = afterWake ? Date() : Date.distantPast
         processTask = Task { [weak self] in
-            guard let self else { return }
+            guard let self, !self.isDisplaySleeping else { return }
             if self.isPopoverOpen {
-                // Always let the 0.20s popover entrance animation settle, and respect a 5s freshness cooldown
-                // (unless the UI process list was reclaimed while idle-closed).
-                if !self.processTreeRoots.isEmpty, let last = self.lastFullProcessSampleAt {
-                    let age = Date().timeIntervalSince(last)
-                    let waitMs = age < 5.0 ? max(360, Int((5.0 - age) * 1000)) : 360
-                    try? await Task.sleep(for: .milliseconds(waitMs))
-                } else {
-                    try? await Task.sleep(for: .milliseconds(220))
-                }
-                while !Task.isCancelled && self.isPopoverOpen {
+                let entranceDelay = afterWake || self.processTreeRoots.isEmpty ? 0.22 : max(0.36, self.fullProcessDelay(cadence: 5))
+                try? await Task.sleep(for: .seconds(entranceDelay))
+                while !Task.isCancelled && self.isPopoverOpen && !self.isDisplaySleeping {
+                    let cadence: TimeInterval = self.selectedTab == .processes ? 4 : 6
                     if self.hasActiveFullProcessConsumer {
+                        // A tab or explicit refresh may have completed while the periodic loop slept.
+                        let remaining = self.fullProcessDelay(cadence: cadence, since: earliestSample)
+                        if remaining > 0 {
+                            try? await Task.sleep(for: .seconds(remaining))
+                            continue
+                        }
                         if !self.processTreeRoots.isEmpty && self.isProcessSearchActivelyEditing {
                             try? await Task.sleep(for: .milliseconds(500))
                             continue
                         }
                         await self.requestFullProcessRefresh(force: false)
                     }
-                    let interval: Duration = (self.selectedTab == .processes) ? .seconds(4) : .seconds(6)
-                    try? await Task.sleep(for: interval)
+                    try? await Task.sleep(for: .seconds(cadence))
                 }
             } else {
                 // Background closed state: lightweight zero-fork `proc_pid_rusage` check
                 // stays responsive to hot processes while reducing idle scans.
-                while !Task.isCancelled && !self.isPopoverOpen {
-                    let interval: Duration = self.isDisplaySleeping ? .seconds(16)
-                        : (self.backgroundUserProcesses.isEmpty ? .seconds(12) : .seconds(8))
+                while !Task.isCancelled && !self.isPopoverOpen && !self.isDisplaySleeping {
+                    let interval: Duration = self.backgroundUserProcesses.isEmpty ? .seconds(12) : .seconds(8)
                     try? await Task.sleep(for: interval)
                     guard !Task.isCancelled && !self.isPopoverOpen else { break }
                     if !self.isDisplaySleeping { await self.refreshLightweightProcessesOnce() }
@@ -93,28 +81,45 @@ extension AppState {
             }
         }
     }
+    private func fullProcessDelay(cadence: TimeInterval, since earliest: Date = .distantPast) -> TimeInterval {
+        guard !processTreeRoots.isEmpty, let lastFullProcessSampleAt, lastFullProcessSampleAt >= earliest else { return 0 }
+        let age = Date().timeIntervalSince(lastFullProcessSampleAt)
+        return age >= 0 ? max(0, cadence - age) : 0
+    }
     var requiresSleepHardwareSafetyCheck: Bool {
-        hardwareControlEnabled && (prefs.fanAutoCurveEnabled || prefs.chargeLimitEnabled || isTopUpActive || isDischargeActive)
+        hardwareControlEnabled && (prefs.fanAutoCurveEnabled || hasManualFans || prefs.chargeLimitEnabled
+            || isTopUpActive || isDischargeActive || hasActiveBatteryOverride || keepAwakeState != nil)
     }
     private func registerSleepWakeObservers() {
         guard sleepWakeObservers.isEmpty else { return }
+        isDisplaySleeping = CGDisplayIsAsleep(CGMainDisplayID()) != 0
         let center = NSWorkspace.shared.notificationCenter
         let events: [(Notification.Name, Bool)] = [(NSWorkspace.screensDidSleepNotification, false),
             (NSWorkspace.willSleepNotification, false), (NSWorkspace.screensDidWakeNotification, true),
             (NSWorkspace.didWakeNotification, true)]
         sleepWakeObservers = events.map { name, wake in center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.handleDisplaySleepChange(isWake: wake) }
+            Task { @MainActor [weak self] in
+                if name == NSWorkspace.didWakeNotification && CGDisplayIsAsleep(CGMainDisplayID()) != 0 { return }
+                self?.handleDisplaySleepChange(isWake: wake)
+            }
         } }
     }
     private func handleDisplaySleepChange(isWake: Bool) {
+        let sleeping = !isWake
+        guard isDisplaySleeping != sleeping else { return }
+        isDisplaySleeping = sleeping
         guard isWake else {
-            isDisplaySleeping = true
+            processTask?.cancel()
+            pendingTabRefreshTask?.cancel()
+            pendingVitalsRefreshTask?.cancel()
+            pendingVitalsRefresh = false
+            inFlightFullProcessTask?.cancel()
+            inFlightFullProcessTask = nil
             return
         }
-        guard isDisplaySleeping else { return }
-        isDisplaySleeping = false
-        rescheduleProcessLoop()
-        Task { await refreshVitalsOnce() }
+        guard vitalsTask?.isCancelled == false else { return }
+        rescheduleVitalsLoop(warmUp: false)
+        rescheduleProcessLoop(afterWake: true)
     }
     func batteryDecision(
         for battery: BatteryTelemetry, limitEnabled: Bool, topUp: Bool? = nil
@@ -299,25 +304,23 @@ extension AppState {
     }
 
     func scheduleFullProcessRefreshIfStale(delayMs: Int) {
-        guard motionBindings?.pausesForegroundTelemetry != true else { return }
+        guard !isDisplaySleeping, motionBindings?.pausesForegroundTelemetry != true else { return }
         if selectedTab == .battery { recomputeHighEnergyApps() }
-        let stale = processTreeRoots.isEmpty || (lastFullProcessSampleAt.map { Date().timeIntervalSince($0) > 5.5 } ?? true)
-        guard stale else { return }
+        guard fullProcessDelay(cadence: 5.5) == 0 else { return }
 
         pendingTabRefreshTask?.cancel()
         pendingTabRefreshTask = Task { [weak self] in
             if delayMs > 0 { try? await Task.sleep(for: .milliseconds(delayMs)) }
-            guard !Task.isCancelled, let self,
+            guard !Task.isCancelled, let self, !self.isDisplaySleeping,
                   self.motionBindings?.pausesForegroundTelemetry != true,
-                  self.hasActiveFullProcessConsumer else { return }
-            let stillStale = self.processTreeRoots.isEmpty
-                || (self.lastFullProcessSampleAt.map { Date().timeIntervalSince($0) > 5.0 } ?? true)
-            if stillStale { await self.requestFullProcessRefresh(force: false) }
+                  self.hasActiveFullProcessConsumer, self.fullProcessDelay(cadence: 5) == 0 else { return }
+            await self.requestFullProcessRefresh(force: false)
         }
     }
 
     func requestFullProcessRefresh(force: Bool, bypassPopoverGuard: Bool = false) async {
-        if !bypassPopoverGuard && (!isPopoverOpen || motionBindings?.pausesForegroundTelemetry == true) { return }
+        guard !Task.isCancelled else { return }
+        if !bypassPopoverGuard && (isDisplaySleeping || !isPopoverOpen || motionBindings?.pausesForegroundTelemetry == true) { return }
         if !force && !bypassPopoverGuard && !processTreeRoots.isEmpty && isProcessSearchActivelyEditing { return }
         if !force, let inFlight = inFlightFullProcessTask {
             await inFlight.value
@@ -328,7 +331,7 @@ extension AppState {
         let token = commitGuard.beginFullSample()
         inFlightFullProcessRequestID = token.requestID
         let task = Task { [weak self] in
-            guard let self else { return }
+            guard let self, self.inFlightFullProcessRequestID == token.requestID else { return }
             self.isSamplingProcesses = true
             defer {
                 if self.inFlightFullProcessRequestID == token.requestID {
@@ -337,34 +340,31 @@ extension AppState {
                 }
             }
 
+            guard !Task.isCancelled, bypassPopoverGuard || !self.isDisplaySleeping else { return }
             let outcome = await self.processMonitor.sampleFullProcessesOutcome()
             guard !Task.isCancelled,
                   bypassPopoverGuard || self.motionBindings?.pausesForegroundTelemetry != true else { return }
 
             switch outcome {
             case .complete(let full):
-                var computed: (
-                    tree: (roots: [ProcessNode], ancestorChainByPID: [Int32: [ProcessEntry]]),
-                    sortedFlat: [ProcessEntry],
-                    derived: DerivedProcessDisplay?
-                )?
+                var computed: BuiltProcessTree?
                 var builtSortRevision: UInt64 = 0
                 var builtDisplayInputRevision: UInt64 = 0
+                var builtHoverOrder: ProcessHoverOrder?
 
                 for _ in 0..<3 {
                     let sortRev = self.commitGuard.sortRevision
                     let displayRev = self.commitGuard.displayInputRevision
                     let inputs = self.captureProcessDisplayInputs()
                     let shouldDeriveDisplay = bypassPopoverGuard || (self.selectedTab == .processes)
-                    let built = await Task.detached(priority: .userInitiated) {
-                        Self.buildTreeAndDeriveDisplay(from: full, inputs: inputs, includeDisplay: shouldDeriveDisplay)
-                    }.value
-                    guard !Task.isCancelled,
+                    let built = await Self.buildTreeAndDeriveDisplay(from: full, inputs: inputs, includeDisplay: shouldDeriveDisplay)
+                    guard let built, !Task.isCancelled,
                           bypassPopoverGuard || self.motionBindings?.pausesForegroundTelemetry != true else { return }
 
                     computed = built
                     builtSortRevision = sortRev
                     builtDisplayInputRevision = displayRev
+                    builtHoverOrder = inputs.hoverOrder
                     if self.commitGuard.sortRevision == sortRev {
                         break
                     }
@@ -391,13 +391,16 @@ extension AppState {
                 self.processTreeRoots = finalComputed.tree.roots
                 self.ancestorChainByPID = finalComputed.tree.ancestorChainByPID
                 self.lastFullProcessSampleAt = Date()
-                self.pruneExitedForceKillTargets(livePIDs: Set(full.map(\.pid)))
+                let livePIDs = Set(full.lazy.map(\.pid))
+                self.pruneExitedForceKillTargets(livePIDs: livePIDs)
+                let hoverStillCurrent = builtHoverOrder == self.processHoverOrder
+                self.pruneProcessHoverOrder(livePIDs: livePIDs)
 
                 if !sortStillCurrent {
                     // Sort mode kept flipping during retries: schedule a clean rebuild against the committed snapshot.
                     self.rebuildProcessTree()
                 } else if let derived = finalComputed.derived {
-                    if self.commitGuard.canCommitBundledDisplay(displayInputRevision: builtDisplayInputRevision) {
+                    if hoverStillCurrent, self.commitGuard.canCommitBundledDisplay(displayInputRevision: builtDisplayInputRevision) {
                         self.commitBundledProcessDisplay(derived, revision: builtDisplayInputRevision)
                     } else {
                         self.scheduleProcessDisplayDerivation(debounceMs: 0)
@@ -423,13 +426,17 @@ extension AppState {
     }
 
     func refreshLightweightProcessesOnce() async {
-        guard motionBindings?.pausesForegroundTelemetry != true else { return }
-        guard !isSamplingProcesses else { return }
+        guard !Task.isCancelled, !isDisplaySleeping, !isPopoverOpen, motionBindings?.pausesForegroundTelemetry != true,
+              !isSamplingProcesses, inFlightFullProcessTask == nil else { return }
+        let requestID = inFlightFullProcessRequestID
         isSamplingProcesses = true
-        defer { isSamplingProcesses = false }
+        defer {
+            if requestID == inFlightFullProcessRequestID { isSamplingProcesses = false }
+        }
 
         let light = await processMonitor.sampleLightweightUserProcesses()
-        guard motionBindings?.pausesForegroundTelemetry != true else { return }
+        guard !Task.isCancelled, !isDisplaySleeping, !isPopoverOpen, requestID == inFlightFullProcessRequestID,
+              motionBindings?.pausesForegroundTelemetry != true else { return }
         self.backgroundUserProcesses = light
         self.backgroundProcessSnapshot = .sampled(light, Date())
         self.recentActivity.recordProcesses(light, at: Date())
@@ -485,25 +492,39 @@ extension AppState {
         )
     }
 
+    private typealias BuiltProcessTree = (
+        tree: (roots: [ProcessNode], ancestorChainByPID: [Int32: [ProcessEntry]]),
+        sortedFlat: [ProcessEntry],
+        derived: DerivedProcessDisplay?
+    )
+
     private nonisolated static func buildTreeAndDeriveDisplay(
         from entries: [ProcessEntry],
         inputs: ProcessDisplayInputs,
         includeDisplay: Bool = true
-    ) -> (
-        tree: (roots: [ProcessNode], ancestorChainByPID: [Int32: [ProcessEntry]]),
-        sortedFlat: [ProcessEntry],
-        derived: DerivedProcessDisplay?
-    ) {
-        let tree = ProcessTreeBuilder.buildTree(from: entries, sortByCPU: inputs.sortByCPU)
-        let sortedFlat = ProcessTreeBuilder.sortFlatEntries(entries, sortByCPU: inputs.sortByCPU)
-        let derived: DerivedProcessDisplay? = includeDisplay ? deriveProcessDisplay(
-            inputs: inputs,
-            roots: tree.roots,
-            flatEntries: sortedFlat,
-            flatEntriesArePresorted: true,
-            ancestorChainByPID: tree.ancestorChainByPID
-        ) : nil
-        return (tree, sortedFlat, derived)
+    ) async -> BuiltProcessTree? {
+        guard !Task.isCancelled else { return nil }
+        let worker = Task.detached(priority: .userInitiated) { () -> BuiltProcessTree? in
+            guard !Task.isCancelled else { return nil }
+            let tree = ProcessTreeBuilder.buildTree(from: entries, sortByCPU: inputs.sortByCPU)
+            guard !Task.isCancelled else { return nil }
+            let sortedFlat = ProcessTreeBuilder.sortFlatEntries(entries, sortByCPU: inputs.sortByCPU)
+            guard !Task.isCancelled else { return nil }
+            let derived = includeDisplay ? deriveProcessDisplay(
+                inputs: inputs,
+                roots: tree.roots,
+                flatEntries: sortedFlat,
+                ancestorChainByPID: tree.ancestorChainByPID,
+                shouldCancel: { Task.isCancelled }
+            ) : nil
+            guard !Task.isCancelled else { return nil }
+            return (tree, sortedFlat, derived)
+        }
+        return await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
     }
 
     private static func milliseconds(from duration: Duration) -> Double {
@@ -526,6 +547,7 @@ extension AppState {
         ProcessDisplayDerivationFlight.cancel(for: self)
         let entries = topProcesses
         guard !entries.isEmpty else {
+            inFlightTreeRebuildTask = nil
             let token = commitGuard.beginSortRebuild()
             _ = commitGuard.commitSortRebuild(token: token)
             commitGuard.markBundledDisplayCommitted(displayInputRevision: token.displayInputRevision)
@@ -536,10 +558,8 @@ extension AppState {
         let token = commitGuard.beginSortRebuild()
 
         inFlightTreeRebuildTask = Task { [weak self] in
-            let computed = await Task.detached(priority: .userInitiated) {
-                Self.buildTreeAndDeriveDisplay(from: entries, inputs: inputs, includeDisplay: true)
-            }.value
-            guard !Task.isCancelled,
+            let computed = await Self.buildTreeAndDeriveDisplay(from: entries, inputs: inputs)
+            guard let computed, !Task.isCancelled,
                   let self,
                   self.commitGuard.commitSortRebuild(token: token) else {
                 return
@@ -548,7 +568,7 @@ extension AppState {
             self.topProcesses = computed.sortedFlat
             self.processTreeRoots = computed.tree.roots
             self.ancestorChainByPID = computed.tree.ancestorChainByPID
-            if let derived = computed.derived,
+            if let derived = computed.derived, inputs.hoverOrder == self.processHoverOrder,
                self.commitGuard.canCommitBundledDisplay(displayInputRevision: token.displayInputRevision) {
                 self.commitBundledProcessDisplay(derived, revision: token.displayInputRevision)
             } else {
@@ -659,6 +679,12 @@ extension AppState {
                 guard let latest = flights.pending.removeValue(forKey: id) else { return }
                 request = latest
             }
+        }
+    }
+
+    func refreshPendingDerivationForHover() {
+        if ProcessDisplayDerivationFlight.isActive(for: self) {
+            scheduleProcessDisplayDerivation(debounceMs: 0)
         }
     }
 
