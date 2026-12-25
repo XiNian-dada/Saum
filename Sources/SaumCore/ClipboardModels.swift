@@ -159,6 +159,18 @@ public struct ClipboardItem: Identifiable, Codable, Equatable, Sendable {
                      paths: normalized, sourceName: sourceAppName, sourceID: sourceAppBundleID, now: now)
     }
 
+    public static func makeNormalizedSearchText(
+        textContent: String?,
+        previewText: String,
+        filePaths: [String],
+        sourceAppName: String?,
+        sourceAppBundleID: String?
+    ) -> String {
+        ([textContent ?? previewText] + filePaths + [sourceAppName ?? "", sourceAppBundleID ?? ""])
+            .joined(separator: " ")
+            .lowercased()
+    }
+
     private static func build(
         kind: ClipboardItemKind, data: Data, text: String? = nil, preview: String, paths: [String] = [],
         color: String? = nil, imageExtension: String? = nil, width: Int? = nil, height: Int? = nil,
@@ -167,7 +179,13 @@ public struct ClipboardItem: Identifiable, Codable, Equatable, Sendable {
         let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         let boundedPreview = preview.prefix(1_024)
         let singleLine = boundedPreview.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        let search = ([text ?? preview] + paths + [sourceName ?? "", sourceID ?? ""]).joined(separator: " ").lowercased()
+        let search = makeNormalizedSearchText(
+            textContent: text,
+            previewText: preview,
+            filePaths: paths,
+            sourceAppName: sourceName,
+            sourceAppBundleID: sourceID
+        )
         return ClipboardItem(id: UUID(), kind: kind, createdAt: now, lastUsedAt: now, isPinned: false,
                              sourceAppName: sourceName, sourceAppBundleID: sourceID, textContent: text,
                              previewText: String(singleLine.prefix(240)), normalizedSearchText: search, filePaths: paths,
@@ -255,23 +273,55 @@ public enum ClipboardCaptureLimits {
 }
 
 public enum ClipboardSearchEngine {
+    private enum ASCIIMatchResult {
+        case matched(Int)
+        case noMatch
+        case fallback
+    }
+
+    public static func searchWords(from query: String) -> [String] {
+        query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+    }
+
+    public static func matchScore(words: [String], in text: String) -> Int? {
+        guard !words.isEmpty else { return 0 }
+        switch matchScoreASCII(words: words, in: text) {
+        case .matched(let score):
+            return score
+        case .noMatch:
+            return nil
+        case .fallback:
+            break
+        }
+        var score = 0
+        for word in words {
+            guard let value = matchGrapheme(word, in: text) else { return nil }
+            score += value
+        }
+        return score
+    }
+
     public static func filter(_ items: [ClipboardItem], query: String, category: ClipboardFilterCategory) -> [ClipboardItem] {
-        let words = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        let words = searchWords(from: query)
         if words.isEmpty {
             return items.filter { matches($0, category: category) }.sorted { precedes($0, $1) }
         }
         return items.compactMap { item -> (ClipboardItem, Int)? in
-            guard matches(item, category: category) else { return nil }
-            var score = 0
-            let searchText = item.normalizedSearchText
-            for word in words {
-                guard let value = match(word, in: searchText) else { return nil }
-                score += value
-            }
+            guard matches(item, category: category),
+                  let score = matchScore(words: words, in: item.normalizedSearchText) else { return nil }
             return (item, score)
         }.sorted { left, right in
             precedes(left.0, right.0, leftScore: left.1, rightScore: right.1)
         }.map(\.0)
+    }
+
+    public static func uuidPrecedes(_ lhs: UUID, _ rhs: UUID) -> Bool {
+        withUnsafeBytes(of: lhs.uuid) { left in
+            withUnsafeBytes(of: rhs.uuid) { right in
+                guard let lBase = left.baseAddress, let rBase = right.baseAddress else { return false }
+                return memcmp(lBase, rBase, 16) < 0
+            }
+        }
     }
 
     private static func matches(_ item: ClipboardItem, category: ClipboardFilterCategory) -> Bool {
@@ -290,16 +340,69 @@ public enum ClipboardSearchEngine {
         return uuidPrecedes(left.id, right.id)
     }
 
-    private static func uuidPrecedes(_ lhs: UUID, _ rhs: UUID) -> Bool {
-        withUnsafeBytes(of: lhs.uuid) { left in
-            withUnsafeBytes(of: rhs.uuid) { right in
-                guard let lBase = left.baseAddress, let rBase = right.baseAddress else { return false }
-                return memcmp(lBase, rBase, 16) < 0
+    private static func matchScoreASCII(words: [String], in text: String) -> ASCIIMatchResult {
+        text.utf8.withContiguousStorageIfAvailable { textBytes in
+            guard isASCII(textBytes) else { return .fallback }
+            var total = 0
+            for word in words {
+                let wordOutcome: ASCIIMatchResult = word.utf8.withContiguousStorageIfAvailable { wordBytes in
+                    guard isSearchableASCIIWord(wordBytes) else { return .fallback }
+                    guard let value = matchASCII(wordBytes, in: textBytes) else { return .noMatch }
+                    return .matched(value)
+                } ?? .fallback
+                switch wordOutcome {
+                case .matched(let value):
+                    total += value
+                case .noMatch:
+                    return .noMatch
+                case .fallback:
+                    return .fallback
+                }
             }
-        }
+            return .matched(total)
+        } ?? .fallback
     }
 
-    private static func match(_ word: String, in text: String) -> Int? {
+    private static func isASCII(_ bytes: UnsafeBufferPointer<UInt8>) -> Bool {
+        for byte in bytes where byte >= 0x80 {
+            return false
+        }
+        return true
+    }
+
+    private static func isSearchableASCIIWord(_ bytes: UnsafeBufferPointer<UInt8>) -> Bool {
+        for byte in bytes where byte >= 0x80 || byte == 0x0A || byte == 0x0D {
+            return false
+        }
+        return true
+    }
+
+    private static func matchASCII(
+        _ word: UnsafeBufferPointer<UInt8>,
+        in text: UnsafeBufferPointer<UInt8>
+    ) -> Int? {
+        guard !word.isEmpty else { return 100 }
+        guard let wordBase = word.baseAddress,
+              let textBase = text.baseAddress,
+              text.count >= word.count else {
+            return nil
+        }
+        if memcmp(textBase, wordBase, word.count) == 0 { return 100 }
+        if memmem(textBase, text.count, wordBase, word.count) != nil { return 60 }
+        let rawBase = UnsafeRawPointer(textBase)
+        var offset = 0
+        for byte in word {
+            let remaining = text.count - offset
+            guard remaining > 0,
+                  let found = memchr(textBase.advanced(by: offset), Int32(byte), remaining) else {
+                return nil
+            }
+            offset = rawBase.distance(to: found) + 1
+        }
+        return 10
+    }
+
+    private static func matchGrapheme(_ word: String, in text: String) -> Int? {
         if text.hasPrefix(word) { return 100 }
         if text.contains(word) { return 60 }
         var cursor = text.startIndex

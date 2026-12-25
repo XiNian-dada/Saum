@@ -21,6 +21,8 @@ public struct ClipboardIngestionBoundary: Sendable {
 /// Troubleshooting: inspect mutation and reload results separately because a committed change can outlive a failed refresh.
 public protocol ClipboardHistoryStoring: Sendable {
     func loadRecentSummaries(limit: Int) async throws -> [ClipboardItem]
+    func loadPanelSummaries(unpinnedLimit: Int) async throws -> [ClipboardItem]
+    func searchSummaries(query: String, category: ClipboardFilterCategory) async throws -> [ClipboardItem]
     func delete(id: UUID) async throws
     func clearUnpinned() async throws
     func clearAll() async throws
@@ -181,13 +183,20 @@ public final class ClipboardOperationCoordinator {
         }
         loadGeneration &+= 1
         let generation = loadGeneration
-        // One lookahead row distinguishes a complete short history from a prefix.
-        let requested = scope == .firstPage ? min(limit, ClipboardHistoryOperationState.residentCount + 1) : limit
+        let loadedFirstPage = scope == .firstPage
         do {
-            let rows = try await store.loadRecentSummaries(limit: requested)
+            let rows: [ClipboardItem]
+            if loadedFirstPage {
+                // One lookahead row distinguishes a complete short history from a prefix.
+                rows = try await store.loadRecentSummaries(
+                    limit: ClipboardHistoryOperationState.residentCount + 1
+                )
+            } else {
+                rows = try await store.loadPanelSummaries(unpinnedLimit: max(0, limit))
+            }
             guard generation == loadGeneration else { return false }
             state.loadSucceeded(rows, preservingError: preservingErrorOnSuccess || lastFailedMutation != nil)
-            if scope == .firstPage || requested < limit { state.retainFirstPage() }
+            if scope == .firstPage || loadedFirstPage { state.retainFirstPage() }
             return true
         } catch {
             guard generation == loadGeneration else { return false }

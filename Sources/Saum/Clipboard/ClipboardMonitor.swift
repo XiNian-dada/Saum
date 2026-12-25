@@ -21,6 +21,14 @@ final class ClipboardMonitor {
     private(set) var hasVerifiedStoreContents = false
     private(set) var isMonitoring = false
     private(set) var isLoadingHistory = false
+    private(set) var historyRevision: UInt64 = 0
+    private(set) var canUndoDelete = false
+
+    private struct PendingClipboardUndo {
+        let token: UUID
+        let item: ClipboardItem
+        let imageData: Data?
+    }
 
     private var currentPrefs = UserPreferences()
     private let store: ClipboardHistoryStore
@@ -34,6 +42,9 @@ final class ClipboardMonitor {
     private var startTask: Task<Void, Never>?
     private var ingestTask: Task<Void, Never>?
     private var historyClearTask: Task<Void, Never>?
+    private var pendingUndo: PendingClipboardUndo?
+    private var undoExpiryTask: Task<Void, Never>?
+    private var undoGeneration: UInt64 = 0
     private var ingestionBoundary = ClipboardIngestionBoundary()
     private var monitorGeneration: UInt64 = 0
     private var storeOpened = false
@@ -107,12 +118,14 @@ final class ClipboardMonitor {
         ingestTask = nil
         resumeTask?.cancel()
         resumeTask = nil
+        clearPendingUndo()
         recording = ClipboardRecordingState()
         isMonitoring = false
         storeOpened = false
         isLoadingHistory = false
         operationCoordinator.setHistoryScope(.stopped)
         applyOperationState()
+        historyRevision &+= 1
         releasePreviewCaches()
     }
 
@@ -178,7 +191,8 @@ final class ClipboardMonitor {
         }
     }
 
-    func delete(id: UUID, undoManager: UndoManager?) {
+    func delete(id: UUID) {
+        let deleteUndoGeneration = undoGeneration
         Task { [weak self] in
             guard let self else { return }
             let item: ClipboardItem?
@@ -195,31 +209,58 @@ final class ClipboardMonitor {
             } else {
                 imageData = nil
             }
-            let result = await operationCoordinator.delete(id: id, limit: fetchLimit)
+            let result = await operationCoordinator.delete(id: id, limit: unpinnedRetentionLimit)
             applyMutationResult(result)
             if result.mutationSucceeded, let item,
-               item.imageBlobFilename == nil || imageData != nil {
-                undoManager?.registerUndo(withTarget: self) { monitor in monitor.restoreDeletedItem(item, imageData: imageData) }
+               item.imageBlobFilename == nil || imageData != nil,
+               isPanelVisible, isMonitoring, undoGeneration == deleteUndoGeneration {
+                storePendingUndo(item: item, imageData: imageData)
             }
         }
     }
 
-    private func restoreDeletedItem(_ item: ClipboardItem, imageData: Data?) {
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                try await store.upsert(item, imageData: imageData, maxUnpinnedCount: currentPrefs.clipboardMaxItems)
-                await refreshFromStore()
-            } catch {
-                return
-            }
+    func undoLastDelete() async -> UUID? {
+        guard isMonitoring, storeOpened, let pending = pendingUndo else { return nil }
+        clearPendingUndo()
+        do {
+            let restored = try await store.upsert(
+                pending.item,
+                imageData: pending.imageData,
+                maxUnpinnedCount: unpinnedRetentionLimit,
+                maxImageDiskBytes: ClipboardCaptureLimits.maxTotalImageDiskBytes
+            )
+            await refreshFromStore()
+            return restored.id
+        } catch {
+            return nil
         }
+    }
+
+    private func storePendingUndo(item: ClipboardItem, imageData: Data?) {
+        undoExpiryTask?.cancel()
+        let token = UUID()
+        pendingUndo = PendingClipboardUndo(token: token, item: item, imageData: imageData)
+        canUndoDelete = true
+        undoExpiryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled, let self, self.pendingUndo?.token == token else { return }
+            self.clearPendingUndo()
+        }
+    }
+
+    private func clearPendingUndo() {
+        undoGeneration &+= 1
+        undoExpiryTask?.cancel()
+        undoExpiryTask = nil
+        pendingUndo = nil
+        canUndoDelete = false
     }
 
     func clearUnpinned() {
+        clearPendingUndo()
         let previousClearTask = historyClearTask
         let inFlightIngestTask = ingestTask
-        let limit = fetchLimit
+        let limit = unpinnedRetentionLimit
         advanceHistoryClearBoundary()
         historyClearTask = Task { [weak self] in
             await previousClearTask?.value
@@ -231,9 +272,10 @@ final class ClipboardMonitor {
     }
 
     func clearAll() {
+        clearPendingUndo()
         let previousClearTask = historyClearTask
         let inFlightIngestTask = ingestTask
-        let limit = fetchLimit
+        let limit = unpinnedRetentionLimit
         advanceHistoryClearBoundary()
         historyClearTask = Task { [weak self] in
             await previousClearTask?.value
@@ -252,15 +294,23 @@ final class ClipboardMonitor {
 
     func refreshFromStore() async {
         guard storeOpened else { return }
-        await operationCoordinator.load(limit: fetchLimit)
+        let loaded = await operationCoordinator.load(limit: unpinnedRetentionLimit)
         applyOperationState()
+        if loaded { historyRevision &+= 1 }
+    }
+
+    func searchSummaries(query: String, category: ClipboardFilterCategory) async throws -> [ClipboardItem] {
+        guard storeOpened else {
+            return ClipboardSearchEngine.filter(items, query: query, category: category)
+        }
+        return try await store.searchSummaries(query: query, category: category)
     }
 
     func retryStoreOperation() {
         if storeOpened {
             Task { [weak self] in
                 guard let self else { return }
-                let result = await operationCoordinator.retryFailedOperation(limit: fetchLimit)
+                let result = await operationCoordinator.retryFailedOperation(limit: unpinnedRetentionLimit)
                 applyMutationResult(result)
             }
         } else {
@@ -273,8 +323,8 @@ final class ClipboardMonitor {
         applyOperationState()
     }
 
-    private var fetchLimit: Int {
-        max(500, currentPrefs.clipboardMaxItems + 200)
+    private var unpinnedRetentionLimit: Int {
+        max(0, currentPrefs.clipboardMaxItems)
     }
 
     private func applyOperationState() {
@@ -288,6 +338,9 @@ final class ClipboardMonitor {
     private func applyMutationResult(_ result: ClipboardHistoryOperationResult) {
         if result.mutationSucceeded { releasePreviewCaches() }
         applyOperationState()
+        if result.mutationSucceeded || result.loadSucceeded {
+            historyRevision &+= 1
+        }
     }
 
     func imageData(filename: String) async -> Data? {
@@ -362,7 +415,7 @@ final class ClipboardMonitor {
                 try await store.upsert(
                     item,
                     imageData: imageData,
-                    maxUnpinnedCount: currentPrefs.clipboardMaxItems,
+                    maxUnpinnedCount: unpinnedRetentionLimit,
                     maxImageDiskBytes: ClipboardCaptureLimits.maxTotalImageDiskBytes
                 )
                 guard !Task.isCancelled, self.ingestionBoundary.accepts(generation) else { return }
@@ -376,7 +429,10 @@ final class ClipboardMonitor {
     func setPanelVisible(_ visible: Bool) {
         guard isPanelVisible != visible else { return }
         isPanelVisible = visible
-        if !visible { releasePreviewCaches() }
+        if !visible {
+            clearPendingUndo()
+            releasePreviewCaches()
+        }
         guard isMonitoring else { return }
         operationCoordinator.setHistoryScope(visible ? .panel : .firstPage)
         applyOperationState()

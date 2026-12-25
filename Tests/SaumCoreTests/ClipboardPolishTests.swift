@@ -285,6 +285,59 @@ final class ClipboardPolishTests: XCTestCase {
         await store.close()
     }
 
+    func testLegacy6ColumnDatabaseBackfillsItemSearchHealsOrphansAndCascadesDeletes() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SaumClipboardLegacySearch-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        let deepText = String(repeating: "legacy-body ", count: 400) + "legacy-token-4800"
+        XCTAssertGreaterThan(deepText.count, 4_500)
+        let legacy = try XCTUnwrap(ClipboardItem.makeText(deepText, now: Date(timeIntervalSince1970: 50)))
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(legacy)) as? [String: Any])
+        object.removeValue(forKey: "rtfData")
+        object.removeValue(forKey: "htmlData")
+        let payload = try JSONSerialization.data(withJSONObject: object).map { String(format: "%02x", $0) }.joined()
+        try withDatabase(directory) { database in
+            let schema = """
+                CREATE TABLE items (id TEXT PRIMARY KEY, content_hash TEXT NOT NULL UNIQUE, last_used_at REAL NOT NULL,
+                    pinned INTEGER NOT NULL, blob_filename TEXT, payload BLOB NOT NULL);
+                INSERT INTO items VALUES ('\(legacy.id.uuidString)', '\(legacy.contentHash)', 50, 0, NULL, X'\(payload)');
+                """
+            XCTAssertEqual(sqlite3_exec(database, schema, nil, nil, nil), SQLITE_OK)
+        }
+
+        let store = ClipboardHistoryStore(directoryURL: directory)
+        let hits = try await store.searchSummaries(query: "legacy-token-4800", category: .all)
+        XCTAssertEqual(hits.map(\.id), [legacy.id])
+        XCTAssertNil(hits.first?.textContent)
+        await store.close()
+
+        // Inject an orphan into item_search with foreign_keys off, then reopen to verify self-healing.
+        try withDatabase(directory) { database in
+            let orphanSQL = """
+                PRAGMA foreign_keys = OFF;
+                INSERT INTO item_search (item_id, kind, pinned, last_used_at, search_text)
+                VALUES ('\(UUID().uuidString)', 'text', 0, 1, 'orphan-ghost-token');
+                """
+            XCTAssertEqual(sqlite3_exec(database, orphanSQL, nil, nil, nil), SQLITE_OK)
+        }
+
+        let healed = try await store.searchSummaries(query: "orphan-ghost-token", category: .all)
+        XCTAssertTrue(healed.isEmpty)
+
+        try await store.delete(id: legacy.id)
+        await store.close()
+
+        try withDatabase(directory) { database in
+            var statement: OpaquePointer?
+            XCTAssertEqual(sqlite3_prepare_v2(database, "SELECT COUNT(*) FROM item_search", -1, &statement, nil), SQLITE_OK)
+            defer { sqlite3_finalize(statement) }
+            XCTAssertEqual(sqlite3_step(statement), SQLITE_ROW)
+            XCTAssertEqual(sqlite3_column_int64(statement, 0), 0)
+        }
+    }
+
     private func withDatabase(_ directory: URL, perform: (OpaquePointer) throws -> Void) throws {
         var database: OpaquePointer?
         XCTAssertEqual(sqlite3_open(directory.appendingPathComponent("history.sqlite3").path, &database), SQLITE_OK)

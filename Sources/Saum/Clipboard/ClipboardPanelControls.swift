@@ -2,6 +2,155 @@ import AppKit
 import SaumCore
 import SwiftUI
 
+enum ClipboardPanelMetrics {
+    static let panelSize = NSSize(width: 580, height: 500)
+    static let listWidth: CGFloat = 264
+    static let paneRadius = SaumRadius.subcard
+    static let rowRadius = SaumRadius.row
+    static let listInset: CGFloat = 4
+    static let leadingSlot: CGFloat = 28
+}
+
+extension ClipboardFilterCategory {
+    var localizationKey: String {
+        switch self {
+        case .all: "clipboard.filter.all"
+        case .pinned: "clipboard.filter.pinned"
+        case .text: "clipboard.filter.text"
+        case .image: "clipboard.filter.image"
+        case .link: "clipboard.filter.link"
+        case .color: "clipboard.filter.color"
+        case .file: "clipboard.filter.file"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .all: "square.grid.2x2"
+        case .pinned: "pin"
+        case .text: "text.alignleft"
+        case .image: "photo"
+        case .link: "link"
+        case .color: "circle.lefthalf.filled"
+        case .file: "doc"
+        }
+    }
+}
+
+extension ClipboardItemKind {
+    var localizationKey: String {
+        switch self {
+        case .text: "clipboard.filter.text"
+        case .image: "clipboard.filter.image"
+        case .link: "clipboard.filter.link"
+        case .color: "clipboard.filter.color"
+        case .file: "clipboard.filter.file"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .link: "link"
+        case .file: "doc"
+        case .image: "photo"
+        case .color: "circle.lefthalf.filled"
+        case .text: "text.alignleft"
+        }
+    }
+}
+
+extension ClipboardColorParser {
+    static func swatchColor(fromHex hex: String) -> Color {
+        guard let rgb = rgbComponents(fromHex: hex) else { return .clear }
+        return Color(
+            .sRGB,
+            red: Double(rgb.r) / 255,
+            green: Double(rgb.g) / 255,
+            blue: Double(rgb.b) / 255,
+            opacity: 1
+        )
+    }
+}
+
+struct ClipboardFilterBar: View {
+    let appState: AppState
+    @Binding var selection: ClipboardFilterCategory
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        let categories = ClipboardFilterCategory.allCases
+        let selectedIndex = categories.firstIndex(of: selection) ?? 0
+        let isHighContrast = (colorSchemeContrast == .increased)
+
+        HStack(spacing: 2) {
+            ForEach(categories) { filter in
+                let isSelected = (selection == filter)
+                let title = appState.t(filter.localizationKey)
+                Button {
+                    guard selection != filter else { return }
+                    withAnimation(SaumMotion.adaptive(SaumMotion.snappy, reduceMotion: reduceMotion)) {
+                        selection = filter
+                    }
+                } label: {
+                    ViewThatFits(in: .horizontal) {
+                        Text(title)
+                            .lineLimit(1)
+                            .fixedSize()
+                        Image(systemName: filter.symbolName)
+                    }
+                    .font(.subheadline.weight(isSelected ? .medium : .regular))
+                    .foregroundStyle(isSelected ? Color.primary : Color.readableSecondary)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isSelected)
+                    .frame(minWidth: 0, maxWidth: .infinity)
+                    .padding(.vertical, 5)
+                    .padding(.horizontal, 4)
+                    .contentShape(Capsule())
+                    .background(
+                        HoverHighlightBackdrop(
+                            isCapsule: true,
+                            hoverAlpha: colorScheme == .dark ? 0.065 : 0.050
+                        )
+                    )
+                }
+                .buttonStyle(.plain)
+                .help(title)
+                .accessibilityLabel(title)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .background(
+            TabSlidingPillBackdrop(
+                tabCount: max(1, categories.count),
+                selectedIndex: selectedIndex,
+                isDark: colorScheme == .dark,
+                highContrast: isHighContrast,
+                reduceMotion: reduceMotion
+            )
+            .allowsHitTesting(false)
+        )
+        .padding(3)
+        .background {
+            if reduceTransparency {
+                Capsule().fill(Color(nsColor: .controlBackgroundColor))
+            } else {
+                Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.045))
+            }
+        }
+        .overlay(
+            Capsule()
+                .strokeBorder(
+                    Color.primary.opacity(isHighContrast ? 0.36 : (colorScheme == .dark ? 0.08 : 0.09)),
+                    lineWidth: isHighContrast ? 1.0 : 0.5
+                )
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(appState.t("clipboard.filter.title"))
+    }
+}
+
 struct ClipboardRecordingControl: View {
     let monitor: ClipboardMonitor
     let appState: AppState
@@ -100,5 +249,58 @@ struct ClipboardShortcutHints: View {
         let first = kind == .file && !searching ? "clipboard.footer.quick_look" : "clipboard.footer.navigate"
         let action = appState.t(autoPaste ? "clipboard.action.paste" : "clipboard.action.copy")
         return [appState.t(first), "↩ " + action, escape]
+    }
+}
+
+struct ClipboardPanelFooter: View {
+    let appState: AppState
+    let itemCount: Int
+    let canUndoDelete: Bool
+    let selectedKind: ClipboardItemKind?
+    let searching: Bool
+    let filtered: Bool
+    let autoPaste: Bool
+    let onUndo: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(spacing: SaumSpace.sm) {
+            SaumHairlineDivider()
+            HStack(spacing: SaumSpace.md) {
+                if canUndoDelete {
+                    HStack(spacing: SaumSpace.sm) {
+                        Image(systemName: "trash")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        Text(appState.t("clipboard.undo.deleted"))
+                            .foregroundStyle(.primary)
+                        Button(appState.t("clipboard.undo.action"), action: onUndo)
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        Text("⌘Z")
+                            .font(.footnote.monospaced())
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                    .transition(.opacity)
+                } else {
+                    Text(appState.f("clipboard.count.items", itemCount))
+                        .monospacedDigit()
+                        .transition(.opacity)
+                }
+                Spacer(minLength: 8)
+                ClipboardShortcutHints(
+                    appState: appState,
+                    kind: selectedKind,
+                    searching: searching,
+                    filtered: filtered,
+                    autoPaste: autoPaste
+                )
+            }
+            .animation(SaumMotion.adaptive(SaumMotion.gentle, reduceMotion: reduceMotion), value: canUndoDelete)
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
     }
 }

@@ -46,12 +46,14 @@ private enum ClipboardPreviewFileProbe {
     }
 }
 
-struct ClipboardPreviewActionsView<PrimaryAction: View, AdditionalActions: View>: View {
+struct ClipboardPreviewActionsView<PrimaryAction: View, LeadingActions: View, TrailingActions: View>: View {
     let item: ClipboardItem
     let monitor: ClipboardMonitor
     let language: AppLanguage
     @ViewBuilder let primaryAction: () -> PrimaryAction
-    @ViewBuilder let additionalActions: () -> AdditionalActions
+    @ViewBuilder let leadingActions: () -> LeadingActions
+    @ViewBuilder let trailingActions: () -> TrailingActions
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var feedbackKey: String?
     @State private var isRecognizing = false
     @State private var feedbackID = UUID()
@@ -89,11 +91,21 @@ struct ClipboardPreviewActionsView<PrimaryAction: View, AdditionalActions: View>
                     .accessibilityLabel(hex)
             }
             HStack(spacing: 8) {
-                if isRecognizing || isTransforming { ProgressView().controlSize(.small) }
+                if isRecognizing || isTransforming {
+                    ProgressView().controlSize(.small)
+                } else if let feedbackKey {
+                    Text(L10n.string(feedbackKey, language: language))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .transition(.opacity)
+                        .accessibilityAddTraits(.updatesFrequently)
+                }
                 Spacer(minLength: 0)
                 Menu {
+                    leadingActions()
                     previewActions
-                    additionalActions()
+                    trailingActions()
                 } label: {
                     Label(L10n.string("footer.more", language: language), systemImage: "ellipsis")
                         .labelStyle(.iconOnly)
@@ -102,14 +114,10 @@ struct ClipboardPreviewActionsView<PrimaryAction: View, AdditionalActions: View>
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .help(L10n.string("footer.more", language: language))
+                .accessibilityLabel(L10n.string("footer.more", language: language))
                 primaryAction()
             }
-            if let feedbackKey {
-                Text(L10n.string(feedbackKey, language: language))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .accessibilityAddTraits(.updatesFrequently)
-            }
+            .animation(SaumMotion.adaptive(SaumMotion.gentle, reduceMotion: reduceMotion), value: feedbackKey)
         }
         .task(id: item.id) {
             let itemID = item.id

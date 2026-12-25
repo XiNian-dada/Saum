@@ -317,6 +317,118 @@ final class ClipboardCoreTests: XCTestCase {
         XCTAssertTrue(ClipboardPanelPlacement.isUsableFocusedInputRect(CGRect(x: 100, y: 300, width: 420, height: 32), screenFrames: screenFrames))
     }
 
+    func testSearchSummariesMatchesBeyond2048CharsCJKFuzzyAndDedupMetadata() async throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardHistoryStore(directoryURL: directory)
+
+        let deepPayload = String(repeating: "prefix-line ", count: 400)
+            + "needle-token-4500 剪贴板深层检索 fuzzyTarget"
+        XCTAssertGreaterThan(deepPayload.count, 4_500)
+        let item = try XCTUnwrap(ClipboardItem.makeText(deepPayload, sourceAppName: "OldAppZ99", now: Date(timeIntervalSince1970: 10)))
+        let stored = try await store.upsert(item)
+
+        let panelSummaries = try await store.loadPanelSummaries(unpinnedLimit: 200)
+        let summary = try XCTUnwrap(panelSummaries.first)
+        XCTAssertNil(summary.textContent)
+        XCTAssertLessThanOrEqual(summary.normalizedSearchText.count, 2_048)
+        XCTAssertTrue(ClipboardSearchEngine.filter(panelSummaries, query: "needle-token-4500", category: .all).isEmpty)
+
+        let exactHits = try await store.searchSummaries(query: "needle-token-4500", category: .all)
+        XCTAssertEqual(exactHits.map(\.id), [stored.id])
+        XCTAssertNil(exactHits.first?.textContent)
+
+        let cjkHits = try await store.searchSummaries(query: "深层检索", category: .text)
+        XCTAssertEqual(cjkHits.map(\.id), [stored.id])
+
+        let fuzzyHits = try await store.searchSummaries(query: "fzytgt", category: .all)
+        XCTAssertEqual(fuzzyHits.map(\.id), [stored.id])
+
+        let unpinnedFilter = try await store.searchSummaries(query: "needle-token-4500", category: .pinned)
+        XCTAssertTrue(unpinnedFilter.isEmpty)
+
+        _ = try await store.togglePin(id: stored.id)
+        let pinnedHits = try await store.searchSummaries(query: "needle-token-4500", category: .pinned)
+        XCTAssertEqual(pinnedHits.map(\.id), [stored.id])
+        XCTAssertEqual(pinnedHits.first?.isPinned, true)
+
+        let duplicate = try XCTUnwrap(ClipboardItem.makeText(deepPayload, sourceAppName: "XcodeBeta", now: Date(timeIntervalSince1970: 20)))
+        _ = try await store.upsert(duplicate)
+        let updatedSourceHits = try await store.searchSummaries(query: "xcodebeta", category: .all)
+        XCTAssertEqual(updatedSourceHits.map(\.id), [stored.id])
+        let staleSourceHits = try await store.searchSummaries(query: "oldappz99", category: .all)
+        XCTAssertTrue(staleSourceHits.isEmpty)
+
+        try await store.delete(id: stored.id)
+        let afterDelete = try await store.searchSummaries(query: "needle-token-4500", category: .all)
+        XCTAssertTrue(afterDelete.isEmpty)
+        await store.close()
+    }
+
+    func testPanelSummariesAndSearchReach250PinnedAnd200UnpinnedWhileFirstPageStaysBounded() async throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardHistoryStore(directoryURL: directory)
+
+        for index in 0..<250 {
+            var pinned = try XCTUnwrap(ClipboardItem.makeText(
+                "pinned-record-\(index)",
+                now: Date(timeIntervalSince1970: Double(index + 1))
+            ))
+            pinned.isPinned = true
+            _ = try await store.upsert(pinned, maxUnpinnedCount: 200)
+        }
+        for index in 0..<200 {
+            let label = index == 0 ? "oldest-unpinned-sentinel-qzx" : "unpinned-record-\(index)"
+            let unpinned = try XCTUnwrap(ClipboardItem.makeText(
+                label,
+                now: Date(timeIntervalSince1970: Double(1_000 + index))
+            ))
+            _ = try await store.upsert(unpinned, maxUnpinnedCount: 200)
+        }
+
+        let panelRows = try await store.loadPanelSummaries(unpinnedLimit: 200)
+        XCTAssertEqual(panelRows.count, 450)
+        XCTAssertEqual(panelRows.prefix(250).allSatisfy(\.isPinned), true)
+        XCTAssertEqual(panelRows.dropFirst(250).allSatisfy { !$0.isPinned }, true)
+
+        let oldestUnpinnedHits = try await store.searchSummaries(query: "oldest-unpinned-sentinel-qzx", category: .all)
+        XCTAssertEqual(oldestUnpinnedHits.count, 1)
+        XCTAssertEqual(oldestUnpinnedHits.first?.previewText, "oldest-unpinned-sentinel-qzx")
+
+        let coordinator = ClipboardOperationCoordinator(store: store)
+        coordinator.setHistoryScope(.panel)
+        let panelLoaded = await coordinator.load(limit: 200)
+        XCTAssertTrue(panelLoaded)
+        XCTAssertEqual(coordinator.state.items.count, 450)
+        XCTAssertTrue(coordinator.state.hasVerifiedStoreContents)
+
+        coordinator.setHistoryScope(.firstPage)
+        XCTAssertLessThanOrEqual(coordinator.state.items.count, 12)
+        XCTAssertFalse(coordinator.state.hasVerifiedStoreContents)
+        let firstPageLoaded = await coordinator.load(limit: 200)
+        XCTAssertTrue(firstPageLoaded)
+        XCTAssertLessThanOrEqual(coordinator.state.items.count, 12)
+        XCTAssertFalse(coordinator.state.hasVerifiedStoreContents)
+        await store.close()
+    }
+
+    func testSQLiteTextBindingPreservesEmbeddedNul() async throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardHistoryStore(directoryURL: directory)
+        let payload = "alpha\u{0000}omega-sentinel"
+        let item = try XCTUnwrap(ClipboardItem.makeText(payload, now: Date(timeIntervalSince1970: 42)))
+        _ = try await store.upsert(item)
+
+        let loaded = try await store.loadFullItem(id: item.id)
+        XCTAssertEqual(loaded?.textContent, payload)
+
+        let hits = try await store.searchSummaries(query: "omega-sentinel", category: .all)
+        XCTAssertEqual(hits.map(\.id), [item.id])
+        await store.close()
+    }
+
     private func temporaryDirectory() -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("SaumClipboardTests-" + UUID().uuidString, isDirectory: true)
     }

@@ -21,6 +21,13 @@ private final class SQLiteConnectionBox {
 public actor ClipboardHistoryStore: ClipboardHistoryStoring {
     // Standard Swift mapping for C SQLITE_TRANSIENT ((sqlite3_destructor_type)-1).
     private static let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    private static let summarySelectPrefix =
+        "SELECT COALESCE(summary_payload, payload), (rtf_data IS NOT NULL), (html_data IS NOT NULL) FROM items"
+    private static let upsertSearchSQL = """
+        INSERT INTO item_search (item_id, kind, pinned, last_used_at, search_text) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(item_id) DO UPDATE SET kind=excluded.kind, pinned=excluded.pinned,
+            last_used_at=excluded.last_used_at, search_text=excluded.search_text
+        """
 
     private let directoryURL: URL
     private var connectionBox: SQLiteConnectionBox?
@@ -42,6 +49,13 @@ public actor ClipboardHistoryStore: ClipboardHistoryStoring {
         case int(Int64)
         case double(Double)
         case blob(Data?)
+    }
+
+    private struct SearchHit {
+        let id: UUID
+        let isPinned: Bool
+        let score: Int
+        let lastUsedAt: Double
     }
 
     public static func defaultStorageDirectory() -> URL {
@@ -76,6 +90,7 @@ public actor ClipboardHistoryStore: ClipboardHistoryStoring {
             sqlite3_busy_timeout(connection, 2_000)
             try execute("PRAGMA journal_mode=WAL")
             try execute("PRAGMA synchronous=NORMAL")
+            try execute("PRAGMA foreign_keys = ON")
             try execute("""
                 CREATE TABLE IF NOT EXISTS items (
                     id TEXT PRIMARY KEY, content_hash TEXT NOT NULL UNIQUE, last_used_at REAL NOT NULL,
@@ -93,6 +108,14 @@ public actor ClipboardHistoryStore: ClipboardHistoryStoring {
             try execute("CREATE INDEX IF NOT EXISTS items_last_used_at ON items(last_used_at DESC)")
             // Let background reads stop at the first page without sorting the entire history.
             try execute("CREATE INDEX IF NOT EXISTS items_panel_order ON items(pinned DESC, last_used_at DESC, id)")
+            try execute("""
+                CREATE TABLE IF NOT EXISTS item_search (
+                    item_id TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+                    kind TEXT NOT NULL, pinned INTEGER NOT NULL, last_used_at REAL NOT NULL, search_text TEXT NOT NULL
+                )
+                """)
+            try execute("CREATE INDEX IF NOT EXISTS item_search_kind ON item_search(kind, pinned DESC, last_used_at DESC, item_id)")
+            try synchronizeSearchIndexIfNeeded()
             hardenDatabasePermissions()
             try removeOrphanBlobsAndMeasure()
         } catch {
@@ -109,11 +132,73 @@ public actor ClipboardHistoryStore: ClipboardHistoryStoring {
 
     public func loadRecentSummaries(limit: Int = 500) throws -> [ClipboardItem] {
         try openIfNeeded()
-        let sql = """
-            SELECT COALESCE(summary_payload, payload), (rtf_data IS NOT NULL), (html_data IS NOT NULL)
-            FROM items ORDER BY pinned DESC, last_used_at DESC, id LIMIT ?
-            """
+        let sql = "\(Self.summarySelectPrefix) ORDER BY pinned DESC, last_used_at DESC, id LIMIT ?"
         return try rows(sql, values: [.int(Int64(max(0, limit)))], summariesOnly: true)
+    }
+
+    public func loadPanelSummaries(unpinnedLimit: Int) throws -> [ClipboardItem] {
+        try openIfNeeded()
+        let pinnedRows = try rows("\(Self.summarySelectPrefix) WHERE pinned = 1 ORDER BY last_used_at DESC, id", summariesOnly: true)
+        let clampedUnpinned = max(0, unpinnedLimit)
+        guard clampedUnpinned > 0 else { return pinnedRows }
+        let unpinnedRows = try rows(
+            "\(Self.summarySelectPrefix) WHERE pinned = 0 ORDER BY last_used_at DESC, id LIMIT ?",
+            values: [.int(Int64(clampedUnpinned))],
+            summariesOnly: true
+        )
+        return pinnedRows + unpinnedRows
+    }
+
+    public func searchSummaries(query: String, category: ClipboardFilterCategory) throws -> [ClipboardItem] {
+        try Task.checkCancellation()
+        try openIfNeeded()
+        let words = ClipboardSearchEngine.searchWords(from: query)
+        let columns = words.isEmpty ? "item_id, pinned, last_used_at" : "item_id, pinned, last_used_at, search_text"
+        let (whereClause, values): (String, [SQLValue]) = switch category {
+        case .all: ("", [])
+        case .pinned: (" WHERE pinned = 1", [])
+        case .text, .image, .link, .color, .file: (" WHERE kind = ?", [.text(category.rawValue)])
+        }
+
+        var hits: [SearchHit] = []
+        try withStatement("SELECT \(columns) FROM item_search\(whereClause)", values: values) { statement in
+            var scanned = 0
+            while true {
+                if scanned & 31 == 0 { try Task.checkCancellation() }
+                switch sqlite3_step(statement) {
+                case SQLITE_ROW:
+                    scanned += 1
+                    guard let id = UUID(uuidString: try stringColumn(0, from: statement)) else { continue }
+                    let score: Int
+                    if words.isEmpty {
+                        score = 0
+                    } else {
+                        let searchText = try utf8StringColumn(3, from: statement)
+                        guard let matched = ClipboardSearchEngine.matchScore(words: words, in: searchText) else { continue }
+                        score = matched
+                    }
+                    hits.append(SearchHit(
+                        id: id,
+                        isPinned: sqlite3_column_int(statement, 1) != 0,
+                        score: score,
+                        lastUsedAt: sqlite3_column_double(statement, 2)
+                    ))
+                case SQLITE_DONE:
+                    return
+                default:
+                    throw failure()
+                }
+            }
+        }
+
+        try Task.checkCancellation()
+        hits.sort { left, right in
+            if left.isPinned != right.isPinned { return left.isPinned }
+            if left.score != right.score { return left.score > right.score }
+            if left.lastUsedAt != right.lastUsedAt { return left.lastUsedAt > right.lastUsedAt }
+            return ClipboardSearchEngine.uuidPrecedes(left.id, right.id)
+        }
+        return try fetchSummaries(orderedIDs: hits.map(\.id))
     }
 
     public func loadFullItem(id: UUID) throws -> ClipboardItem? {
@@ -135,10 +220,25 @@ public actor ClipboardHistoryStore: ClipboardHistoryStoring {
             let existingSQL = "SELECT payload, (rtf_data IS NOT NULL), (html_data IS NOT NULL) FROM items WHERE content_hash = ?"
             let existing = try rows(existingSQL, values: [.text(item.contentHash)], booleanRichFlags: true).first
             let stored = existing.map { previous in
-                ClipboardItem(id: previous.id, kind: previous.kind, createdAt: previous.createdAt, lastUsedAt: item.lastUsedAt,
+                let searchText: String
+                if previous.sourceAppName == item.sourceAppName && previous.sourceAppBundleID == item.sourceAppBundleID {
+                    searchText = previous.normalizedSearchText
+                } else {
+                    let previewSource = previous.kind == .file
+                        ? previous.filePaths.map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: ", ")
+                        : previous.previewText
+                    searchText = ClipboardItem.makeNormalizedSearchText(
+                        textContent: previous.textContent,
+                        previewText: previewSource,
+                        filePaths: previous.filePaths,
+                        sourceAppName: item.sourceAppName,
+                        sourceAppBundleID: item.sourceAppBundleID
+                    )
+                }
+                return ClipboardItem(id: previous.id, kind: previous.kind, createdAt: previous.createdAt, lastUsedAt: item.lastUsedAt,
                               isPinned: previous.isPinned, sourceAppName: item.sourceAppName, sourceAppBundleID: item.sourceAppBundleID,
                               textContent: previous.textContent, previewText: previous.previewText,
-                              normalizedSearchText: previous.normalizedSearchText, filePaths: previous.filePaths,
+                              normalizedSearchText: searchText, filePaths: previous.filePaths,
                               imageBlobFilename: previous.imageBlobFilename, imageWidth: previous.imageWidth,
                               imageHeight: previous.imageHeight, imageByteCount: previous.imageByteCount,
                               contentHash: previous.contentHash, characterCount: previous.characterCount, colorHex: previous.colorHex,
@@ -291,24 +391,111 @@ public actor ClipboardHistoryStore: ClipboardHistoryStoring {
                 payload=excluded.payload, summary_payload=excluded.summary_payload,
                 rtf_data=excluded.rtf_data, html_data=excluded.html_data
             """
+        let lastUsedAt = bounded.lastUsedAt.timeIntervalSince1970
+        let pinnedFlag: Int64 = bounded.isPinned ? 1 : 0
         try execute(sql, values: [
             .text(bounded.id.uuidString), .text(bounded.contentHash),
-            .double(bounded.lastUsedAt.timeIntervalSince1970), .int(bounded.isPinned ? 1 : 0),
+            .double(lastUsedAt), .int(pinnedFlag),
             .text(bounded.imageBlobFilename), .blob(payload), .blob(summary),
             .blob(bounded.rtfData), .blob(bounded.htmlData)
+        ])
+        try execute(Self.upsertSearchSQL, values: [
+            .text(bounded.id.uuidString), .text(bounded.kind.rawValue),
+            .int(pinnedFlag), .double(lastUsedAt), .text(bounded.normalizedSearchText)
         ])
     }
 
     private func updateMetadata(_ item: ClipboardItem) throws {
         let payload = try encoder.encode(item.withRichFormatting(rtfData: nil, htmlData: nil))
         let summary = try encoder.encode(item.lightweightSummary())
-        try execute(
-            "UPDATE items SET last_used_at = ?, pinned = ?, payload = ?, summary_payload = ? WHERE id = ?",
-            values: [
-                .double(item.lastUsedAt.timeIntervalSince1970), .int(item.isPinned ? 1 : 0),
-                .blob(payload), .blob(summary), .text(item.id.uuidString)
-            ]
-        )
+        let lastUsedAt = item.lastUsedAt.timeIntervalSince1970
+        let pinnedFlag: Int64 = item.isPinned ? 1 : 0
+        try execute("BEGIN IMMEDIATE")
+        do {
+            try execute(
+                "UPDATE items SET last_used_at = ?, pinned = ?, payload = ?, summary_payload = ? WHERE id = ?",
+                values: [.double(lastUsedAt), .int(pinnedFlag), .blob(payload), .blob(summary), .text(item.id.uuidString)]
+            )
+            try execute(
+                "UPDATE item_search SET pinned = ?, last_used_at = ? WHERE item_id = ?",
+                values: [.int(pinnedFlag), .double(lastUsedAt), .text(item.id.uuidString)]
+            )
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    private func synchronizeSearchIndexIfNeeded() throws {
+        let hasOrphans = try withStatement(
+            "SELECT 1 FROM item_search s WHERE NOT EXISTS (SELECT 1 FROM items i WHERE i.id = s.item_id) LIMIT 1"
+        ) { sqlite3_step($0) == SQLITE_ROW }
+        let hasMissing = try withStatement(
+            "SELECT 1 FROM items i WHERE NOT EXISTS (SELECT 1 FROM item_search s WHERE s.item_id = i.id) LIMIT 1"
+        ) { sqlite3_step($0) == SQLITE_ROW }
+        guard hasOrphans || hasMissing else { return }
+
+        try execute("BEGIN IMMEDIATE")
+        do {
+            if hasOrphans {
+                try execute("DELETE FROM item_search WHERE NOT EXISTS (SELECT 1 FROM items i WHERE i.id = item_search.item_id)")
+            }
+            if hasMissing {
+                let selectSQL = "SELECT id, last_used_at, pinned, payload FROM items i WHERE NOT EXISTS (SELECT 1 FROM item_search s WHERE s.item_id = i.id)"
+                try withStatement(selectSQL) { selectStatement in
+                    try withStatement(Self.upsertSearchSQL) { insertStatement in
+                        while true {
+                            switch sqlite3_step(selectStatement) {
+                            case SQLITE_ROW:
+                                let itemID = try stringColumn(0, from: selectStatement)
+                                let lastUsedAt = sqlite3_column_double(selectStatement, 1)
+                                let pinned = sqlite3_column_int64(selectStatement, 2)
+                                guard let payload = dataColumn(3, from: selectStatement) else { throw failure() }
+                                let decoded = try decoder.decode(ClipboardItem.self, from: payload)
+                                try bind([
+                                    .text(itemID), .text(decoded.kind.rawValue),
+                                    .int(pinned), .double(lastUsedAt), .text(decoded.normalizedSearchText)
+                                ], to: insertStatement)
+                                guard sqlite3_step(insertStatement) == SQLITE_DONE else { throw failure() }
+                                sqlite3_reset(insertStatement)
+                                sqlite3_clear_bindings(insertStatement)
+                            case SQLITE_DONE:
+                                return
+                            default:
+                                throw failure()
+                            }
+                        }
+                    }
+                }
+            }
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    private func fetchSummaries(orderedIDs: [UUID]) throws -> [ClipboardItem] {
+        guard !orderedIDs.isEmpty else { return [] }
+        let batchSize = 250
+        var byID: [UUID: ClipboardItem] = [:]
+        byID.reserveCapacity(orderedIDs.count)
+        var start = 0
+        while start < orderedIDs.count {
+            try Task.checkCancellation()
+            let end = min(start + batchSize, orderedIDs.count)
+            let slice = orderedIDs[start..<end]
+            let placeholders = Array(repeating: "?", count: slice.count).joined(separator: ", ")
+            let fetched = try rows(
+                "\(Self.summarySelectPrefix) WHERE id IN (\(placeholders))",
+                values: slice.map { .text($0.uuidString) },
+                summariesOnly: true
+            )
+            for item in fetched { byID[item.id] = item }
+            start = end
+        }
+        return orderedIDs.compactMap { byID[$0] }
     }
 
     private func prune(
@@ -459,6 +646,16 @@ public actor ClipboardHistoryStore: ClipboardHistoryStoring {
         return String(cString: value)
     }
 
+    private func utf8StringColumn(_ index: Int32, from statement: OpaquePointer) throws -> String {
+        let count = Int(sqlite3_column_bytes(statement, index))
+        guard count > 0 else {
+            guard sqlite3_column_type(statement, index) != SQLITE_NULL else { throw failure() }
+            return ""
+        }
+        guard let pointer = sqlite3_column_text(statement, index) else { throw failure() }
+        return String(decoding: UnsafeBufferPointer(start: pointer, count: count), as: UTF8.self)
+    }
+
     private func dataColumn(
         _ index: Int32,
         from statement: OpaquePointer,
@@ -481,9 +678,7 @@ public actor ClipboardHistoryStore: ClipboardHistoryStoring {
             let result = switch value {
             case let .text(value):
                 if let value {
-                    value.withCString {
-                        sqlite3_bind_text(statement, Int32(offset + 1), $0, -1, Self.sqliteTransient)
-                    }
+                    bindText(value, at: Int32(offset + 1), to: statement)
                 } else {
                     sqlite3_bind_null(statement, Int32(offset + 1))
                 }
@@ -501,6 +696,18 @@ public actor ClipboardHistoryStore: ClipboardHistoryStoring {
                 }
             }
             guard result == SQLITE_OK else { throw failure() }
+        }
+    }
+
+    private func bindText(_ value: String, at index: Int32, to statement: OpaquePointer) -> Int32 {
+        let utf8 = Array(value.utf8)
+        if utf8.isEmpty {
+            var emptyByte: CChar = 0
+            return sqlite3_bind_text(statement, index, &emptyByte, 0, Self.sqliteTransient)
+        }
+        return utf8.withUnsafeBytes { raw in
+            let pointer = raw.baseAddress?.assumingMemoryBound(to: CChar.self)
+            return sqlite3_bind_text(statement, index, pointer, Int32(raw.count), Self.sqliteTransient)
         }
     }
 

@@ -238,6 +238,38 @@ final class ClipboardErrorHandlingTests: XCTestCase {
         XCTAssertFalse(coordinator.state.hasVerifiedStoreContents)
     }
 
+    func testPanelScopeUsesLoadPanelSummariesSoPinnedNeverCrowdsOutUnpinned() async throws {
+        let pinned = try (0..<250).map { index -> ClipboardItem in
+            var item = try XCTUnwrap(ClipboardItem.makeText("pinned-\(index)"))
+            item.isPinned = true
+            return item
+        }
+        let unpinned = try (0..<200).map { index in
+            try XCTUnwrap(ClipboardItem.makeText("unpinned-\(index)"))
+        }
+        let store = MockClipboardHistoryStore(items: pinned + unpinned)
+        let coordinator = ClipboardOperationCoordinator(store: store)
+        coordinator.setHistoryScope(.panel)
+
+        let loaded = await coordinator.load(limit: 200)
+        let requestedUnpinnedLimit = await store.lastRequestedUnpinnedLimit
+        XCTAssertTrue(loaded)
+        XCTAssertEqual(requestedUnpinnedLimit, 200)
+        XCTAssertEqual(coordinator.state.items.count, 450)
+        XCTAssertEqual(coordinator.state.items.filter(\.isPinned).count, 250)
+        XCTAssertEqual(coordinator.state.items.filter { !$0.isPinned }.count, 200)
+        XCTAssertTrue(coordinator.state.hasVerifiedStoreContents)
+
+        coordinator.setHistoryScope(.firstPage)
+        XCTAssertEqual(coordinator.state.items.count, 12)
+        XCTAssertFalse(coordinator.state.hasVerifiedStoreContents)
+        await coordinator.load(limit: 200)
+        let requestedFirstPageLimit = await store.lastRequestedLimit
+        XCTAssertEqual(requestedFirstPageLimit, 13)
+        XCTAssertEqual(coordinator.state.items.count, 12)
+        XCTAssertFalse(coordinator.state.hasVerifiedStoreContents)
+    }
+
     func testStoreFailureMessagesResolveInBothLanguages() {
         for failure in ClipboardStoreFailure.allCases {
             XCTAssertNotEqual(L10n.string(failure.localizationKey, language: .en), failure.localizationKey)
@@ -264,6 +296,7 @@ final class ClipboardErrorHandlingTests: XCTestCase {
 
 private actor MockClipboardHistoryStore: ClipboardHistoryStoring {
     private(set) var lastRequestedLimit: Int?
+    private(set) var lastRequestedUnpinnedLimit: Int?
     private var nextResultHook: (@MainActor @Sendable () -> Void)?
 
     func beforeNextResult(_ hook: @escaping @MainActor @Sendable () -> Void) {
@@ -299,6 +332,24 @@ private actor MockClipboardHistoryStore: ClipboardHistoryStoring {
             throw MockStoreError.failure
         }
         return Array(items.prefix(limit))
+    }
+
+    func loadPanelSummaries(unpinnedLimit: Int) async throws -> [ClipboardItem] {
+        lastRequestedUnpinnedLimit = unpinnedLimit
+        let hook = nextResultHook
+        nextResultHook = nil
+        await hook?()
+        if loadFailuresRemaining > 0 {
+            loadFailuresRemaining -= 1
+            throw MockStoreError.failure
+        }
+        let pinned = items.filter(\.isPinned)
+        let unpinned = items.filter { !$0.isPinned }.prefix(max(0, unpinnedLimit))
+        return pinned + unpinned
+    }
+
+    func searchSummaries(query: String, category: ClipboardFilterCategory) async throws -> [ClipboardItem] {
+        ClipboardSearchEngine.filter(items, query: query, category: category).map { $0.lightweightSummary() }
     }
 
     func delete(id: UUID) async throws {

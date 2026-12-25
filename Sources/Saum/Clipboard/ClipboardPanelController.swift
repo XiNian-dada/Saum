@@ -49,7 +49,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
         let anchor = ClipboardCaretLocator.resolveAnchor(frontmostPID: frontmost?.processIdentifier)
         let target = panel ?? makePanel()
         panel = target
-        let panelSize = NSSize(width: 580, height: 440)
+        let panelSize = ClipboardPanelMetrics.panelSize
         let hostingController = NSHostingController(
             rootView: ClipboardPanelView(
                 monitor: monitor,
@@ -227,7 +227,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
     private func makePanel() -> ClipboardFloatingPanel {
         // It accepts keyboard focus without activating Saum. Selection later restores the originating app.
         let result = ClipboardFloatingPanel(
-            contentRect: CGRect(x: 0, y: 0, width: 580, height: 440),
+            contentRect: CGRect(origin: .zero, size: ClipboardPanelMetrics.panelSize),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
