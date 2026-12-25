@@ -25,7 +25,7 @@ struct CleaningModeOverlayView: View {
     }
 
     private var secondaryHintColor: Color {
-        isHighContrast ? Color.white.opacity(0.75) : Color.white.opacity(0.54)
+        isHighContrast ? NotchInk.secondary : NotchInk.tertiary
     }
 
     var body: some View {
@@ -75,7 +75,7 @@ struct CleaningModeOverlayView: View {
                     )
             )
             .opacity(state.isVisible ? 1 : 0)
-            .animation(.easeOut(duration: reduceMotion ? 0.15 : 0.25), value: state.isVisible)
+            .animation(SaumMotion.adaptive(SaumMotion.swiftEase, reduceMotion: reduceMotion), value: state.isVisible)
         }
         .ignoresSafeArea()
         .preferredColorScheme(.dark)

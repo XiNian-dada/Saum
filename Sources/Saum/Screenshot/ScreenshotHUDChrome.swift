@@ -120,7 +120,7 @@ enum ScreenshotHUDChrome {
         borderOpacity: CGFloat = 0.16
     ) -> ScreenshotHUDSurfaceView {
         makeDarkHUDContainer(
-            cornerRadius: 20,
+            cornerRadius: SaumRadius.panel,
             isCapsule: true,
             blendingMode: blendingMode,
             borderOpacity: borderOpacity

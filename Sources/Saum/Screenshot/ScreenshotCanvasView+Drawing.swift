@@ -123,7 +123,7 @@ extension ScreenshotCanvasView {
     
             drawRoundedChromeRect(
                 pillRect,
-                cornerRadius: 6,
+                cornerRadius: SaumRadius.insetRow,
                 fillColor: NSColor(srgbRed: 0.08, green: 0.08, blue: 0.10, alpha: 0.84),
                 strokeColor: .white.withAlphaComponent(0.14),
                 lineWidth: 1,

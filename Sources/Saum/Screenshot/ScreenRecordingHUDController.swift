@@ -265,9 +265,10 @@ final class ScreenRecordingHUDController {
         stack.addArrangedSubview(captureHUDDragGrip())
 
         let dot = NSView(frame: .zero)
-        ScreenshotHUDChrome.styleLayer(dot, cornerRadius: 4.5, backgroundColor: .systemRed)
+        let dotDiameter: CGFloat = 9
+        ScreenshotHUDChrome.styleLayer(dot, cornerRadius: dotDiameter * 0.5, backgroundColor: .systemRed)
         dot.translatesAutoresizingMaskIntoConstraints = false
-        ScreenshotHUDChrome.constrainSize(dot, width: 9, height: 9)
+        ScreenshotHUDChrome.constrainSize(dot, width: dotDiameter, height: dotDiameter)
         statusDotView = dot
         stack.addArrangedSubview(dot)
 
@@ -303,12 +304,13 @@ final class ScreenRecordingHUDController {
         )
         pauseButton = pauseBtn
 
+        let stopHeight: CGFloat = 28
         let stopBtn = ScreenshotHUDChrome.makeStopButton(
             title: L10n.string("screenshot.recording.stop", language: language),
             target: self,
             action: #selector(handleStop),
-            cornerRadius: 14,
-            fixedHeight: 28,
+            cornerRadius: stopHeight * 0.5,
+            fixedHeight: stopHeight,
             horizontalPadding: 12
         )
         stack.addArrangedSubview(stopBtn)
@@ -374,14 +376,15 @@ final class ScreenRecordingHUDController {
             ("screenshot.recording.open", #selector(handleOpenRecording(_:)))
         ]
         if onStowRecording != nil { actions.append(("screenshot.recording.stow", #selector(handleStowRecording(_:)))) }
+        let actionHeight: CGFloat = 28
         for (key, action) in actions {
             stack.addArrangedSubview(ScreenshotHUDChrome.makeTextButton(
                 title: L10n.string(key, language: language),
                 action: action,
                 representedURL: url,
                 target: self,
-                cornerRadius: 14,
-                fixedHeight: 28,
+                cornerRadius: actionHeight * 0.5,
+                fixedHeight: actionHeight,
                 horizontalPadding: 11
             ))
         }

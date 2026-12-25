@@ -9,6 +9,8 @@ import UniformTypeIdentifiers
 /// Troubleshooting: dispose pending editors, tracking areas, and mosaic state in tearDown before releasing capture.
 @MainActor
 final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
+    static let resizeHandleHitRadius: CGFloat = 11
+
     var onConfirmStow: (() -> Void)?
     var onCopyOnly: (() -> Void)?
     var onSave: (() -> Void)?
@@ -378,7 +380,7 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
             return
         }
 
-        if let handle = ScreenshotSelectionGeometry.hitTestHandle(at: point, rect: selection, handleRadius: 8) {
+        if let handle = ScreenshotSelectionGeometry.hitTestHandle(at: point, rect: selection, handleRadius: Self.resizeHandleHitRadius) {
             if handle != .body || currentTool == .select {
                 activeResizeHandle = handle
                 resizeInitialRect = selection

@@ -37,7 +37,7 @@ final class ScreenRecordingCountdown {
             level: .statusBar,
             collectionBehavior: [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         )
-        let surface = ScreenshotHUDChrome.makeDarkHUDContainer(cornerRadius: 24)
+        let surface = ScreenshotHUDChrome.makeDarkHUDContainer(cornerRadius: SaumRadius.panel)
         surface.frame = NSRect(x: 0, y: 0, width: cardWidth, height: cardHeight)
         let skipTitle = L10n.string("screenshot.recording.countdown.skip", language: language)
         let button = NSButton(frame: NSRect(x: 0, y: 34, width: cardWidth, height: cardHeight - 38))

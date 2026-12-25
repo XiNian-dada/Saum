@@ -13,9 +13,7 @@ extension ScreenshotCanvasView {
         if selected.kind == .step {
             rect = CGRect(x: selected.startPoint.x - 14, y: selected.startPoint.y - 14, width: 28, height: 28)
         } else if selected.kind == .text {
-            rect = CGRect(origin: selected.startPoint, size: CGSize(
-                width: max(selected.fontSize, CGFloat(selected.text.count) * selected.fontSize * 0.65), height: selected.fontSize * 1.4
-            ))
+            rect = ScreenshotAnnotationRenderer.textBounds(for: selected, selectionSize: selection.size)
         } else if !selected.points.isEmpty {
             rect = selected.points.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: CGSize(width: 1, height: 1))) }
         }
@@ -34,10 +32,14 @@ extension ScreenshotCanvasView {
             onCopyOnly?()
             return true
         }
-        let handle = ScreenshotSelectionGeometry.hitTestHandle(at: point, rect: selection, handleRadius: 8)
+        let handle = ScreenshotSelectionGeometry.hitTestHandle(at: point, rect: selection, handleRadius: Self.resizeHandleHitRadius)
         if handle == .body {
             let local = CGPoint(x: point.x - selection.minX, y: point.y - selection.minY)
-            if let annotation = history.items.reversed().first(where: { $0.hitTest(local) }) {
+            if let annotation = history.items.reversed().first(where: { annotation in
+                guard annotation.kind == .text else { return annotation.hitTest(local) }
+                let bounds = ScreenshotAnnotationRenderer.textBounds(for: annotation, selectionSize: selection.size)
+                return bounds.insetBy(dx: -6, dy: -6).contains(local)
+            }) {
                 selectedAnnotationID = annotation.id
                 annotationDragInitial = annotation
                 annotationDragItems = history.items
@@ -193,7 +195,7 @@ extension ScreenshotCanvasView {
         )
         ScreenshotHUDChrome.styleLayer(
             label,
-            cornerRadius: 12,
+            cornerRadius: SaumRadius.subcard,
             backgroundColor: .black.withAlphaComponent(0.88)
         )
         label.sizeToFit()
@@ -233,7 +235,7 @@ extension ScreenshotCanvasView {
         field.delegate = self
         ScreenshotHUDChrome.styleLayer(
             field,
-            cornerRadius: 4,
+            cornerRadius: SaumRadius.chip,
             backgroundColor: .black.withAlphaComponent(0.38),
             borderColor: .white.withAlphaComponent(0.45),
             borderWidth: 1

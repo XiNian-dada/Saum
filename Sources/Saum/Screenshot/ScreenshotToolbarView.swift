@@ -111,18 +111,21 @@ final class ScreenshotToolbarView: NSView {
             .mosaic: "5", .text: "6", .step: "7", .eyedropper: "8"
         ]
         for (kind, symbol, tooltip) in toolSpecs {
-            let btn = makeIconButton(symbolName: symbol, tooltip: tooltip)
-            btn.setButtonType(.toggle)
-            if let shortcut = shortcuts[kind] {
-                let labeled = "\(tooltip) (\(shortcut))"
-                btn.toolTip = labeled
-                btn.setAccessibilityLabel(labeled)
-            }
+            let labeled = shortcuts[kind].map { "\(tooltip) (\($0))" } ?? tooltip
+            let title: String
             if kind == .mosaic {
                 let mosaicHint = L10n.string("screenshot.tool.mosaic.brush_hint", language: language)
-                btn.toolTip = mosaicHint
-                btn.setAccessibilityLabel(mosaicHint)
+                // The localized hint already includes the shortcut. Separate it from the brush instruction.
+                title = mosaicHint.replacingOccurrences(
+                    of: #"\s*[（(]5[;；]\s*(.+)[）)]$"#,
+                    with: " (5) · $1",
+                    options: .regularExpression
+                )
+            } else {
+                title = labeled
             }
+            let btn = makeIconButton(symbolName: symbol, tooltip: title)
+            btn.setButtonType(.toggle)
             btn.target = self
             btn.action = #selector(handleToolTap(_:))
             btn.tag = toolButtons.count
@@ -432,7 +435,8 @@ final class ScreenshotToolbarView: NSView {
 
     func makeSeparator() -> NSView {
         let sep = NSView(frame: .zero)
-        ScreenshotHUDChrome.styleLayer(sep, cornerRadius: 0, backgroundColor: .white.withAlphaComponent(0.14))
+        sep.wantsLayer = true
+        sep.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.14).cgColor
         sep.translatesAutoresizingMaskIntoConstraints = false
         ScreenshotHUDChrome.constrainSize(sep, width: 1, height: 18)
         return sep

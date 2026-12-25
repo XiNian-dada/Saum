@@ -393,7 +393,7 @@ final class ScrollingCaptureHUDController {
         let previewBorderAlpha: CGFloat = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 0.42 : 0.22
         ScreenshotHUDChrome.styleLayer(
             preview,
-            cornerRadius: 8,
+            cornerRadius: SaumRadius.row,
             borderColor: .black.withAlphaComponent(previewBorderAlpha),
             borderWidth: 1,
             masksToBounds: true

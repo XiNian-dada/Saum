@@ -476,19 +476,39 @@ enum ScreenshotAnnotationRenderer {
         context.restoreGState()
     }
 
-    private static func drawText(_ annotation: ScreenshotAnnotation, selectionSize: CGSize, in context: CGContext) {
-        let trimmed = annotation.text
-        guard !trimmed.isEmpty else { return }
-
+    private static func textLayoutRect(for annotation: ScreenshotAnnotation, selectionSize: CGSize) -> CGRect {
         let maxWidth = max(40, selectionSize.width - annotation.startPoint.x - 4)
         let maxHeight = max(24, selectionSize.height - annotation.startPoint.y - 4)
-        let drawRect = CGRect(x: annotation.startPoint.x, y: annotation.startPoint.y, width: maxWidth, height: maxHeight)
-        let color = cgColor(for: annotation.color)
-        let attributes: [CFString: Any] = [
-            kCTFontAttributeName: NSFont.systemFont(ofSize: annotation.fontSize, weight: .semibold) as CTFont,
-            kCTForegroundColorAttributeName: color
-        ]
-        let text = CFAttributedStringCreate(nil, trimmed as CFString, attributes as CFDictionary)!
+        return CGRect(origin: annotation.startPoint, size: CGSize(width: maxWidth, height: maxHeight))
+    }
+
+    private static func attributedText(for annotation: ScreenshotAnnotation) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byWordWrapping
+        return NSAttributedString(string: annotation.text, attributes: [
+            .font: NSFont.systemFont(ofSize: annotation.fontSize, weight: .semibold),
+            .foregroundColor: NSColor(cgColor: cgColor(for: annotation.color)) ?? .white,
+            .paragraphStyle: paragraph
+        ])
+    }
+
+    static func textBounds(for annotation: ScreenshotAnnotation, selectionSize: CGSize) -> CGRect {
+        guard !annotation.text.isEmpty else { return .null }
+        let layoutRect = textLayoutRect(for: annotation, selectionSize: selectionSize)
+        let measured = attributedText(for: annotation).boundingRect(
+            with: CGSize(width: layoutRect.width, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading]
+        )
+        return CGRect(origin: layoutRect.origin, size: CGSize(
+            width: min(layoutRect.width, ceil(measured.width)),
+            height: min(layoutRect.height, ceil(measured.height))
+        ))
+    }
+
+    private static func drawText(_ annotation: ScreenshotAnnotation, selectionSize: CGSize, in context: CGContext) {
+        guard !annotation.text.isEmpty else { return }
+        let drawRect = textLayoutRect(for: annotation, selectionSize: selectionSize)
+        let text = attributedText(for: annotation)
         let framesetter = CTFramesetterCreateWithAttributedString(text)
         let path = CGPath(rect: CGRect(origin: .zero, size: drawRect.size), transform: nil)
         let frame = CTFramesetterCreateFrame(framesetter, CFRange(location: 0, length: 0), path, nil)

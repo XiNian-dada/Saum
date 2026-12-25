@@ -89,7 +89,7 @@ extension ScreenshotCanvasView {
             NSCursor.closedHand.set()
             return
         }
-        guard let handle = ScreenshotSelectionGeometry.hitTestHandle(at: location, rect: selection, handleRadius: 8) else {
+        guard let handle = ScreenshotSelectionGeometry.hitTestHandle(at: location, rect: selection, handleRadius: Self.resizeHandleHitRadius) else {
             NSCursor.arrow.set()
             return
         }

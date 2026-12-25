@@ -335,7 +335,7 @@ final class ScreenshotOverlayWindowController: NSObject {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
         panel.canCreateDirectories = true
-        panel.nameFieldStringValue = Self.defaultScreenshotFilename()
+        panel.nameFieldStringValue = Self.defaultScreenshotFilename(language: language)
 
         // Lower and hide all screenSaver-level overlays and curtains so the system Save panel appears unobstructed.
         isSaving = true
@@ -660,11 +660,11 @@ final class ScreenshotOverlayWindowController: NSObject {
         )
     }
 
-    static func defaultScreenshotFilename() -> String {
+    static func defaultScreenshotFilename(language: AppLanguage = .system) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyyMMdd_HHmmss"
-        return "Saum_Screenshot_\(formatter.string(from: Date())).png"
+        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        return L10n.format("screenshot.save.filename_fmt", language: language, formatter.string(from: Date()))
     }
 }
 

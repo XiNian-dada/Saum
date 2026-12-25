@@ -57,17 +57,19 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
         view.imageScaling = .scaleAxesIndependently
         ScreenshotHUDChrome.styleLayer(
             view,
-            cornerRadius: 6,
+            cornerRadius: SaumRadius.insetRow,
             borderColor: .white.withAlphaComponent(0.6),
             borderWidth: 1 / (panel.screen?.backingScaleFactor ?? 2),
             masksToBounds: true
         )
+        let controlSize: CGFloat = 24
+        let controlInsets = NSEdgeInsets(top: 3, left: 5, bottom: 3, right: 5)
         let controls = ScreenshotHUDChrome.makeStack(
-            spacing: 2, edgeInsets: NSEdgeInsets(top: 3, left: 5, bottom: 3, right: 5)
+            spacing: 2, edgeInsets: controlInsets
         )
         ScreenshotHUDChrome.styleLayer(
             controls,
-            cornerRadius: 15,
+            cornerRadius: (controlSize + controlInsets.top + controlInsets.bottom) * 0.5,
             backgroundColor: .black.withAlphaComponent(0.82)
         )
         let specs = [
@@ -81,7 +83,8 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
                 symbol: symbol,
                 title: title,
                 target: self,
-                action: action
+                action: action,
+                size: controlSize
             )
             controls.addArrangedSubview(button)
             if action == #selector(copyImage) {
@@ -98,9 +101,10 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
         controls.isHidden = true
         view.controls = controls
         let feedback = ScreenshotPinFeedbackView()
+        let feedbackHeight: CGFloat = 28
         ScreenshotHUDChrome.styleLayer(
             feedback,
-            cornerRadius: 14,
+            cornerRadius: feedbackHeight * 0.5,
             backgroundColor: .black.withAlphaComponent(0.82)
         )
         feedback.translatesAutoresizingMaskIntoConstraints = false
@@ -108,7 +112,7 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
         NSLayoutConstraint.activate([
             feedback.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             feedback.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -8),
-            feedback.heightAnchor.constraint(equalToConstant: 28),
+            feedback.heightAnchor.constraint(equalToConstant: feedbackHeight),
             feedback.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -12)
         ])
         feedback.alphaValue = 0
@@ -187,7 +191,7 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
               let pngData = bitmap.representation(using: .png, properties: [:]) else { return }
         let savePanel = NSSavePanel()
         savePanel.allowedContentTypes = [.png]
-        savePanel.nameFieldStringValue = ScreenshotOverlayWindowController.defaultScreenshotFilename()
+        savePanel.nameFieldStringValue = ScreenshotOverlayWindowController.defaultScreenshotFilename(language: language)
         guard savePanel.runModal() == .OK, let url = savePanel.url else { return }
         do {
             try pngData.write(to: url, options: .atomic)
