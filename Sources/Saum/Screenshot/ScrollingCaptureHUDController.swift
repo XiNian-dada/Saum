@@ -157,9 +157,7 @@ final class ScrollingCaptureHUDController {
 
     private func presentHUD(for region: ScreenRecordingRegion, session: ScrollingCaptureSession) {
         let container = ScreenshotHUDChrome.makeDarkHUDContainer()
-        let rootStack = ScreenshotHUDChrome.makeStack(
-            spacing: 10, edgeInsets: NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
-        )
+        let rootStack = ScreenshotHUDChrome.makeStack(spacing: 10)
         rootStack.addArrangedSubview(captureHUDDragGrip())
 
         let icon = NSImageView()
@@ -238,8 +236,12 @@ final class ScrollingCaptureHUDController {
         )
         hudButtons = rootStack.arrangedSubviews.compactMap { $0 as? NSButton }
 
-        container.addSubview(rootStack)
-        ScreenshotHUDChrome.pinToEdges(rootStack, of: container)
+        container.contentContainer.addSubview(rootStack)
+        ScreenshotHUDChrome.pinToEdges(
+            rootStack,
+            of: container.contentContainer,
+            insets: NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
+        )
 
         let panel = ScreenshotHUDChrome.presentFloatingPanel(
             containing: container,

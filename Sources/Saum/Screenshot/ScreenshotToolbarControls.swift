@@ -8,7 +8,10 @@ import SaumCore
 /// Symmetrically padded pill button with exact optical centering for SF Symbol + label pairs.
 @MainActor
 final class ScreenshotPillButton: NSButton {
-    private let symbolImage: NSImage?
+    private var symbolName: String?
+    private var symbolImage: NSImage?
+    private var symbolPointSize: CGFloat
+    private var symbolWeight: NSFont.Weight
     private var labelAttributed: NSAttributedString
     private let labelFont: NSFont
     private let labelColor: NSColor
@@ -37,19 +40,14 @@ final class ScreenshotPillButton: NSButton {
         font: NSFont = NSFont.systemFont(ofSize: 12, weight: .semibold),
         foregroundColor: NSColor = .white,
         backgroundColor: NSColor,
-        cornerRadius: CGFloat = 6,
+        cornerRadius: CGFloat = SaumRadius.control,
         horizontalPadding: CGFloat = 10,
         fixedHeight: CGFloat = 24,
         iconTitleSpacing: CGFloat = 5
     ) {
-        if let symbolName {
-            let config = NSImage.SymbolConfiguration(pointSize: symbolPointSize, weight: symbolWeight)
-                .applying(.init(paletteColors: [foregroundColor]))
-            self.symbolImage = NSImage(systemSymbolName: symbolName, accessibilityDescription: title)?
-                .withSymbolConfiguration(config)
-        } else {
-            self.symbolImage = nil
-        }
+        self.symbolName = symbolName
+        self.symbolPointSize = symbolPointSize
+        self.symbolWeight = symbolWeight
         self.labelFont = font
         self.labelColor = foregroundColor
         self.labelAttributed = NSAttributedString(
@@ -60,6 +58,13 @@ final class ScreenshotPillButton: NSButton {
         self.fixedHeight = fixedHeight
         self.iconTitleSpacing = iconTitleSpacing
         self.fillColor = backgroundColor
+        self.symbolImage = Self.makeSymbolImage(
+            symbolName,
+            pointSize: symbolPointSize,
+            weight: symbolWeight,
+            color: foregroundColor,
+            accessibilityDescription: title
+        )
         super.init(frame: .zero)
 
         isBordered = false
@@ -72,6 +77,45 @@ final class ScreenshotPillButton: NSButton {
         setContentHuggingPriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .horizontal)
         ScreenshotHUDChrome.constrainSize(self, height: fixedHeight)
+    }
+
+    func setSymbol(
+        _ name: String?,
+        pointSize: CGFloat? = nil,
+        weight: NSFont.Weight? = nil,
+        accessibilityDescription: String? = nil
+    ) {
+        let nextPointSize = pointSize ?? symbolPointSize
+        let nextWeight = weight ?? symbolWeight
+        if name == symbolName && nextPointSize == symbolPointSize && nextWeight == symbolWeight {
+            return
+        }
+        symbolName = name
+        symbolPointSize = nextPointSize
+        symbolWeight = nextWeight
+        symbolImage = Self.makeSymbolImage(
+            name,
+            pointSize: symbolPointSize,
+            weight: symbolWeight,
+            color: labelColor,
+            accessibilityDescription: accessibilityDescription ?? title
+        )
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+    }
+
+    private static func makeSymbolImage(
+        _ name: String?,
+        pointSize: CGFloat,
+        weight: NSFont.Weight,
+        color: NSColor,
+        accessibilityDescription: String?
+    ) -> NSImage? {
+        guard let name else { return nil }
+        let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
+            .applying(.init(paletteColors: [color]))
+        return NSImage(systemSymbolName: name, accessibilityDescription: accessibilityDescription)?
+            .withSymbolConfiguration(config)
     }
 
     @available(*, unavailable)

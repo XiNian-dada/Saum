@@ -256,13 +256,11 @@ final class ScreenRecordingHUDController {
     }
 
     private func presentHUD(for region: ScreenRecordingRegion) {
-        let container = ScreenshotHUDChrome.makeDarkHUDContainer()
-        let stack = ScreenshotHUDChrome.makeStack(
-            spacing: 10, edgeInsets: NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
-        )
-        let cancelBtn = ScreenshotHUDChrome.addIconButton(
+        let container = ScreenshotHUDChrome.makeCapsuleHUDContainer()
+        let stack = ScreenshotHUDChrome.makeStack(spacing: 8)
+        let cancelBtn = ScreenshotHUDChrome.addCircularIconButton(
             to: stack, symbol: "xmark", titleKey: "screenshot.recording.cancel",
-            language: language, target: self, action: #selector(handleCancel)
+            language: language, diameter: 28, target: self, action: #selector(handleCancel)
         )
         stack.addArrangedSubview(captureHUDDragGrip())
 
@@ -288,26 +286,30 @@ final class ScreenRecordingHUDController {
         )
         stack.addArrangedSubview(resLabel)
 
-        let audioBtn = ScreenshotHUDChrome.addIconButton(
+        let audioBtn = ScreenshotHUDChrome.addCircularIconButton(
             to: stack,
             symbol: captureAudio ? "speaker.wave.2.fill" : "speaker.slash.fill",
             titleKey: captureAudio ? "screenshot.recording.audio_on" : "screenshot.recording.audio_off",
             language: language,
+            diameter: 28,
             target: self,
             action: #selector(handleToggleAudio)
         )
         audioButton = audioBtn
 
-        let pauseBtn = ScreenshotHUDChrome.addIconButton(
+        let pauseBtn = ScreenshotHUDChrome.addCircularIconButton(
             to: stack, symbol: "pause.fill", titleKey: "screenshot.recording.pause",
-            language: language, target: self, action: #selector(handleTogglePause)
+            language: language, diameter: 28, target: self, action: #selector(handleTogglePause)
         )
         pauseButton = pauseBtn
 
         let stopBtn = ScreenshotHUDChrome.makeStopButton(
             title: L10n.string("screenshot.recording.stop", language: language),
             target: self,
-            action: #selector(handleStop)
+            action: #selector(handleStop),
+            cornerRadius: 14,
+            fixedHeight: 28,
+            horizontalPadding: 12
         )
         stack.addArrangedSubview(stopBtn)
 
@@ -327,8 +329,13 @@ final class ScreenRecordingHUDController {
         savingText.isHidden = true
         savingLabel = savingText
         stack.addArrangedSubview(savingText)
-        container.addSubview(stack)
-        ScreenshotHUDChrome.pinToEdges(stack, of: container)
+        container.contentContainer.addSubview(stack)
+        ScreenshotHUDChrome.pinToEdges(
+            stack,
+            of: container.contentContainer,
+            insets: NSEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
+        )
+        ScreenshotHUDChrome.constrainSize(container, height: 40)
 
         let panel = ScreenshotHUDChrome.presentFloatingPanel(
             containing: container,
@@ -342,10 +349,8 @@ final class ScreenRecordingHUDController {
     private func showCompletionToast(url: URL, durationText: String, anchorRect: NSRect, isGIF: Bool = false) {
         dismissToast()
         toastAnchorRect = anchorRect
-        let container = ScreenshotHUDChrome.makeDarkHUDContainer()
-        let stack = ScreenshotHUDChrome.makeStack(
-            spacing: 8, edgeInsets: NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 10)
-        )
+        let container = ScreenshotHUDChrome.makeCapsuleHUDContainer()
+        let stack = ScreenshotHUDChrome.makeStack(spacing: 8)
 
         let check = NSImageView()
         check.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)?
@@ -371,17 +376,28 @@ final class ScreenRecordingHUDController {
         if onStowRecording != nil { actions.append(("screenshot.recording.stow", #selector(handleStowRecording(_:)))) }
         for (key, action) in actions {
             stack.addArrangedSubview(ScreenshotHUDChrome.makeTextButton(
-                title: L10n.string(key, language: language), action: action, representedURL: url, target: self
+                title: L10n.string(key, language: language),
+                action: action,
+                representedURL: url,
+                target: self,
+                cornerRadius: 14,
+                fixedHeight: 28,
+                horizontalPadding: 11
             ))
         }
 
-        ScreenshotHUDChrome.addIconButton(
+        ScreenshotHUDChrome.addCircularIconButton(
             to: stack, symbol: "xmark", titleKey: "notch.dismiss", language: language,
-            target: self, action: #selector(handleDismissToast)
+            diameter: 28, target: self, action: #selector(handleDismissToast)
         )
 
-        container.addSubview(stack)
-        ScreenshotHUDChrome.pinToEdges(stack, of: container)
+        container.contentContainer.addSubview(stack)
+        ScreenshotHUDChrome.pinToEdges(
+            stack,
+            of: container.contentContainer,
+            insets: NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 6)
+        )
+        ScreenshotHUDChrome.constrainSize(container, height: 40)
 
         let panel = ScreenshotHUDChrome.presentFloatingPanel(
             containing: container,

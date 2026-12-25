@@ -40,6 +40,12 @@ final class ScreenshotOverlayWindowController: NSObject {
     var onStartRecording: ((_ region: ScreenRecordingRegion) -> Void)?
     var onStartScrollingCapture: ((_ region: ScreenRecordingRegion) -> Void)?
 
+    private struct DisplaySurface {
+        let capture: ScreenshotCaptureSession.CapturedDisplay
+        let window: ScreenshotOverlayWindow
+        let canvas: ScreenshotCanvasView
+    }
+
     private(set) var isSaving = false
     private var isColorPickDismissing = false
     private var sessionGeneration: UInt64 = 0
@@ -47,79 +53,190 @@ final class ScreenshotOverlayWindowController: NSObject {
     private var ocrTask: Task<Void, Never>?
     private var ocrGeneration: UInt64 = 0
     private var feedbackTask: Task<Void, Never>?
-    private var feedbackBanner: NSVisualEffectView?
+    private var feedbackBanner: ScreenshotHUDSurfaceView?
     private var previousApp: NSRunningApplication?
 
-    var capturedDisplayID: CGDirectDisplayID? {
-        guard let screen = capture?.screen,
-              let screenNumber = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
-            return nil
-        }
-        return CGDirectDisplayID(screenNumber.uint32Value)
+    private var surfacesByDisplayID: [CGDirectDisplayID: DisplaySurface] = [:]
+    private var displayOrder: [CGDirectDisplayID] = []
+    private var curtainWindows: [NSWindow] = []
+    private(set) var activeDisplayID: CGDirectDisplayID?
+
+    var capturedDisplayID: CGDirectDisplayID? { activeDisplayID }
+
+    var capture: ScreenshotCaptureSession.CapturedDisplay? {
+        activeDisplayID.flatMap { surfacesByDisplayID[$0]?.capture }
     }
 
-    var capture: ScreenshotCaptureSession.CapturedDisplay?
     var language: AppLanguage = .system
-    var overlayWindow: ScreenshotOverlayWindow?
-    var canvasView: ScreenshotCanvasView?
+
+    var overlayWindow: ScreenshotOverlayWindow? {
+        activeDisplayID.flatMap { surfacesByDisplayID[$0]?.window }
+    }
+
+    var canvasView: ScreenshotCanvasView? {
+        activeDisplayID.flatMap { surfacesByDisplayID[$0]?.canvas }
+    }
 
     func present(
         capture: ScreenshotCaptureSession.CapturedDisplay,
         language: AppLanguage,
         isStowEnabled: Bool
     ) {
+        present(
+            session: ScreenshotCaptureSession.CapturedSession(
+                primaryDisplayID: capture.displayID,
+                displays: [capture],
+                uncapturedScreens: []
+            ),
+            language: language,
+            isStowEnabled: isStowEnabled
+        )
+    }
+
+    func present(
+        session: ScreenshotCaptureSession.CapturedSession,
+        language: AppLanguage,
+        isStowEnabled: Bool
+    ) {
         dismiss()
         let frontmost = NSWorkspace.shared.frontmostApplication
         previousApp = frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : frontmost
-        self.capture = capture
         self.language = language
 
-        let screenFrame = capture.screen.frame
+        let initialDisplayID = session.displays.contains(where: { $0.displayID == session.primaryDisplayID })
+            ? session.primaryDisplayID
+            : session.displays.first?.displayID
+        activeDisplayID = initialDisplayID
+
+        for captured in session.displays {
+            let screenFrame = captured.screen.frame
+            let localContentRect = ScreenshotSelectionGeometry.screenLocalContentRect(for: screenFrame)
+            let window = ScreenshotOverlayWindow(
+                contentRect: localContentRect,
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false,
+                screen: captured.screen
+            )
+            ScreenshotHUDChrome.configureWindow(
+                window,
+                level: .screenSaver,
+                collectionBehavior: [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary],
+                hasShadow: false,
+                acceptsMouseMovedEvents: true
+            )
+            window.setFrame(screenFrame, display: true)
+
+            let isActive = captured.displayID == initialDisplayID
+            let canvas = ScreenshotCanvasView(
+                frame: localContentRect,
+                capture: captured,
+                language: language,
+                isStowEnabled: isStowEnabled,
+                showsHintPill: isActive
+            )
+            canvas.onConfirmStow = { [weak self] in self?.confirmStow() }
+            canvas.onCopyOnly = { [weak self] in self?.copySelection() }
+            canvas.onSave = { [weak self] in self?.saveSelection() }
+            canvas.onCancel = { [weak self] in self?.cancelOverlay() }
+            canvas.onPickColor = { [weak self] color, format in self?.handlePickedColor(color, format: format) }
+            canvas.onOCR = { [weak self] in self?.recognizeSelectionText() }
+            canvas.onPin = { [weak self] in self?.pinSelection() }
+            canvas.onScrollCapture = { [weak self] in self?.startScrollingCapture() }
+            canvas.onRecord = { [weak self] in self?.startRegionRecording() }
+            let displayID = captured.displayID
+            canvas.onActivateDisplay = { [weak self] in self?.activateDisplayIfAllowed(displayID) }
+
+            window.keyHandler = { [weak self, weak canvas] event in
+                if let self, let activeCanvas = self.canvasView {
+                    return activeCanvas.handleWindowKeyEquivalent(event)
+                }
+                return canvas?.handleWindowKeyEquivalent(event) ?? false
+            }
+            window.contentView = canvas
+
+            surfacesByDisplayID[displayID] = DisplaySurface(capture: captured, window: window, canvas: canvas)
+            displayOrder.append(displayID)
+        }
+
+        for screen in session.uncapturedScreens {
+            curtainWindows.append(makeCurtainWindow(for: screen))
+        }
+
+        NSApp.activate()
+        for curtain in curtainWindows {
+            curtain.orderFrontRegardless()
+        }
+        for displayID in displayOrder where displayID != initialDisplayID {
+            surfacesByDisplayID[displayID]?.window.orderFrontRegardless()
+        }
+        if let initialDisplayID, let activeSurface = surfacesByDisplayID[initialDisplayID] {
+            activeSurface.window.makeKeyAndOrderFront(nil)
+            activeSurface.window.makeFirstResponder(activeSurface.canvas)
+        }
+        NSCursor.crosshair.set()
+    }
+
+    private func activateDisplayIfAllowed(_ displayID: CGDirectDisplayID) {
+        guard displayID != activeDisplayID,
+              !isSaving,
+              !isColorPickDismissing,
+              exportTask == nil,
+              ocrTask == nil,
+              let nextSurface = surfacesByDisplayID[displayID] else {
+            return
+        }
+        if let currentCanvas = canvasView,
+           currentCanvas.selectionRect != nil || currentCanvas.isCreatingSelection || currentCanvas.activeTextField != nil {
+            return
+        }
+
+        let previousCanvas = canvasView
+        let carryEyedropper = previousCanvas?.currentTool == .eyedropper
+        let carryColorFormat = previousCanvas?.colorFormat ?? .hex
+        previousCanvas?.setActiveDisplay(false)
+
+        activeDisplayID = displayID
+        nextSurface.canvas.setActiveDisplay(true)
+        if carryEyedropper {
+            nextSurface.canvas.currentTool = .eyedropper
+            nextSurface.canvas.colorFormat = carryColorFormat
+            nextSurface.canvas.needsDisplay = true
+        }
+        nextSurface.window.makeKeyAndOrderFront(nil)
+        nextSurface.window.makeFirstResponder(nextSurface.canvas)
+        NSCursor.crosshair.set()
+    }
+
+    private func makeCurtainWindow(for screen: NSScreen) -> ScreenshotOverlayWindow {
+        let screenFrame = screen.frame
         let localContentRect = ScreenshotSelectionGeometry.screenLocalContentRect(for: screenFrame)
         let window = ScreenshotOverlayWindow(
             contentRect: localContentRect,
             styleMask: [.borderless],
             backing: .buffered,
             defer: false,
-            screen: capture.screen
+            screen: screen
         )
         ScreenshotHUDChrome.configureWindow(
             window,
             level: .screenSaver,
             collectionBehavior: [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary],
             hasShadow: false,
-            acceptsMouseMovedEvents: true
+            ignoresMouseEvents: false
         )
         window.setFrame(screenFrame, display: true)
-
-        let canvas = ScreenshotCanvasView(
-            frame: localContentRect,
-            capture: capture,
-            language: language,
-            isStowEnabled: isStowEnabled
-        )
-        canvas.onConfirmStow = { [weak self] in self?.confirmStow() }
-        canvas.onCopyOnly = { [weak self] in self?.copySelection() }
-        canvas.onSave = { [weak self] in self?.saveSelection() }
-        canvas.onCancel = { [weak self] in self?.cancelOverlay() }
-        canvas.onPickColor = { [weak self] color, format in self?.handlePickedColor(color, format: format) }
-        canvas.onOCR = { [weak self] in self?.recognizeSelectionText() }
-        canvas.onPin = { [weak self] in self?.pinSelection() }
-        canvas.onScrollCapture = { [weak self] in self?.startScrollingCapture() }
-        canvas.onRecord = { [weak self] in self?.startRegionRecording() }
-
-        window.keyHandler = { [weak canvas] event in
-            canvas?.handleWindowKeyEquivalent(event) ?? false
+        window.keyHandler = { [weak self] event in
+            if event.keyCode == 53 {
+                self?.cancelOverlay()
+                return true
+            }
+            return self?.canvasView?.handleWindowKeyEquivalent(event) ?? false
         }
-        window.contentView = canvas
-
-        self.overlayWindow = window
-        self.canvasView = canvas
-
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(canvas)
-        NSCursor.crosshair.set()
+        let curtainView = ScreenshotCurtainView(frame: localContentRect)
+        curtainView.onCancel = { [weak self] in self?.cancelOverlay() }
+        window.contentView = curtainView
+        return window
     }
 
     func dismiss() {
@@ -127,7 +244,9 @@ final class ScreenshotOverlayWindowController: NSObject {
         ocrGeneration &+= 1
         ocrTask?.cancel()
         ocrTask = nil
-        canvasView?.setOCRBusy(false)
+        for surface in surfacesByDisplayID.values {
+            surface.canvas.setOCRBusy(false)
+        }
         feedbackTask?.cancel()
         feedbackTask = nil
         feedbackBanner?.removeFromSuperview()
@@ -135,14 +254,21 @@ final class ScreenshotOverlayWindowController: NSObject {
         sessionGeneration &+= 1
         exportTask?.cancel()
         exportTask = nil
-        canvasView?.tearDown()
-        canvasView = nil
-        if let window = overlayWindow {
-            window.keyHandler = nil
-            ScreenshotHUDChrome.closePanel(window)
+        for surface in surfacesByDisplayID.values {
+            surface.canvas.onActivateDisplay = nil
+            surface.canvas.tearDown()
+            surface.window.keyHandler = nil
+            ScreenshotHUDChrome.closePanel(surface.window)
         }
-        overlayWindow = nil
-        capture = nil
+        surfacesByDisplayID.removeAll()
+        displayOrder.removeAll()
+        for curtain in curtainWindows {
+            (curtain as? ScreenshotOverlayWindow)?.keyHandler = nil
+            (curtain.contentView as? ScreenshotCurtainView)?.onCancel = nil
+            ScreenshotHUDChrome.closePanel(curtain)
+        }
+        curtainWindows.removeAll()
+        activeDisplayID = nil
         if NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier {
             previousApp?.activate()
         }
@@ -211,10 +337,15 @@ final class ScreenshotOverlayWindowController: NSObject {
         panel.canCreateDirectories = true
         panel.nameFieldStringValue = Self.defaultScreenshotFilename()
 
-        // Lower and hide the screenSaver-level overlay so the system Save panel appears unobstructed.
+        // Lower and hide all screenSaver-level overlays and curtains so the system Save panel appears unobstructed.
         isSaving = true
         defer { isSaving = false }
-        window.orderOut(nil)
+        for displayID in displayOrder {
+            surfacesByDisplayID[displayID]?.window.orderOut(nil)
+        }
+        for curtain in curtainWindows {
+            curtain.orderOut(nil)
+        }
         NSCursor.arrow.set()
 
         let response = panel.runModal()
@@ -234,7 +365,17 @@ final class ScreenshotOverlayWindowController: NSObject {
             }
         }
 
-        // User cancelled Save or write failed: restore the annotation session cleanly.
+        // User cancelled Save or write failed: restore all overlays and curtains cleanly.
+        for curtain in curtainWindows {
+            curtain.level = .screenSaver
+            curtain.orderFrontRegardless()
+        }
+        for displayID in displayOrder where displayID != activeDisplayID {
+            if let overlay = surfacesByDisplayID[displayID]?.window {
+                overlay.level = .screenSaver
+                overlay.orderFrontRegardless()
+            }
+        }
         if let canvas = canvasView {
             window.level = .screenSaver
             window.makeKeyAndOrderFront(nil)
@@ -390,9 +531,7 @@ final class ScreenshotOverlayWindowController: NSObject {
         guard let canvasView else { return }
         feedbackBanner?.removeFromSuperview()
 
-        let banner = NSVisualEffectView(frame: .zero)
-        ScreenshotHUDChrome.styleHUDSurface(
-            banner,
+        let banner = ScreenshotHUDChrome.makeDarkHUDContainer(
             cornerRadius: SaumRadius.subcard,
             blendingMode: .withinWindow,
             borderOpacity: 0.18
@@ -402,9 +541,9 @@ final class ScreenshotOverlayWindowController: NSObject {
             message, font: .systemFont(ofSize: 12, weight: .medium), alignment: .center
         )
         label.translatesAutoresizingMaskIntoConstraints = false
-        banner.addSubview(label)
+        banner.contentContainer.addSubview(label)
         ScreenshotHUDChrome.pinToEdges(
-            label, of: banner, insets: NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)
+            label, of: banner.contentContainer, insets: NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)
         )
 
         banner.layoutSubtreeIfNeeded()
@@ -548,4 +687,24 @@ final class ScreenshotOverlayWindow: NSWindow {
         }
         return super.performKeyEquivalent(with: event)
     }
+}
+
+@MainActor
+private final class ScreenshotCurtainView: NSView {
+    var onCancel: (() -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.38).cgColor
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        preconditionFailure("init(coder:) has not been implemented")
+    }
+
+    override func mouseDown(with event: NSEvent) {}
+    override func rightMouseDown(with event: NSEvent) { onCancel?() }
+    override func cancelOperation(_ sender: Any?) { onCancel?() }
 }

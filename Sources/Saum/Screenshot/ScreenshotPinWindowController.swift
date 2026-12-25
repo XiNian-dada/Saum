@@ -103,19 +103,13 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
             cornerRadius: 14,
             backgroundColor: .black.withAlphaComponent(0.82)
         )
-        feedback.label.lineBreakMode = .byTruncatingTail
         feedback.translatesAutoresizingMaskIntoConstraints = false
-        feedback.label.translatesAutoresizingMaskIntoConstraints = false
-        feedback.addSubview(feedback.label)
         view.addSubview(feedback)
         NSLayoutConstraint.activate([
             feedback.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             feedback.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -8),
             feedback.heightAnchor.constraint(equalToConstant: 28),
-            feedback.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -12),
-            feedback.label.leadingAnchor.constraint(equalTo: feedback.leadingAnchor, constant: 12),
-            feedback.label.trailingAnchor.constraint(equalTo: feedback.trailingAnchor, constant: -12),
-            feedback.label.centerYAnchor.constraint(equalTo: feedback.centerYAnchor)
+            feedback.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -12)
         ])
         feedback.alphaValue = 0
         feedbackView = feedback
@@ -134,7 +128,7 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
         copyFeedbackTask?.cancel()
         copyButton?.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
-        showFeedback("✓ " + L10n.string("footer.copied", language: language))
+        showFeedback(L10n.string("footer.copied", language: language), symbol: "checkmark")
         copyFeedbackTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(850))
             guard !Task.isCancelled, let self else { return }
@@ -170,11 +164,11 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
         showFeedback("\(Int((zoom * 100).rounded()))%")
     }
 
-    private func showFeedback(_ text: String) {
+    private func showFeedback(_ text: String, symbol: String? = nil) {
         feedbackTask?.cancel()
         guard let feedbackView else { return }
         feedbackView.layer?.removeAllAnimations()
-        feedbackView.label.stringValue = text
+        feedbackView.configure(text: text, symbol: symbol)
         feedbackView.alphaValue = 1
         feedbackTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(750))
@@ -316,9 +310,48 @@ final class ScreenshotReferencePanel: NSPanel {
 
 @MainActor
 private final class ScreenshotPinFeedbackView: NSView {
+    let iconView: NSImageView = {
+        let view = NSImageView()
+        view.contentTintColor = .systemGreen
+        view.isHidden = true
+        view.translatesAutoresizingMaskIntoConstraints = false
+        return view
+    }()
     let label = ScreenshotHUDChrome.makeLabel(
         "", font: .monospacedDigitSystemFont(ofSize: 12, weight: .medium), alignment: .center
     )
+    private let stack = ScreenshotHUDChrome.makeStack(spacing: 5)
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        label.lineBreakMode = .byTruncatingTail
+        stack.addArrangedSubview(iconView)
+        stack.addArrangedSubview(label)
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        preconditionFailure("init(coder:) has not been implemented")
+    }
+
+    func configure(text: String, symbol: String? = nil) {
+        label.stringValue = text
+        if let symbol {
+            iconView.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
+            iconView.isHidden = false
+        } else {
+            iconView.image = nil
+            iconView.isHidden = true
+        }
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 

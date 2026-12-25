@@ -1,14 +1,130 @@
 import AppKit
 import SaumCore
 
+/// Unified floating HUD surface backed by macOS 26 Liquid Glass with an AppKit material fallback.
+/// Architecture: callers mount subviews into `contentContainer` so glass/material z-ordering stays valid.
+/// Troubleshooting: never add subviews directly onto `NSGlassEffectView`, and keep `isCapsule` synced in `layout()`.
+@MainActor
+final class ScreenshotHUDSurfaceView: NSView {
+    let contentContainer = NSView()
+
+    private let isCapsule: Bool
+    private let hasContrastBorder: Bool
+    private weak var glassBackingView: NSView?
+    private weak var fallbackVisualEffectView: NSVisualEffectView?
+
+    var surfaceBackingView: NSView? { glassBackingView ?? fallbackVisualEffectView }
+
+    init(
+        frame: NSRect = .zero,
+        cornerRadius: CGFloat = SaumRadius.card,
+        isCapsule: Bool = false,
+        blendingMode: NSVisualEffectView.BlendingMode = .behindWindow,
+        borderOpacity: CGFloat = 0.16
+    ) {
+        self.isCapsule = isCapsule
+        let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        self.hasContrastBorder = increaseContrast
+        super.init(frame: frame)
+
+        appearance = NSAppearance(named: .darkAqua)
+        contentContainer.translatesAutoresizingMaskIntoConstraints = false
+        let initialRadius = isCapsule && frame.height > 0 ? frame.height * 0.5 : cornerRadius
+
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), !reduceTransparency {
+            let glass = NSGlassEffectView(frame: bounds)
+            glass.translatesAutoresizingMaskIntoConstraints = false
+            glass.style = .regular
+            glass.cornerRadius = initialRadius
+            glass.tintColor = NSColor(calibratedWhite: 0.08, alpha: 0.72)
+            glass.appearance = NSAppearance(named: .darkAqua)
+            glass.contentView = contentContainer
+            addSubview(glass)
+            ScreenshotHUDChrome.pinToEdges(glass, of: self)
+            glassBackingView = glass
+            if increaseContrast {
+                ScreenshotHUDChrome.styleLayer(
+                    self,
+                    cornerRadius: initialRadius,
+                    borderColor: .white.withAlphaComponent(0.36),
+                    borderWidth: SaumStroke.increased
+                )
+            }
+            return
+        }
+        #endif
+
+        let visualEffect = NSVisualEffectView(frame: bounds)
+        visualEffect.translatesAutoresizingMaskIntoConstraints = false
+        ScreenshotHUDChrome.styleHUDSurface(
+            visualEffect,
+            cornerRadius: initialRadius,
+            blendingMode: blendingMode,
+            borderOpacity: borderOpacity,
+            masksToBounds: true
+        )
+        visualEffect.addSubview(contentContainer)
+        ScreenshotHUDChrome.pinToEdges(contentContainer, of: visualEffect)
+        addSubview(visualEffect)
+        ScreenshotHUDChrome.pinToEdges(visualEffect, of: self)
+        fallbackVisualEffectView = visualEffect
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        preconditionFailure("init(coder:) has not been implemented")
+    }
+
+    override func layout() {
+        super.layout()
+        guard isCapsule, bounds.height > 0 else { return }
+        let radius = bounds.height * 0.5
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), let glass = glassBackingView as? NSGlassEffectView {
+            if glass.cornerRadius != radius {
+                glass.cornerRadius = radius
+            }
+        }
+        #endif
+        if let fallbackLayer = fallbackVisualEffectView?.layer, fallbackLayer.cornerRadius != radius {
+            fallbackLayer.cornerRadius = radius
+        }
+        if hasContrastBorder, let layer, layer.cornerRadius != radius {
+            layer.cornerRadius = radius
+        }
+    }
+}
+
 /// Architecture: centralizes shared AppKit chrome while callers retain ownership of content and lifecycle.
 /// Troubleshooting: inspect configured window flags before changing stacking, focus, or click-through behavior.
 @MainActor
 enum ScreenshotHUDChrome {
-    static func makeDarkHUDContainer() -> NSVisualEffectView {
-        let view = NSVisualEffectView(frame: .zero)
-        styleHUDSurface(view, cornerRadius: SaumRadius.card, masksToBounds: true)
-        return view
+    static func makeDarkHUDContainer(
+        cornerRadius: CGFloat = SaumRadius.card,
+        isCapsule: Bool = false,
+        blendingMode: NSVisualEffectView.BlendingMode = .behindWindow,
+        borderOpacity: CGFloat = 0.16
+    ) -> ScreenshotHUDSurfaceView {
+        ScreenshotHUDSurfaceView(
+            cornerRadius: cornerRadius,
+            isCapsule: isCapsule,
+            blendingMode: blendingMode,
+            borderOpacity: borderOpacity
+        )
+    }
+
+    static func makeCapsuleHUDContainer(
+        blendingMode: NSVisualEffectView.BlendingMode = .behindWindow,
+        borderOpacity: CGFloat = 0.16
+    ) -> ScreenshotHUDSurfaceView {
+        makeDarkHUDContainer(
+            cornerRadius: 20,
+            isCapsule: true,
+            blendingMode: blendingMode,
+            borderOpacity: borderOpacity
+        )
     }
 
     static func styleHUDSurface(
@@ -19,7 +135,8 @@ enum ScreenshotHUDChrome {
         masksToBounds: Bool = false
     ) {
         let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        let borderAlpha: CGFloat = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 0.36 : borderOpacity
+        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let borderAlpha: CGFloat = increaseContrast ? 0.36 : borderOpacity
         view.material = .hudWindow
         view.blendingMode = blendingMode
         view.state = reduceTransparency ? .inactive : .active
@@ -29,7 +146,7 @@ enum ScreenshotHUDChrome {
             cornerRadius: cornerRadius,
             backgroundColor: NSColor(calibratedWhite: 0.10, alpha: reduceTransparency ? 1 : 0.76),
             borderColor: .white.withAlphaComponent(borderAlpha),
-            borderWidth: SaumStroke.hairline,
+            borderWidth: increaseContrast ? SaumStroke.increased : SaumStroke.hairline,
             masksToBounds: masksToBounds
         )
     }
@@ -202,8 +319,8 @@ enum ScreenshotHUDChrome {
         let container = makeDarkHUDContainer()
         let label = makeLabel(message, font: font)
         label.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(label)
-        pinToEdges(label, of: container, insets: NSEdgeInsets(top: 9, left: 14, bottom: 9, right: 14))
+        container.contentContainer.addSubview(label)
+        pinToEdges(label, of: container.contentContainer, insets: NSEdgeInsets(top: 9, left: 14, bottom: 9, right: 14))
         return presentFloatingPanel(
             containing: container,
             anchorRect: anchorRect,
@@ -300,12 +417,54 @@ enum ScreenshotHUDChrome {
             target: target,
             action: action,
             size: NSSize(width: 26, height: 24),
-            cornerRadius: 7,
+            cornerRadius: SaumRadius.control,
             backgroundColor: NSColor.white.withAlphaComponent(0.10),
             pointSize: 12,
             weight: .semibold,
             tint: .white
         )
+    }
+
+    static func makeCircularIconButton(
+        symbol: String,
+        tooltip: String,
+        diameter: CGFloat = 28,
+        target: AnyObject,
+        action: Selector
+    ) -> NSButton {
+        makeStyledIconButton(
+            symbol: symbol,
+            tooltip: tooltip,
+            target: target,
+            action: action,
+            size: NSSize(width: diameter, height: diameter),
+            cornerRadius: diameter * 0.5,
+            backgroundColor: NSColor.white.withAlphaComponent(0.10),
+            pointSize: diameter <= 24 ? 11 : 12,
+            weight: .semibold,
+            tint: .white
+        )
+    }
+
+    @discardableResult
+    static func addCircularIconButton(
+        to stack: NSStackView,
+        symbol: String,
+        titleKey: String,
+        language: AppLanguage,
+        diameter: CGFloat = 28,
+        target: AnyObject,
+        action: Selector
+    ) -> NSButton {
+        let button = makeCircularIconButton(
+            symbol: symbol,
+            tooltip: L10n.string(titleKey, language: language),
+            diameter: diameter,
+            target: target,
+            action: action
+        )
+        stack.addArrangedSubview(button)
+        return button
     }
 
     @discardableResult
@@ -344,7 +503,7 @@ enum ScreenshotHUDChrome {
             symbol: symbol,
             tooltip: tooltip,
             size: NSSize(width: 26, height: 26),
-            cornerRadius: 6,
+            cornerRadius: SaumRadius.control,
             pointSize: 13,
             weight: .medium,
             tint: .white.withAlphaComponent(0.84)
@@ -411,7 +570,14 @@ enum ScreenshotHUDChrome {
         if let tint { button.contentTintColor = tint }
     }
 
-    static func makeStopButton(title: String, target: AnyObject, action: Selector) -> NSButton {
+    static func makeStopButton(
+        title: String,
+        target: AnyObject,
+        action: Selector,
+        cornerRadius: CGFloat = SaumRadius.control,
+        fixedHeight: CGFloat = 24,
+        horizontalPadding: CGFloat = 10
+    ) -> NSButton {
         makePillButton(
             title: title,
             symbolName: "stop.fill",
@@ -419,12 +585,22 @@ enum ScreenshotHUDChrome {
             font: NSFont.systemFont(ofSize: 12, weight: .semibold),
             foregroundColor: .black,
             backgroundColor: .white,
+            cornerRadius: cornerRadius,
+            horizontalPadding: horizontalPadding,
+            fixedHeight: fixedHeight,
             target: target,
             action: action
         )
     }
 
-    static func makeDoneButton(title: String, target: AnyObject, action: Selector) -> NSButton {
+    static func makeDoneButton(
+        title: String,
+        target: AnyObject,
+        action: Selector,
+        cornerRadius: CGFloat = SaumRadius.control,
+        fixedHeight: CGFloat = 24,
+        horizontalPadding: CGFloat = 10
+    ) -> NSButton {
         makePillButton(
             title: title,
             symbolName: "checkmark",
@@ -432,25 +608,37 @@ enum ScreenshotHUDChrome {
             symbolWeight: .bold,
             font: NSFont.systemFont(ofSize: 12, weight: .semibold),
             backgroundColor: .controlAccentColor,
+            cornerRadius: cornerRadius,
+            horizontalPadding: horizontalPadding,
+            fixedHeight: fixedHeight,
             target: target,
             action: action
         )
     }
 
     static func makeTextButton(
-        title: String, action: Selector, representedURL: URL, target: AnyObject
+        title: String,
+        action: Selector,
+        representedURL: URL,
+        target: AnyObject,
+        cornerRadius: CGFloat = SaumRadius.control,
+        fixedHeight: CGFloat = 24,
+        horizontalPadding: CGFloat = 10
     ) -> NSButton {
         makePillButton(
             title: title,
             font: NSFont.systemFont(ofSize: 12, weight: .medium),
             backgroundColor: NSColor.white.withAlphaComponent(0.14),
+            cornerRadius: cornerRadius,
+            horizontalPadding: horizontalPadding,
+            fixedHeight: fixedHeight,
             target: target,
             action: action,
             representedURL: representedURL
         )
     }
 
-    private static func makePillButton(
+    static func makePillButton(
         title: String,
         symbolName: String? = nil,
         symbolPointSize: CGFloat = 12,
@@ -458,6 +646,9 @@ enum ScreenshotHUDChrome {
         font: NSFont,
         foregroundColor: NSColor = .white,
         backgroundColor: NSColor,
+        cornerRadius: CGFloat = SaumRadius.control,
+        horizontalPadding: CGFloat = 10,
+        fixedHeight: CGFloat = 24,
         target: AnyObject,
         action: Selector,
         representedURL: URL? = nil
@@ -470,9 +661,9 @@ enum ScreenshotHUDChrome {
             font: font,
             foregroundColor: foregroundColor,
             backgroundColor: backgroundColor,
-            cornerRadius: 6,
-            horizontalPadding: 10,
-            fixedHeight: 24,
+            cornerRadius: cornerRadius,
+            horizontalPadding: horizontalPadding,
+            fixedHeight: fixedHeight,
             iconTitleSpacing: 5
         )
         button.target = target

@@ -37,23 +37,35 @@ final class ScreenRecordingCountdown {
             level: .statusBar,
             collectionBehavior: [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         )
-        let glass = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: cardWidth, height: cardHeight))
-        ScreenshotHUDChrome.styleHUDSurface(glass, cornerRadius: 24, masksToBounds: true)
+        let surface = ScreenshotHUDChrome.makeDarkHUDContainer(cornerRadius: 24)
+        surface.frame = NSRect(x: 0, y: 0, width: cardWidth, height: cardHeight)
         let skipTitle = L10n.string("screenshot.recording.countdown.skip", language: language)
         let button = NSButton(frame: NSRect(x: 0, y: 34, width: cardWidth, height: cardHeight - 38))
         button.isBordered = false
-        button.font = .monospacedDigitSystemFont(ofSize: 68, weight: .semibold)
+        button.font = Self.makeCountdownFont(size: 68)
         button.wantsLayer = true
         button.contentTintColor = .white
         button.target = self
         button.action = #selector(skip)
         button.toolTip = skipTitle
         button.setAccessibilityLabel(skipTitle)
-        glass.addSubview(button)
+        surface.contentContainer.addSubview(button)
         hint.frame = NSRect(x: 14, y: 12, width: cardWidth - 28, height: 18)
-        glass.addSubview(hint)
-        panel.contentView = glass
+        surface.contentContainer.addSubview(hint)
+        panel.contentView = surface
         return (panel, button)
+    }
+
+    private static func makeCountdownFont(size: CGFloat) -> NSFont {
+        let base = NSFont.systemFont(ofSize: size, weight: .semibold)
+        let rounded = base.fontDescriptor.withDesign(.rounded)?.addingAttributes([
+            .featureSettings: [[
+                NSFontDescriptor.FeatureKey.typeIdentifier: kNumberSpacingType,
+                NSFontDescriptor.FeatureKey.selectorIdentifier: kMonospacedNumbersSelector
+            ]]
+        ])
+        return rounded.flatMap { NSFont(descriptor: $0, size: size) }
+            ?? .monospacedDigitSystemFont(ofSize: size, weight: .semibold)
     }
 
     func run(in region: NSRect, language: AppLanguage) async -> Bool {

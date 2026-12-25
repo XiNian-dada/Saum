@@ -80,7 +80,7 @@ final class ScreenshotCoordinator {
             let targetScreen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
                 ?? NSScreen.main
                 ?? NSScreen.screens.first
-            let targetDisplayID = targetScreen.flatMap(Self.displayID(for:))
+            let targetDisplayID = targetScreen.flatMap(ScreenshotCaptureSession.displayID(for:))
             let shouldRecaptureOnOtherDisplay = activeDisplayID != nil
                 && targetDisplayID != nil
                 && activeDisplayID != targetDisplayID
@@ -99,7 +99,7 @@ final class ScreenshotCoordinator {
             defer { self.isCapturing = false }
 
             do {
-                let capture = try await ScreenshotCaptureSession.captureActiveDisplay()
+                let session = try await ScreenshotCaptureSession.captureAllDisplays()
                 guard !Task.isCancelled else { return }
                 let overlay = ScreenshotOverlayWindowController()
                 self.activeOverlay = overlay
@@ -107,7 +107,10 @@ final class ScreenshotCoordinator {
                 overlay.onConfirmStow = { [weak self, weak notchController] pngData, image, sourceRect in
                     self?.activeOverlay = nil
                     if let notchController {
-                        let targetRect = notchController.screenshotFlyInTargetRect(forScreen: capture.screen)
+                        let sourceScreen = NSScreen.screens.first(where: { $0.frame.intersects(sourceRect) })
+                            ?? NSScreen.main
+                            ?? NSScreen.screens.first
+                        let targetRect = notchController.screenshotFlyInTargetRect(forScreen: sourceScreen)
                         ScreenshotFlyInAnimator.animateFlyIn(
                             image: image,
                             from: sourceRect,
@@ -183,7 +186,7 @@ final class ScreenshotCoordinator {
                 let canStow = notchController?.isSurfaceActive == true
                     && notchController?.appState.hasHardwareNotchScreen == true
                     && notchController?.appState.prefs.notchDropShelfEnabled == true
-                overlay.present(capture: capture, language: language, isStowEnabled: canStow)
+                overlay.present(session: session, language: language, isStowEnabled: canStow)
             } catch ScreenshotCaptureError.permissionDenied {
                 guard !Task.isCancelled else { return }
                 let hasRequestedPermission = UserDefaults.standard.bool(forKey: "screenshot.permission.requested")
@@ -223,12 +226,5 @@ final class ScreenshotCoordinator {
                 alert.runModal()
             }
         }
-    }
-
-    private static func displayID(for screen: NSScreen) -> CGDirectDisplayID? {
-        guard let screenNumber = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
-            return nil
-        }
-        return CGDirectDisplayID(screenNumber.uint32Value)
     }
 }

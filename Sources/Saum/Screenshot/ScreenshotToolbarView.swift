@@ -27,7 +27,7 @@ extension ScreenshotStrokeWidth {
 /// Lifecycle: callbacks remain weakly bound to the canvas owner to avoid retaining capture sessions.
 /// Troubleshooting: keep selection state in the canvas and let this view report actions through callbacks.
 @MainActor
-final class ScreenshotToolbarView: NSVisualEffectView {
+final class ScreenshotToolbarView: NSView {
     var onSelectTool: ((ScreenshotToolKind) -> Void)?
     var onSelectColor: ((ScreenshotColorPreset) -> Void)?
     var onSelectStrokeWidth: ((ScreenshotStrokeWidth) -> Void)?
@@ -44,6 +44,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
 
     var toolButtons: [(ScreenshotToolKind, NSButton)] = []
     var colorButtons: [(ScreenshotColorPreset, ScreenshotSwatchButton)] = []
+    private let chrome: ScreenshotHUDSurfaceView
     private let groups = ScreenshotHUDChrome.makeStack(spacing: 4)
     private let toolRow = ScreenshotHUDChrome.makeStack(spacing: 4)
     private let actionRow = ScreenshotHUDChrome.makeStack(spacing: 4)
@@ -62,6 +63,8 @@ final class ScreenshotToolbarView: NSVisualEffectView {
     private struct LayoutPresentation {
         let position: CGPoint
         let bounds: CGRect
+        let chromeBounds: CGRect?
+        let backingBounds: CGRect?
         let actionOpacity: Float
         let paletteOpacity: Float
         let colorMenuOpacity: Float
@@ -74,14 +77,17 @@ final class ScreenshotToolbarView: NSVisualEffectView {
 
     init(language: AppLanguage, isStowEnabled: Bool) {
         self.language = language
-        super.init(frame: .zero)
-        ScreenshotHUDChrome.styleHUDSurface(
-            self,
-            cornerRadius: 14,
+        self.chrome = ScreenshotHUDChrome.makeDarkHUDContainer(
+            cornerRadius: SaumRadius.card,
             blendingMode: .withinWindow,
-            borderOpacity: 0.14,
-            masksToBounds: true
+            borderOpacity: 0.14
         )
+        super.init(frame: .zero)
+        wantsLayer = true
+        appearance = NSAppearance(named: .darkAqua)
+        chrome.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(chrome)
+        ScreenshotHUDChrome.pinToEdges(chrome, of: self)
 
         groups.addArrangedSubview(toolRow)
         actionDivider = makeSeparator()
@@ -189,9 +195,9 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         )
         actionRow.addArrangedSubview(doneButton)
 
-        addSubview(groups)
+        chrome.contentContainer.addSubview(groups)
         ScreenshotHUDChrome.pinToEdges(
-            groups, of: self, insets: NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+            groups, of: chrome.contentContainer, insets: NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
         )
     }
 
@@ -291,7 +297,9 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         CATransaction.setDisableActions(true)
         frame = targetFrame
         layoutSubtreeIfNeeded()
-        for view in [self, toolRow, actionRow, palette, colorMenu] {
+        let animatedViews: [NSView] = [self, chrome, toolRow, actionRow, palette, colorMenu]
+            + (chrome.surfaceBackingView.map { [$0] } ?? [])
+        for view in animatedViews {
             for key in ["position", "bounds", "opacity"] {
                 view.layer?.removeAnimation(forKey: "saum.toolbarLayout.\(key)")
             }
@@ -302,6 +310,12 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         let startTime = CACurrentMediaTime()
         animateLayout(layer, keyPath: "position", from: presentation.position, to: layer.position, startTime: startTime)
         animateLayout(layer, keyPath: "bounds", from: presentation.bounds, to: layer.bounds, startTime: startTime)
+        if let chromeLayer = chrome.layer, let fromBounds = presentation.chromeBounds {
+            animateLayout(chromeLayer, keyPath: "bounds", from: fromBounds, to: chromeLayer.bounds, startTime: startTime)
+        }
+        if let backingLayer = chrome.surfaceBackingView?.layer, let fromBounds = presentation.backingBounds {
+            animateLayout(backingLayer, keyPath: "bounds", from: fromBounds, to: backingLayer.bounds, startTime: startTime)
+        }
         if wrapTransition {
             animateRowAvoidance(actionRow, from: presentation.actionOpacity, startTime: startTime)
         }
@@ -322,9 +336,13 @@ final class ScreenshotToolbarView: NSVisualEffectView {
         guard !isHiddenOrHasHiddenAncestor, window?.isVisible == true,
               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer else { return nil }
         let visibleLayer = layer.presentation() ?? layer
+        let chromeBounds = (chrome.layer?.presentation() ?? chrome.layer)?.bounds
+        let backingBounds = (chrome.surfaceBackingView?.layer?.presentation() ?? chrome.surfaceBackingView?.layer)?.bounds
         return LayoutPresentation(
             position: visibleLayer.position,
             bounds: visibleLayer.bounds,
+            chromeBounds: chromeBounds,
+            backingBounds: backingBounds,
             actionOpacity: presentationOpacity(of: actionRow),
             paletteOpacity: presentationOpacity(of: palette),
             colorMenuOpacity: presentationOpacity(of: colorMenu)
@@ -406,7 +424,7 @@ final class ScreenshotToolbarView: NSVisualEffectView {
             symbolWeight: .semibold,
             font: NSFont.systemFont(ofSize: 12, weight: .semibold),
             backgroundColor: .controlAccentColor,
-            cornerRadius: 6,
+            cornerRadius: SaumRadius.control,
             horizontalPadding: 11,
             fixedHeight: 26
         )

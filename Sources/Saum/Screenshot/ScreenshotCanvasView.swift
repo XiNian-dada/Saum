@@ -17,10 +17,18 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
     var onOCR: (() -> Void)?
     var onScrollCapture: (() -> Void)?
     var onRecord: (() -> Void)?
+    var onActivateDisplay: (() -> Void)?
 
     let capture: ScreenshotCaptureSession.CapturedDisplay
     let language: AppLanguage
     let isStowEnabled: Bool
+    var showsHintPill: Bool {
+        didSet {
+            if oldValue != showsHintPill {
+                needsDisplay = true
+            }
+        }
+    }
 
     var selectionRect: CGRect? {
         didSet {
@@ -121,16 +129,38 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
         frame: NSRect,
         capture: ScreenshotCaptureSession.CapturedDisplay,
         language: AppLanguage,
-        isStowEnabled: Bool
+        isStowEnabled: Bool,
+        showsHintPill: Bool = true
     ) {
         self.capture = capture
         self.language = language
         self.isStowEnabled = isStowEnabled
+        self.showsHintPill = showsHintPill
         super.init(frame: frame)
         wantsLayer = true
         addSubview(toolbarView)
         updateToolbarState()
-        updateHoveredWindow(at: currentMouseViewPoint())
+        if showsHintPill {
+            updateHoveredWindow(at: currentMouseViewPoint())
+        }
+    }
+
+    func setActiveDisplay(_ active: Bool) {
+        showsHintPill = active
+        if !active {
+            if hoveredWindowRect != nil {
+                hoveredWindowRect = nil
+                needsDisplay = true
+            }
+            if currentTool == .eyedropper {
+                currentTool = .select
+                previousEyedropperDirtyRect = nil
+                steppedColorPoint = nil
+                needsDisplay = true
+            }
+        } else if selectionRect == nil {
+            updateHoveredWindow(at: currentMouseViewPoint())
+        }
     }
 
     @available(*, unavailable)
@@ -166,7 +196,7 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
         }
         let area = NSTrackingArea(
             rect: bounds,
-            options: [.mouseMoved, .activeAlways, .inVisibleRect],
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
@@ -217,7 +247,7 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
                     ctx.stroke(hovered.insetBy(dx: 1, dy: 1))
                     ctx.restoreGState()
                 }
-                if !isCreatingSelection {
+                if !isCreatingSelection && showsHintPill {
                     drawHintPill(in: ctx)
                 }
             }
@@ -283,7 +313,17 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
         previousEyedropperDirtyRect = rect
     }
 
+    override func mouseEntered(with event: NSEvent) {
+        if !showsHintPill && selectionRect == nil {
+            onActivateDisplay?()
+        }
+    }
+
     override func mouseMoved(with event: NSEvent) {
+        if !showsHintPill && selectionRect == nil {
+            onActivateDisplay?()
+        }
+        guard showsHintPill else { return }
         steppedColorPoint = nil
         let point = convert(event.locationInWindow, from: nil)
         if !toolbarView.isHidden && toolbarView.frame.contains(point) {
@@ -308,6 +348,10 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
     }
 
     override func mouseDown(with event: NSEvent) {
+        if !showsHintPill && selectionRect == nil {
+            onActivateDisplay?()
+        }
+        guard showsHintPill else { return }
         discardDeadline = 0
         let point = convert(event.locationInWindow, from: nil)
         if !toolbarView.isHidden && toolbarView.frame.contains(point) {
@@ -370,6 +414,10 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
     }
 
     override func rightMouseDown(with event: NSEvent) {
+        if !showsHintPill && selectionRect == nil {
+            onActivateDisplay?()
+        }
+        guard showsHintPill else { return }
         if activeTextField != nil {
             commitActiveTextField()
         } else if activeDraft != nil {

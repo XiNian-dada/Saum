@@ -118,12 +118,27 @@ extension ScreenshotCanvasView {
         let symbol = descending ? "arrow.up.left.and.arrow.down.right" : "arrow.up.right.and.arrow.down.left"
         guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) else { return .crosshair }
         let canvas = NSImage(size: NSSize(width: 24, height: 24), flipped: false) { rect in
-            let outline = NSImage.SymbolConfiguration(pointSize: 17, weight: .heavy)
+            let baseRect = rect.insetBy(dx: 2, dy: 2)
+            let halo = NSImage.SymbolConfiguration(pointSize: 17, weight: .medium)
+                .applying(.init(paletteColors: [.black]))
+            let outline = NSImage.SymbolConfiguration(pointSize: 17, weight: .semibold)
                 .applying(.init(paletteColors: [.black]))
             let foreground = NSImage.SymbolConfiguration(pointSize: 17, weight: .regular)
                 .applying(.init(paletteColors: [.white]))
-            image.withSymbolConfiguration(outline)?.draw(in: rect.insetBy(dx: 2, dy: 2))
-            image.withSymbolConfiguration(foreground)?.draw(in: rect.insetBy(dx: 2, dy: 2))
+            if let haloImage = image.withSymbolConfiguration(halo) {
+                for offset in [NSPoint(x: -1, y: 0), NSPoint(x: 1, y: 0), NSPoint(x: 0, y: -1), NSPoint(x: 0, y: 1)] {
+                    haloImage.draw(in: baseRect.offsetBy(dx: offset.x, dy: offset.y))
+                }
+            }
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.45)
+            shadow.shadowBlurRadius = 1.5
+            shadow.shadowOffset = NSSize(width: 0, height: -0.5)
+            shadow.set()
+            image.withSymbolConfiguration(outline)?.draw(in: baseRect)
+            NSGraphicsContext.restoreGraphicsState()
+            image.withSymbolConfiguration(foreground)?.draw(in: baseRect)
             return true
         }
         return NSCursor(image: canvas, hotSpot: NSPoint(x: 12, y: 12))
