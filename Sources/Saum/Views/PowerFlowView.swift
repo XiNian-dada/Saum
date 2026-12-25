@@ -3,6 +3,33 @@ import QuartzCore
 import SwiftUI
 import SaumCore
 
+/// Keep the system hue for the wash and increase contrast only on the foreground glyph.
+struct BatteryInk: ShapeStyle {
+    static let caption = Color.primary.opacity(0.90)
+    let tint: Color
+
+    func resolve(in environment: EnvironmentValues) -> Color {
+        if tint == Self.caption || tint == .primary { return tint }
+        let rgb = tint.resolve(in: environment)
+        let dark = environment.colorScheme == .dark
+        let amount = environment.colorSchemeContrast == .increased ? 0.56 : 0.40
+        func channel(_ value: Float) -> Double {
+            Double(value) * (1 - amount) + (dark ? amount : 0)
+        }
+        return Color(.sRGB, red: channel(rgb.red), green: channel(rgb.green), blue: channel(rgb.blue))
+    }
+}
+
+private enum CircuitLayout {
+    static func columnWidth(in width: CGFloat) -> CGFloat {
+        min(148, max(0, floor((width - 48) / 2)))
+    }
+    static let singleHeight: CGFloat = 70
+    static let branchHeight: CGFloat = 49
+    static let branchSpacing: CGFloat = 10
+    static let dualHeight = 2 * branchHeight + branchSpacing
+}
+
 /// Original Saum precision circuit-pulse power flow visualization powered by GPU CoreAnimation (`CAShapeLayer`).
 struct PowerFlowView: View {
     let telemetry: BatteryTelemetry
@@ -16,6 +43,7 @@ struct PowerFlowView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isDischargingMode: Bool {
@@ -62,23 +90,23 @@ struct PowerFlowView: View {
     }
 
     var body: some View {
-        Group {
+        GeometryReader { proxy in
+            let columnWidth = CircuitLayout.columnWidth(in: proxy.size.width)
             if isDualChargingMode {
-                dualChargingCircuit
+                dualChargingCircuit(columnWidth: columnWidth)
                     .transition(reduceMotion ? .opacity : .appleCardSwap)
             } else if isDischargingMode {
                 let batteryLevel = HealthLevel.battery(percent: telemetry.chargePercent, isCharging: false)
-                let dischargeColor: Color = batteryLevel == .healthy ? Color.readableSecondary : SaumPalette.color(for: batteryLevel)
-                let dischargePulseColor: Color = batteryLevel == .healthy ? SaumPalette.neutral : SaumPalette.color(for: batteryLevel)
-                let dischargeNSPulseColor: NSColor = batteryLevel == .healthy ? .secondaryLabelColor : SaumPalette.nsColor(for: batteryLevel)
+                // Amber denotes outward flow. Keep the battery glyph independent for low-charge alerts.
                 singleCircuit(
+                    columnWidth: columnWidth,
                     sourceIcon: MenuBarReading.batterySymbol(percent: telemetry.chargePercent),
-                    sourceColor: dischargeColor,
+                    sourceIconColor: batteryLevel == .healthy ? Color.primary : SaumPalette.color(for: batteryLevel),
                     sourceValue: "\(telemetry.chargePercent)%",
                     hasSourceValue: true,
                     sourceCaption: batteryTitle,
-                    pulseColor: dischargePulseColor,
-                    nsPulseColor: dischargeNSPulseColor,
+                    pulseColor: .orange,
+                    nsPulseColor: .systemOrange,
                     systemWatts: liveDischargeWatts
                 )
                 .transition(reduceMotion ? .opacity : .appleCardSwap)
@@ -87,8 +115,8 @@ struct PowerFlowView: View {
                 let liveInputW = telemetry.adapterPowerW
                 let liveSystemW = telemetry.systemPowerW ?? liveInputW
                 singleCircuit(
+                    columnWidth: columnWidth,
                     sourceIcon: "powerplug.fill",
-                    sourceColor: .primary,
                     sourceValue: liveInputW.map { L10n.format("overview.power_fmt", language: language, $0) } ?? "—",
                     hasSourceValue: liveInputW != nil,
                     sourceCaption: adapterSourceCaption(hasLiveInput: liveInputW != nil),
@@ -99,6 +127,7 @@ struct PowerFlowView: View {
                 .transition(reduceMotion ? .opacity : .appleCardSwap)
             }
         }
+        .frame(height: isDualChargingMode ? CircuitLayout.dualHeight : CircuitLayout.singleHeight)
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: isDualChargingMode)
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: isDischargingMode)
     }
@@ -113,7 +142,7 @@ struct PowerFlowView: View {
         return adapterTitle
     }
 
-    private var dualChargingCircuit: some View {
+    private func dualChargingCircuit(columnWidth: CGFloat) -> some View {
         let chargeW = batteryChargeWatts
         let systemW: Double? = telemetry.systemPowerW ?? telemetry.adapterPowerW.map { max(0, $0 - chargeW) }
         let liveAdapterW: Double? = {
@@ -127,17 +156,15 @@ struct PowerFlowView: View {
         }()
         let totalW = max(0.1, chargeW + (systemW ?? 0))
 
-        let chargeColor = SaumPalette.normal
-        let systemColor = SaumPalette.info
-
         return HStack(spacing: 0) {
             sourceTile(
+                width: columnWidth,
                 icon: "powerplug.fill",
-                iconColor: .primary,
+                accent: flowTint(SaumPalette.info, watts: liveAdapterW),
                 value: liveAdapterW.map { L10n.format("overview.power_fmt", language: language, $0) } ?? "—",
                 hasValue: liveAdapterW != nil,
                 caption: adapterSourceCaption(hasLiveInput: liveAdapterW != nil),
-                height: 108
+                height: CircuitLayout.dualHeight
             )
 
             PowerConduitView(
@@ -149,12 +176,13 @@ struct PowerFlowView: View {
                 isDark: colorScheme == .dark,
                 isAnimating: isPopoverOpen && !reduceMotion
             )
-            .frame(height: 108)
+            .frame(maxWidth: .infinity)
+            .frame(height: CircuitLayout.dualHeight)
 
-            VStack(spacing: 10) {
+            VStack(spacing: CircuitLayout.branchSpacing) {
                 destinationSplitTile(
                     icon: "battery.100percent.bolt",
-                    accentColor: chargeColor,
+                    accentColor: flowTint(SaumPalette.normal, watts: chargeW),
                     title: batteryTitle,
                     watts: chargeW,
                     share: min(1.0, max(0.0, chargeW / totalW))
@@ -162,19 +190,20 @@ struct PowerFlowView: View {
 
                 destinationSplitTile(
                     icon: "macbook",
-                    accentColor: systemColor,
+                    accentColor: flowTint(SaumPalette.info, watts: systemW),
                     title: systemTitle,
                     watts: systemW,
                     share: systemW.map { min(1.0, max(0.0, $0 / totalW)) } ?? 0
                 )
             }
-            .frame(width: 148)
+            .frame(width: columnWidth)
         }
     }
 
     private func singleCircuit(
+        columnWidth: CGFloat,
         sourceIcon: String,
-        sourceColor: Color,
+        sourceIconColor: Color? = nil,
         sourceValue: String,
         hasSourceValue: Bool,
         sourceCaption: String,
@@ -182,12 +211,15 @@ struct PowerFlowView: View {
         nsPulseColor: NSColor,
         systemWatts: Double?
     ) -> some View {
-        let tileHeight: CGFloat = 70
+        let tileHeight = CircuitLayout.singleHeight
+        let accent = flowTint(pulseColor, watts: systemWatts)
         let destinationValue = systemWatts.map { L10n.format("overview.power_fmt", language: language, $0) } ?? "—"
         return HStack(spacing: 0) {
             sourceTile(
+                width: columnWidth,
                 icon: sourceIcon,
-                iconColor: sourceColor,
+                accent: accent,
+                iconColor: sourceIconColor,
                 value: sourceValue,
                 hasValue: hasSourceValue,
                 caption: sourceCaption,
@@ -203,11 +235,13 @@ struct PowerFlowView: View {
                 isDark: colorScheme == .dark,
                 isAnimating: isPopoverOpen && !reduceMotion
             )
+            .frame(maxWidth: .infinity)
             .frame(height: tileHeight)
 
             sourceTile(
+                width: columnWidth,
                 icon: "macbook",
-                iconColor: pulseColor,
+                accent: accent,
                 value: destinationValue,
                 hasValue: systemWatts != nil,
                 caption: systemTitle,
@@ -217,40 +251,40 @@ struct PowerFlowView: View {
     }
 
     private func sourceTile(
+        width: CGFloat,
         icon: String,
-        iconColor: Color,
+        accent: Color,
+        iconColor: Color? = nil,
         value: String,
         hasValue: Bool,
         caption: String,
         height: CGFloat
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
-        return VStack(spacing: 3) {
+        VStack(alignment: .center, spacing: 3) {
             Image(systemName: icon)
-                .font(.callout.weight(.semibold))
+                .font(.body.weight(.semibold))
                 .symbolRenderingMode(.monochrome)
-                .foregroundStyle(iconColor)
+                .foregroundStyle(BatteryInk(tint: iconColor ?? accent))
+                .frame(width: 26, height: 16)
                 .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
             Text(value)
-                .font(.title3.weight(.semibold))
+                .font(.title2.weight(.semibold))
+                .fontDesign(.rounded)
                 .monospacedDigit()
-                .foregroundStyle(hasValue ? Color.primary : Color.readableSecondary)
+                .foregroundStyle(hasValue ? Color.primary : BatteryInk.caption)
                 .lineLimit(1)
             Text(caption)
-                .font(.caption)
-                .foregroundStyle(Color.readableSecondary)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(BatteryInk.caption)
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
         .padding(.horizontal, 10)
-        .frame(width: 148, height: height)
-        .background(shape.fill(.quinary))
-        .overlay(
-            shape.strokeBorder(
-                Color(nsColor: .separatorColor),
-                lineWidth: colorSchemeContrast == .increased ? SaumStroke.increased : SaumStroke.hairline
-            )
-        )
+        .frame(width: width, height: height, alignment: .center)
+        .background { nodeSurface(accent) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(caption))
+        .accessibilityValue(Text(value))
     }
 
     private func destinationSplitTile(
@@ -260,51 +294,79 @@ struct PowerFlowView: View {
         watts: Double?,
         share: Double
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
+        let value = watts.map { L10n.format("overview.power_fmt", language: language, $0) } ?? "—"
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.subheadline.weight(.semibold))
-                    .symbolRenderingMode(.monochrome)
-                    .foregroundStyle(accentColor)
-                Text(title)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Color.readableSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 4)
-                if let watts {
-                    Text(L10n.format("overview.power_fmt", language: language, watts))
-                        .font(.callout.weight(.semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .fixedSize()
-                } else {
-                    Text("—")
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(Color.readableSecondary)
-                        .lineLimit(1)
-                        .fixedSize()
+            let caption = Text(title).font(.subheadline.weight(.medium)).foregroundStyle(BatteryInk.caption)
+            let reading = Text(value)
+                .font(.callout.weight(.semibold))
+                .fontDesign(.rounded)
+                .monospacedDigit()
+                .foregroundStyle(watts == nil ? BatteryInk.caption : Color.primary)
+                .fixedSize()
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 4) {
+                    Image(systemName: icon)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(BatteryInk(tint: accentColor))
+                        .frame(width: 18)
+                    caption
+                    Spacer(minLength: 0)
+                    reading
+                }
+                HStack(spacing: 2) {
+                    caption
+                    Spacer(minLength: 0)
+                    reading
                 }
             }
 
-            AnimatedGaugeBar(progress: share, tint: accentColor, height: 3.5)
+            AnimatedGaugeBar(progress: share, tint: accentColor, height: 4)
         }
-        .padding(.horizontal, 9)
-        .frame(height: 49)
+        .padding(.horizontal, 8)
+        .frame(height: CircuitLayout.branchHeight)
         .frame(maxWidth: .infinity)
-        .background(shape.fill(.quinary))
-        .overlay(
-            shape.strokeBorder(
-                Color(nsColor: .separatorColor),
-                lineWidth: colorSchemeContrast == .increased ? SaumStroke.increased : SaumStroke.hairline
-            )
+        .background { nodeSurface(accentColor) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(value))
+    }
+
+    private func flowTint(_ tint: Color, watts: Double?) -> Color {
+        PowerFlowPulse(watts: watts).duration == nil ? BatteryInk.caption : tint
+    }
+
+    // Static optics stay outside the animated conduit and never affect its bounds.
+    private func nodeSurface(_ accent: Color) -> some View {
+        let shape = RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
+        let dark = colorScheme == .dark
+        let contrast = colorSchemeContrast == .increased
+        let wash = LinearGradient(
+            colors: [accent.opacity(dark ? 0.13 : 0.11), accent.opacity(dark ? 0.06 : 0.035)],
+            startPoint: .top, endPoint: .bottom
         )
+        let rim = LinearGradient(
+            stops: [
+                .init(color: .white.opacity(dark ? 0.40 : 0.94), location: 0),
+                .init(color: accent.opacity(dark ? 0.32 : 0.24), location: 0.38),
+                .init(color: .primary.opacity(dark ? 0.11 : 0.16), location: 1)
+            ],
+            startPoint: .top, endPoint: .bottom
+        )
+        return shape.fill(wash)
+            .background {
+                if reduceTransparency { shape.fill(Color(nsColor: .controlBackgroundColor)) }
+            }
+            .overlay {
+                if contrast {
+                    shape.strokeBorder(Color.primary.opacity(0.76), lineWidth: SaumStroke.increased)
+                } else {
+                    shape.strokeBorder(rim, lineWidth: SaumStroke.hairline)
+                }
+            }
     }
 }
 
-// MARK: - CoreAnimation GPU Conduit View (0% SwiftUI CPU, 60 FPS GPU)
+// MARK: - Core Animation conduit
 
 private struct PowerConduitView: NSViewRepresentable {
     let isDual: Bool
@@ -469,9 +531,21 @@ final class PowerConduitNSView: NSView {
     override func layout() {
         super.layout()
         if bounds != lastBounds {
+            let wasDrawable = Self.canDraw(in: lastBounds)
             lastBounds = bounds
             updatePaths()
+            if wasDrawable != Self.canDraw(in: bounds) { syncAnimations() }
         }
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        stopAnimations()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        syncAnimations()
     }
 
     override func viewDidMoveToWindow() {
@@ -514,8 +588,12 @@ final class PowerConduitNSView: NSView {
         windowObservers.removeAll()
     }
 
+    private static func canDraw(in rect: CGRect) -> Bool {
+        rect.width > 6 && rect.height > 6
+    }
+
     private var isWindowActuallyVisible: Bool {
-        guard let win = window else { return false }
+        guard let win = window, Self.canDraw(in: bounds), !isHiddenOrHasHiddenAncestor else { return false }
         return win.isVisible && win.occlusionState.contains(.visible)
     }
 
@@ -545,7 +623,7 @@ final class PowerConduitNSView: NSView {
     private func updatePaths() {
         let w = bounds.width
         let h = bounds.height
-        guard w > 6, h > 6 else { return }
+        guard Self.canDraw(in: bounds) else { return }
 
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
         let period = CGFloat(PowerFlowPulse.period)
@@ -572,9 +650,9 @@ final class PowerConduitNSView: NSView {
 
         let midY = h * 0.5
         if isDual {
-            let junctionX = max(12, w * 0.18)
-            let topEndY: CGFloat = 24.5
-            let botEndY: CGFloat = h - 24.5
+            let junctionX = min(w / 2, max(12, w * 0.18))
+            let topEndY = CircuitLayout.branchHeight / 2
+            let botEndY = h - topEndY
             let span = w - junctionX
 
             let upperPath = CGMutablePath()
@@ -623,8 +701,11 @@ final class PowerConduitNSView: NSView {
     }
 
     private func syncAnimations() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         updatePulse(upperPulseStrip, host: upperPulseHost, isVisibleBranch: true, duration: upperDuration)
         updatePulse(lowerPulseStrip, host: lowerPulseHost, isVisibleBranch: isDual, duration: lowerDuration)
+        CATransaction.commit()
     }
 
     private func stopAnimations() {

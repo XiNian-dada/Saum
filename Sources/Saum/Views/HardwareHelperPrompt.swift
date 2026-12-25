@@ -4,54 +4,78 @@ import SaumCore
 struct HardwareHelperPrompt: View {
     let state: AppState
     let missingHint: String
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let upgrade = state.helperNeedsUpgrade
-        SurfaceCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: upgrade ? "bolt.shield.fill" : "lock.shield.fill")
-                        .foregroundStyle(upgrade ? SaumPalette.info : Color.readableSecondary)
-                        .padding(.top, 2)
-                    VStack(alignment: .leading, spacing: 2) {
+        SurfaceCard {
+            HStack(alignment: .top, spacing: SaumSpace.section) {
+                shieldBadge(upgrade: upgrade)
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: SaumSpace.xs) {
                         Text(state.t(upgrade ? "fans.helper.upgrade_title" : "fans.helper.missing_title"))
-                            .font(.callout.weight(.semibold))
+                            .font(.headline)
+                            .accessibilityAddTraits(.isHeader)
                         Text(state.t(upgrade ? "fans.helper.upgrade_subtitle" : missingHint))
-                            .font(.subheadline)
-                            .foregroundStyle(Color.readableSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .font(.callout)
+                            .foregroundStyle(BatteryInk.caption)
                     }
-                }
-                HStack(spacing: 8) {
-                    if state.isManagingHelper {
-                        HardwareHelperProgress(state: state)
-                    } else {
-                        Spacer(minLength: 0)
-                        if upgrade { HardwareHelperMenu(state: state) }
-                        Button(state.t(upgrade ? "fans.helper.upgrade" : "fans.helper.install")) {
-                            state.installSMCHelper()
+                    .fixedSize(horizontal: false, vertical: true)
+
+                    HStack(spacing: 10) {
+                        if state.isManagingHelper {
+                            HardwareHelperProgress(state: state)
+                        } else {
+                            Spacer(minLength: 0)
+                            if upgrade { HardwareHelperMenu(state: state) }
+                            Button(state.t(upgrade ? "fans.helper.upgrade" : "fans.helper.install")) {
+                                state.installSMCHelper()
+                            }
+                            .compactPillButton(.prominent)
+                            .buttonBorderShape(.capsule)
+                            .fixedSize()
+                            .disabled(state.systemProfileBusy)
                         }
-                        .compactPillButton(.prominent)
-                        .fixedSize()
-                        .disabled(state.systemProfileBusy)
                     }
+                    .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
                 }
             }
         }
+    }
+
+    private func shieldBadge(upgrade: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
+        let tint = upgrade ? SaumPalette.info : BatteryInk.caption
+        let increased = contrast == .increased
+        return Image(systemName: upgrade ? "bolt.shield.fill" : "lock.shield.fill")
+            .font(.title.weight(.medium))
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(BatteryInk(tint: increased ? Color.primary : tint))
+            .frame(width: 36, height: 36)
+            .background {
+                shape.fill(LinearGradient(colors: [tint.opacity(0.16), tint.opacity(0.05)], startPoint: .top, endPoint: .bottom))
+            }
+            .overlay {
+                shape.strokeBorder(Color.primary.opacity(increased ? 0.76 : 0.14), lineWidth: increased ? SaumStroke.increased : SaumStroke.hairline)
+            }
+            .accessibilityHidden(true)
     }
 }
 
 private struct HardwareHelperProgress: View {
     let state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 8) {
-            ProgressView()
-                .controlSize(.small)
-                .accessibilityHidden(true)
+            if reduceMotion {
+                Image(systemName: "hourglass").accessibilityHidden(true)
+            } else {
+                ProgressView().controlSize(.small).accessibilityHidden(true)
+            }
             Text(state.t("fans.helper.managing"))
                 .font(.subheadline)
-                .foregroundStyle(Color.readableSecondary)
+                .foregroundStyle(BatteryInk.caption)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -65,13 +89,14 @@ struct HardwareHelperReadyRow: View {
             HardwareHelperProgress(state: state)
         } else {
             HStack(spacing: 6) {
-                Image(systemName: "bolt.shield.fill")
-                    .font(.caption)
-                    .foregroundStyle(SaumPalette.normal)
+                Image(systemName: "checkmark.shield.fill")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(BatteryInk(tint: SaumPalette.normal))
+                    .frame(width: 18, height: 18)
                     .accessibilityHidden(true)
                 Text(state.t("fans.helper.installed_title"))
-                    .font(.subheadline)
-                    .foregroundStyle(Color.readableSecondary)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(BatteryInk.caption)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 HardwareHelperMenu(state: state)
