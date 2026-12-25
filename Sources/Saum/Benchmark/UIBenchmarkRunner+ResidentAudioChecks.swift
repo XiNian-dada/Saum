@@ -77,7 +77,9 @@ extension UIBenchmarkRunner {
             let bitmap = frame.bitmap
             let scaleX = CGFloat(bitmap.pixelsWide) / view.bounds.width
             let scaleY = CGFloat(bitmap.pixelsHigh) / view.bounds.height
-            let artworkScale = min(1, max(0.60, (clearWing - 10) / 54))
+            let artworkScale = NotchAudioConnectionCard.wingGlyphScale(
+                wingWidth: clearWing, notchHeight: model.notchHeight, hasChargingCase: true
+            )
             let glyphX = view.bounds.midX + model.currentHorizontalOffset - (model.notchWidth + clearWing) / 2
             let glyphTop = (model.notchHeight - 28 * artworkScale) / 2
 

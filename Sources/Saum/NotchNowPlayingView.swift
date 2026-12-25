@@ -132,7 +132,7 @@ struct NotchRestingArtworkBadge: View {
                     endPoint: .bottomTrailing
                 )
                 Image(systemName: sourceSymbol)
-                    .font(.system(size: size * 0.48, weight: .semibold))
+                    .font(size > 20 ? NotchType.iconHero : NotchType.micro)
                     .foregroundStyle(NotchInk.secondary)
             }
         }
@@ -404,8 +404,9 @@ struct NotchNowPlayingCardView: View {
             }
             .padding(.top, -2)
             .visualEffect { controls, proxy in
+                // Keep the compact card fully lit and fade across the moving bottom edge.
                 let room = proxy.bounds(of: .named("notch.surface")).map { $0.maxY - proxy.size.height } ?? 12
-                return controls.opacity(max(0, min(1, room / 10)))
+                return controls.opacity(max(0, min(1, (room + 4) / 8)))
             }
         }
         .padding(.horizontal, earRadius + 12)

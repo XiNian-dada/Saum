@@ -158,11 +158,11 @@ struct NotchVolumeHUDStrip: View {
                         .padding(.leading, Self.outerInset)
                         .padding(.trailing, Self.cutoutInset)
                         .frame(width: wing, alignment: .leading)
-                        .visualEffect { content, proxy in
+                        .visualEffect { [reduceMotion] content, proxy in
                             let width = proxy.bounds(of: .named("notch.surface"))?.width ?? proxy.size.width * 2 + cutout
                             let inset = max(0, (proxy.size.width * 2 + cutout - width) / 2)
                             let opacity = max(0, min(1, (proxy.size.width - inset - 28) / 24))
-                            return content.offset(x: inset).opacity(opacity)
+                            return content.offset(x: reduceMotion ? 0 : inset).opacity(opacity)
                         }
 
                     Color.clear.frame(width: cutout)
@@ -171,11 +171,11 @@ struct NotchVolumeHUDStrip: View {
                         .padding(.leading, Self.cutoutInset)
                         .padding(.trailing, Self.outerInset)
                         .frame(width: wing, alignment: .trailing)
-                        .visualEffect { content, proxy in
+                        .visualEffect { [reduceMotion] content, proxy in
                             let width = proxy.bounds(of: .named("notch.surface"))?.width ?? proxy.size.width * 2 + cutout
                             let inset = max(0, (proxy.size.width * 2 + cutout - width) / 2)
                             let opacity = max(0, min(1, (proxy.size.width - inset - 28) / 24))
-                            return content.offset(x: -inset).opacity(opacity)
+                            return content.offset(x: reduceMotion ? 0 : -inset).opacity(opacity)
                         }
                 }
                 .frame(height: topBandHeight)

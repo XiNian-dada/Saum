@@ -166,6 +166,7 @@ struct NotchAirPodsShowcaseCard: View {
 
     var body: some View {
         let topBarHeight = max(notchHeight, 32)
+        let headerInset = earRadius + NotchLayout.compactCardInset
         let cardWidth = isShrinkingToWing
             ? (targetWingWidth.map { notchWidth + $0 * 2 } ?? notchWidth)
             : max(Self.expandedWidth, notchWidth + 112)
@@ -182,14 +183,18 @@ struct NotchAirPodsShowcaseCard: View {
         let morphOffsetX = isShrinkingToWing ? (targetWingCenterX - restingHeroCenterX) : 0
         let morphOffsetY = isShrinkingToWing ? (targetWingCenterY - restingHeroCenterY) : 0
         let targetGlyphScale: CGFloat = {
-            let wingScale = targetWingWidth.map { min(1, max(0.60, ($0 - 10) / 54)) } ?? 0.79
+            let wingScale = targetWingWidth.map {
+                NotchAudioConnectionCard.wingGlyphScale(
+                    wingWidth: $0, notchHeight: notchHeight, hasChargingCase: packet.model.hasChargingCase
+                )
+            } ?? 0.79
             return wingScale / Self.heroGlyphScale
         }()
 
         ZStack(alignment: .top) {
             // Top bar flanking the hardware notch (fades swiftly during Stage 3 wing shrink)
             HStack(spacing: 0) {
-                HStack(spacing: 6) {
+                HStack(spacing: 4) {
                     Circle()
                         .fill(SaumPalette.normal)
                         .frame(width: 4, height: 4)
@@ -198,10 +203,9 @@ struct NotchAirPodsShowcaseCard: View {
                     ViewThatFits(in: .horizontal) {
                         Text(verbatim: fullLabel).fixedSize()
                         if packet.model.hasChargingCase {
-                            Text(verbatim: L10n.string("notch.airpods.open_short", language: language))
-                        } else {
-                            Image(systemName: packet.model.deviceSymbolName)
+                            Text(verbatim: L10n.string("notch.airpods.open_short", language: language)).fixedSize()
                         }
+                        Image(systemName: packet.model.hasChargingCase ? packet.model.caseSymbolName : packet.model.deviceSymbolName)
                     }
                     .font(NotchType.micro.weight(.medium))
                     .foregroundStyle(NotchInk.secondary)
@@ -209,7 +213,7 @@ struct NotchAirPodsShowcaseCard: View {
                     .truncationMode(.tail)
                     .accessibilityLabel(Text(verbatim: fullLabel))
                 }
-                .padding(.leading, max(16, earRadius + 10))
+                .padding(.leading, headerInset)
                 .padding(.trailing, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -226,11 +230,14 @@ struct NotchAirPodsShowcaseCard: View {
                         action: onDismiss
                     )
                 }
-                .padding(.trailing, max(16, earRadius + 10))
+                // The 22 pt circle already sits 1 pt inside its 24 pt hit target.
+                .padding(.trailing, headerInset - 1)
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .frame(height: topBarHeight)
             .opacity(isShrinkingToWing ? 0 : 1)
+            .allowsHitTesting(!isShrinkingToWing)
+            .accessibilityHidden(isShrinkingToWing)
             .animation(reduceMotion ? SaumMotion.Notch.reducedFade : SaumMotion.quickFade, value: isShrinkingToWing)
 
             // Central rotating Hero AirPods stage: Stage 1 turns front, Stage 2 lifts worn bud(s),

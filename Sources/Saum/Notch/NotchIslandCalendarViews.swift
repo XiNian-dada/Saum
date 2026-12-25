@@ -2,15 +2,66 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+/// Lift only dark calendar colors. Mixing in linear sRGB makes the luminance floor exact.
+struct NotchCalendarAccent {
+    let tint: Color
+    let joinFill: Color
+    let usesDarkInk: Bool
+
+    init(_ event: CalendarEventSummary) {
+        func linearChannel(_ value: Double) -> Double {
+            let component = value.isFinite ? min(1, max(0, value)) : 0
+            return component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)
+        }
+        let red = linearChannel(event.colorRed)
+        let green = linearChannel(event.colorGreen)
+        let blue = linearChannel(event.colorBlue)
+        let luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+        func lifted(to floor: Double) -> Color {
+            let lift = luminance < floor ? (floor - luminance) / (1 - luminance) : 0
+            return Color(
+                .sRGBLinear,
+                red: red + (1 - red) * lift,
+                green: green + (1 - green) * lift,
+                blue: blue + (1 - blue) * lift
+            )
+        }
+
+        tint = lifted(to: 0.28)
+        // The opaque Join fill can stay darker. Black and white ink cross over near 0.179.
+        let fillFloor = 0.135
+        joinFill = lifted(to: fillFloor)
+        usesDarkInk = max(fillFloor, luminance) >= 0.179
+    }
+}
+
 /// Architecture: Formats a calendar event into a compact schedule peek anchored to the island surface.
 /// Geometry invariant: Hardware-notch wings reserve earRadius plus the notch width before event details render.
 /// Lifecycle invariant: Dismiss and join actions route through NotchIslandActions without retaining event work.
 /// Troubleshooting: Compare countdown mode, displayLocation, and available wing width before changing badges.
 
 extension NotchIslandSurfaceView {
+    func calendarJoinButton(url: String, accent: NotchCalendarAccent, dismiss: NotchSurfaceAction) -> some View {
+        Button(appState.t("notch.calendar.join")) {
+            SystemActions.openURLString(url)
+            actions.send(dismiss)
+        }
+        .font(NotchType.captionSemibold)
+        .foregroundStyle(accent.usesDarkInk ? Color.black : Color.white)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background {
+            Capsule().fill(accent.joinFill)
+            HoverHighlightBackdrop(isCapsule: true, hoverColor: accent.usesDarkInk ? .white : .black, hoverAlpha: 0.08)
+        }
+        .clipShape(Capsule())
+        .buttonStyle(NotchTactileButtonStyle())
+    }
+
     func subNotchSchedulePeek(_ event: CalendarEventSummary) -> some View {
         let now = model.clockTick
-        let color = Color(red: event.colorRed, green: event.colorGreen, blue: event.colorBlue)
+        let accent = NotchCalendarAccent(event)
         let secondsUntilStart = event.startDate.timeIntervalSince(now)
         let remainingSeconds = max(0, Int(ceil(secondsUntilStart)))
         let isFinalCountdown = !event.isAllDay && secondsUntilStart > 0 && secondsUntilStart <= NotchSchedulePlanner.defaultContinuousCountdownSeconds
@@ -43,7 +94,7 @@ extension NotchIslandSurfaceView {
                 HStack(spacing: 0) {
                     NotchBellGlyph(
                         symbolName: isFinalCountdown ? "timer" : "bell.badge.fill",
-                        color: color.opacity(0.92),
+                        color: accent.tint,
                         triggerID: event.id,
                         shouldSwing: !isFinalCountdown
                     )
@@ -70,7 +121,7 @@ extension NotchIslandSurfaceView {
             }
 
             HStack(spacing: 9) {
-                NotchScheduleAccentBar(color: color)
+                NotchScheduleAccentBar(color: accent.tint)
 
                 if !model.hasHardwareNotch {
                     NotchCircleIconButton(
@@ -115,22 +166,7 @@ extension NotchIslandSurfaceView {
                     }
 
                     if let url = event.meetingURL {
-                        Button(appState.t("notch.calendar.join")) {
-                            SystemActions.openURLString(url)
-                            actions.send(.dismissSchedulePeek)
-                        }
-                        .font(NotchType.caption.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(
-                            ZStack {
-                                Capsule().fill(Color.accentColor.opacity(0.92))
-                                HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.16)
-                            }
-                        )
-                        .clipShape(Capsule())
-                        .buttonStyle(NotchTactileButtonStyle())
+                        calendarJoinButton(url: url, accent: accent, dismiss: .dismissSchedulePeek)
                     }
                 }
             }

@@ -2,6 +2,18 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+private struct NotchUSBMotionKey: EnvironmentKey {
+    static let defaultValue: Bool? = nil
+}
+
+// The card publishes its resolved override. Standalone renderers inherit the system setting.
+extension EnvironmentValues {
+    var notchUSBReduceMotion: Bool {
+        get { self[NotchUSBMotionKey.self] ?? accessibilityReduceMotion }
+        set { self[NotchUSBMotionKey.self] = newValue }
+    }
+}
+
 /// Architecture: Renders one USB connection notice with a shared glyph, status indicator, and optional usage meter.
 /// Geometry invariant: Wing content subtracts earRadius before deciding whether localized status text fits.
 /// Lifecycle invariant: The card observes model data and performs only explicit Finder activation on tap.
@@ -16,6 +28,7 @@ struct NotchUSBConnectionCardView: View {
     let earRadius: CGFloat
     var body: some View {
         usbConnectionCard(device)
+            .environment(\.notchUSBReduceMotion, reduceMotion)
     }
     func usbConnectionCard(_ device: USBConnectionNotice) -> some View {
         let title = device.name.isEmpty ? appState.t(device.kind == .storageConnected ? "notch.usb.storage" : "notch.usb.unnamed") : device.name
@@ -46,10 +59,14 @@ struct NotchUSBConnectionCardView: View {
                 case .ejected: .white.opacity(0.84)
                 default: .secondary
                 }
-                Image(systemName: symbol)
-                    .foregroundStyle(indicatorTint)
-                    .symbolEffect(.bounce.up, options: .nonRepeating, value: !reduceMotion && device.kind == .ejected)
-                    .symbolEffect(.bounce, options: .nonRepeating, value: !reduceMotion && (device.kind == .displayConnected || isAppleMobileConnected))
+                let image = Image(systemName: symbol).foregroundStyle(indicatorTint)
+                if reduceMotion {
+                    image
+                } else {
+                    image
+                        .symbolEffect(.bounce.up, options: .nonRepeating, value: device.kind == .ejected)
+                        .symbolEffect(.bounce, options: .nonRepeating, value: device.kind == .displayConnected || isAppleMobileConnected)
+                }
             }
         }
         .font(NotchType.headline)

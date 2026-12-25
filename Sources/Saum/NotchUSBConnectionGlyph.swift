@@ -8,15 +8,12 @@ import SaumCore
 /// - External displays render a matching Studio Display silhouette with screen-wake sweep.
 struct NotchUSBConnectionGlyph: View {
     let notice: USBConnectionNotice
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.notchUSBReduceMotion) private var reduceMotion
 
     var body: some View {
         Group {
             if notice.kind.isDisplay {
-                ExternalDisplayGlyph(
-                    connected: notice.kind == .displayConnected,
-                    reduceMotion: reduceMotion
-                )
+                ExternalDisplayGlyph(connected: notice.kind == .displayConnected)
             } else if notice.category.isAppleMobileDevice {
                 AppleMobileDeviceGlyph(
                     variant: notice.mobileVariant ?? (notice.category == .iPad ? .iPadPro : .iPhoneDynamicIsland),
@@ -38,6 +35,12 @@ struct NotchUSBConnectionGlyph: View {
             }
         }
         .frame(width: 42, height: notice.category.isAppleMobileDevice ? 24 : 22)
+        .transaction { [reduceMotion] transaction in
+            if reduceMotion {
+                transaction.animation = nil
+                transaction.disablesAnimations = true
+            }
+        }
         .accessibilityHidden(true)
     }
 }
@@ -103,7 +106,7 @@ private struct USBFlashDriveScene: View {
         USBFlashDriveCanvas(
             insertion: reduceMotion ? targetInsertion : insertion,
             kind: kind,
-            ledGreen: ledGreen || (reduceMotion && kind == .volumeReady)
+            ledGreen: reduceMotion ? kind == .volumeReady : ledGreen
         )
         .onChange(of: kind, initial: true) { oldKind, newKind in
             if reduceMotion {

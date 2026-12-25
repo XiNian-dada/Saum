@@ -22,7 +22,7 @@ extension NotchIslandSurfaceView {
                         symbolName: "bell.badge.fill",
                         color: headerBellColor,
                         triggerID: items.first?.id ?? "",
-                        shouldSwing: !items.isEmpty
+                        shouldSwing: !reduceMotion && !items.isEmpty
                     )
                     if totalCount >= 2 {
                         Text("\(totalCount)")
@@ -60,6 +60,7 @@ extension NotchIslandSurfaceView {
             VStack(spacing: 0) {
                 ForEach(items) { row in
                     NotchNotificationRowView(
+                        reduceMotion: reduceMotion,
                         item: row.item,
                         icon: row.icon,
                         justNowLabel: appState.t("notch.notif.just_now"),
@@ -73,6 +74,8 @@ extension NotchIslandSurfaceView {
                         onOpen: { actions.send(.openNotification(row.item)) },
                         onDismiss: { actions.send(.dismissNotification(row.id)) }
                     )
+                    // Only the rows can compress when the stack hits the canvas height cap.
+                    .frame(minHeight: 0, maxHeight: model.estimatedNotificationRowHeight(row.item))
                     .transition(
                         reduceMotion
                             ? .opacity
@@ -89,7 +92,7 @@ extension NotchIslandSurfaceView {
                             .frame(height: 0.6)
                             .padding(.leading, 52)
                             .padding(.trailing, 8)
-                            .padding(.vertical, 2)
+                            .frame(height: 5)
                     }
                 }
 
@@ -97,6 +100,7 @@ extension NotchIslandSurfaceView {
                     Button(action: actions.handler(.cycleNotifications)) {
                         HStack(spacing: 4) {
                             Text(appState.f("notch.notif.more_fmt", model.notificationOverflowCount))
+                                .lineLimit(1)
                             Image(systemName: "chevron.right")
                                 .font(NotchType.micro)
                         }
@@ -104,21 +108,22 @@ extension NotchIslandSurfaceView {
                         .foregroundStyle(NotchInk.tertiary)
                         .monospacedDigit()
                         .padding(.horizontal, 8)
-                        .frame(minHeight: 24)
+                        .frame(height: 22)
                         .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12))
                         .clipShape(Capsule())
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .contentShape(Capsule())
                     .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.top, 4)
+                    .layoutPriority(1)
                     .visualEffect { content, proxy in
                         let room = proxy.bounds(of: .named("notch.surface")).map { $0.maxY - proxy.size.height } ?? 12
                         return content.opacity(allowWallFade ? max(0, min(1, room / 6)) : 1)
                     }
                 }
             }
-            .padding(.top, model.hasHardwareNotch ? 2 : 8)
+            // The model reserves 14 pt around the rows. Keep 10 below the last fade gate.
+            .padding(.top, 4)
             .padding(.horizontal, earRadius + NotchLayout.compactCardInset)
             .padding(.bottom, 10)
         }
@@ -129,10 +134,10 @@ extension NotchIslandSurfaceView {
 /// Single Apple-style notification row rendered inside the Notch Island vertical stack.
 /// Troubleshooting: copy-code auto-dismiss waits for its task and is cancelled when the row disappears.
 struct NotchNotificationRowView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var alertSettled = false
     @State private var isHovered = false
     @State private var copied = false
+    let reduceMotion: Bool
     let item: NotchNotificationItem
     let icon: NSImage?
     let justNowLabel: String
@@ -145,7 +150,6 @@ struct NotchNotificationRowView: View {
     let hapticsEnabled: Bool
     let onOpen: () -> Void
     let onDismiss: () -> Void
-
 
     private var fallbackTint: Color {
         if let severity = item.severity {
@@ -183,7 +187,7 @@ struct NotchNotificationRowView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Button(action: onOpen) {
                     notificationContent
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(NotchTactileButtonStyle(pressScale: 0.97))
@@ -200,13 +204,15 @@ struct NotchNotificationRowView: View {
                             systemImage: copied ? "checkmark" : "doc.on.doc")
                             .font(NotchType.caption)
                             .monospacedDigit()
+                            .lineLimit(1)
                             .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
+                            .frame(height: 21)
                             .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.16))
                             .background(.white.opacity(0.10), in: Capsule())
                     }
                     .buttonStyle(NotchTactileButtonStyle())
                     .padding(.leading, 44)
+                    .layoutPriority(1)
                     .task(id: copied) {
                         guard copied else { return }
                         try? await Task.sleep(for: .milliseconds(850))
@@ -242,7 +248,6 @@ struct NotchNotificationRowView: View {
         }
         .accessibilityAction(named: Text(dismissLabel), onDismiss)
         .padding(.horizontal, 8)
-        .padding(.vertical, 6)
         .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.row, hoverColor: .white, hoverAlpha: 0.085))
     }
 
@@ -323,8 +328,8 @@ struct NotchNotificationRowView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(privateTitle ?? item.displayHeadline)
                         .font(NotchType.headline)
                         .foregroundStyle(NotchInk.primary)
@@ -335,20 +340,30 @@ struct NotchNotificationRowView: View {
 
                     if privateTitle == nil {
                         if item.source == .saum {
-                            Text(L10n.string("notch.notif.view", language: language))
-                                .font(NotchType.micro.weight(.medium))
-                                .foregroundStyle(NotchInk.secondary)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 3)
-                                .background(Color.white.opacity(0.12), in: Capsule())
-                        }
-                        Text(item.source == .saum ? justNowLabel : (item.secondaryAppTag ?? justNowLabel))
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text(L10n.string("notch.notif.view", language: language))
+                                    .foregroundStyle(NotchInk.secondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.white.opacity(0.12), in: Capsule())
+                                Text(justNowLabel)
+                                    .foregroundStyle(NotchInk.tertiary)
+                            }
                             .font(NotchType.micro.weight(.medium))
-                            .foregroundStyle(NotchInk.tertiary)
                             .lineLimit(1)
                             .fixedSize()
+                            .layoutPriority(1)
+                        } else {
+                            Text(item.secondaryAppTag ?? justNowLabel)
+                                .font(NotchType.micro.weight(.medium))
+                                .foregroundStyle(NotchInk.tertiary)
+                                .lineLimit(1)
+                                .frame(maxWidth: 96, alignment: .trailing)
+                                .fixedSize()
+                        }
                     }
                 }
+                .layoutPriority(1)
 
                 Group {
                     if hidePreview {
@@ -358,13 +373,19 @@ struct NotchNotificationRowView: View {
                             .lineLimit(1)
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .leading)))
                     } else if !item.displayBody.isEmpty {
-                        Text(item.displayBody)
-                            .font(NotchType.callout)
-                            .foregroundStyle(NotchInk.secondary)
-                            .lineLimit(2)
-                            .truncationMode(.tail)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .leading)))
+                        // A short CJK body or explicit line break can wrap even in a 47 pt row.
+                        ViewThatFits(in: .vertical) {
+                            Text(item.displayBody)
+                                .font(NotchType.callout)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(item.displayBody)
+                                .font(NotchType.captionRegular)
+                        }
+                        .foregroundStyle(NotchInk.secondary)
+                        .lineLimit(2)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .leading)))
                     }
                 }
                 .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: hidePreview)

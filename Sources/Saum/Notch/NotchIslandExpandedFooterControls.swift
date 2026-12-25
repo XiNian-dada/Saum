@@ -89,7 +89,6 @@ extension NotchIslandSurfaceView {
             } label: {
                 Image(systemName: timer.isPaused ? "play.fill" : "pause.fill")
                     .font(NotchType.micro)
-                    
                     .foregroundStyle(NotchInk.secondary)
                     .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                     .frame(width: 22, height: 22)
@@ -130,50 +129,47 @@ extension NotchIslandSurfaceView {
         let warmGold = SaumPalette.warning
         if let awake = model.keepAwakeState {
             let statusTip = "\(appState.t("keep_awake.title")) · \(awake.formattedStatusSummary(at: model.clockTick, language: appState.language))"
-            if model.activeTimer != nil {
-                Button(action: actions.handler(.stopKeepAwake)) {
-                    Image(systemName: "cup.and.saucer.fill")
-                        .font(NotchType.micro)
-                        .foregroundStyle(warmGold)
-                        .frame(width: 22, height: 22)
-                        .background(warmGold.opacity(0.18), in: Capsule())
-                        .overlay(Capsule().strokeBorder(warmGold.opacity(0.36), lineWidth: 0.5))
-                        .frame(minWidth: 28, minHeight: 28)
-                        .contentShape(Rectangle())
+            let stopTip = "\(statusTip) (\(appState.t("keep_awake.stop")))"
+            let label = awake.formattedCompactLabel(at: model.clockTick, language: appState.language)
+            ViewThatFits(in: .horizontal) {
+                if model.activeTimer == nil {
+                    HStack(spacing: 5) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "cup.and.saucer.fill")
+                                .font(NotchType.micro)
+                                .foregroundStyle(warmGold)
+                            Text(verbatim: label)
+                                .font(NotchType.captionSemibold)
+                                .monospacedDigit()
+                                .foregroundStyle(NotchInk.primary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .frame(maxWidth: 64)
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(statusTip)
+                        footerCircleDismissButton(
+                            minHitWidth: 28,
+                            helpText: appState.t("keep_awake.stop"),
+                            action: actions.handler(.stopKeepAwake)
+                        )
+                        .accessibilityLabel(stopTip)
+                    }
+                    .padding(.leading, 8)
+                    .padding(.trailing, 4)
+                    .background {
+                        footerTintedPillBackground(tint: warmGold, borderOpacity: 0.34)
+                    }
+                    .fixedSize()
+                    .help(statusTip)
                 }
-                .buttonStyle(NotchTactileButtonStyle())
-                .help("\(statusTip) (\(appState.t("keep_awake.stop")))")
-                .accessibilityLabel("\(statusTip) \(appState.t("keep_awake.stop"))")
-                .contextMenu { keepAwakeContextMenu(for: awake) }
-                .transition(footerSubBarTransition)
-            } else {
-                HStack(spacing: 5) {
-                    Image(systemName: "cup.and.saucer.fill")
-                        .font(NotchType.micro)
-                        .foregroundStyle(warmGold)
-                    Text(verbatim: awake.formattedCompactLabel(at: model.clockTick, language: appState.language))
-                        .font(NotchType.captionSemibold)
-                        .monospacedDigit()
-                        .foregroundStyle(NotchInk.primary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .frame(maxWidth: 64)
-                    footerCircleDismissButton(
-                        minHitWidth: 28,
-                        helpText: appState.t("keep_awake.stop"),
-                        action: actions.handler(.stopKeepAwake)
-                    )
+                if model.activeTimer == nil, case .timed = awake.mode {
+                    compactKeepAwakeButton(label: label, stopTip: stopTip)
                 }
-                .padding(.leading, 8)
-                .padding(.trailing, 4)
-                .background {
-                    footerTintedPillBackground(tint: warmGold, borderOpacity: 0.34)
-                }
-                .fixedSize()
-                .help(statusTip)
-                .contextMenu { keepAwakeContextMenu(for: awake) }
-                .transition(footerSubBarTransition)
+                compactKeepAwakeButton(label: nil, stopTip: stopTip)
             }
+            .contextMenu { keepAwakeContextMenu(for: awake) }
+            .transition(footerSubBarTransition)
         } else if model.showKeepAwakePresetBar {
             HStack(spacing: 4) {
                 footerPresetPill(appState.t("keep_awake.preset.short_30m"), tint: warmGold) {
@@ -189,6 +185,32 @@ extension NotchIslandSurfaceView {
             }
             .transition(footerSubBarTransition)
         }
+    }
+
+    private func compactKeepAwakeButton(label: String?, stopTip: String) -> some View {
+        let tint = SaumPalette.warning
+        return Button(action: actions.handler(.stopKeepAwake)) {
+            HStack(spacing: 4) {
+                Image(systemName: "cup.and.saucer.fill")
+                    .font(NotchType.micro)
+                if let label {
+                    Text(verbatim: label)
+                        .font(NotchType.captionSemibold.monospacedDigit())
+                        .lineLimit(1)
+                }
+            }
+            .foregroundStyle(tint)
+            .padding(.horizontal, label == nil ? 0 : 6)
+            .frame(minWidth: 22, minHeight: 22)
+            .background(tint.opacity(0.18), in: Capsule())
+            .overlay(Capsule().strokeBorder(tint.opacity(0.36), lineWidth: 0.5))
+            .frame(minWidth: 28, minHeight: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(NotchTactileButtonStyle())
+        .fixedSize()
+        .help(stopTip)
+        .accessibilityLabel(stopTip)
     }
 
     @ViewBuilder

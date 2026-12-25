@@ -11,8 +11,11 @@ extension NotchIslandSurfaceView {
         let topBarHeight: CGFloat = model.hasHardwareNotch ? max(model.notchHeight, 32) : 30
         let allowWallFade = !reduceMotion
         let horizontalInset = earRadius + 12
-        let notchClearanceWidth = model.hasHardwareNotch ? model.notchWidth + 16 : 8
+        let notchClearanceWidth = model.hasHardwareNotch ? model.notchWidth + 10 : 8
         let sideContentWidth = max(0, (model.currentWidth - 2 * horizontalInset - notchClearanceWidth) / 2)
+        let battery = appState.prefs.notchShowSystemPulse ? appState.battery : nil
+        // At the canvas width limit, reserve two 28 pt targets and 62 pt for the full battery pill.
+        let batteryFitsInEar = sideContentWidth >= 118
 
         return VStack(alignment: .leading, spacing: 9) {
             // Tier 1: Flanking the hardware notch directly in the top-left & top-right ears (zero wasted top void)
@@ -50,37 +53,9 @@ extension NotchIslandSurfaceView {
 
                 // Top-Right Ear: Battery pill + Settings + Collapse
                 // Each circular button already includes a 3 pt hit margin around its visible edge.
-                HStack(spacing: 1) {
-                    if appState.prefs.notchShowSystemPulse, let bat = appState.battery {
-                        let batteryState = MenuBarReading.batteryState(
-                            for: bat,
-                            isDischargeActive: appState.isDischargeActive,
-                            chargeLimitEnabled: appState.prefs.chargeLimitEnabled
-                        )
-                        let batteryItem = MenuBarReading.battery(bat.chargePercent, batteryState)
-                            .item(icon: appState.prefs.menuBarIcons[.battery])
-                        let batteryGlyph = MenuBarRenderer.darkNotchGlyph(batteryItem, scale: displayScale)
-                        Button(action: actions.handler(.openMainPopover)) {
-                            HStack(spacing: 2) {
-                                Image(nsImage: batteryGlyph)
-                                    .interpolation(.high)
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(width: 19, height: 14)
-                                    .opacity(batteryItem.symbolTone == .monochrome ? 0.88 : 1.0)
-                                Text("\(bat.chargePercent)%")
-                                    .font(NotchType.caption)
-                                    .monospacedDigit()
-                                    .lineLimit(1)
-                                    .foregroundStyle(NotchInk.secondary)
-                                    .appleNumericRoll(value: Double(bat.chargePercent))
-                            }
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
-                            .notchControlChrome(in: Capsule())
-                        }
-                        .buttonStyle(NotchTactileButtonStyle())
-                        .help(appState.t("notch.action.open_saum"))
+                HStack(spacing: 0) {
+                    if batteryFitsInEar, let battery {
+                        expandedBatteryButton(battery)
                     }
 
                     NotchCircleIconButton(
@@ -109,7 +84,11 @@ extension NotchIslandSurfaceView {
 
             // Tier 3: Clean Footer Strip (inline Alerts or Open Saum on left · Accented status pills + Unified Utility Rail on right)
             HStack(spacing: 6) {
-                footerStatusButton()
+                if !batteryFitsInEar, let battery {
+                    expandedBatteryButton(battery)
+                } else {
+                    footerStatusButton()
+                }
 
                 Spacer(minLength: 4)
 
@@ -193,20 +172,24 @@ extension NotchIslandSurfaceView {
                     .help(model.focusState.displayName)
             }
         } else if model.focusState.isActive {
-            HStack(spacing: 4) {
-                Image(systemName: model.focusState.symbolName)
-                    .symbolRenderingMode(.monochrome)
-                    .font(NotchType.micro)
-                Text(model.focusState.displayName)
-                    .font(NotchType.caption.weight(.semibold))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+            let name = Text(model.focusState.displayName)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 4) {
+                    Image(systemName: model.focusState.symbolName)
+                        .symbolRenderingMode(.monochrome)
+                        .font(NotchType.micro)
+                    name.font(NotchType.captionSemibold)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(tint.opacity(0.18))
+                .clipShape(Capsule())
+
+                name.font(NotchType.micro)
             }
+            .lineLimit(1)
+            .truncationMode(.tail)
             .foregroundStyle(tint)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(tint.opacity(0.18))
-            .clipShape(Capsule())
         } else {
             Text(formattedShortDate)
                 .font(NotchType.caption)
@@ -215,6 +198,40 @@ extension NotchIslandSurfaceView {
                 .lineLimit(1)
                 .fixedSize()
         }
+    }
+
+    private func expandedBatteryButton(_ bat: BatteryTelemetry) -> some View {
+        let batteryState = MenuBarReading.batteryState(
+            for: bat,
+            isDischargeActive: appState.isDischargeActive,
+            chargeLimitEnabled: appState.prefs.chargeLimitEnabled
+        )
+        let batteryItem = MenuBarReading.battery(bat.chargePercent, batteryState)
+            .item(icon: appState.prefs.menuBarIcons[.battery])
+        let batteryGlyph = MenuBarRenderer.darkNotchGlyph(batteryItem, scale: displayScale)
+        return Button(action: actions.handler(.openMainPopover)) {
+            HStack(spacing: 2) {
+                Image(nsImage: batteryGlyph)
+                    .interpolation(.high)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 17, height: 13)
+                    .opacity(batteryItem.symbolTone == .monochrome ? 0.88 : 1.0)
+                Text("\(bat.chargePercent)%")
+                    .font(NotchType.caption)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .foregroundStyle(NotchInk.secondary)
+                    .appleNumericRoll(value: Double(bat.chargePercent))
+            }
+            .padding(.horizontal, 5)
+            .padding(.vertical, 3)
+            .fixedSize(horizontal: true, vertical: false)
+            .notchControlChrome(in: Capsule())
+        }
+        .buttonStyle(NotchTactileButtonStyle())
+        .help(appState.t("notch.action.open_saum"))
     }
 
     private func footerStatusButton() -> some View {

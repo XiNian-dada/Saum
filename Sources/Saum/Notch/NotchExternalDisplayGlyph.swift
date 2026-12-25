@@ -5,13 +5,12 @@ import SaumCore
 
 struct ExternalDisplayGlyph: View {
     let connected: Bool
-    let reduceMotion: Bool
+    @Environment(\.notchUSBReduceMotion) private var reduceMotion
     @State private var wakeProgress: CGFloat
 
-    init(connected: Bool, reduceMotion: Bool) {
+    init(connected: Bool) {
         self.connected = connected
-        self.reduceMotion = reduceMotion
-        _wakeProgress = State(initialValue: reduceMotion ? (connected ? 1 : 0) : (connected ? 0 : 1))
+        _wakeProgress = State(initialValue: connected ? 0 : 1)
     }
 
     var body: some View {
@@ -110,7 +109,7 @@ private struct ExternalDisplayCanvas: View, Animatable {
 struct NotchUSBConfirmationGlyph: View {
     let ready: Bool
     var reduceMotionOverride: Bool? = nil
-    @Environment(\.accessibilityReduceMotion) private var envReduceMotion
+    @Environment(\.notchUSBReduceMotion) private var envReduceMotion
     @State private var appeared = false
 
     private var reduceMotion: Bool { reduceMotionOverride ?? envReduceMotion }
@@ -141,7 +140,7 @@ struct NotchUSBConfirmationGlyph: View {
                 .stroke(Color.white.opacity(confirmed ? 0.0 : 0.18), lineWidth: 1.75)
                 .animation(reduceMotion ? nil : SaumMotion.quickFade, value: confirmed)
 
-            // Live GPU orbital sweep strictly while mounting; torn down immediately upon confirmation.
+            // The orbital sweep ends as soon as mounting is confirmed.
             if !confirmed {
                 PendingOrbitalArc(reduceMotion: reduceMotion)
                     .transition(.opacity)
@@ -225,7 +224,7 @@ private struct PendingOrbitalArc: View {
 struct NotchUSBUsageMeter: View {
     let text: String
     let fraction: Double
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.notchUSBReduceMotion) private var reduceMotion
     @State private var animatedFraction: Double = 0
 
     private var clampedFraction: Double {
@@ -258,6 +257,12 @@ struct NotchUSBUsageMeter: View {
                     gleamIntensity: 1.0
                 )
                 .frame(height: SaumSeam.compactHeight)
+                .transaction { [reduceMotion] transaction in
+                    if reduceMotion {
+                        transaction.animation = nil
+                        transaction.disablesAnimations = true
+                    }
+                }
                 .accessibilityHidden(true)
             }
             .onAppear {

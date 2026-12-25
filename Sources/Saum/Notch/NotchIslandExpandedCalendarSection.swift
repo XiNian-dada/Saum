@@ -255,7 +255,7 @@ extension NotchIslandSurfaceView {
 
     @ViewBuilder
     func agendaEventRow(_ event: CalendarEventSummary, now: Date, isHero: Bool, isDimmed: Bool) -> some View {
-        let color = Color(red: event.colorRed, green: event.colorGreen, blue: event.colorBlue)
+        let accent = NotchCalendarAccent(event)
         let inProgress = !isDimmed && event.isInProgress(at: now)
         let minsUntil = event.minutesUntilStart(at: now)
         let isSoonToday = !isDimmed && !event.isAllDay && !inProgress && minsUntil > 0 && minsUntil <= 90
@@ -269,7 +269,7 @@ extension NotchIslandSurfaceView {
             } label: {
                 HStack(spacing: 9) {
                     RoundedRectangle(cornerRadius: SaumRadius.chip, style: .continuous)
-                        .fill(color.opacity(isDimmed ? 0.50 : 1.0))
+                        .fill(accent.tint.opacity(isDimmed ? 0.67 : 1.0))
                         .frame(width: isHero ? 3.5 : 3.0, height: isHero ? 32 : 26)
 
                     VStack(alignment: .leading, spacing: 2) {
@@ -298,47 +298,38 @@ extension NotchIslandSurfaceView {
             .buttonStyle(NotchTactileButtonStyle(pressScale: 0.98))
 
             if showJoin, let url = event.meetingURL {
-                Button(appState.t("notch.calendar.join")) {
-                    SystemActions.openURLString(url)
-                    actions.send(.collapse)
-                }
-                .font(NotchType.caption.weight(.semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(
-                    ZStack {
-                        Capsule().fill(Color.accentColor.opacity(0.92))
-                        HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.16)
-                    }
-                )
-                .clipShape(Capsule())
-                .buttonStyle(NotchTactileButtonStyle())
+                calendarJoinButton(url: url, accent: accent, dismiss: .collapse)
             } else if inProgress {
+                let remaining = event.compactRemainingLabel(at: now, language: appState.language)
                 ZStack {
                     ScheduleCountdownRing(
                         remainingFraction: event.remainingFraction(at: now),
-                        color: color,
+                        color: accent.tint,
                         size: isHero ? 36 : 32,
                         lineWidth: isHero ? 2.5 : 2.2
                     )
-                    Text(verbatim: event.compactRemainingLabel(at: now, language: appState.language))
-                        .font(NotchType.micro)
-                        .foregroundStyle(NotchInk.primary)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        
-                        .frame(width: isHero ? 28 : 24)
+                    ViewThatFits(in: .horizontal) {
+                        Text(verbatim: remaining).fixedSize()
+                        Text(verbatim: event.ringInsideRemainingLabel(at: now, language: appState.language)).fixedSize()
+                        Image(systemName: "timer")
+                    }
+                    .font(NotchType.micro.monospacedDigit())
+                    .foregroundStyle(NotchInk.primary)
+                    .lineLimit(1)
+                    .frame(width: isHero ? 28 : 24)
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(verbatim: remaining))
+                .help(remaining)
             } else if isSoonToday {
                 let mins = max(1, minsUntil)
                 Text(verbatim: SaumFormat.compactCountdown(minutes: mins, language: appState.language))
                     .font(NotchType.captionSemibold)
-                    .foregroundStyle(color)
+                    .foregroundStyle(accent.tint)
                     .monospacedDigit()
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(color.opacity(0.18))
+                    .background(accent.tint.opacity(0.12))
                     .clipShape(Capsule())
             }
         }

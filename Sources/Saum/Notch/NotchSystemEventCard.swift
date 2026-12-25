@@ -20,7 +20,10 @@ struct NotchSystemEventCard: View {
     static let listeningModeWideDetailsHeight: CGFloat = 32
     static let crowdedDetailsHeight: CGFloat = 58
 
-    var wideBottomHorizontalPadding: CGFloat { 24 }
+    var wideBottomHorizontalPadding: CGFloat {
+        if case .timerComplete = payload { return NotchLayout.cardInset }
+        return 24
+    }
 
     private var isListeningMode: Bool {
         if case .listeningMode = payload { return true }
@@ -46,7 +49,7 @@ struct NotchSystemEventCard: View {
                         leadingGlyph(compact: false)
                     } trailing: {
                         trailingMetric(compact: false)
-                            .padding(.horizontal, 6)
+                            .padding(.horizontal, isListeningMode ? 4 : 6)
                     }
 
                     bottomRow(compact: false)
@@ -57,7 +60,7 @@ struct NotchSystemEventCard: View {
                 }
             } else {
                 VStack(spacing: 3) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 0) {
                         leadingGlyph(compact: true)
                         Spacer(minLength: 4)
                         trailingMetric(compact: true)
@@ -67,7 +70,7 @@ struct NotchSystemEventCard: View {
                     bottomRow(compact: true)
                         .frame(height: 20, alignment: .center)
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, notchWidth < 120 ? NotchLayout.compactCardInset : 16)
                 .padding(.bottom, 10)
                 .frame(width: notchWidth)
                 .modifier(NotchDetailsReveal(revealed: detailsRevealed, reduceMotion: reduceMotion))
@@ -105,7 +108,7 @@ struct NotchSystemEventCard: View {
                 symbolName: isBreak ? "cup.and.saucer.fill" : "timer",
                 color: isBreak ? SaumPalette.normal : SaumPalette.warning,
                 triggerID: id.uuidString,
-                shouldSwing: true,
+                shouldSwing: !reduceMotion,
                 iconFont: compact ? NotchType.iconRegular : NotchType.iconMedium
             )
             .frame(width: compact ? 22 : 26, height: 22)
@@ -157,6 +160,7 @@ struct NotchSystemEventCard: View {
 
     @ViewBuilder
     func trailingMetric(compact: Bool) -> some View {
+        let metricFont = compact ? NotchType.captionSemibold : NotchType.headline
         switch payload {
         case .battery(let notice):
             let tint: Color = switch notice.kind {
@@ -164,12 +168,17 @@ struct NotchSystemEventCard: View {
             case .low20: SaumPalette.warning
             case .chargeLimitReached, .fullyCharged: SaumPalette.normal
             }
-            Text(verbatim: "\(notice.chargePercent)%")
-                .font(.system(size: compact ? 11 : 13, weight: .bold, design: .rounded).monospacedDigit())
+            let reading = Text(verbatim: "\(notice.chargePercent)%")
+                .font(metricFont)
+                .monospacedDigit()
                 .foregroundStyle(tint)
-                .appleNumericRoll(value: Double(notice.chargePercent))
                 .lineLimit(1)
-                .truncationMode(.tail)
+                .fixedSize(horizontal: true, vertical: false)
+            if reduceMotion {
+                reading
+            } else {
+                reading.appleNumericRoll(value: Double(notice.chargePercent))
+            }
 
         case .bluetooth(let notice):
             if let pct = notice.batteryPercent, notice.event != .disconnected {
@@ -195,7 +204,7 @@ struct NotchSystemEventCard: View {
                                 .foregroundStyle(isConn ? NotchInk.secondary : NotchInk.tertiary)
                         }
                         .lineLimit(1)
-                        .truncationMode(.tail)
+                        .fixedSize(horizontal: true, vertical: false)
                     }
                     Image(systemName: symbol)
                         .font(NotchType.iconCompact)
@@ -209,44 +218,52 @@ struct NotchSystemEventCard: View {
             // instead of repeating Hotspot, Offline, or Online a second time.
             Color.clear.frame(width: compact ? 1 : 2)
 
-        case .privacy:
-            // The left glyph is the privacy indicator. The title supplies the explanation.
-            Color.clear.frame(width: compact ? 1 : 2)
+        case .privacy(let notice):
+            if notice.isActive {
+                let tint: Color = switch notice.kind {
+                case .camera: SaumPalette.cameraInUse
+                case .microphone: SaumPalette.microphoneInUse
+                case .screenRecording: SaumPalette.screenRecordingInUse
+                }
+                Circle()
+                    .fill(tint)
+                    .frame(width: 7, height: 7)
+                    .accessibilityHidden(true)
+            } else {
+                Color.clear.frame(width: compact ? 1 : 2)
+            }
 
-        case .timerComplete:
-            Color.clear.frame(width: compact ? 1 : 2)
+        case .timerComplete(_, _, let isBreak):
+            Text(verbatim: "0:00")
+                .font(metricFont)
+                .monospacedDigit()
+                .foregroundStyle(isBreak ? SaumPalette.normal : SaumPalette.warning)
+                .fixedSize()
 
         case .processExited(let notice):
-            Text(verbatim: SaumFormat.duration(notice.elapsedSeconds, language: language))
-                .font(.system(size: compact ? 11 : 13, weight: .bold, design: .rounded).monospacedDigit())
-                .foregroundStyle(NotchInk.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            elapsedMetric(SaumFormat.duration(notice.elapsedSeconds, language: language), compact: compact)
 
         case .keepAwakeReleased(let notice):
             switch notice.reason {
             case .lowBattery(let percent):
                 Text(verbatim: "\(percent)%")
-                    .font(.system(size: compact ? 11 : 13, weight: .bold, design: .rounded).monospacedDigit())
+                    .font(metricFont)
+                    .monospacedDigit()
                     .foregroundStyle(SaumPalette.warning)
                     .lineLimit(1)
-                    .truncationMode(.tail)
+                    .fixedSize(horizontal: true, vertical: false)
             case .timedCompleted:
                 Text(verbatim: L10n.string("notch.keep_awake.ended_badge", language: language))
-                    .font(compact ? NotchType.micro : NotchType.caption.weight(.semibold))
+                    .font(compact ? NotchType.micro : NotchType.captionSemibold)
                     .foregroundStyle(SaumPalette.warning)
                     .lineLimit(1)
             case .manual:
-                Text(verbatim: L10n.string("keep_awake.stop", language: language))
-                    .font(compact ? NotchType.micro : NotchType.caption.weight(.semibold))
+                Text(verbatim: L10n.string("notch.hud.disabled", language: language))
+                    .font(compact ? NotchType.micro : NotchType.captionSemibold)
                     .foregroundStyle(NotchInk.secondary)
                     .lineLimit(1)
             case .processExited(_, let elapsedSeconds, _, _):
-                Text(verbatim: SaumFormat.duration(elapsedSeconds, language: language))
-                    .font(.system(size: compact ? 11 : 13, weight: .bold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(NotchInk.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                elapsedMetric(SaumFormat.duration(elapsedSeconds, language: language), compact: compact)
             }
 
         case .listeningMode(let notice):
@@ -278,15 +295,30 @@ struct NotchSystemEventCard: View {
                 Text(verbatim: fullLabel).fixedSize()
                 Text(verbatim: L10n.string(shortKey, language: language))
             }
-                .font(compact ? NotchType.micro : NotchType.caption.weight(.semibold))
-                .foregroundStyle(style)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .accessibilityLabel(Text(verbatim: fullLabel))
-                .id(notice.mode)
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
-                .animation(reduceMotion ? SaumMotion.Notch.reducedFade : SaumMotion.Notch.content, value: notice.mode)
+            .font(compact ? NotchType.micro : NotchType.captionSemibold)
+            .foregroundStyle(style)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .accessibilityLabel(Text(verbatim: fullLabel))
+            .id(notice.mode)
+            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
+            .animation(reduceMotion ? SaumMotion.Notch.reducedFade : SaumMotion.Notch.content, value: notice.mode)
         }
+    }
+
+    private func elapsedMetric(_ value: String, compact: Bool) -> some View {
+        let label = Text(verbatim: value)
+        return ViewThatFits(in: .horizontal) {
+            if !compact {
+                label.font(NotchType.headline).fixedSize()
+            }
+            label.font(NotchType.captionSemibold).fixedSize()
+            label.font(NotchType.micro)
+        }
+        .monospacedDigit()
+        .foregroundStyle(NotchInk.secondary)
+        .lineLimit(1)
+        .accessibilityLabel(label)
     }
 
     private func eventActionPill(
@@ -295,28 +327,81 @@ struct NotchSystemEventCard: View {
         fill: Color,
         stroke: Color? = nil,
         horizontalPadding: CGFloat = 8,
+        compactSymbol: String? = nil,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            Text(verbatim: title)
-                .font(NotchType.caption.weight(.semibold))
-                .foregroundStyle(foreground)
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.horizontal, horizontalPadding)
-                .padding(.vertical, 4)
-                .background(fill, in: Capsule())
-                .overlay {
-                    if let stroke {
-                        Capsule().strokeBorder(stroke, lineWidth: 0.5)
-                    }
+            ViewThatFits(in: .horizontal) {
+                Text(verbatim: title).fixedSize()
+                if let compactSymbol {
+                    Image(systemName: compactSymbol).frame(width: 14)
                 }
-                .frame(minHeight: 24)
-                .contentShape(Rectangle())
+            }
+            .font(NotchType.captionSemibold)
+            .monospacedDigit()
+            .foregroundStyle(foreground)
+            .lineLimit(1)
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, 4)
+            .background(fill, in: Capsule())
+            .overlay {
+                if let stroke {
+                    Capsule().strokeBorder(stroke, lineWidth: 0.5)
+                }
+            }
+            .frame(minWidth: 24, minHeight: 24)
+            .contentShape(Rectangle())
         }
         .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+        .help(title)
         .accessibilityLabel(Text(verbatim: title))
         .accessibilityHint(Text(verbatim: L10n.string("notch.event.action_hint", language: language)))
+    }
+
+    private var shortTitleKey: String? {
+        switch payload {
+        case .battery(let notice):
+            switch notice.kind {
+            case .low20: "notch.battery.low_badge"
+            case .critical10: "health.label.critical"
+            case .chargeLimitReached: "notch.battery.limit_badge"
+            case .fullyCharged: "notch.battery.full_badge"
+            }
+        case .network(let notice):
+            switch notice.kind {
+            case .connectedHotspot: "notch.network.hotspot_badge"
+            case .wentOffline: "notch.network.offline_badge"
+            case .restoredOnline: "notch.network.online_badge"
+            }
+        case .timerComplete(_, _, let isBreak):
+            isBreak ? "notch.timer.break_title" : "notch.timer.title"
+        case .keepAwakeReleased(let notice):
+            switch notice.reason {
+            case .lowBattery: "settings.notch.preview.keepAwakeLowBattery"
+            case .timedCompleted, .manual: "keep_awake.title"
+            case .processExited: nil
+            }
+        default: nil
+        }
+    }
+
+    private func eventTitle(_ title: String, compact: Bool) -> some View {
+        let label = Text(verbatim: title)
+        let font = compact ? NotchType.caption.weight(NotchType.titleWeight(for: language)) : NotchType.calloutTitle(for: language)
+        return ViewThatFits(in: .horizontal) {
+            if let shortTitleKey {
+                label.font(font).fixedSize()
+                label.font(NotchType.micro).fixedSize()
+                Text(verbatim: L10n.string(shortTitleKey, language: language))
+                    .font(compact ? NotchType.micro : font)
+            } else {
+                label.font(font)
+            }
+        }
+        .foregroundStyle(NotchInk.primary)
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .accessibilityLabel(label)
     }
 
     @ViewBuilder
@@ -324,11 +409,7 @@ struct NotchSystemEventCard: View {
         switch payload {
         case .timerComplete(_, let duration, let isBreak):
             HStack(spacing: 6) {
-                Text(verbatim: L10n.string(isBreak ? "notch.timer.break_complete_title" : "notch.timer.complete_title", language: language))
-                    .font(compact ? NotchType.caption.weight(NotchType.titleWeight(for: language)) : NotchType.calloutTitle(for: language))
-                    .foregroundStyle(NotchInk.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                eventTitle(accessibilityTitle, compact: compact)
 
                 if !compact {
                     Spacer(minLength: 4)
@@ -336,13 +417,15 @@ struct NotchSystemEventCard: View {
                         eventActionPill(
                             L10n.format("notch.timer.focus_fmt", language: language, defaultFocusMinutes),
                             fill: Color.white.opacity(0.14),
-                            stroke: Color.white.opacity(0.10)
+                            stroke: Color.white.opacity(0.10),
+                            compactSymbol: "timer"
                         ) { onStartTimer?(TimeInterval(defaultFocusMinutes * 60), false) }
                     } else {
                         eventActionPill(
                             L10n.format("notch.timer.break_fmt", language: language, 5),
                             fill: Color.white.opacity(0.14),
-                            stroke: Color.white.opacity(0.10)
+                            stroke: Color.white.opacity(0.10),
+                            compactSymbol: "cup.and.saucer.fill"
                         ) { onStartTimer?(5 * 60, true) }
                     }
 
@@ -350,24 +433,21 @@ struct NotchSystemEventCard: View {
                         L10n.string("notch.timer.restart", language: language),
                         foreground: NotchInk.primary,
                         fill: Color.white.opacity(0.14),
-                        stroke: Color.white.opacity(0.10)
+                        stroke: Color.white.opacity(0.10),
+                        compactSymbol: "arrow.clockwise"
                     ) { onStartTimer?(duration, isBreak) }
 
                     eventActionPill(
                         L10n.string("notch.timer.done", language: language),
                         foreground: .black,
                         fill: .white,
-                        horizontalPadding: 8
+                        compactSymbol: "checkmark"
                     ) { onDismiss?() }
                 }
             }
         case .processExited(let notice):
             HStack(spacing: 8) {
-                Text(verbatim: L10n.format("notch.process_exit.title_fmt", language: language, notice.name))
-                    .font(compact ? NotchType.caption.weight(NotchType.titleWeight(for: language)) : NotchType.calloutTitle(for: language))
-                    .foregroundStyle(NotchInk.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                eventTitle(accessibilityTitle, compact: compact)
 
                 if !compact, let appPID = notice.appToActivatePID {
                     Spacer(minLength: 4)
@@ -395,11 +475,7 @@ struct NotchSystemEventCard: View {
                 L10n.format("notch.keep_awake.process_done_fmt", language: language, name)
             }
             HStack(spacing: 6) {
-                Text(verbatim: titleText)
-                    .font(compact ? NotchType.caption.weight(NotchType.titleWeight(for: language)) : NotchType.calloutTitle(for: language))
-                    .foregroundStyle(NotchInk.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                eventTitle(titleText, compact: compact)
 
                 if !compact,
                    case .processExited(_, _, let appPID, _) = notice.reason,
@@ -417,11 +493,7 @@ struct NotchSystemEventCard: View {
                 }
             }
         default:
-            Text(verbatim: accessibilityTitle)
-                .font(compact ? NotchType.caption.weight(NotchType.titleWeight(for: language)) : NotchType.calloutTitle(for: language))
-                .foregroundStyle(NotchInk.primary)
-                .lineLimit(1)
-                    .truncationMode(.tail)
+            eventTitle(accessibilityTitle, compact: compact)
         }
     }
 

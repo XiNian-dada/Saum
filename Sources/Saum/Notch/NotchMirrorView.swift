@@ -70,14 +70,15 @@ struct NotchMirrorView: View {
             Spacer()
                 .frame(width: hasHardwareNotch ? notchWidth + 16 : 8)
 
-            HStack(spacing: 5) {
+            HStack(spacing: 2) {
                 Button(action: controller.toggleMirrored) {
                     Image(systemName: "arrow.left.and.right.righttriangle.left.righttriangle.right")
                         .font(NotchType.caption)
                         .foregroundStyle(controller.isMirrored ? Color.accentColor : NotchInk.secondary)
+                        .frame(width: 22, height: 22)
+                        .notchControlChrome(in: Circle())
                         .frame(width: 24, height: 24)
                         .contentShape(Circle())
-                        .notchControlChrome(in: Circle())
                 }
                 .buttonStyle(NotchTactileButtonStyle())
                 .help(L10n.string("notch.mirror.flip_help", language: language))
@@ -85,12 +86,14 @@ struct NotchMirrorView: View {
 
                 NotchCircleIconButton(
                     systemName: "calendar",
+                    hitSize: 26,
                     helpText: L10n.string("notch.music.open_agenda", language: language),
                     action: onOpenAgenda
                 )
                 NotchCircleIconButton(
                     systemName: "chevron.up",
                     fontSize: 10,
+                    hitSize: 26,
                     helpText: L10n.string("notch.action.collapse", language: language),
                     action: onCollapse
                 )

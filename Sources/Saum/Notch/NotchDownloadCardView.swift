@@ -145,41 +145,54 @@ struct NotchDownloadWingView: View {
     let language: AppLanguage
     let onOpen: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var indeterminateOrbit = false
 
-    private var isIndeterminateActive: Bool {
-        item.phase == .downloading && item.fraction == nil
+    private var activeRate: Double? {
+        guard item.phase == .downloading, let rate = item.bytesPerSecond,
+              rate > 0, rate < Double(Int64.max) else { return nil }
+        return rate
+    }
+
+    private var compactValue: String {
+        if let percent = item.percentInt { return "\(percent)%" }
+        guard var rate = activeRate else { return item.formattedSizeSummary }
+        // Match the decimal units of the full .file speed in the tooltip and VoiceOver.
+        let units = ["B", "K", "M", "G", "T", "P", "E"]
+        var index = 0
+        while rate.rounded() >= 1_000 && index < units.count - 1 {
+            rate /= 1_000
+            index += 1
+        }
+        return "\(Int(rate.rounded()))\(units[index])"
     }
 
     var body: some View {
         Button(action: onOpen) {
             if showsValue {
-                Text(item.percentInt.map { "\($0)%" } ?? item.formattedSpeed ?? item.formattedSizeSummary)
-                    .font(NotchType.micro).monospacedDigit().lineLimit(1)
-                    .contentShape(Rectangle())
+                ViewThatFits(in: .horizontal) {
+                    Text(verbatim: compactValue)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize()
+                    Image(systemName: "arrow.down")
+                }
+                .font(NotchType.micro)
+                .contentShape(Rectangle())
             } else {
                 ZStack {
                     Circle().stroke(NotchInk.quaternary, lineWidth: 1.5)
                     if let fraction = item.fraction {
                         Circle().trim(from: 0, to: fraction).stroke(NotchInk.secondary, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                             .rotationEffect(.degrees(-90))
-                    } else if isIndeterminateActive {
-                        Circle().trim(from: 0, to: reduceMotion ? 0.55 : 0.38)
-                            .stroke(NotchInk.secondary, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                            .rotationEffect(.degrees(indeterminateOrbit ? 270 : -90))
-                            .onAppear {
-                                guard !reduceMotion else { return }
-                                withAnimation(SaumMotion.Notch.pendingOrbit) { indeterminateOrbit = true }
-                            }
-                            .onChange(of: reduceMotion) { _, reduced in
-                                if reduced {
-                                    var t = Transaction()
-                                    t.disablesAnimations = true
-                                    withTransaction(t) { indeterminateOrbit = false }
-                                } else {
-                                    withAnimation(SaumMotion.Notch.pendingOrbit) { indeterminateOrbit = true }
-                                }
-                            }
+                    } else if item.phase == .downloading {
+                        if !reduceMotion, activeRate != nil {
+                            NotchDownloadOrbit()
+                                .transition(.identity)
+                        } else {
+                            Circle().trim(from: 0, to: 0.55)
+                                .stroke(NotchInk.secondary, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                                .transition(.identity)
+                        }
                     }
                     Image(systemName: "arrow.down.to.line").font(NotchType.micro)
                         .frame(width: 18, height: 18)
@@ -196,5 +209,19 @@ struct NotchDownloadWingView: View {
         .accessibilityHint(Text(verbatim: L10n.string("notch.download.wing_hint", language: language)))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { onOpen() }
+    }
+}
+
+// Removing this view also removes the repeating animation and its state on a stall.
+private struct NotchDownloadOrbit: View {
+    @State private var orbiting = false
+
+    var body: some View {
+        Circle().trim(from: 0, to: 0.38)
+            .stroke(NotchInk.secondary, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            .rotationEffect(.degrees(orbiting ? 270 : -90))
+            .onAppear {
+                withAnimation(SaumMotion.Notch.pendingOrbit) { orbiting = true }
             }
+    }
 }

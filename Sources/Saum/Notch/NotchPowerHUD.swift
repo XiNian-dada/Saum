@@ -38,30 +38,35 @@ struct NotchPowerHUD: View {
 
     private var notchedContent: some View {
         let cutoutWidth = layout.bodyWidth - 2 * layout.wing
-        let wingWidth = max(54, layout.wing)
         let compactHeight = layout.cutoutHeight + 28
-        // Keep both rows at fixed anchors. A departing row must clear the title
-        // before it moves up, even if available menu bar space reverses mid-flight.
+        let reduced = reduceMotion
+        let fadeHeight = reduced ? layout.height : compactHeight
+        // A large outgoing card can have room for both rows. Only mount the destination row.
         return ZStack(alignment: .top) {
-            NotchWingLayout(wing: wingWidth, cutout: cutoutWidth, height: layout.cutoutHeight) {
-                source
-            } trailing: {
-                level()
-            }
-            .visualEffect { content, proxy in
-                let width = proxy.bounds(of: .named("notch.surface"))?.width ?? layout.width
-                let available = layout.wing + (width - layout.width) / 2
-                return content.opacity(min(1, max(0, (available - 40) / 14)))
-            }
-            HStack(spacing: 10) {
-                source
-                level()
-            }
-            .frame(height: 22)
-            .padding(.top, layout.cutoutHeight)
-            .visualEffect { content, proxy in
-                let height = proxy.bounds(of: .named("notch.surface"))?.height ?? layout.height
-                return content.opacity(min(1, max(0, (height - compactHeight - 14) / 8)))
+            if layout.wing > 0 {
+                NotchWingLayout(wing: layout.wing, cutout: cutoutWidth, height: layout.cutoutHeight) {
+                    source
+                } trailing: {
+                    level()
+                }
+                .visualEffect { content, proxy in
+                    let width = proxy.bounds(of: .named("notch.surface"))?.width ?? layout.width
+                    let available = layout.wing + (width - layout.width) / 2
+                    return content.opacity(min(1, max(0, (available - 40) / 14)))
+                }
+                .transition(.identity)
+            } else {
+                HStack(spacing: 10) {
+                    source
+                    level()
+                }
+                .frame(height: 22)
+                .padding(.top, layout.cutoutHeight)
+                .visualEffect { content, proxy in
+                    let height = proxy.bounds(of: .named("notch.surface"))?.height ?? layout.height
+                    return content.opacity(min(1, max(0, (height - compactHeight - 14) / 8)))
+                }
+                .transition(.identity)
             }
             title
                 .padding(.horizontal, 6)
@@ -69,9 +74,10 @@ struct NotchPowerHUD: View {
                 .frame(height: 28)
                 .visualEffect { content, proxy in
                     let height = proxy.bounds(of: .named("notch.surface"))?.height ?? layout.height
+                    let titleY = reduced ? layout.height - 28 : max(layout.cutoutHeight, height - 28)
                     return content
-                        .offset(y: max(layout.cutoutHeight, height - 28))
-                        .opacity(min(1, max(0, (height - compactHeight + 14) / 14)))
+                        .offset(y: titleY)
+                        .opacity(min(1, max(0, (height - fadeHeight + 14) / 14)))
                 }
         }
     }

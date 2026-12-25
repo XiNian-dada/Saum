@@ -64,6 +64,13 @@ struct NotchAudioConnectionCard: View {
         return available >= 44 ? min(72, available) : nil
     }
 
+    // The showcase must land at the same scale as the connection card, including the raised lid.
+    static func wingGlyphScale(wingWidth: CGFloat, notchHeight: CGFloat, hasChargingCase: Bool) -> CGFloat {
+        let widthScale = min(1, max(0.60, (wingWidth - 10) / 54))
+        guard hasChargingCase else { return widthScale }
+        return min(widthScale, 0.92, max(0, notchHeight - 6) / 28)
+    }
+
     var body: some View {
         // Keep one stable host in the accessibility tree across wide and compact
         // layouts. A conditional Group can distribute the identifier to branch
@@ -75,7 +82,10 @@ struct NotchAudioConnectionCard: View {
                     NotchWingLayout(wing: wingWidth, cutout: notchWidth, height: notchHeight) {
                         glyph
                             .frame(width: 54, height: 28)
-                            .scaleEffect(min(1, max(0.60, (wingWidth - 10) / 54)))
+                            .scaleEffect(Self.wingGlyphScale(
+                                wingWidth: wingWidth, notchHeight: notchHeight,
+                                hasChargingCase: notice.kind == .airPods && resolvedModel?.hasChargingCase == true
+                            ))
                     } trailing: {
                         indicator
                             .airPodsReadout(.indicator, in: handoffNamespace, isSource: handoffNamespace != nil)
@@ -261,15 +271,16 @@ struct NotchAudioConnectionCard: View {
         let hasCase = model?.hasChargingCase ?? (notice.kind == .airPods)
         if let caseLevel = battery?.casePercent, hasCase {
             if let main {
-                VStack(alignment: .trailing, spacing: 1) {
-                    compactLevel(main, symbol: deviceSymbol)
-                    compactLevel(caseLevel, symbol: caseSymbol)
+                // Keep both rows aligned even when the narrowest wing cannot fit two full readouts.
+                ViewThatFits(in: .horizontal) {
+                    stackedLevels(main, caseLevel, deviceSymbol: deviceSymbol, caseSymbol: caseSymbol, showUnit: true)
+                    stackedLevels(main, caseLevel, deviceSymbol: deviceSymbol, caseSymbol: caseSymbol, showUnit: false)
                 }
-                .fixedSize()
+                .padding(.horizontal, wingWidth == nil ? 0 : 4)
             } else {
-                VStack(spacing: 0) {
+                VStack(spacing: 1) {
                     Image(systemName: caseSymbol)
-                        .font(NotchType.iconRegular)
+                        .font(NotchType.iconCompact)
                     percentage(caseLevel)
                         .font(NotchType.micro.monospacedDigit())
                 }
@@ -305,16 +316,29 @@ struct NotchAudioConnectionCard: View {
         }
     }
 
-    private func compactLevel(_ level: Int, symbol: String) -> some View {
-        HStack(spacing: 2) {
-            Image(systemName: symbol).font(NotchType.micro)
-            percentage(level).font(NotchType.micro)
+    private func stackedLevels(_ main: Int, _ caseLevel: Int, deviceSymbol: String, caseSymbol: String, showUnit: Bool) -> some View {
+        VStack(alignment: .trailing, spacing: 1) {
+            compactLevel(main, symbol: deviceSymbol, showUnit: showUnit)
+            compactLevel(caseLevel, symbol: caseSymbol, showUnit: showUnit)
         }
+        .fixedSize()
     }
 
-    private func percentage(_ level: Int) -> some View {
+    private func compactLevel(_ level: Int, symbol: String, showUnit: Bool) -> some View {
+        HStack(spacing: 2) {
+            Image(systemName: symbol)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 13, height: 11)
+            percentage(level, showUnit: showUnit)
+        }
+        .font(NotchType.micro)
+    }
+
+    private func percentage(_ level: Int, showUnit: Bool = true) -> some View {
         let tint = NotchBatteryRingView<EmptyView>.ringColor(percent: level)
-        return Text(Double(level) / 100, format: .percent.precision(.fractionLength(0)))
+        let value = showUnit ? Text(Double(level) / 100, format: .percent.precision(.fractionLength(0))) : Text(verbatim: String(level))
+        return value
             .monospacedDigit()
             .lineLimit(1)
             .foregroundStyle(tint == SaumPalette.normal ? .white : tint)
@@ -437,6 +461,10 @@ private struct WiredHeadphoneGlyph: View, Animatable {
         }
         .foregroundStyle(.white)
         .frame(width: 54, height: 25)
+        // Fit the seated 45 pt silhouette to 38 pt as one unit, including the cable mask.
+        // Its optical center is 1 pt left of the canvas midpoint.
+        .scaleEffect(0.84)
+        .offset(x: 1)
     }
 }
 

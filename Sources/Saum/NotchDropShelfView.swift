@@ -419,18 +419,15 @@ private struct DropShelfItemTile: View {
                 Image(systemName: "xmark")
                     .font(NotchType.micro)
                     .foregroundStyle(NotchInk.secondary)
-                    .frame(width: 22, height: 22)
-                    .background(Color.black.opacity(0.78), in: Circle())
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.5))
+                    .frame(width: 16, height: 16)
+                    .background(Color.white.opacity(isHovered ? 0.18 : 0.10), in: Circle())
+                    .padding(4)
+                    .contentShape(Circle())
             }
             .buttonStyle(NotchTactileButtonStyle())
-            .offset(x: 3, y: -3)
             .help(L10n.string("notch.drop.remove_item", language: language))
-            .contentShape(Circle())
-            .opacity(isHovered ? 1 : 0.48)
+            .opacity(isHovered ? 1.0 : 0.70)
         }
-        .padding(.top, 3)
-        .padding(.trailing, 3)
         .help("\(item.fileName) · \(ByteCountFormatter.string(fromByteCount: item.fileSizeBytes ?? 0, countStyle: .file))")
         .onHover { isHovered = $0 }
         .background(DropShelfTileAnchor(actions: actions))

@@ -123,25 +123,24 @@ final class NotchMirrorSessionController {
         guard let device = preferredCamera() else { return .noCamera }
 
         let session = AVCaptureSession()
-        session.beginConfiguration()
-        session.sessionPreset = session.canSetSessionPreset(.hd1280x720) ? .hd1280x720 : .medium
-        defer { session.commitConfiguration() }
-
         do {
             let input = try AVCaptureDeviceInput(device: device)
-            guard session.canAddInput(input) else {
-                return .failed
-            }
+            session.beginConfiguration()
+            defer { session.commitConfiguration() }
+            session.sessionPreset = session.canSetSessionPreset(.hd1280x720) ? .hd1280x720 : .medium
+            guard session.canAddInput(input) else { return .failed }
             session.addInput(input)
-            session.startRunning()
-            guard session.isRunning else {
-                teardownSession(session)
-                return .failed
-            }
-            return .started(session)
         } catch {
             return .failed
         }
+
+        // AVFoundation requires the configuration transaction to finish before startup.
+        session.startRunning()
+        guard session.isRunning else {
+            teardownSession(session)
+            return .failed
+        }
+        return .started(session)
     }
 
     private nonisolated static func teardownSession(_ session: AVCaptureSession) {

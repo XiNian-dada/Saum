@@ -122,6 +122,7 @@ struct NotchAppleMusicLyricsStage: View {
     var availableWidth: CGFloat? = nil
     let onSeekToTime: (TimeInterval) -> Void
     @State private var syncNow = Date()
+    @State private var activeRailLineID: String?
     @State private var nextRailLineID: String?
     @State private var railSettlesAt: TimeInterval = 0
     @State private var stageWidth: CGFloat?
@@ -149,7 +150,7 @@ struct NotchAppleMusicLyricsStage: View {
                 let key = frame.isInterlude
                     ? "\(track.trackID):gap:\(Int((frame.lineStart * 10).rounded()))"
                     : "\(track.trackID):line:\(frame.activeIndex ?? -1)"
-                railStage(items: syncedRailItems(frame), stateKey: key)
+                railStage(items: syncedRailItems(frame), stateKey: key, interludeStart: frame.isInterlude ? frame.lineStart : nil)
             } else if let lyrics, lyrics.lines.isEmpty {
                 ScrollView(.vertical, showsIndicators: false) {
                     Text(verbatim: lyrics.plain)
@@ -254,16 +255,18 @@ struct NotchAppleMusicLyricsStage: View {
         return width > max(120, slotWidth - 8)
     }
     @ViewBuilder
-    private func railStage(items: [LyricRailItem], stateKey: String) -> some View {
-        // The edge transition enters from below and exits above. Only a single forward
-        // step follows that path. Reversals and seeks would sweep rows through one another.
-        // A forward step immediately after another change can still meet those conditions.
-        // Let the rail settle before reusing that path so transient rows cannot pile up.
-        let isForwardStep = stateKey == nextRailLineID && externalScrubElapsed == nil
+    private func railStage(items: [LyricRailItem], stateKey: String, interludeStart: TimeInterval? = nil) -> some View {
+        // Interlude dots never occupy the next slot. Require the former active line above
+        // them and a playing clock that crossed the gap boundary, excluding seeks into it.
+        let crossedGap = interludeStart.map { track.isPlaying && track.elapsedAtSnapshot < $0 } ?? false
+        let entersGap = crossedGap && items.contains { $0.slot == -1 && $0.id == activeRailLineID }
+        // Settle before another single forward glide so rapid reversals cannot pile up rows.
+        let isForwardStep = (stateKey == nextRailLineID || entersGap) && externalScrubElapsed == nil
             && ProcessInfo.processInfo.systemUptime >= railSettlesAt
         let upcomingLineID = items.first(where: { $0.slot == 1 })?.id
+        // At 29 pt the 76 pt stage leaves 9 pt on either side of each neighbor's center.
         // Reduce Motion keeps the same focusable row at each position. Only its text crossfades.
-        let slotStride: CGFloat = reduceMotion ? 29 : (isActiveItemMultiline(in: items) ? 33 : 26)
+        let slotStride: CGFloat = reduceMotion || isActiveItemMultiline(in: items) ? 29 : 26
         ZStack(alignment: .center) {
             ForEach(items, id: reduceMotion ? \.slotID : \.id) { item in
                 NotchRailLyricRow(
@@ -291,7 +294,8 @@ struct NotchAppleMusicLyricsStage: View {
         .onChange(of: upcomingLineID, initial: true) { _, nextID in
             nextRailLineID = nextID
         }
-        .onChange(of: stateKey, initial: true) { _, _ in
+        .onChange(of: stateKey, initial: true) { _, newKey in
+            activeRailLineID = newKey
             railSettlesAt = ProcessInfo.processInfo.systemUptime + Self.railMotionDuration
         }
     }
