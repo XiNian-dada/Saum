@@ -25,6 +25,7 @@ extension MenuBarOverflowController {
         isRightClick: Bool,
         destination: PanelAnchor?, retryMirror: Bool = true
     ) {
+        panel?.clearKeyboardFocus()
         guard let screen = activeMenuBarScreen() else {
             showMenuFeedback("overflow.feedback.native_click_unavailable", for: item)
             return
@@ -166,6 +167,7 @@ extension MenuBarOverflowController {
             if retryMirror, didReveal, !isRightClick, let axTarget, let destination,
                self.presentMirroredMenu(for: item, currentWindow: finalWindow, target: axTarget, at: destination) {
                 handedOffToMirror = true
+                self.isResolvingMenu = true
                 if !Task.isCancelled { self.restoreForwardingReveal() }
                 return
             }
@@ -459,6 +461,7 @@ extension MenuBarOverflowController {
         return children.compactMap(axRect).filter { !$0.isEmpty }
     }
     func openAccessiblePanel(from target: AXUIElement, pid: pid_t, destination: PanelAnchor, item: CapturedOverflowItem) {
+        panel?.clearKeyboardFocus()
         AXElementHelpers.stampTimeout(target, 0.08)
         let previous = Self.statusPanels(of: pid)
         let baselineNormalWindows = Self.normalAppWindowIDs(for: pid)
@@ -548,12 +551,14 @@ extension MenuBarOverflowController {
               frame.height - bounds.height > 48 || frame.width - bounds.width > 48 else { return frame }
         return bounds.insetBy(dx: 0, dy: -12).intersection(frame)
     }
-    func cancelForwarding() {
+    func cancelForwarding(replacingWith itemID: UInt32? = nil) {
         forwardingTask?.cancel()
         forwardingTask = nil
         cancelNativeInterfaceWatch()
         nativeInterfaceIsOpen = nil
         restoreForwardingReveal()
+        activationGeneration &+= 1
+        panel?.interaction.activeItemID = itemID
     }
     func restoreForwardingReveal() {
         postClickRestoreTask?.cancel()
@@ -576,6 +581,7 @@ extension MenuBarOverflowController {
         }
     }
     func showMenuFeedback(_ key: String, for item: CapturedOverflowItem) {
+        panel?.interaction.activeItemID = nil
         forwardingFeedback = state.f(key, item.displayTitle)
         if isShown { updatePanelContent() }
     }

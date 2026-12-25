@@ -21,6 +21,12 @@ struct CapturedOverflowItem: Identifiable {
         if let name = resolvedAppName, !name.isEmpty { return name }
         return snapshot.displayName
     }
+
+    /// A proxy may gain its resolved owner between the first and final scan.
+    func matches(_ previous: CapturedOverflowItem) -> Bool {
+        id == previous.id && snapshot.ownerPID == previous.snapshot.ownerPID
+            && (resolvedPID == nil || previous.resolvedPID == nil || resolvedPID == previous.resolvedPID)
+    }
 }
 
 /// Manages macOS status bar overflow discovery, `ScreenCaptureKit` icon snapshots, the floating Liquid Glass
@@ -61,19 +67,30 @@ final class MenuBarOverflowController {
     var isSettingsPreview = false
 
     var requiresVisibleIcon: Set<UInt32> = []
-    var panel: NSPanel?
+    var panel: OverflowKeyboardPanel?
     var dismissalLocalMonitor: Any?
     var dismissalGlobalMonitor: Any?
     var idleTask: Task<Void, Never>?
     var idleReclaimTask: Task<Void, Never>?
     var yieldVisibilityTask: Task<Void, Never>?
     var nativeInterfaceIsOpen: (() -> Bool)?
-    var nativeInterfaceWatchTask: Task<Void, Never>?
-    var nativeInterfaceWatchGeneration: UInt64 = 0
-    var forwardingTask: Task<Void, Never>? {
-        didSet { resetIdleCountdown() }
+    var nativeInterfaceWatchTask: Task<Void, Never>? {
+        didSet { if oldValue != nil, nativeInterfaceWatchTask == nil { finishActivationIfIdle() } }
     }
-    var postClickRestoreTask: Task<Void, Never>?
+    var nativeInterfaceWatchGeneration: UInt64 = 0
+    var activationGeneration: UInt64 = 0
+    var isResolvingMenu = false
+    var queuedMenuClick: (@MainActor () -> Void)?
+    var forwardingTask: Task<Void, Never>? {
+        didSet {
+            isResolvingMenu = false
+            resetIdleCountdown()
+            if oldValue != nil, forwardingTask == nil { finishActivationIfIdle() }
+        }
+    }
+    var postClickRestoreTask: Task<Void, Never>? {
+        didSet { if oldValue != nil, postClickRestoreTask == nil { finishActivationIfIdle() } }
+    }
     var forwardingReveal: ForwardingReveal?
     var forwardingFeedback: String?
     var activeLoadTask: Task<Void, Never>?
@@ -83,12 +100,59 @@ final class MenuBarOverflowController {
     var lastScanAppearance: NSAppearance.Name?
     var lastRawSnapshots: [StatusBarWindowSnapshot] = []
     var isLoading = false
-    var inlineMenu: NSMenu? { didSet { resetIdleCountdown() } }
+    var inlineMenu: NSMenu? {
+        didSet {
+            queuedMenuClick = nil
+            resetIdleCountdown()
+            if oldValue != nil, inlineMenu == nil { finishActivationIfIdle() }
+        }
+    }
     var panelNeedsContentUpdate = false
-    var capturedItems: [CapturedOverflowItem] = []
+    var capturedItems: [CapturedOverflowItem] = [] {
+        didSet { reconcileShelfInteraction(previous: oldValue) }
+    }
 
     var isShown: Bool {
         dismissalID == nil && panel?.isVisible == true
+    }
+
+    private var activationInProgress: Bool {
+        forwardingTask != nil || inlineMenu != nil || postClickRestoreTask != nil || nativeInterfaceWatchTask != nil
+    }
+
+    private func reconcileShelfInteraction(previous: [CapturedOverflowItem]) {
+        guard let panel else { return }
+        func removed(_ id: UInt32?) -> Bool {
+            guard let id, let old = previous.first(where: { $0.id == id }) else { return false }
+            return !capturedItems.contains { $0.matches(old) }
+        }
+        let focusedTile = panel.firstResponder as? OverflowClickCatcherNSView
+        let lostFocus = removed(focusedTile?.itemID)
+        let lostActivation = removed(panel.interaction.activeItemID)
+        if removed(panel.pressedTile?.itemID) { panel.pressedTile?.cancelPress() }
+        if lostFocus || lostActivation {
+            panel.clearKeyboardFocus()
+            if lostFocus { panel.makeFirstResponder(nil) }
+        }
+        if lostActivation {
+            panel.interaction.activeItemID = nil
+            inlineMenu?.cancelTracking()
+            // A completed native handoff still owns its reveal and restoration watch.
+            if isResolvingMenu { cancelForwarding() }
+        }
+    }
+
+    private func finishActivationIfIdle() {
+        guard !activationInProgress, let panel, let itemID = panel.interaction.activeItemID else { return }
+        let generation = activationGeneration
+        // AX discovery releases its task just before handing off to NSMenu, which may in
+        // turn start a native reveal or a menu action. Let that synchronous handoff finish.
+        DispatchQueue.main.async { [weak self, weak panel] in
+            guard let self, let panel, self.panel === panel, self.activationGeneration == generation,
+                  panel.interaction.activeItemID == itemID,
+                  !self.activationInProgress else { return }
+            panel.interaction.activeItemID = nil
+        }
     }
 
     init(state: AppState) {
@@ -220,9 +284,8 @@ final class MenuBarOverflowController {
         forwardingFeedback = nil
         refreshPermissionAndScreenInfo(reloadVisibleShelf: false)
         isLoading = capturedItems.isEmpty
-        presentOrUpdatePanel(reversingDismissal: wasClosing)
+        presentOrUpdatePanel(reversingDismissal: wasClosing, takingKeyboardFocus: takingKeyboardFocus)
         guard panel != nil else { return }
-        if takingKeyboardFocus { panel?.makeKey() }
         reloadItems()
         resetIdleCountdown()
     }
@@ -404,6 +467,7 @@ final class MenuBarOverflowController {
         guard let panel, !animated || dismissalID == nil else { return }
         let id = UUID()
         dismissalID = id
+        panel.resetInteraction()
         inlineMenu?.cancelTracking()
         inlineMenu = nil
         guard animated, panel.isVisible, let layer = panel.contentView?.layer else {

@@ -9,9 +9,10 @@ import SaumCore
 extension MenuBarOverflowController {
     // MARK: - Panel Layout & Presentation
 
-    func presentOrUpdatePanel(reversingDismissal: Bool) {
+    func presentOrUpdatePanel(reversingDismissal: Bool, takingKeyboardFocus: Bool) {
         let panel = ensurePanel()
         let firstShow = !panel.isVisible
+        panel.prepareForPresentation(takingKeyboardFocus: takingKeyboardFocus)
         updatePanelContent()
         guard panel.contentViewController != nil else {
             removePanel(panel)
@@ -22,6 +23,7 @@ extension MenuBarOverflowController {
             animatePanel(panel, layer: layer, showing: true, firstShow: firstShow)
         }
         panel.orderFrontRegardless()
+        if takingKeyboardFocus { panel.makeKey() }
         installDismissalMonitors()
     }
 
@@ -111,7 +113,7 @@ private extension SaumMotion {
 }
 
 extension MenuBarOverflowController {
-    func ensurePanel() -> NSPanel {
+    func ensurePanel() -> OverflowKeyboardPanel {
         if let existing = panel {
             return existing
         }
@@ -138,6 +140,7 @@ extension MenuBarOverflowController {
         p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) + 4)
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         p.hidesOnDeactivate = false
+        p.becomesKeyOnlyIfNeeded = true
         p.isMovable = false
         self.panel = p
         return p
@@ -148,11 +151,10 @@ extension MenuBarOverflowController {
         let visible = screen.visibleFrame
         let safeTop = min(visible.maxY, screen.frame.maxY - screen.safeAreaInsets.top)
         let widthLimit = min(760, visible.width - 20)
-        let heightLimit = min(widthLimit < 560 ? 220 : 170, safeTop - visible.minY - 4)
+        // Allow a wrapped permission hint and a forwarding banner to coexist at their fitting height.
+        let heightLimit = safeTop - visible.minY - 4
         guard widthLimit > 0, heightLimit > 0 else { return }
-        if let overflowPanel = p as? OverflowKeyboardPanel {
-            overflowPanel.barTitle = state.t("settings.section.shelf")
-        }
+        p.barTitle = state.t("settings.section.shelf")
         panelNeedsContentUpdate = inlineMenu != nil
         guard !panelNeedsContentUpdate else { return }
         let rootView = OverflowShelfPanelView(
@@ -164,8 +166,7 @@ extension MenuBarOverflowController {
             forwardingFeedback: forwardingFeedback,
             isSettingsPreview: isSettingsPreview,
             onClickItem: { [weak self] item, isRightClick, view, localX in
-                guard let self else { return }
-                self.activateItem(item, isRightClick: isRightClick, destination: self.panelAnchor(for: view, localX: localX))
+                self?.handleShelfClick(item, isRightClick: isRightClick, view: view, localX: localX)
             },
             onClose: { [weak self] in self?.close() },
             onCloseButtonFrameChange: { [weak self] frame in self?.closeButtonFrame = frame },
@@ -201,7 +202,8 @@ extension MenuBarOverflowController {
             },
             onRequestScreenRecording: { [weak self] in self?.requestScreenRecordingPermission() },
             onRequestAccessibility: { [weak self] in self?.requestAccessibilityPermission() },
-            maximumPanelWidth: widthLimit
+            maximumPanelWidth: widthLimit,
+            interaction: p.interaction
         )
 
         let hosting: NSHostingController<OverflowShelfPanelView>

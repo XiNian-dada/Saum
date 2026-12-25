@@ -1,19 +1,116 @@
 import AppKit
+import Observation
 import SwiftUI
 import SaumCore
 
 // MARK: - Liquid Glass Floating Overflow Bar UI
 
+/// Lives with the panel across snapshot updates, including NSMenu's nested tracking loop.
+@MainActor
+@Observable
+final class OverflowShelfInteraction {
+    var usesKeyboardFocus = false
+    var activeItemID: UInt32?
+}
+
+private extension NSEvent {
+    var isShelfTab: Bool {
+        type == .keyDown && keyCode == 48 && modifierFlags.intersection([.control, .option, .command]).isEmpty
+    }
+}
+
 /// Architecture: Composes the overflow shelf panel and its AppKit click-catcher boundary.
 /// Performance: Shelf tiles remain value-driven. Input capture stays in a non-hosting AppKit view.
 /// Troubleshooting: Check panel bounds, hit testing, and activation callbacks when clicks miss a tile.
 final class OverflowKeyboardPanel: NSPanel {
+    let interaction = OverflowShelfInteraction()
+    private var needsInitialTileFocus = false
+    private weak var menuPress: OverflowClickCatcherNSView?
+    weak var pressedTile: OverflowClickCatcherNSView?
     var onActivity: (() -> Void)?
+
+    func clearKeyboardFocus() {
+        needsInitialTileFocus = false
+        if interaction.usesKeyboardFocus { interaction.usesKeyboardFocus = false }
+        (firstResponder as? OverflowClickCatcherNSView)?.setKeyboardFocused(false)
+    }
+
+    func resetInteraction() {
+        clearKeyboardFocus()
+        menuPress = nil
+        pressedTile?.cancelPress()
+        interaction.activeItemID = nil
+    }
+
+    override func orderOut(_ sender: Any?) {
+        resetInteraction()
+        super.orderOut(sender)
+    }
+
+    override func resignKey() {
+        clearKeyboardFocus()
+        menuPress = nil
+        pressedTile?.cancelPress()
+        super.resignKey()
+    }
+
+    func prepareForPresentation(takingKeyboardFocus: Bool) {
+        resetInteraction()
+        needsInitialTileFocus = takingKeyboardFocus
+        interaction.usesKeyboardFocus = takingKeyboardFocus
+        // A reversed dismissal can reuse the previous key view.
+        makeFirstResponder(nil)
+    }
+
+    func registerLeadingTile(_ tile: OverflowClickCatcherNSView) {
+        guard needsInitialTileFocus else { return }
+        // A cold scan may attach its first tile after the shortcut has already made us key.
+        DispatchQueue.main.async { [weak self, weak tile] in
+            guard let self, self.needsInitialTileFocus, self.isKeyWindow, self.isVisible, !self.ignoresMouseEvents,
+                  let tile, tile.window === self, tile.isLeadingTile else { return }
+            if self.makeFirstResponder(tile), self.firstResponder === tile {
+                self.needsInitialTileFocus = false
+                tile.setKeyboardFocused(true)
+            }
+        }
+    }
+
+    // NSMenu can consume the press that ended tracking. Only arm the actual window-local
+    // hit. A matching release inside that same visible tile is still required.
+    func rememberMenuPress(_ event: NSEvent, excluding itemID: UInt32) {
+        guard event.window === self, event.type == .leftMouseDown || event.type == .rightMouseDown,
+              let contentView else { return }
+        let point = contentView.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
+        guard let tile = contentView.hitTest(point) as? OverflowClickCatcherNSView,
+              tile.itemID != itemID, tile.window === self else { return }
+        // The menu may also swallow the release. Don't latch a pressed appearance in that case.
+        tile.beginPress(event, showFeedback: false)
+        menuPress = tile
+    }
+
     override func mouseEntered(with event: NSEvent) { onActivity?() }
     override func mouseExited(with event: NSEvent) { onActivity?() }
     override func sendEvent(_ event: NSEvent) {
         switch event.type {
-        case .keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel: onActivity?()
+        case .keyDown:
+            needsInitialTileFocus = false
+            if event.isShelfTab { interaction.usesKeyboardFocus = true }
+            menuPress = nil
+            pressedTile?.cancelPress()
+            onActivity?()
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseUp, .rightMouseUp, .otherMouseUp, .scrollWheel:
+            clearKeyboardFocus()
+            onActivity?()
+            if event.type == .leftMouseUp || event.type == .rightMouseUp {
+                if let tile = menuPress, tile === pressedTile {
+                    menuPress = nil
+                    tile.finishClick(event)
+                    return
+                }
+            } else {
+                menuPress = nil
+                pressedTile?.cancelPress()
+            }
         default: break
         }
         super.sendEvent(event)
@@ -26,12 +123,34 @@ final class OverflowKeyboardPanel: NSPanel {
     override func accessibilityTitle() -> String? { barTitle }
 }
 
+private struct OverflowKeyboardHighlight: View {
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let outline = RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous)
+        let shape = outline.inset(by: 1)
+        shape.strokeBorder(Color.accentColor, lineWidth: 1.5)
+            .background(shape.fill(Color.accentColor.opacity(0.08)))
+            .overlay {
+                if contrast == .increased {
+                    outline.strokeBorder(Color.primary.opacity(0.64), lineWidth: 1)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
 struct OverflowShelfPanelView: View {
+    private enum Tool: Hashable { case yieldSpace, refresh, settings, close }
+
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.displayScale) private var displayScale
     @State private var refreshSpinCount = 0
+    @FocusState private var focusedTool: Tool?
     let state: AppState
     let items: [CapturedOverflowItem]
     let isLoading: Bool
@@ -48,6 +167,7 @@ struct OverflowShelfPanelView: View {
     let onRequestScreenRecording: () -> Void
     let onRequestAccessibility: () -> Void
     var maximumPanelWidth: CGFloat = 760
+    var interaction = OverflowShelfInteraction()
 
     var body: some View {
         let isSlimCapsule = hasScreenRecording && hasAccessibility && forwardingFeedback == nil
@@ -73,25 +193,8 @@ struct OverflowShelfPanelView: View {
                     .frame(minHeight: 30)
                 } else {
                     // Reserve the toolbar and both insets even when a narrow display caps the window.
-                    let stripLimit = max(0, maximumPanelWidth - 170)
-                    let itemsWidth = items.reduce(CGFloat(1)) { $0 + min(max($1.snapshot.bounds.width, 28), 64) + 3 }
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 3) {
-                            ForEach(items) { item in
-                                OverflowIconTile(
-                                    item: item,
-                                    onClick: { isRightClick, view, localX in
-                                        onClickItem(item, isRightClick, view, localX)
-                                    }
-                                )
-                                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
-                            }
-                        }
-                        .padding(.horizontal, 2)
-                    }
-                    .scrollIndicators(.hidden)
-                    .frame(width: min(stripLimit, itemsWidth), height: 30)
-                    .animation(reduceMotion ? nil : SaumMotion.snappy, value: items.map(\.id))
+                    OverflowIconStrip(items: items, stripLimit: max(0, maximumPanelWidth - 170),
+                                      interaction: interaction, onClickItem: onClickItem)
                 }
 
                 if !isSlimCapsule {
@@ -105,12 +208,12 @@ struct OverflowShelfPanelView: View {
 
                 HStack(spacing: 2) {
                     toolbarIconButton(
-                        symbol: "arrow.left.to.line",
+                        .yieldSpace, symbol: "arrow.left.to.line",
                         help: state.t("overflow.action.yield_native"),
                         action: onYieldNativeBar
                     )
                     toolbarIconButton(
-                        symbol: "arrow.clockwise", help: state.t("overflow.action.refresh"),
+                        .refresh, symbol: "arrow.clockwise", help: state.t("overflow.action.refresh"),
                         rotation: reduceMotion ? 0 : Double(refreshSpinCount) * 360
                     ) {
                         if !reduceMotion {
@@ -121,25 +224,17 @@ struct OverflowShelfPanelView: View {
                         onRefresh()
                     }
                     toolbarIconButton(
-                        symbol: isSettingsPreview ? "chevron.backward" : "gearshape",
+                        .settings, symbol: isSettingsPreview ? "chevron.backward" : "gearshape",
                         help: state.t(isSettingsPreview ? "overflow.action.back_to_settings" : "overflow.action.settings"),
                         action: onOpenSettings
                     )
                 }
 
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .readableSecondaryText(font: .subheadline.weight(.medium))
-                        .frame(width: 26, height: 26)
-                        .interactiveRow(cornerRadius: SaumRadius.subcard)
-                }
-                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
-                .help(state.t("overflow.action.close"))
-                .accessibilityLabel(state.t("overflow.action.close"))
-                .accessibilityIdentifier("SaumOverflowClose")
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("overflowShelf")) } action: { frame in
-                    onCloseButtonFrameChange(frame)
-                }
+                toolbarIconButton(.close, symbol: "xmark", help: state.t("overflow.action.close"), action: onClose)
+                    .accessibilityIdentifier("SaumOverflowClose")
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("overflowShelf")) } action: { frame in
+                        onCloseButtonFrameChange(frame)
+                    }
             }
 
             if let forwardingFeedback {
@@ -197,6 +292,13 @@ struct OverflowShelfPanelView: View {
                 shape.fill(Color(nsColor: .windowBackgroundColor))
             } else {
                 Color.clear.liquidGlassSurface(in: shape)
+                shape.strokeBorder(
+                    LinearGradient(colors: [.white.opacity(colorScheme == .dark ? 0.24 : 0.42), .white.opacity(0.05), .clear],
+                                   startPoint: .top, endPoint: .bottom),
+                    lineWidth: hairline
+                )
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
             if contrast == .increased {
                 shape.strokeBorder(.secondary, lineWidth: 1)
@@ -232,11 +334,7 @@ struct OverflowShelfPanelView: View {
         return state.t("overflow.perm.hint_ax")
     }
 
-    func toolbarIconButton(symbol: String, help: String, action: @escaping () -> Void) -> some View {
-        toolbarIconButton(symbol: symbol, help: help, rotation: 0, action: action)
-    }
-
-    private func toolbarIconButton(symbol: String, help: String, rotation: Double, action: @escaping () -> Void) -> some View {
+    private func toolbarIconButton(_ tool: Tool, symbol: String, help: String, rotation: Double = 0, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .readableSecondaryText(font: .subheadline.weight(.medium))
@@ -245,19 +343,93 @@ struct OverflowShelfPanelView: View {
                 .interactiveRow(cornerRadius: SaumRadius.subcard)
         }
         .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+        .focused($focusedTool, equals: tool)
+        .focusEffectDisabled()
+        .overlay {
+            if focusedTool == tool && interaction.usesKeyboardFocus {
+                OverflowKeyboardHighlight()
+            }
+        }
         .help(help)
         .accessibilityLabel(help)
     }
 }
 
+private extension CapturedOverflowItem {
+    var shelfTileWidth: CGFloat { min(max(snapshot.bounds.width, 28), 64) }
+}
+
+private struct OverflowIconStrip: View {
+    static let fadeWidth: CGFloat = 10
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var clippedEdges: Edge.Set = []
+    let items: [CapturedOverflowItem]
+    let stripLimit: CGFloat
+    let interaction: OverflowShelfInteraction
+    let onClickItem: (CapturedOverflowItem, Bool, NSView, CGFloat) -> Void
+
+    var body: some View {
+        let itemsWidth = items.reduce(CGFloat(1)) { $0 + $1.shelfTileWidth + 3 }
+        let width = min(stripLimit, itemsWidth)
+        let overflows = itemsWidth > stripLimit
+        let scroll = ScrollView(.horizontal) {
+            HStack(spacing: 3) {
+                ForEach(items) { item in
+                    OverflowIconTile(item: item, isLeadingTile: item.id == items.first?.id, interaction: interaction) { isRightClick, view, localX in
+                        onClickItem(item, isRightClick, view, localX)
+                    }
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
+                }
+            }
+            .padding(.horizontal, 2)
+            // Only publish changes at the ends of the strip, never the scrolling offset.
+            .onGeometryChange(for: Edge.Set.self) { proxy in
+                guard overflows else { return [] }
+                let frame = proxy.frame(in: .named("overflowIconStrip"))
+                var edges: Edge.Set = []
+                if frame.minX < -1 { edges.insert(.leading) }
+                if frame.maxX > width + 1 { edges.insert(.trailing) }
+                return edges
+            } action: { edges in
+                if clippedEdges != edges { clippedEdges = edges }
+            }
+        }
+        .scrollIndicators(.hidden)
+        .frame(width: width, height: 30)
+        .coordinateSpace(name: "overflowIconStrip")
+        .animation(reduceMotion ? nil : SaumMotion.snappy, value: items.map(\.id))
+
+        if overflows && !clippedEdges.isEmpty {
+            let fade = min(0.25, Self.fadeWidth / max(1, width))
+            scroll.mask {
+                LinearGradient(stops: [
+                    .init(color: clippedEdges.contains(.leading) ? .clear : .white, location: 0),
+                    .init(color: .white, location: fade),
+                    .init(color: .white, location: 1 - fade),
+                    .init(color: clippedEdges.contains(.trailing) ? .clear : .white, location: 1)
+                ], startPoint: .leading, endPoint: .trailing)
+            }
+        } else {
+            scroll
+        }
+    }
+}
+
 struct OverflowIconTile: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var isPressed = false
+    @State private var isKeyboardFocused = false
     let item: CapturedOverflowItem
+    let isLeadingTile: Bool
+    let interaction: OverflowShelfInteraction
     let onClick: (Bool, NSView, CGFloat) -> Void
 
     var body: some View {
-        let tileWidth = min(max(item.snapshot.bounds.width, 28), 64)
+        let tileWidth = item.shelfTileWidth
+        let isActive = interaction.activeItemID == item.id
+        let showsFocus = isKeyboardFocused && interaction.usesKeyboardFocus && !isActive
+        let shape = RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous)
         ZStack {
             if let img = item.image {
                 Image(nsImage: img)
@@ -280,13 +452,34 @@ struct OverflowIconTile: View {
         }
         .accessibilityHidden(true)
         .frame(width: tileWidth, height: 28)
-        .interactiveRow(cornerRadius: SaumRadius.subcard)
+        .contentShape(shape)
         .scaleEffect(isPressed && !reduceMotion ? 0.94 : 1.0)
         .opacity(isPressed && !reduceMotion ? 0.82 : 1.0)
         .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: isPressed)
+        .background {
+            HoverHighlightBackdrop(cornerRadius: SaumRadius.subcard)
+                .opacity(isActive || showsFocus ? 0 : 1)
+            if isActive {
+                shape.fill(Color.primary.opacity(0.14))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .overlay {
+            if showsFocus {
+                OverflowKeyboardHighlight()
+            } else if isActive && contrast == .increased {
+                shape.strokeBorder(Color.primary.opacity(0.64), lineWidth: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
         .overlay(
             OverflowClickCatcher(
+                itemID: item.id,
                 title: item.displayTitle,
+                isLeadingTile: isLeadingTile,
+                onKeyboardFocusChanged: { isKeyboardFocused = $0 },
                 onPressChanged: { pressed in
                     if isPressed != pressed { isPressed = pressed }
                 },
@@ -298,13 +491,16 @@ struct OverflowIconTile: View {
 }
 
 struct OverflowClickCatcher: NSViewRepresentable {
+    let itemID: UInt32
     let title: String
+    let isLeadingTile: Bool
+    let onKeyboardFocusChanged: (Bool) -> Void
     let onPressChanged: (Bool) -> Void
     let onClick: (Bool, NSView, CGFloat) -> Void
 
     func makeNSView(context: Context) -> OverflowClickCatcherNSView {
         let view = OverflowClickCatcherNSView()
-        view.focusRingType = .exterior
+        view.focusRingType = .none
         view.setAccessibilityElement(true)
         view.setAccessibilityRole(.button)
         updateNSView(view, context: context)
@@ -312,14 +508,23 @@ struct OverflowClickCatcher: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: OverflowClickCatcherNSView, context: Context) {
+        nsView.itemID = itemID
         nsView.setAccessibilityLabel(title)
+        nsView.onKeyboardFocusChanged = onKeyboardFocusChanged
         nsView.onPressChanged = onPressChanged
         nsView.onClick = onClick
+        nsView.isLeadingTile = isLeadingTile
+        if isLeadingTile { (nsView.window as? OverflowKeyboardPanel)?.registerLeadingTile(nsView) }
     }
 }
 
 @MainActor
 final class OverflowClickCatcherNSView: NSView {
+    var itemID: UInt32 = 0
+    var isLeadingTile = false
+    private var isKeyboardFocused = false
+    private var press: (id: UInt32, button: Int, timestamp: TimeInterval)?
+    var onKeyboardFocusChanged: ((Bool) -> Void)?
     var onPressChanged: ((Bool) -> Void)?
     var onClick: ((Bool, NSView, CGFloat) -> Void)?
 
@@ -327,15 +532,34 @@ final class OverflowClickCatcherNSView: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    override var focusRingMaskBounds: NSRect { bounds }
-
-    override func drawFocusRingMask() {
-        NSBezierPath(roundedRect: bounds, xRadius: SaumRadius.subcard, yRadius: SaumRadius.subcard).fill()
+    func setKeyboardFocused(_ focused: Bool) {
+        guard isKeyboardFocused != focused else { return }
+        isKeyboardFocused = focused
+        if focused {
+            (window as? OverflowKeyboardPanel)?.interaction.usesKeyboardFocus = true
+            _ = scrollToVisible(bounds.insetBy(dx: -OverflowIconStrip.fadeWidth, dy: 0))
+        }
+        onKeyboardFocusChanged?(focused)
     }
 
     override func becomeFirstResponder() -> Bool {
         guard super.becomeFirstResponder() else { return false }
-        _ = scrollToVisible(bounds)
+        let event = NSApp.currentEvent
+        switch event?.type {
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseUp, .rightMouseUp, .otherMouseUp, .scrollWheel:
+            setKeyboardFocused(false)
+        default:
+            let tab = event?.isShelfTab == true
+            let traversal = window.map { $0.keyViewSelectionDirection != .directSelection } ?? false
+            let keyboard = (window as? OverflowKeyboardPanel)?.interaction.usesKeyboardFocus == true
+            setKeyboardFocused(window?.isKeyWindow == true && window?.ignoresMouseEvents == false && (tab || traversal || keyboard))
+        }
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        setKeyboardFocused(false)
         return true
     }
 
@@ -343,8 +567,9 @@ final class OverflowClickCatcherNSView: NSView {
         switch event.keyCode {
         case 36, 49, 76:
             guard !event.isARepeat else { return }
+            setKeyboardFocused(true)
             onClick?(event.modifierFlags.contains(.control), self, bounds.midX)
-        case 48 where event.modifierFlags.intersection([.control, .option, .command]).isEmpty:
+        case 48 where event.isShelfTab:
             if event.modifierFlags.contains(.shift) {
                 window?.selectPreviousKeyView(self)
             } else {
@@ -355,43 +580,57 @@ final class OverflowClickCatcherNSView: NSView {
     }
 
     override func accessibilityPerformPress() -> Bool {
-        guard onClick != nil, window?.isVisible == true else { return false }
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.window?.isVisible == true else { return }
+        guard onClick != nil, let window, window.isVisible, !window.ignoresMouseEvents else { return false }
+        let requestedID = itemID
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let self, let window, self.window === window, window.isVisible,
+                  !window.ignoresMouseEvents, self.itemID == requestedID else { return }
             self.onClick?(false, self, self.bounds.midX)
         }
         return true
     }
 
-    override func mouseDown(with event: NSEvent) {
-        onPressChanged?(true)
+    override func mouseDown(with event: NSEvent) { beginPress(event) }
+    override func rightMouseDown(with event: NSEvent) { beginPress(event) }
+    override func mouseUp(with event: NSEvent) { finishClick(event) }
+    override func rightMouseUp(with event: NSEvent) { finishClick(event) }
+
+    func beginPress(_ event: NSEvent, showFeedback: Bool = true) {
+        guard let window, window === event.window, !window.ignoresMouseEvents,
+              visibleRect.contains(convert(event.locationInWindow, from: nil)) else { return }
+        let panel = window as? OverflowKeyboardPanel
+        panel?.pressedTile?.cancelPress()
+        panel?.pressedTile = self
+        press = (itemID, event.buttonNumber, event.timestamp)
+        setKeyboardFocused(false)
+        if showFeedback { onPressChanged?(true) }
     }
 
-    override func rightMouseDown(with event: NSEvent) {
-        onPressChanged?(true)
-    }
-
-    override func mouseUp(with event: NSEvent) {
+    func cancelPress() {
+        guard press != nil else { return }
+        press = nil
+        if let panel = window as? OverflowKeyboardPanel, panel.pressedTile === self { panel.pressedTile = nil }
         onPressChanged?(false)
-        finishClick(event, isRightClick: event.modifierFlags.contains(.control))
     }
 
-    override func rightMouseUp(with event: NSEvent) {
-        onPressChanged?(false)
-        finishClick(event, isRightClick: true)
+    func finishClick(_ event: NSEvent) {
+        let down = press
+        cancelPress()
+        setKeyboardFocused(false)
+        guard let down, down.id == itemID, down.button == event.buttonNumber, down.timestamp <= event.timestamp,
+              let window, window === event.window, window.isVisible, !window.ignoresMouseEvents else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        guard visibleRect.contains(point) else { return }
+        onClick?(event.type == .rightMouseUp || event.modifierFlags.contains(.control), self, point.x)
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window == nil {
-            onPressChanged?(false)
+            setKeyboardFocused(false)
+            cancelPress()
+        } else if isLeadingTile {
+            (window as? OverflowKeyboardPanel)?.registerLeadingTile(self)
         }
-    }
-
-    func finishClick(_ event: NSEvent, isRightClick: Bool) {
-        // Start menu tracking or live reveal after the click has completed.
-        let point = convert(event.locationInWindow, from: nil)
-        guard bounds.contains(point) else { return }
-        onClick?(isRightClick, self, point.x)
     }
 }

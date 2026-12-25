@@ -12,9 +12,26 @@ import SaumCore
 /// 2. Right-click, modifier-click, or custom non-NSMenu popover -> reveal the hidden status item (preferring minimal
 ///    barrier unfold when space allows, otherwise full yield) and trigger AX press or synthetic `CGEvent` click.
 extension MenuBarOverflowController {
+    func handleShelfClick(_ item: CapturedOverflowItem, isRightClick: Bool, view: NSView, localX: CGFloat) {
+        guard let panel, isShown, view.window === panel, (view as? OverflowClickCatcherNSView)?.itemID == item.id,
+              let current = capturedItems.first(where: { $0.matches(item) }) else { return }
+        if let menu = inlineMenu {
+            // Wait for the nested tracking loop to unwind before routing a real second click.
+            if panel.interaction.activeItemID != current.id {
+                queuedMenuClick = { [weak self, weak view] in
+                    guard let self, let view, self.inlineMenu == nil else { return }
+                    self.handleShelfClick(current, isRightClick: isRightClick, view: view, localX: localX)
+                }
+            }
+            menu.cancelTracking()
+            return
+        }
+        activateItem(current, isRightClick: isRightClick, destination: panelAnchor(for: view, localX: localX))
+    }
+
     func track(menu: NSMenu, proxy: OverflowAXPathMenuActionProxy, for item: CapturedOverflowItem,
                target: @autoclosure () -> AXUIElement?, at destination: PanelAnchor) -> Bool {
-        guard let panel, isShown, let content = panel.contentView else { return false }
+        guard let panel, isShown, panel.interaction.activeItemID == item.id, let content = panel.contentView else { return false }
         restoreForwardingReveal()
         inlineMenu = menu
         let origin = MenuBarOverflowPlanner.panelOrigin(at: destination.point, size: menu.size,
@@ -22,21 +39,39 @@ extension MenuBarOverflowController {
         let shelfBottom = panel.convertPoint(fromScreen: NSPoint(x: origin.x,
             y: (NSScreen.screens.first?.frame.maxY ?? panel.frame.maxY) - origin.y - 5))
         let presses = CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown)
+        let rightPresses = CGEventSource.counterForEventType(.combinedSessionState, eventType: .rightMouseDown)
+        let openingEvent = NSApp.currentEvent
         menu.popUp(positioning: nil, at: content.convert(shelfBottom, from: nil), in: content)
         guard inlineMenu === menu else { return true }
+        let nextClick = queuedMenuClick
         inlineMenu = nil
         guard self.panel === panel, isShown else { return true }
-        if proxy.selectedPath == nil, !proxy.requestedNativeMenu,
-           CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown) != presses,
-           let event = NSApp.currentEvent, event.type == .leftMouseDown || event.type == .leftMouseUp,
-           let content = panel.contentView {
-            let point = content.convert(panel.mouseLocationOutsideOfEventStream, from: nil)
-            if closeButtonFrame.contains(CGPoint(x: point.x, y: content.isFlipped ? point.y : content.bounds.height - point.y)) {
-                close()
-                return true
+        let leftClicked = CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown) != presses
+        let rightClicked = CGEventSource.counterForEventType(.combinedSessionState, eventType: .rightMouseDown) != rightPresses
+        if leftClicked || rightClicked { panel.clearKeyboardFocus() }
+        guard panel.interaction.activeItemID == item.id else {
+            if panelNeedsContentUpdate { updatePanelContent() }
+            return true
+        }
+        if proxy.selectedPath == nil, !proxy.requestedNativeMenu {
+            if nextClick == nil, let event = NSApp.currentEvent, event !== openingEvent,
+               event.timestamp > (openingEvent?.timestamp ?? 0) {
+                if leftClicked, event.type == .leftMouseDown || event.type == .leftMouseUp {
+                    let point = content.convert(panel.mouseLocationOutsideOfEventStream, from: nil)
+                    if closeButtonFrame.contains(CGPoint(x: point.x, y: content.isFlipped ? point.y : content.bounds.height - point.y)) {
+                        close()
+                        return true
+                    }
+                }
+                if leftClicked || rightClicked { panel.rememberMenuPress(event, excluding: item.id) }
             }
+            if panelNeedsContentUpdate { updatePanelContent() }
+            nextClick?()
+            if panel.interaction.activeItemID == item.id { panel.interaction.activeItemID = nil }
+            return true
         }
         if proxy.requestedNativeMenu {
+            panel.clearKeyboardFocus()
             openOriginalMenu(for: item, target: target())
         } else if let path = proxy.selectedPath {
             forwardingTask = Task { @MainActor [weak self, weak panel] in
@@ -55,8 +90,6 @@ extension MenuBarOverflowController {
                 if result { self.close() }
                 else { self.showMenuFeedback("overflow.feedback.menu_action_failed", for: item) }
             }
-        } else if panelNeedsContentUpdate {
-            updatePanelContent()
         }
         return true
     }
@@ -71,8 +104,10 @@ extension MenuBarOverflowController {
         return item.axMenuBarItem.map { AXElementHelpers.stampTimeout($0, 0.08) }
     }
     func activateItem(_ item: CapturedOverflowItem, isRightClick: Bool, destination: PanelAnchor?) {
-        guard isShown, inlineMenu == nil, forwardingTask == nil else { return }
-        cancelForwarding()
+        guard isShown, inlineMenu == nil else { return }
+        // Only a lookup is replaceable. Never interrupt a selected action or a native click in flight.
+        if forwardingTask != nil, !isResolvingMenu || panel?.interaction.activeItemID == item.id { return }
+        cancelForwarding(replacingWith: item.id)
         forwardingFeedback = nil
         let windows = Self.scanRawStatusWindows()
         guard let initialWindow = windows.first(where: {
@@ -94,6 +129,7 @@ extension MenuBarOverflowController {
                 }) else { return }
                 self.activateItem(updated, isRightClick: isRightClick, destination: destination)
             }
+            isResolvingMenu = true
             return
         }
         let initialAXTarget = Self.hasAccessibilityPermission ? currentMenuBarItem(for: item, in: windows) : nil
@@ -111,7 +147,10 @@ extension MenuBarOverflowController {
             return
         }
         if !isRightClick, state.hasAccessibilityPermission, let destination,
-           presentMirroredMenu(for: item, currentWindow: initialWindow, target: initialAXTarget, at: destination) { return }
+           presentMirroredMenu(for: item, currentWindow: initialWindow, target: initialAXTarget, at: destination) {
+            isResolvingMenu = true
+            return
+        }
         activateViaReveal(
             item: item, initialWindow: initialWindow, initialAXTarget: initialAXTarget,
             isRightClick: isRightClick, destination: destination
@@ -125,6 +164,7 @@ extension MenuBarOverflowController {
         target: AXUIElement?,
         at destination: PanelAnchor
     ) {
+        guard isShown, panel?.interaction.activeItemID == item.id else { return }
         if let target {
             var pid: pid_t = 0
             if AXUIElementGetPid(target, &pid) == .success, !requiresVisibleIcon.contains(item.id) {

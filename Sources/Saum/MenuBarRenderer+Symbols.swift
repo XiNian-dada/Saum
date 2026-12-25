@@ -6,16 +6,16 @@ import SaumCore
 
 /// Architecture: Builds and caches reusable symbols, meter specimens, and bitmap drawing helpers.
 /// Performance: Symbol rasterization is lazy and shared by the status item and settings previews.
-/// Troubleshooting: Verify icon role, color key, and scale before debugging a missing glyph.
+/// Troubleshooting: Verify icon role, ink, and scale before debugging a missing glyph.
 extension MenuBarRenderer {
     static func makeTextLine(
         _ text: String,
         font: NSFont,
-        colorKey: Int,
-        color: NSColor
+        white: Bool
     ) -> (line: CTLine, width: CGFloat) {
-        let key = TextLineKey(text: text, font: font, colorKey: colorKey)
+        let key = TextLineKey(text: text, font: font, white: white)
         if let hit = textLineCache[key] { return hit }
+        let color: NSColor = white ? .white : .black
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
         let measured = (line: line, width: CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)))
@@ -44,27 +44,31 @@ extension MenuBarRenderer {
         centerY: CGFloat,
         height: CGFloat,
         color: NSColor,
+        alpha: CGFloat,
         scale: CGFloat,
         in ctx: CGContext
     ) {
         let s = max(1, scale)
-        let thickness = max(0.5, 1.0 / s)
+        let thickness = 1 / s
         let snappedX = snap(x - thickness * 0.5, scale: s)
         let snappedY = snap(centerY - height * 0.5, scale: s)
         let snappedH = snap(height, scale: s)
         withSavedGraphicsState(of: ctx) {
             ctx.setFillColor(color.cgColor)
+            ctx.setAlpha(alpha)
             ctx.fill(CGRect(x: snappedX, y: snappedY, width: thickness, height: snappedH))
         }
     }
 
     static func specimen(_ item: MetricItem, scale: CGFloat) -> NSImage {
-        let role = item.metric == .battery ? 3 : 0
-        let key = SymbolCacheKey(mark: item.mark, role: role, colorKey: 0, scale: Int((scale * 100).rounded()))
+        let role: SymbolRole = item.metric == .battery ? .battery : .metric
+        let appearance = RasterAppearance(NSApp.effectiveAppearance)
+        // Picker specimens share the base mask only. Live overlays are composited separately.
+        let key = SymbolCacheKey(mark: item.mark, role: role, ink: .black, appearance: appearance.key, scale: scale)
         if let hit = specimenCache[key] {
             return hit
         }
-        guard let symbol = cachedSymbol(item.mark, role: role, colorKey: 0, color: .black, scale: scale) else {
+        guard let symbol = cachedSymbol(item.mark, role: role, ink: .black, appearance: appearance, scale: scale) else {
             return NSImage(size: CGSize(width: 18, height: 18))
         }
         let image = NSImage(cgImage: symbol.cgImage, size: symbol.size)
@@ -76,16 +80,14 @@ extension MenuBarRenderer {
     /// Renders a single metric glyph for dark surfaces (such as the expanded Notch Island) so it stays
     /// 100% consistent with the user's configured menu bar icon style, fill level, tone, and micro-overlay badge.
     static func darkNotchGlyph(_ item: MetricItem, scale: CGFloat) -> NSImage {
-        let resolved = resolveColor(for: item.symbolTone, isDark: true, primaryColorKey: 1, primaryColor: .white)
-        let colorKey = resolved.key
-        let color = resolved.color
-
-        let role = item.metric == .battery ? 3 : 0
-        guard let sym = cachedSymbol(item.mark, role: role, colorKey: colorKey, color: color, scale: scale) else {
+        let appearance = RasterAppearance(NSApp.effectiveAppearance, darkSurface: true)
+        let ink: Ink = item.symbolTone == .monochrome ? .white : .accent(item.symbolTone)
+        let role: SymbolRole = item.metric == .battery ? .battery : .metric
+        guard let sym = cachedSymbol(item.mark, role: role, ink: ink, appearance: appearance, scale: scale) else {
             return NSImage(size: CGSize(width: 16, height: 16))
         }
         guard let overlayName = item.overlaySymbol,
-              let ov = cachedSymbol(.symbol(overlayName), role: 2, colorKey: colorKey, color: color, scale: scale) else {
+              let ov = cachedSymbol(.symbol(overlayName), role: .overlay, ink: ink, appearance: appearance, scale: scale) else {
             return monochromeImage(for: sym)
         }
 
@@ -109,27 +111,14 @@ extension MenuBarRenderer {
 
     static func cachedSymbol(
         _ mark: MetricMark,
-        role: Int,
-        colorKey: Int,
-        color: NSColor,
+        role: SymbolRole,
+        ink: Ink,
+        appearance: RasterAppearance,
         scale: CGFloat
     ) -> CachedSymbol? {
-        let key = SymbolCacheKey(mark: mark, role: role, colorKey: colorKey, scale: Int((scale * 100).rounded()))
+        let key = SymbolCacheKey(mark: mark, role: role, ink: ink, appearance: appearance.key, scale: scale)
         if let hit = symbolCache[key] {
             return hit
-        }
-
-        let ptFontSize: CGFloat = switch role {
-        case 1: 15.0 // leading status icon (matches native macOS menu bar icon scale)
-        case 2: 9.5  // bottom-right micro-badge (crisp legible cutout)
-        case 3: 15.0 // landscape battery symbol
-        case 4: 11.5 // alert pill leading icon (balanced with 11.5pt tabular count)
-        default: 14.5 // temperature, power or fan
-        }
-        let weight: NSFont.Weight = switch role {
-        case 1, 4: .semibold
-        case 2: .bold
-        default: .medium
         }
 
         let symbol: NSImage?
@@ -141,7 +130,12 @@ extension MenuBarRenderer {
         } else if case let .meter(glyph, level) = mark, let outline = glyph.outline {
             symbol = outline
             ptSize = outline.size
-            if level > 0 { fillRect = glyph.fillRect(level: level) }
+            if level > 0 {
+                var rect = glyph.fillRect(level: level)
+                rect.size.width = snap(rect.width, scale: scale)
+                rect.size.height = snap(rect.height, scale: scale)
+                fillRect = rect
+            }
         } else {
             let name: String
             switch mark {
@@ -149,12 +143,22 @@ extension MenuBarRenderer {
             case let .meter(glyph, _): name = glyph.fallbackSymbol
             case .artwork: return nil
             }
-            let config = NSImage.SymbolConfiguration(pointSize: ptFontSize, weight: weight).applying(.preferringMonochrome())
+            // Fit the vector before rasterizing. Keep each symbol inside its fixed advance.
+            let spec: (pointSize: CGFloat, weight: NSFont.Weight, width: CGFloat, height: CGFloat) = switch role {
+            case .metric: (14.5, .medium, name == "cpu" ? 18 : 19, 18)
+            case .status: (15, .semibold, 22, 20)
+            case .overlay: (9.5, .bold, 12, 12)
+            case .battery: (15, .medium, 28, 18)
+            case .alert: (11.5, .semibold, 15, 14)
+            }
+            let config = NSImage.SymbolConfiguration(pointSize: spec.pointSize, weight: spec.weight).applying(.preferringMonochrome())
             guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
             else { return nil }
             symbol = image
-            let fit = role == 0 ? min(1, 20 / image.size.width, 20 / image.size.height) : 1
-            ptSize = CGSize(width: image.size.width * fit, height: image.size.height * fit)
+            let size = image.size
+            guard size.width > 0, size.height > 0 else { return nil }
+            let fit = min(1, spec.width / size.width, spec.height / size.height)
+            ptSize = CGSize(width: min(spec.width, size.width * fit), height: min(spec.height, size.height * fit))
         }
         guard ptSize.width > 0, ptSize.height > 0 else { return nil }
 
@@ -169,7 +173,9 @@ extension MenuBarRenderer {
         if let symbol {
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-            symbol.draw(in: NSRect(origin: drawOrigin, size: ptSize))
+            appearance.value.performAsCurrentDrawingAppearance {
+                symbol.draw(in: NSRect(origin: drawOrigin, size: ptSize))
+            }
             NSGraphicsContext.restoreGraphicsState()
         } else if case let .artwork(icon, level) = mark {
             withSavedGraphicsState(of: ctx) {
@@ -186,7 +192,7 @@ extension MenuBarRenderer {
             ctx.fillPath()
         }
         ctx.setBlendMode(.sourceIn)
-        ctx.setFillColor(color.cgColor)
+        ctx.setFillColor(ink.color(in: appearance.value, forAlertSymbol: role == .alert).cgColor)
         ctx.fill(CGRect(origin: .zero, size: canvasSize))
 
         guard let cg = ctx.makeImage() else { return nil }
@@ -196,8 +202,9 @@ extension MenuBarRenderer {
     }
 
     static func makeBitmapContext(width: CGFloat, height: CGFloat, scale: CGFloat) -> CGContext? {
-        let pxW = max(1, Int(ceil(width * scale)))
-        let pxH = max(1, Int(ceil(height * scale)))
+        guard scale.isFinite, scale > 0,
+              let pxW = Int(exactly: ceil(width * scale)), pxW > 0,
+              let pxH = Int(exactly: ceil(height * scale)), pxH > 0 else { return nil }
         guard let ctx = CGContext(
             data: nil,
             width: pxW,
@@ -217,7 +224,7 @@ extension MenuBarRenderer {
         let ovRect = CGRect(origin: origin, size: ov.size)
         withSavedGraphicsState(of: ctx) {
             ctx.setBlendMode(.clear)
-            ctx.fillEllipse(in: ovRect.insetBy(dx: -1.1, dy: -1.1))
+            ctx.fillEllipse(in: ovRect.insetBy(dx: -1, dy: -1))
         }
         ctx.draw(ov.cgImage, in: ovRect)
     }

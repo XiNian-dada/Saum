@@ -5,6 +5,7 @@ import SaumCore
 /// Single-color artwork at menu bar point sizes. The renderer caches the quantized fills.
 @MainActor enum MenuBarMeterArtwork {
     nonisolated static let steps = 16
+    private static let strokeWidth: CGFloat = 1.5
 
     static func size(for icon: MenuBarIcon) -> CGSize {
         switch icon {
@@ -15,15 +16,20 @@ import SaumCore
     }
 
     static func draw(_ icon: MenuBarIcon, level: Int, in ctx: CGContext) {
+        let level = min(steps, max(0, level))
         let fraction = CGFloat(level) / CGFloat(steps)
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
-        ctx.setLineWidth(1.5)
+        ctx.setLineWidth(strokeWidth)
 
+        // Specify the visible edges. Insetting the stroke keeps the outside sharp at 1×
+        // and puts both edges of a three-pixel stroke on the grid at 2×.
         func rounded(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, radius: CGFloat, stroke: Bool = false) {
             guard w > 0, h > 0 else { return }
-            let r = min(radius, w / 2, h / 2)
-            ctx.addPath(CGPath(roundedRect: CGRect(x: x, y: y, width: w, height: h), cornerWidth: r, cornerHeight: r, transform: nil))
+            let inset = stroke ? strokeWidth / 2 : 0
+            let rect = CGRect(x: x, y: y, width: w, height: h).insetBy(dx: inset, dy: inset)
+            let r = min(radius, w / 2, h / 2) - inset
+            ctx.addPath(CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil))
             ctx.drawPath(using: stroke ? .stroke : .fill)
         }
         func line(_ a: CGPoint, _ b: CGPoint) {
@@ -42,6 +48,20 @@ import SaumCore
             draw()
             ctx.restoreGState()
         }
+        // Clip only the advancing edge so a partial cell keeps the same corner profile.
+        func cell(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, radius: CGFloat, progress: CGFloat, vertical: Bool = false) {
+            if progress >= 1 {
+                rounded(x, y, w, h, radius: radius)
+                return
+            }
+            track { rounded(x, y, w, h, radius: radius) }
+            guard progress > 0 else { return }
+            ctx.saveGState()
+            ctx.clip(to: CGRect(x: x, y: y, width: vertical ? w : w * progress, height: vertical ? h * progress : h))
+            rounded(x, y, w, h, radius: radius)
+            ctx.restoreGState()
+        }
+
         switch icon {
         case .cpuLabel, .ramLabel, .gpuLabel, .cpuBadge, .ramBadge, .gpuBadge:
             drawLabel(icon, fraction: fraction, in: ctx)
@@ -50,114 +70,130 @@ import SaumCore
             ctx.addPath(sideClips ? sideClipOutline : notchedOutline)
             ctx.strokePath()
             let count = sideClips ? 2 : 3
-            let width: CGFloat = sideClips ? 5.6 : 3.8
-            let left: CGFloat = sideClips ? 4.5 : 3.8
-            func chips() {
-                for i in 0..<count { rounded(left + CGFloat(i) * (width + 1.5), 6.2, width, 5.6, radius: 1) }
+            let width: CGFloat = sideClips ? 5 : 4
+            let left: CGFloat = sideClips ? 5 : 4
+            let bottom: CGFloat = sideClips ? 6 : 7
+            let pitch: CGFloat = sideClips ? 7 : 5
+            for i in 0..<count {
+                let x = left + CGFloat(i) * pitch
+                cell(x, bottom, width, 12 - bottom, radius: 1, progress: CGFloat(count) * fraction - CGFloat(i))
             }
-            track { chips() }
-            ctx.clip(to: CGRect(x: left, y: 5.5, width: (22 - 2 * left) * fraction, height: 7))
-            chips()
         case .layers:
             func pages() {
-                ctx.move(to: CGPoint(x: 9, y: 16.5))
-                for point in [CGPoint(x: 17, y: 12.5), CGPoint(x: 9, y: 8.5), CGPoint(x: 1, y: 12.5)] {
-                    ctx.addLine(to: point)
-                }
+                // One fill keeps the translucent top sheet free of a doubled stroke.
+                let top = CGPoint(x: 9, y: 16.75)
+                let right = CGPoint(x: 17.5, y: 12.5)
+                let bottom = CGPoint(x: 9, y: 8.25)
+                let left = CGPoint(x: 0.5, y: 12.5)
+                ctx.move(to: CGPoint(x: 4.75, y: 14.625))
+                ctx.addArc(tangent1End: top, tangent2End: right, radius: 0.75)
+                ctx.addArc(tangent1End: right, tangent2End: bottom, radius: 0.75)
+                ctx.addArc(tangent1End: bottom, tangent2End: left, radius: 0.75)
+                ctx.addArc(tangent1End: left, tangent2End: top, radius: 0.75)
                 ctx.closePath()
                 ctx.fillPath()
-                ctx.setLineWidth(2.1)
-                for y: CGFloat in [9, 5.5] {
+                for i in 0..<2 {
+                    let y = 9 - CGFloat(i) * 3.5
                     ctx.move(to: CGPoint(x: 2, y: y))
                     ctx.addLine(to: CGPoint(x: 9, y: y - 3.5))
                     ctx.addLine(to: CGPoint(x: 16, y: y))
                     ctx.strokePath()
                 }
             }
-            track { pages() }
-            ctx.clip(to: CGRect(x: 0, y: 0.9, width: 18, height: 15.7 * fraction))
+            if level < steps {
+                track { pages() }
+                guard level > 0 else { return }
+                ctx.clip(to: CGRect(x: 0, y: 1, width: 18, height: 16 * fraction))
+            }
             pages()
         case .dial:
-            let pivot = CGPoint(x: 9, y: 7.25)
+            let pivot = CGPoint(x: 9, y: 7)
             let start = CGFloat.pi * 7 / 6
             let range = CGFloat.pi * 4 / 3
             let angle = start - range * fraction
-            track { arc(center: pivot, radius: 7.1, start: start, sweep: range) }
-            arc(center: pivot, radius: 7.1, start: start, sweep: range * fraction)
-            line(pivot, CGPoint(x: pivot.x + 5.3 * cos(angle), y: pivot.y + 5.3 * sin(angle)))
+            let radius = 8 - strokeWidth / 2
+            track { arc(center: pivot, radius: radius, start: start, sweep: range) }
+            arc(center: pivot, radius: radius, start: start, sweep: range * fraction)
+            let reach = radius - strokeWidth - 1
+            line(pivot, CGPoint(x: pivot.x + reach * cos(angle), y: pivot.y + reach * sin(angle)))
             ctx.fillEllipse(in: CGRect(x: pivot.x - 1.5, y: pivot.y - 1.5, width: 3, height: 3))
         case .cores:
-            rounded(1.5, 1.5, 15, 15, radius: 3.3, stroke: true)
+            rounded(1, 1, 16, 16, radius: 4, stroke: true)
             for index in 0..<4 {
-                let x = 4 + CGFloat(index % 2) * 5.8
-                let y = 4 + CGFloat(index / 2) * 5.8
-                track { rounded(x, y, 4.2, 4.2, radius: 0.9) }
-                rounded(x, y, 4.2, 4.2 * min(1, max(0, 4 * fraction - CGFloat(index))), radius: 0.9)
+                let x = 4 + CGFloat(index % 2) * 6
+                let y = 4 + CGFloat(index / 2) * 6
+                cell(x, y, 4, 4, radius: 1, progress: 4 * fraction - CGFloat(index), vertical: true)
             }
         case .pie:
             let rect = CGRect(x: 1.75, y: 1.75, width: 14.5, height: 14.5)
             ctx.strokeEllipse(in: rect)
             if level == steps {
-                ctx.fillEllipse(in: rect)
+                ctx.fillEllipse(in: rect.insetBy(dx: 1.75, dy: 1.75))
             } else if level > 0 {
                 ctx.move(to: CGPoint(x: 9, y: 9))
-                ctx.addArc(center: CGPoint(x: 9, y: 9), radius: 6, startAngle: .pi / 2, endAngle: .pi / 2 - 2 * .pi * fraction, clockwise: true)
+                ctx.addArc(center: CGPoint(x: 9, y: 9), radius: 5.5, startAngle: .pi / 2, endAngle: .pi / 2 - 2 * .pi * fraction, clockwise: true)
                 ctx.closePath()
                 ctx.fillPath()
             }
         case .banks:
             for index in 0..<3 {
-                let y = 2.5 + CGFloat(index) * 4.9
-                track { rounded(1.5, y, 15, 3.1, radius: 1.5) }
-                rounded(1.5, y, 15 * min(1, max(0, 3 * fraction - CGFloat(index))), 3.1, radius: 1.5)
+                let y = 1 + CGFloat(index) * 6
+                cell(2, y, 14, 4, radius: 2, progress: 3 * fraction - CGFloat(index))
             }
         case .cells:
-            rounded(1.25, 3.5, 19.5, 11, radius: 2.7, stroke: true)
-            rounded(22, 7, 1.5, 4, radius: 0.75)
+            rounded(0, 3, 21, 12, radius: 3, stroke: true)
+            rounded(22, 7, 2, 4, radius: 1)
             for i in 0..<4 {
-                let x = 3.4 + CGFloat(i) * 4
-                track { rounded(x, 5.6, 3, 6.8, radius: 0.6) }
-                rounded(x, 5.6, 3 * min(1, max(0, 4 * fraction - CGFloat(i))), 6.8, radius: 0.6)
+                let x = 3 + CGFloat(i) * 4
+                cell(x, 6, 3, 6, radius: 0.75, progress: 4 * fraction - CGFloat(i))
             }
         case .upright:
-            rounded(4.5, 1.5, 9, 13.15, radius: 2.1, stroke: true)
-            rounded(7, 16, 4, 1.3, radius: 0.6)
-            rounded(6.25, 3.25, 5.5, 9.65 * fraction, radius: 0.75)
+            rounded(4, 1, 10, 14, radius: 2.5, stroke: true)
+            rounded(7, 16, 4, 1, radius: 0.5)
+            rounded(7, 4, 4, 8 * fraction, radius: 0.75)
         case .graduated:
-            let bulb = CGRect(x: 2.65, y: 1.4, width: 7, height: 7)
-            rounded(4.4, 5, 3.5, 10.85, radius: 1.75, stroke: true)
-            ctx.fillEllipse(in: bulb)
-            rounded(5.3, 8.3, 1.7, 6.3 * fraction, radius: 0.85)
+            // A one-point tube leaves an open channel on either side of the mercury at 1×.
+            ctx.setLineWidth(1)
+            ctx.move(to: CGPoint(x: 4.5, y: 6))
+            ctx.addArc(center: CGPoint(x: 7, y: 14), radius: 2.5, startAngle: .pi, endAngle: 0, clockwise: true)
+            ctx.addLine(to: CGPoint(x: 9.5, y: 6))
+            ctx.strokePath()
+            ctx.fillEllipse(in: CGRect(x: 3, y: 1, width: 8, height: 8))
+            if level > 0 { rounded(6, 8, 2, 1 + 5 * fraction, radius: 1) }
             for i in 0..<3 {
-                let y = 7.4 + CGFloat(i) * 3.6
-                line(CGPoint(x: 10.65, y: y), CGPoint(x: i == 1 ? 12.65 : 14.65, y: y))
+                rounded(12, 7 + CGFloat(i) * 4, i == 1 ? 3 : 5, 1, radius: 0.5)
             }
         case .blades, .speedRing:
             let center = CGPoint(x: 9, y: 9)
-            ctx.setLineWidth(1.65)
             if icon == .speedRing {
-                track { ctx.strokeEllipse(in: CGRect(x: 1.1, y: 1.1, width: 15.8, height: 15.8)) }
-                arc(center: center, radius: 7.9, start: .pi / 2, sweep: 2 * .pi * fraction)
+                let ring = CGRect(x: 1.75, y: 1.75, width: 14.5, height: 14.5)
+                if level == steps {
+                    ctx.strokeEllipse(in: ring)
+                } else {
+                    track { ctx.strokeEllipse(in: ring) }
+                    arc(center: center, radius: ring.width / 2, start: .pi / 2, sweep: 2 * .pi * fraction)
+                }
             }
             ctx.saveGState()
             ctx.translateBy(x: center.x, y: center.y)
             if icon == .blades { ctx.scaleBy(x: 1.45, y: 1.45) }
             for _ in 0..<4 {
-                ctx.move(to: CGPoint(x: -0.7, y: 1.15))
-                ctx.addQuadCurve(to: CGPoint(x: 0.5, y: 5.3), control: CGPoint(x: -2.8, y: 4.9))
-                ctx.addQuadCurve(to: CGPoint(x: 2.2, y: 3), control: CGPoint(x: 3.5, y: 5.7))
-                ctx.addLine(to: CGPoint(x: 0.65, y: 1.1))
+                ctx.move(to: CGPoint(x: -0.75, y: 2))
+                ctx.addQuadCurve(to: CGPoint(x: 0.5, y: 5.2), control: CGPoint(x: -2.8, y: 4.9))
+                ctx.addQuadCurve(to: CGPoint(x: 2.2, y: 3), control: CGPoint(x: 3.5, y: 5.5))
+                ctx.addLine(to: CGPoint(x: 0.75, y: 2))
                 ctx.closePath()
                 ctx.fillPath()
                 ctx.rotate(by: .pi / 2)
             }
-            ctx.fillEllipse(in: CGRect(x: -0.8, y: -0.8, width: 1.6, height: 1.6))
+            ctx.fillEllipse(in: CGRect(x: -1, y: -1, width: 2, height: 2))
             ctx.restoreGState()
             if level == 0 {
-                let a = CGPoint(x: 2, y: 16), b = CGPoint(x: 16, y: 2)
+                let a = CGPoint(x: 2, y: 16)
+                let b = CGPoint(x: 16, y: 2)
                 ctx.saveGState()
                 ctx.setBlendMode(.clear)
-                ctx.setLineWidth(3.8)
+                ctx.setLineWidth(strokeWidth + 2)
                 line(a, b)
                 ctx.restoreGState()
                 line(a, b)
@@ -167,11 +203,11 @@ import SaumCore
     }
 
     // Cut the actual key and latch recesses out of the DIMM outline, including its stroke.
-    private static let chipShell = CGPath(roundedRect: CGRect(x: 1.1, y: 3.1, width: 19.8, height: 11.8), cornerWidth: 2.6, cornerHeight: 2.6, transform: nil)
-    private static let notchedOutline = chipShell.subtracting(CGPath(ellipseIn: CGRect(x: 9.25, y: 0.9, width: 3.5, height: 4.4), transform: nil))
+    private static let chipShell = CGPath(roundedRect: CGRect(x: 1.75, y: 3.75, width: 18.5, height: 10.5), cornerWidth: 2.25, cornerHeight: 2.25, transform: nil)
+    private static let notchedOutline = chipShell.subtracting(CGPath(ellipseIn: CGRect(x: 9.25, y: 1.75, width: 3.5, height: 3.5), transform: nil))
     private static let sideClipOutline = chipShell
-        .subtracting(CGPath(ellipseIn: CGRect(x: -1, y: 6.9, width: 4.2, height: 4.2), transform: nil))
-        .subtracting(CGPath(ellipseIn: CGRect(x: 18.8, y: 6.9, width: 4.2, height: 4.2), transform: nil))
+        .subtracting(CGPath(ellipseIn: CGRect(x: -0.25, y: 7.25, width: 3.5, height: 3.5), transform: nil))
+        .subtracting(CGPath(ellipseIn: CGRect(x: 18.75, y: 7.25, width: 3.5, height: 3.5), transform: nil))
 
     // The same vector letters serve the top label and the knockout inside the badge.
     private static let labels: [MenuBarIcon: CGPath] = {
@@ -194,9 +230,12 @@ import SaumCore
             }
             let bounds = path.boundingBoxOfPath
             guard !bounds.isEmpty else { continue }
-            for (id, width, y) in [(bar, CGFloat(16.4), CGFloat(12.15)), (badge, 13.6, 10.75)] {
-                let scale = width / bounds.width
-                var transform = CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: 9 - bounds.midX * scale, ty: y - bounds.midY * scale)
+            // The three words have different advances. Give each the same cap line and baseline.
+            let frames = [(bar, CGRect(x: 1, y: 9, width: 16, height: 6)), (badge, CGRect(x: 2, y: 8, width: 14, height: 5))]
+            for (id, frame) in frames {
+                let sx = frame.width / bounds.width
+                let sy = frame.height / bounds.height
+                var transform = CGAffineTransform(a: sx, b: 0, c: 0, d: sy, tx: frame.minX - bounds.minX * sx, ty: frame.minY - bounds.minY * sy)
                 paths[id] = path.copy(using: &transform)
             }
         }
@@ -206,20 +245,21 @@ import SaumCore
     private static func drawLabel(_ icon: MenuBarIcon, fraction: CGFloat, in ctx: CGContext) {
         guard let letters = labels[icon] else { return }
         let bar: CGRect
-        if [.cpuLabel, .ramLabel, .gpuLabel].contains(icon) {
+        switch icon {
+        case .cpuLabel, .ramLabel, .gpuLabel:
             ctx.addPath(letters)
             ctx.fillPath()
-            bar = CGRect(x: 0.8, y: 2.95, width: 16.4, height: 3.4)
-        } else {
+            bar = CGRect(x: 1, y: 3, width: 16, height: 3)
+        default:
             // Keep the full knockout legible at every load level.
-            let shell = CGRect(x: 0.5, y: 5.5, width: 17, height: 10.5)
+            let shell = CGRect(x: 0, y: 6, width: 18, height: 9)
             ctx.addPath(CGPath(roundedRect: shell, cornerWidth: 2.5, cornerHeight: 2.5, transform: nil))
             ctx.fillPath()
             ctx.setBlendMode(.clear)
             ctx.addPath(letters)
             ctx.fillPath()
             ctx.setBlendMode(.normal)
-            bar = CGRect(x: 0.8, y: 2, width: 16.4, height: 2)
+            bar = CGRect(x: 1, y: 2, width: 16, height: 2)
         }
         let radius = bar.height / 2
         ctx.addPath(CGPath(roundedRect: bar, cornerWidth: radius, cornerHeight: radius, transform: nil))

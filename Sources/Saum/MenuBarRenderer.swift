@@ -7,21 +7,28 @@ enum MeterGlyph: String, Hashable, Sendable {
     case processor = "metric-processor"
     case memory = "metric-memory"
 
-    @MainActor private static let outlines = [Self.processor, .memory].reduce(into: [Self: NSImage]()) { images, glyph in
-        if let url = Bundle.saumResources.url(forResource: glyph.rawValue, withExtension: "svg") {
-            images[glyph] = NSImage(contentsOf: url)
-        }
+    @MainActor private static var outlines: [Self: NSImage] = [:]
+
+    @MainActor var outline: NSImage? {
+        if let cached = Self.outlines[self] { return cached }
+        guard let url = Bundle.saumResources.url(forResource: rawValue, withExtension: "svg"),
+              let image = NSImage(contentsOf: url) else { return nil }
+        Self.outlines[self] = image
+        return image
     }
 
-    @MainActor var outline: NSImage? { Self.outlines[self] }
+    @MainActor static func releaseOutlines() {
+        outlines.removeAll()
+    }
+
     var fallbackSymbol: String { self == .processor ? "cpu" : "memorychip" }
 
     // Coordinates use the unflipped bitmap context into which the SVG was drawn.
     func fillRect(level: Int) -> CGRect {
-        let fraction = CGFloat(level) / 4
+        let fraction = CGFloat(min(4, max(0, level))) / 4
         switch self {
-        case .processor: return CGRect(x: 5.75, y: 5.75, width: 6.5, height: 6.5 * fraction)
-        case .memory: return CGRect(x: 3.5, y: 8.0, width: 15 * fraction, height: 4)
+        case .processor: return CGRect(x: 6, y: 6, width: 6, height: 6 * fraction)
+        case .memory: return CGRect(x: 4, y: 8, width: 14 * fraction, height: 4)
         }
     }
 }
@@ -41,7 +48,8 @@ enum MenuBarRenderer {
         case meter(MeterGlyph, level: Int)
 
         static func meter(_ glyph: MeterGlyph, percent: Double) -> Self {
-            let level = Int((min(100, max(0, percent)) / 25).rounded())
+            let value = percent.isFinite ? min(100, max(0, percent)) : 0
+            let level = Int((value / 25).rounded())
             return .meter(glyph, level: level)
         }
         case symbol(String)
@@ -86,7 +94,37 @@ enum MenuBarRenderer {
         let criticalCount: Int
         let warningCount: Int
 
-        var isEmpty: Bool { criticalCount == 0 && warningCount == 0 }
+        var isEmpty: Bool { criticalCount <= 0 && warningCount <= 0 }
+    }
+
+    struct AppearanceKey: Hashable {
+        let name: NSAppearance.Name
+        let increasedContrast: Bool
+    }
+
+    // AppKit may give high-contrast and standard appearances the same name. Sample the
+    // accessibility preference once for the whole strip and share it with every symbol.
+    @MainActor struct RasterAppearance {
+        let value: NSAppearance
+        let key: AppearanceKey
+
+        init(_ appearance: NSAppearance, darkSurface: Bool = false) {
+            let name = appearance.name
+            let increased = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+                || name == .accessibilityHighContrastAqua
+                || name == .accessibilityHighContrastDarkAqua
+                || name == .accessibilityHighContrastVibrantLight
+                || name == .accessibilityHighContrastVibrantDark
+            if darkSurface {
+                let darkName: NSAppearance.Name = increased ? .accessibilityHighContrastDarkAqua : .darkAqua
+                let dark = NSAppearance(named: darkName) ?? appearance
+                value = dark
+                key = AppearanceKey(name: dark.name, increasedContrast: increased)
+            } else {
+                value = appearance
+                key = AppearanceKey(name: name, increasedContrast: increased)
+            }
+        }
     }
 
     private struct RenderKey: Equatable {
@@ -95,15 +133,47 @@ enum MenuBarRenderer {
         let alertSummary: AlertSummary?
         let items: [MetricItem]
         let isDarkAppearance: Bool
-        let appearanceName: String
+        let appearance: AppearanceKey
         let scale: CGFloat
+    }
+
+    // Keep template ink independent of appearance. Resolve dynamic colors only on a
+    // cache miss, using the same appearance that identifies the cached bitmap.
+    enum Ink: Hashable {
+        case black, white
+        case accent(StatusTone)
+
+        @MainActor
+        func color(in appearance: NSAppearance, forAlertSymbol: Bool = false) -> NSColor {
+            switch self {
+            case .black: return .black
+            case .white: return .white
+            case let .accent(tone):
+                let base: NSColor = tone == .orange ? .systemOrange : .systemRed
+                var resolved = base
+                appearance.performAsCurrentDrawingAppearance {
+                    resolved = NSColor(cgColor: base.cgColor) ?? base
+                }
+                guard forAlertSymbol else { return resolved }
+                let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                // Red needs more lift on dark material, orange more depth on light material.
+                let amount: CGFloat = dark ? (tone == .red ? 0.32 : 0.16) : (tone == .red ? 0.36 : 0.48)
+                return resolved.blended(withFraction: amount, of: dark ? .white : .black) ?? resolved
+            }
+        }
+    }
+
+    enum SymbolRole: Hashable {
+        case metric, status, overlay, battery, alert
     }
 
     struct SymbolCacheKey: Hashable {
         let mark: MetricMark
-        let role: Int // 0 = metric, 1 = leading status, 2 = micro overlay, 3 = battery metric, 4 = alert pill symbol
-        let colorKey: Int // Distinguishes the semantic tone and effective menu bar appearance.
-        let scale: Int
+        let role: SymbolRole
+        let ink: Ink
+        // AppKit can vary the symbol mask with contrast even for black template specimens.
+        let appearance: AppearanceKey
+        let scale: CGFloat
     }
 
     struct CachedSymbol {
@@ -119,7 +189,8 @@ enum MenuBarRenderer {
         var map: [ValueFormat: CGFloat] = [
             .percent: "100%", .watts: "100W", .degrees: "100°", .rpm: "8888"
         ].mapValues { ceil(($0 as NSString).size(withAttributes: [.font: textFont]).width) }
-        map[.networkRate] = ceil(("↓888M" as NSString).size(withAttributes: [.font: stackedRateFont]).width)
+        // A reading just below 100M can round to 100.0M before the formatter drops the decimal.
+        map[.networkRate] = ceil(("↓888.8M" as NSString).size(withAttributes: [.font: stackedRateFont]).width)
         return map
     }()
     private static let badgeCountWidth = ceil(("88" as NSString).size(withAttributes: [.font: badgeFont]).width)
@@ -163,7 +234,8 @@ enum MenuBarRenderer {
     struct TextLineKey: Hashable {
         let text: String
         let font: NSFont
-        let colorKey: Int
+        // Lines are monochrome and measured in points, independent of the symbol tint and scale.
+        let white: Bool
     }
 
     static var symbolCache = BoundedCache<SymbolCacheKey, CachedSymbol>(capacity: 96)
@@ -174,36 +246,18 @@ enum MenuBarRenderer {
 
     @MainActor
     static func releaseIdleCaches() {
+        // The status button owns the displayed image. Do not pin a separate preview strip.
+        lastImage = nil
+        lastKey = nil
         specimenCache.removeAll()
         symbolCache.removeAll()
         textLineCache.removeAll()
+        MeterGlyph.releaseOutlines()
     }
 
     static func snap(_ value: CGFloat, scale: CGFloat) -> CGFloat {
         let s = max(1, scale)
         return (value * s).rounded() / s
-    }
-
-    static func resolveColor(
-        for itemTone: StatusTone,
-        isDark: Bool,
-        primaryColorKey: Int,
-        primaryColor: NSColor,
-        appearance: NSAppearance = NSApp.effectiveAppearance
-    ) -> (key: Int, color: NSColor) {
-        switch itemTone {
-        case .monochrome:
-            return (primaryColorKey, primaryColor)
-        case .orange, .red:
-            let base: NSColor = (itemTone == .orange) ? .systemOrange : .systemRed
-            var color = base
-            appearance.performAsCurrentDrawingAppearance {
-                color = NSColor(cgColor: base.cgColor) ?? base
-            }
-            let hcBit = appearance.name.rawValue.contains("HighContrast") ? 2 : 0
-            let key = (itemTone.rawValue << 2) | (isDark ? 1 : 0) | hcBit
-            return (key, color)
-        }
     }
 
     static func render(
@@ -215,12 +269,9 @@ enum MenuBarRenderer {
         scale: CGFloat = NSScreen.main?.backingScaleFactor ?? 2
     ) -> NSImage {
         let activeAlerts = (alertSummary?.isEmpty == false) ? alertSummary : nil
-        let hasSemanticTint = (activeAlerts != nil) || (tone != .monochrome) || items.contains { $0.symbolTone != .monochrome }
         let effectiveAppearance = appearance ?? NSApp.effectiveAppearance
-        let isDark: Bool = {
-            let match = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua])
-            return match == .darkAqua
-        }()
+        let raster = RasterAppearance(effectiveAppearance)
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
 
         let key = RenderKey(
             statusSymbol: activeAlerts == nil ? statusSymbol : nil,
@@ -228,7 +279,7 @@ enum MenuBarRenderer {
             alertSummary: activeAlerts,
             items: items,
             isDarkAppearance: isDark,
-            appearanceName: effectiveAppearance.name.rawValue,
+            appearance: raster.key,
             scale: scale
         )
         if key == lastKey, let cached = lastImage {
@@ -236,78 +287,80 @@ enum MenuBarRenderer {
         }
 
         let canvasHeight: CGFloat = 22
-        let horizontalMargin: CGFloat = 3.0
-        let symbolToTextGap: CGFloat = 3.5
-        let itemGap: CGFloat = 10.0
-        let statusToItemsGap: CGFloat = 10.5
-        let overlayOverhang: CGFloat = 3.0
-
-        let primaryColorKey: Int = hasSemanticTint ? (isDark ? 1 : 0) : 0
-        let primaryColor: NSColor = (primaryColorKey == 1) ? .white : .black
-
-        let statusTint = resolveColor(
-            for: tone,
-            isDark: isDark,
-            primaryColorKey: primaryColorKey,
-            primaryColor: primaryColor,
-            appearance: effectiveAppearance
-        )
+        let midY = canvasHeight / 2
+        let horizontalMargin: CGFloat = 3
+        let symbolToTextGap: CGFloat = 3
+        let itemGap: CGFloat = 8
+        let statusToItemsGap: CGFloat = activeAlerts == nil ? 10 : 12
+        let hasSemanticTint = activeAlerts != nil || tone != .monochrome || items.contains { $0.symbolTone != .monochrome }
+        let whiteText = hasSemanticTint && isDark
+        let primary: Ink = whiteText ? .white : .black
+        func ink(for tone: StatusTone) -> Ink {
+            tone == .monochrome ? primary : .accent(tone)
+        }
+        var complete = true
+        func resolveSymbol(_ mark: MetricMark, role: SymbolRole, ink: Ink, complete: inout Bool) -> CachedSymbol? {
+            let result = cachedSymbol(mark, role: role, ink: ink, appearance: raster, scale: scale)
+            if result == nil { complete = false }
+            return result
+        }
 
         struct PreparedAlertSegment {
             let symbol: CachedSymbol?
             let line: CTLine
-            let textWidth: CGFloat
+            let width: CGFloat
+            let contentInset: CGFloat
+            let symbolLift: CGFloat
         }
 
-        let alertPillPadX: CGFloat = 5.5
-        let alertIconToCountGap: CGFloat = 2.5
-        let alertSegmentGap: CGFloat = 8.5
+        let alertPillPadX: CGFloat = 5
+        let alertIconToCountGap: CGFloat = 2
+        let alertSegmentGap: CGFloat = 8
         var preparedAlertSegments: [PreparedAlertSegment] = []
         var alertPillWidth: CGFloat = 0
 
-        func appendAlertSegment(count: Int, tone: StatusTone, symbolName: String) {
+        func appendAlertSegment(
+            count: Int,
+            tone: StatusTone,
+            symbolName: String,
+            segments: inout [PreparedAlertSegment],
+            pillWidth: inout CGFloat,
+            complete: inout Bool
+        ) {
             guard count > 0 else { return }
-            let tint = resolveColor(
-                for: tone,
-                isDark: isDark,
-                primaryColorKey: primaryColorKey,
-                primaryColor: primaryColor,
-                appearance: effectiveAppearance
-            )
-            let symbol = cachedSymbol(.symbol(symbolName), role: 4, colorKey: tint.key, color: tint.color, scale: scale)
-            let measured = makeTextLine("\(count)", font: badgeFont, colorKey: tint.key, color: tint.color)
-            preparedAlertSegments.append(PreparedAlertSegment(symbol: symbol, line: measured.line, textWidth: measured.width))
+            let icon = resolveSymbol(.symbol(symbolName), role: .alert, ink: ink(for: tone), complete: &complete)
+            let measured = makeTextLine("\(count)", font: badgeFont, white: whiteText)
+            // Center icon and count as one unit inside the stable two-digit reservation.
+            let countSlot = max(badgeCountWidth, ceil(measured.width))
+            let width = countSlot + (icon.map { $0.size.width + alertIconToCountGap } ?? 0)
+            let inset = snap((countSlot - measured.width) / 2, scale: scale)
+            pillWidth += segments.isEmpty ? 2 * alertPillPadX : alertSegmentGap
+            pillWidth += width
+            // The warning triangle carries most of its ink below the geometric center.
+            segments.append(PreparedAlertSegment(
+                symbol: icon, line: measured.line, width: width, contentInset: inset, symbolLift: tone == .orange ? 0.5 : 0
+            ))
         }
 
         if let alerts = activeAlerts {
-            appendAlertSegment(count: alerts.criticalCount, tone: .red, symbolName: "exclamationmark.octagon.fill")
-            appendAlertSegment(count: alerts.warningCount, tone: .orange, symbolName: "exclamationmark.triangle.fill")
-            if !preparedAlertSegments.isEmpty {
-                var innerW: CGFloat = 0
-                for (idx, seg) in preparedAlertSegments.enumerated() {
-                    if let sym = seg.symbol {
-                        innerW += sym.size.width + alertIconToCountGap
-                    }
-                    innerW += max(badgeCountWidth, seg.textWidth)
-                    if idx < preparedAlertSegments.count - 1 {
-                        innerW += alertSegmentGap
-                    }
-                }
-                alertPillWidth = alertPillPadX * 2 + innerW
-            }
+            preparedAlertSegments.reserveCapacity(2)
+            appendAlertSegment(
+                count: alerts.criticalCount, tone: .red, symbolName: "exclamationmark.octagon.fill",
+                segments: &preparedAlertSegments, pillWidth: &alertPillWidth, complete: &complete
+            )
+            appendAlertSegment(
+                count: alerts.warningCount, tone: .orange, symbolName: "exclamationmark.triangle.fill",
+                segments: &preparedAlertSegments, pillWidth: &alertPillWidth, complete: &complete
+            )
         }
-
-        var totalWidth: CGFloat = horizontalMargin
 
         let resolvedStatus: CachedSymbol? = (activeAlerts == nil)
-            ? statusSymbol.flatMap { cachedSymbol(.symbol($0), role: 1, colorKey: statusTint.key, color: statusTint.color, scale: scale) }
+            ? statusSymbol.flatMap { resolveSymbol(.symbol($0), role: .status, ink: ink(for: tone), complete: &complete) }
             : nil
-
-        if alertPillWidth > 0 {
-            totalWidth += alertPillWidth
-        } else if let resolvedStatus {
-            totalWidth += resolvedStatus.size.width
-        }
+        let leadingWidth = resolvedStatus?.size.width ?? alertPillWidth
+        let hasLeadingChrome = leadingWidth > 0
+        var totalWidth = 2 * horizontalMargin + leadingWidth
+        if !items.isEmpty && hasLeadingChrome { totalWidth += statusToItemsGap }
 
         struct PreparedMetric {
             let symbol: CachedSymbol?
@@ -321,13 +374,7 @@ enum MenuBarRenderer {
         var preparedItems: [PreparedMetric] = []
         preparedItems.reserveCapacity(items.count)
         for item in items {
-            let itemTint = resolveColor(
-                for: item.symbolTone,
-                isDark: isDark,
-                primaryColorKey: primaryColorKey,
-                primaryColor: primaryColor,
-                appearance: effectiveAppearance
-            )
+            let itemInk = ink(for: item.symbolTone)
             // Keep slot width invariant across every icon style of a given metric so switching icons in Settings
             // never shifts the status bar anchor.
             let slotW: CGFloat = switch item.metric {
@@ -336,49 +383,38 @@ enum MenuBarRenderer {
             case .battery: 28
             default: 19
             }
-            let sym = cachedSymbol(item.mark, role: item.metric == .battery ? 3 : 0, colorKey: itemTint.key, color: itemTint.color, scale: scale)
+            let sym = resolveSymbol(item.mark, role: item.metric == .battery ? .battery : .metric, ink: itemInk, complete: &complete)
             let ov = item.overlaySymbol.flatMap {
-                cachedSymbol(.symbol($0), role: 2, colorKey: itemTint.key, color: itemTint.color, scale: scale)
+                resolveSymbol(.symbol($0), role: .overlay, ink: itemInk, complete: &complete)
             }
 
             let line: CTLine
             let secondaryLine: CTLine?
             let valueWidth: CGFloat
             if item.format == .networkRate {
-                let parts = item.text.split(separator: "\n", maxSplits: 1).map(String.init)
-                let topText = parts.first ?? item.text
-                let bottomText = parts.count > 1 ? parts[1] : ""
-                let top = makeTextLine(topText, font: stackedRateFont, colorKey: primaryColorKey, color: primaryColor)
-                let bottom = makeTextLine(bottomText, font: stackedRateFont, colorKey: primaryColorKey, color: primaryColor)
+                let split = item.text.firstIndex(of: "\n")
+                let topText = split.map { String(item.text[..<$0]) } ?? item.text
+                let bottomText = split.map { String(item.text[item.text.index(after: $0)...]) } ?? ""
+                let top = makeTextLine(topText, font: stackedRateFont, white: whiteText)
+                let bottom = makeTextLine(bottomText, font: stackedRateFont, white: whiteText)
                 line = top.line
                 secondaryLine = bottom.line
-                valueWidth = max(valueWidths[.networkRate] ?? 0, max(top.width, bottom.width))
+                valueWidth = max(valueWidths[.networkRate] ?? 0, ceil(max(top.width, bottom.width)))
             } else {
-                let value = makeTextLine(item.text, font: textFont, colorKey: primaryColorKey, color: primaryColor)
+                let value = makeTextLine(item.text, font: textFont, white: whiteText)
                 line = value.line
                 secondaryLine = nil
-                valueWidth = max(valueWidths[item.format] ?? 0, value.width)
+                valueWidth = max(valueWidths[item.format] ?? 0, ceil(value.width))
             }
+            if !preparedItems.isEmpty { totalWidth += itemGap }
+            totalWidth += slotW + symbolToTextGap + valueWidth
             preparedItems.append(PreparedMetric(
                 symbol: sym, overlay: ov, slotWidth: slotW, line: line,
                 secondaryLine: secondaryLine, valueWidth: valueWidth
             ))
         }
 
-        let hasLeadingChrome = alertPillWidth > 0 || resolvedStatus != nil
-        if !preparedItems.isEmpty {
-            if hasLeadingChrome {
-                totalWidth += statusToItemsGap
-            }
-            for (idx, metric) in preparedItems.enumerated() {
-                totalWidth += metric.slotWidth + symbolToTextGap + metric.valueWidth
-                if idx < preparedItems.count - 1 {
-                    totalWidth += itemGap
-                }
-            }
-        }
-
-        totalWidth = max(22, ceil(totalWidth + horizontalMargin))
+        totalWidth = max(canvasHeight, ceil(totalWidth))
         guard let ctx = makeBitmapContext(width: totalWidth, height: canvasHeight, scale: scale) else {
             return NSImage(size: NSSize(width: totalWidth, height: canvasHeight))
         }
@@ -386,14 +422,13 @@ enum MenuBarRenderer {
         ctx.setShouldAntialias(true)
         ctx.setShouldSmoothFonts(false)
 
-        var x = horizontalMargin
+        // Center a lone status mark when the minimum square is wider than its contents.
+        var x = preparedItems.isEmpty ? snap((totalWidth - leadingWidth) / 2, scale: scale) : horizontalMargin
 
         if alertPillWidth > 0, let alerts = activeAlerts {
-            let pillHeight: CGFloat = 16.5
-            let pillY = snap((canvasHeight - pillHeight) / 2.0, scale: scale)
-            let pillX = snap(x, scale: scale)
-            let strokeWidth = max(0.5, 1.0 / max(1, scale))
-            let pillRect = CGRect(x: pillX, y: pillY, width: alertPillWidth, height: pillHeight)
+            let pillHeight: CGFloat = 18
+            let strokeWidth = 1 / max(1, scale)
+            let pillRect = CGRect(x: x, y: midY - pillHeight / 2, width: alertPillWidth, height: pillHeight)
                 .insetBy(dx: strokeWidth * 0.5, dy: strokeWidth * 0.5)
             let pillPath = CGPath(
                 roundedRect: pillRect,
@@ -401,43 +436,43 @@ enum MenuBarRenderer {
                 cornerHeight: pillRect.height / 2.0,
                 transform: nil
             )
-            let pillTone = resolveColor(
-                for: alerts.criticalCount > 0 ? .red : .orange,
-                isDark: isDark,
-                primaryColorKey: primaryColorKey,
-                primaryColor: primaryColor,
-                appearance: effectiveAppearance
-            ).color
             withSavedGraphicsState(of: ctx) {
+                effectiveAppearance.performAsCurrentDrawingAppearance {
+                    // A red wash reduces contrast for the adjacent orange warning.
+                    let mixed = alerts.criticalCount > 0 && alerts.warningCount > 0
+                    let pillTone = (alerts.criticalCount > 0 ? NSColor.systemRed : NSColor.systemOrange).cgColor
+                    let neutral: NSColor = isDark ? .black : .white
+                    ctx.setFillColor(mixed ? neutral.cgColor : pillTone)
+                    ctx.setStrokeColor(pillTone)
+                }
                 ctx.addPath(pillPath)
-                ctx.setFillColor(pillTone.withAlphaComponent(isDark ? 0.20 : 0.12).cgColor)
+                ctx.setAlpha(isDark ? 0.16 : 0.10)
                 ctx.fillPath()
                 ctx.addPath(pillPath)
-                ctx.setStrokeColor(pillTone.withAlphaComponent(isDark ? 0.44 : 0.34).cgColor)
+                ctx.setAlpha(raster.key.increasedContrast ? 0.72 : (isDark ? 0.44 : 0.34))
                 ctx.setLineWidth(strokeWidth)
                 ctx.strokePath()
             }
 
-            var segX = pillX + alertPillPadX
-            let badgeBaselineY = snap((canvasHeight - badgeFont.capHeight) / 2.0, scale: scale)
+            var segX = x + alertPillPadX
+            let halfCap = badgeFont.capHeight / 2
+            let badgeBaselineY = snap(midY - halfCap, scale: scale)
+            let badgeCenterY = badgeBaselineY + halfCap
             for (idx, seg) in preparedAlertSegments.enumerated() {
+                var contentX = segX + seg.contentInset
                 if let sym = seg.symbol {
-                    drawCentered(sym, x: segX, centerY: canvasHeight * 0.5, scale: scale, in: ctx)
-                    segX += sym.size.width + alertIconToCountGap
+                    drawCentered(sym, x: contentX, centerY: badgeCenterY + seg.symbolLift, scale: scale, in: ctx)
+                    contentX += sym.size.width + alertIconToCountGap
                 }
-                let countSlot = max(badgeCountWidth, seg.textWidth)
-                drawText(
-                    seg.line,
-                    at: CGPoint(x: snap(segX + (countSlot - seg.textWidth) / 2, scale: scale), y: badgeBaselineY),
-                    in: ctx
-                )
-                segX += countSlot
+                drawText(seg.line, at: CGPoint(x: contentX, y: badgeBaselineY), in: ctx)
+                segX += seg.width
                 if idx < preparedAlertSegments.count - 1 {
                     drawHairline(
                         x: segX + alertSegmentGap * 0.5,
-                        centerY: canvasHeight * 0.5,
-                        height: 9.5,
-                        color: pillTone.withAlphaComponent(isDark ? 0.32 : 0.24),
+                        centerY: midY,
+                        height: 10,
+                        color: primary.color(in: effectiveAppearance),
+                        alpha: raster.key.increasedContrast ? 0.48 : (isDark ? 0.26 : 0.20),
                         scale: scale,
                         in: ctx
                     )
@@ -446,7 +481,7 @@ enum MenuBarRenderer {
             }
             x += alertPillWidth
         } else if let sym = resolvedStatus {
-            drawCentered(sym, x: x, centerY: canvasHeight * 0.5, scale: scale, in: ctx)
+            drawCentered(sym, x: x, centerY: midY, scale: scale, in: ctx)
             x += sym.size.width
         }
 
@@ -454,30 +489,42 @@ enum MenuBarRenderer {
             let dividerAlpha: CGFloat = hasSemanticTint ? (isDark ? 0.22 : 0.18) : 0.24
             drawHairline(
                 x: x + statusToItemsGap * 0.5,
-                centerY: canvasHeight * 0.5,
-                height: 11.0,
-                color: primaryColor.withAlphaComponent(dividerAlpha),
+                centerY: midY,
+                height: 12,
+                color: primary.color(in: effectiveAppearance),
+                alpha: raster.key.increasedContrast ? 0.44 : dividerAlpha,
                 scale: scale,
                 in: ctx
             )
             x += statusToItemsGap
         }
 
-        let digitBaselineY = snap((canvasHeight - textFont.capHeight) / 2.0, scale: scale)
-        let stackedLineGap: CGFloat = 2.6
-        let stackedBottomBaselineY = snap((canvasHeight - (2 * stackedRateFont.capHeight + stackedLineGap)) * 0.5, scale: scale)
-        let stackedTopBaselineY = snap(stackedBottomBaselineY + stackedRateFont.capHeight + stackedLineGap, scale: scale)
+        let halfDigitCap = textFont.capHeight / 2
+        let digitBaselineY = snap(midY - halfDigitCap, scale: scale)
+        // Snap each baseline independently, so rounding the lower line cannot shift the upper one.
+        let stackedLineGap: CGFloat = 3
+        let stackedCap = stackedRateFont.capHeight
+        let stackedBottomBaselineY = snap(midY - stackedLineGap / 2 - stackedCap, scale: scale)
+        let stackedTopBaselineY = snap(midY + stackedLineGap / 2, scale: scale)
+        // An odd number of pixels can land on either side of the strip center. Choose
+        // the side nearest the actual cap center after CoreText baseline snapping.
+        let digitCenterY = digitBaselineY + halfDigitCap
+        let stackedCenterY = (stackedTopBaselineY + stackedCap + stackedBottomBaselineY) / 2
 
         for (idx, metric) in preparedItems.enumerated() {
             if let sym = metric.symbol {
-                let rawSymX = x + max(0, (metric.slotWidth - sym.size.width - (metric.overlay != nil ? overlayOverhang : 0)) / 2)
-                let symX = snap(rawSymX, scale: scale)
-                let symY = snap((canvasHeight - sym.size.height) / 2.0, scale: scale)
-                drawCentered(sym, x: symX, centerY: canvasHeight * 0.5, scale: scale, in: ctx)
+                let spare = max(0, metric.slotWidth - sym.size.width)
+                let overhang = metric.overlay == nil ? 0 : min(3, spare)
+                // Keep narrow marks such as the upright battery close to their digits.
+                let slack = spare - overhang
+                let symX = snap(x + slack - min(2, slack / 2), scale: scale)
+                let centerY = metric.secondaryLine == nil ? digitCenterY : stackedCenterY
+                let symY = snap(centerY - sym.size.height / 2, scale: scale)
+                ctx.draw(sym.cgImage, in: CGRect(origin: CGPoint(x: symX, y: symY), size: sym.size))
 
                 if let ov = metric.overlay {
                     // Punch a crisp knockout halo in the bottom-right corner before drawing the micro-badge.
-                    let ovX = snap(symX + sym.size.width - ov.size.width + overlayOverhang, scale: scale)
+                    let ovX = symX + sym.size.width - ov.size.width + overhang
                     let ovY = snap(max(0.5, symY - 2.0), scale: scale)
                     drawOverlayBadge(ov, at: CGPoint(x: ovX, y: ovY), in: ctx)
                 }
@@ -499,14 +546,13 @@ enum MenuBarRenderer {
             }
         }
 
-        let image: NSImage
-        if let cgImage = ctx.makeImage() {
-            image = NSImage(cgImage: cgImage, size: NSSize(width: totalWidth, height: canvasHeight))
-        } else {
-            image = NSImage(size: NSSize(width: totalWidth, height: canvasHeight))
-        }
+        let size = NSSize(width: totalWidth, height: canvasHeight)
+        guard let cgImage = ctx.makeImage() else { return NSImage(size: size) }
+        let image = NSImage(cgImage: cgImage, size: size)
         image.isTemplate = !hasSemanticTint
 
+        // Keep available text visible, but retry missing glyphs on the next render.
+        guard complete else { return image }
         lastKey = key
         lastImage = image
         return image
