@@ -47,12 +47,18 @@ final class ScreenshotToolbarView: NSView {
     private let chrome: ScreenshotHUDSurfaceView
     private let groups = ScreenshotHUDChrome.makeStack(spacing: 4)
     private let toolRow = ScreenshotHUDChrome.makeStack(spacing: 4)
+    private let toolOptions = ScreenshotHUDChrome.makeStack(spacing: 4)
     private let actionRow = ScreenshotHUDChrome.makeStack(spacing: 4)
+    private let editingActions = ScreenshotHUDChrome.makeStack(spacing: 4)
+    private let actionSpacer = NSView(frame: .zero)
+    private lazy var stackedActionWidth = actionRow.widthAnchor.constraint(equalTo: groups.widthAnchor)
     private let palette = ScreenshotHUDChrome.makeStack(spacing: 4)
     private let colorMenu = NSPopUpButton(frame: .zero, pullsDown: false)
-    private var colorDivider: NSView!
+    private var toolDivider: NSView!
     private var widthDivider: NSView!
     private var actionDivider: NSView!
+    private var trailingDivider: NSView!
+    private static let edgeInset: CGFloat = 8
     private let language: AppLanguage
     private var layoutTool: ScreenshotToolKind?
     private var layoutWidth: CGFloat = 0
@@ -110,6 +116,8 @@ final class ScreenshotToolbarView: NSView {
             .arrow: "1", .ellipse: "2", .rectangle: "3", .pen: "4",
             .mosaic: "5", .text: "6", .step: "7", .eyedropper: "8"
         ]
+        let toolIcons = ScreenshotHUDChrome.makeStack(spacing: 4)
+        toolRow.addArrangedSubview(toolIcons)
         for (kind, symbol, tooltip) in toolSpecs {
             let labeled = shortcuts[kind].map { "\(tooltip) (\($0))" } ?? tooltip
             let title: String
@@ -130,12 +138,13 @@ final class ScreenshotToolbarView: NSView {
             btn.action = #selector(handleToolTap(_:))
             btn.tag = toolButtons.count
             toolButtons.append((kind, btn))
-            toolRow.addArrangedSubview(btn)
+            toolIcons.addArrangedSubview(btn)
         }
 
-        colorDivider = makeSeparator()
-        toolRow.addArrangedSubview(colorDivider)
-        toolRow.addArrangedSubview(palette)
+        toolDivider = makeSeparator()
+        toolRow.addArrangedSubview(toolDivider)
+        toolRow.addArrangedSubview(toolOptions)
+        toolOptions.addArrangedSubview(palette)
         colorMenu.controlSize = .small
         colorMenu.imagePosition = .imageOnly
         colorMenu.target = self
@@ -143,7 +152,7 @@ final class ScreenshotToolbarView: NSView {
         colorMenu.toolTip = L10n.string("screenshot.color.title", language: language)
         colorMenu.setAccessibilityLabel(colorMenu.toolTip ?? "")
         colorMenu.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        toolRow.addArrangedSubview(colorMenu)
+        toolOptions.addArrangedSubview(colorMenu)
 
         for preset in ScreenshotColorPreset.allCases {
             let swatch = ScreenshotSwatchButton(preset: preset, language: language)
@@ -160,18 +169,19 @@ final class ScreenshotToolbarView: NSView {
         }
 
         widthDivider = makeSeparator()
-        toolRow.addArrangedSubview(widthDivider)
+        toolOptions.addArrangedSubview(widthDivider)
 
         widthMenu = NSPopUpButton(frame: .zero, pullsDown: false)
         widthMenu.controlSize = .small
         widthMenu.target = self
         widthMenu.action = #selector(handleWidthMenu(_:))
-        toolRow.addArrangedSubview(widthMenu)
+        toolOptions.addArrangedSubview(widthMenu)
 
+        actionRow.addArrangedSubview(editingActions)
         undoButton = addActionIconButton(symbolName: "arrow.uturn.backward", key: "screenshot.action.undo", action: #selector(handleUndo))
         redoButton = addActionIconButton(symbolName: "arrow.uturn.forward", key: "screenshot.action.redo", action: #selector(handleRedo))
 
-        actionRow.addArrangedSubview(makeSeparator())
+        editingActions.addArrangedSubview(makeSeparator())
 
         addActionIconButton(symbolName: "square.and.arrow.down", key: "screenshot.action.save", action: #selector(handleSave))
 
@@ -185,22 +195,33 @@ final class ScreenshotToolbarView: NSView {
 
         addActionIconButton(symbolName: "record.circle", key: "screenshot.action.record", action: #selector(handleRecord))
 
-        actionRow.addArrangedSubview(makeSeparator())
+        actionSpacer.translatesAutoresizingMaskIntoConstraints = false
+        actionSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        actionSpacer.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        actionSpacer.widthAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
+        actionRow.addArrangedSubview(actionSpacer)
+        actionRow.setCustomSpacing(0, after: actionSpacer)
+        actionSpacer.isHidden = true
+        trailingDivider = makeSeparator()
+        actionRow.addArrangedSubview(trailingDivider)
 
-        addActionIconButton(symbolName: "xmark", key: "screenshot.action.cancel", action: #selector(handleCancel))
+        let trailingActions = ScreenshotHUDChrome.makeStack(spacing: 4)
+        actionRow.addArrangedSubview(trailingActions)
+        addActionIconButton(symbolName: "xmark", key: "screenshot.action.cancel", action: #selector(handleCancel), in: trailingActions)
         addActionIconButton(
-            symbolName: "pin", key: "screenshot.action.pin", action: #selector(handlePin), tooltipSuffix: " (P)"
+            symbolName: "pin", key: "screenshot.action.pin", action: #selector(handlePin), tooltipSuffix: " (P)", in: trailingActions
         )
 
         let doneButton = makeActionDoneButton(
             title: L10n.string("screenshot.action.copy", language: language),
             action: #selector(handleCopy)
         )
-        actionRow.addArrangedSubview(doneButton)
+        trailingActions.addArrangedSubview(doneButton)
 
         chrome.contentContainer.addSubview(groups)
+        let inset = Self.edgeInset
         ScreenshotHUDChrome.pinToEdges(
-            groups, of: chrome.contentContainer, insets: NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
+            groups, of: chrome.contentContainer, insets: NSEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
         )
     }
 
@@ -223,13 +244,14 @@ final class ScreenshotToolbarView: NSView {
             layoutWidth = availableWidth
             arrangeControls(for: selectedTool, availableWidth: availableWidth)
         }
+        let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         for (kind, button) in toolButtons {
             let active = kind == selectedTool
             button.state = active ? .on : .off
             button.layer?.backgroundColor = active
-                ? NSColor.white.withAlphaComponent(0.20).cgColor
+                ? NSColor.white.withAlphaComponent(highContrast ? 0.32 : 0.20).cgColor
                 : NSColor.clear.cgColor
-            button.contentTintColor = active ? .white : NSColor.white.withAlphaComponent(0.76)
+            button.contentTintColor = active || highContrast ? .white : NSColor.white.withAlphaComponent(0.84)
         }
         for (preset, button) in colorButtons {
             button.isSelectedSwatch = (preset == selectedColor)
@@ -252,10 +274,22 @@ final class ScreenshotToolbarView: NSView {
         let draws = tool != .select && tool != .eyedropper
         let showsColor = draws && tool != .mosaic
         let showsWidth = draws && tool != .step
-        colorDivider.isHidden = !showsColor
+        // Remove stacked constraints before measuring the next tool, including rapid reversals.
+        stackedActionWidth.isActive = false
+        actionSpacer.isHidden = true
+        actionRow.distribution = .gravityAreas
+        for row in [groups, toolRow, actionRow] {
+            row.orientation = .horizontal
+            row.alignment = .centerY
+            row.spacing = 4
+        }
+        actionDivider.isHidden = false
+        trailingDivider.isHidden = false
+        toolDivider.isHidden = !draws
+        toolOptions.isHidden = !draws
         palette.isHidden = !showsColor
         colorMenu.isHidden = true
-        widthDivider.isHidden = !showsWidth
+        widthDivider.isHidden = !showsColor || !showsWidth
         widthMenu.isHidden = !showsWidth
         if showsWidth {
             widthMenu.removeAllItems()
@@ -268,9 +302,6 @@ final class ScreenshotToolbarView: NSView {
             widthMenu.toolTip = L10n.string(tool == .text ? "screenshot.text.size" : "screenshot.stroke.title", language: language)
             widthMenu.setAccessibilityLabel(widthMenu.toolTip ?? "")
         }
-        groups.orientation = .horizontal
-        groups.alignment = .centerY
-        actionDivider.isHidden = false
         usesColorMenu = showsColor && fittingSize.width > availableWidth
         if usesColorMenu {
             palette.isHidden = true
@@ -278,11 +309,30 @@ final class ScreenshotToolbarView: NSView {
         }
         wrapsActions = fittingSize.width > availableWidth
         if wrapsActions {
+            let rowWidth = availableWidth - 2 * Self.edgeInset
+            let splitTools = draws && toolRow.fittingSize.width > rowWidth
+            let splitActions = actionRow.fittingSize.width > rowWidth
             actionDivider.isHidden = true
             groups.orientation = .vertical
-            groups.alignment = .leading
+            groups.alignment = splitTools || splitActions ? .centerX : .leading
+            groups.spacing = 6
+            if splitTools {
+                toolDivider.isHidden = true
+                toolRow.orientation = .vertical
+                toolRow.alignment = .centerX
+                toolRow.spacing = 6
+            }
+            if splitActions {
+                trailingDivider.isHidden = true
+                actionRow.orientation = .vertical
+                actionRow.alignment = .centerX
+                actionRow.spacing = 6
+            } else {
+                actionSpacer.isHidden = false
+                actionRow.distribution = .fill
+                stackedActionWidth.isActive = true
+            }
         }
-        groups.spacing = wrapsActions ? 6 : 4
         pendingWrapTransition = previousWrapsActions != wrapsActions
         pendingColorTransition = previousColorMenu != usesColorMenu
         pendingLayoutPresentation = presentation
@@ -388,21 +438,24 @@ final class ScreenshotToolbarView: NSView {
     func setOCRBusy(_ busy: Bool) {
         ocrButton.isEnabled = !busy
         ocrButton.alphaValue = busy ? 0.45 : 1
+        let label = L10n.string(busy ? "screenshot.ocr.recognizing" : "screenshot.action.ocr", language: language)
+        ocrButton.toolTip = label
+        ocrButton.setAccessibilityLabel(label)
         ocrButton.image = NSImage(
             systemSymbolName: busy ? "hourglass" : "text.viewfinder",
-            accessibilityDescription: ocrButton.toolTip
+            accessibilityDescription: label
         )?.withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
     }
 
     @discardableResult
     private func addActionIconButton(
-        symbolName: String, key: String, action: Selector, tooltipSuffix: String = ""
+        symbolName: String, key: String, action: Selector, tooltipSuffix: String = "", in stack: NSStackView? = nil
     ) -> NSButton {
         let tooltip = L10n.string(key, language: language) + tooltipSuffix
         let button = makeIconButton(symbolName: symbolName, tooltip: tooltip)
         button.target = self
         button.action = action
-        actionRow.addArrangedSubview(button)
+        (stack ?? editingActions).addArrangedSubview(button)
         return button
     }
 
@@ -436,7 +489,8 @@ final class ScreenshotToolbarView: NSView {
     func makeSeparator() -> NSView {
         let sep = NSView(frame: .zero)
         sep.wantsLayer = true
-        sep.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.14).cgColor
+        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        sep.layer?.backgroundColor = NSColor.white.withAlphaComponent(contrast ? 0.5 : 0.18).cgColor
         sep.translatesAutoresizingMaskIntoConstraints = false
         ScreenshotHUDChrome.constrainSize(sep, width: 1, height: 18)
         return sep

@@ -3,11 +3,56 @@ import SaumCore
 
 // MARK: - Toolbar Custom Controls
 
+/// Use a layer outline so hover never replaces the selected tool's fill or changes fitting size.
+@MainActor
+class ScreenshotHUDButton: NSButton {
+    private var hoverArea: NSTrackingArea?
+    private var hovered = false
+
+    override var isEnabled: Bool {
+        didSet {
+            if isEnabled != oldValue { refreshOutline() }
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard hoverArea == nil else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { hovered = false }
+        refreshOutline()
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        hovered = true
+        refreshOutline()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hovered = false
+        refreshOutline()
+    }
+
+    private func refreshOutline() {
+        guard let layer else { return }
+        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let active = hovered && isEnabled
+        layer.borderWidth = active || contrast ? SaumStroke.regular : 0
+        layer.borderColor = NSColor.white.withAlphaComponent(active ? (contrast ? 0.95 : 0.45) : 0.5).cgColor
+    }
+}
+
 /// Architecture: custom-draws compact controls to preserve optical centering and stable hit targets.
 /// Troubleshooting: keep fixed dimensions and backing-scale pixel alignment in the drawing path.
 /// Symmetrically padded pill button with exact optical centering for SF Symbol + label pairs.
 @MainActor
-final class ScreenshotPillButton: NSButton {
+final class ScreenshotPillButton: ScreenshotHUDButton {
     private var symbolName: String?
     private var symbolImage: NSImage?
     private var symbolPointSize: CGFloat
@@ -124,18 +169,24 @@ final class ScreenshotPillButton: NSButton {
     }
 
     override var intrinsicContentSize: NSSize {
-        let textSize = labelAttributed.size()
+        NSSize(width: buttonWidth(textWidth: labelAttributed.size().width), height: fixedHeight)
+    }
+
+    func width(forTitle title: String) -> CGFloat {
+        buttonWidth(textWidth: (title as NSString).size(withAttributes: [.font: labelFont]).width)
+    }
+
+    private func buttonWidth(textWidth: CGFloat) -> CGFloat {
         let iconWidth = symbolImage?.size.width ?? 0
-        let contentWidth = (iconWidth > 0 ? iconWidth + iconTitleSpacing : 0) + ceil(textSize.width)
-        return NSSize(
-            width: ceil(contentWidth + horizontalPadding * 2),
-            height: fixedHeight
-        )
+        let contentWidth = (iconWidth > 0 ? iconWidth + iconTitleSpacing : 0) + ceil(textWidth)
+        return ceil(contentWidth + horizontalPadding * 2)
     }
 
     override func highlight(_ flag: Bool) {
         super.highlight(flag)
-        layer?.backgroundColor = (flag ? fillColor.withAlphaComponent(0.78) : fillColor).cgColor
+        let alpha = fillColor.alphaComponent
+        let pressedAlpha = alpha < 0.5 ? min(0.3, alpha + 0.10) : alpha * 0.78
+        layer?.backgroundColor = (flag ? fillColor.withAlphaComponent(pressedAlpha) : fillColor).cgColor
         needsDisplay = true
     }
 
@@ -163,7 +214,7 @@ final class ScreenshotPillButton: NSButton {
         }
 
         let textPoint = NSPoint(
-            x: cursorX,
+            x: pixelAligned(cursorX),
             y: pixelAligned((bounds.height - textSize.height) * 0.5)
         )
         labelAttributed.draw(at: textPoint)
@@ -171,11 +222,12 @@ final class ScreenshotPillButton: NSButton {
 }
 
 @MainActor
-final class ScreenshotSwatchButton: NSButton {
+final class ScreenshotSwatchButton: ScreenshotHUDButton {
     let preset: ScreenshotColorPreset
     var isSelectedSwatch: Bool = false {
         didSet {
             if oldValue != isSelectedSwatch {
+                setAccessibilitySelected(isSelectedSwatch)
                 needsDisplay = true
             }
         }
@@ -186,6 +238,7 @@ final class ScreenshotSwatchButton: NSButton {
         super.init(frame: .zero)
         isBordered = false
         title = ""
+        ScreenshotHUDChrome.styleLayer(self, cornerRadius: 12)
         toolTip = L10n.string("screenshot.color.\(preset.rawValue)", language: language)
         setAccessibilityLabel(toolTip ?? "")
         translatesAutoresizingMaskIntoConstraints = false
@@ -204,8 +257,10 @@ final class ScreenshotSwatchButton: NSButton {
         fillColor.setFill()
         NSBezierPath(ovalIn: dotRect).fill()
 
-        if preset == .black || preset == .white {
-            NSColor.white.withAlphaComponent(0.28).setStroke()
+        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        if contrast || preset == .black || preset == .white {
+            let edge: NSColor = preset == .white ? .black : .white
+            edge.withAlphaComponent(contrast ? 0.8 : 0.45).setStroke()
             let border = NSBezierPath(ovalIn: dotRect.insetBy(dx: 0.5, dy: 0.5))
             border.lineWidth = 1
             border.stroke()
@@ -213,9 +268,13 @@ final class ScreenshotSwatchButton: NSButton {
 
         if isSelectedSwatch {
             NSColor.white.withAlphaComponent(0.95).setStroke()
-            let ring = NSBezierPath(ovalIn: bounds.insetBy(dx: 1.5, dy: 1.5))
-            ring.lineWidth = 1.75
+            let ring = NSBezierPath(ovalIn: bounds.insetBy(dx: 2, dy: 2))
+            ring.lineWidth = 2
             ring.stroke()
+        }
+        if isHighlighted {
+            NSColor.black.withAlphaComponent(0.2).setFill()
+            NSBezierPath(ovalIn: dotRect).fill()
         }
     }
 }

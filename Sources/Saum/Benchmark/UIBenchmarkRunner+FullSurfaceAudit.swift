@@ -336,9 +336,9 @@ extension UIBenchmarkRunner {
         await selectBenchmarkTab(.processes, settlingFor: 220)
         await capturePopoverSnapshot(filename: "fs_03_processes_en.png", fallbackBackground: .black)
         if let pid = appState.processTreeRoots.first?.entry.pid {
-            appState.inspectedProcessPID = pid
+            appState.toggleProcessInspected(pid: pid)
+            defer { appState.toggleProcessInspected(pid: pid) }
             await capturePopoverSnapshot(filename: "fs_03_processes_inspector_en.png", settlingFor: 280, fallbackBackground: .black)
-            appState.inspectedProcessPID = nil
         }
         appState.selectedTab = .battery
         appState.prefs.batteryShowDetailedStats = true
@@ -601,8 +601,16 @@ extension UIBenchmarkRunner {
     }
 
     func makeAuditHostingView<Content: View>(_ content: Content, size: NSSize, appearance: NSAppearance?) -> NSView {
+        let rootView = Group {
+            if let appearance {
+                let resolvedScheme: ColorScheme = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
+                content.environment(\.colorScheme, resolvedScheme)
+            } else {
+                content
+            }
+        }
         // The capture canvas owns the size, even when the hosted content changes after mounting.
-        let hosting = NSHostingView(rootView: content.frame(width: size.width, height: size.height, alignment: .topLeading).clipped())
+        let hosting = NSHostingView(rootView: rootView.frame(width: size.width, height: size.height, alignment: .topLeading).clipped())
         hosting.sizingOptions = []
         hosting.frame = NSRect(origin: .zero, size: size)
         hosting.appearance = appearance

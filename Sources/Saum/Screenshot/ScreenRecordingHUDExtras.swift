@@ -14,22 +14,24 @@ final class ScreenRecordingCountdown {
     private var previousApp: NSRunningApplication?
 
     func makePanel(in region: NSRect, language: AppLanguage) -> (NSPanel, NSButton) {
+        let horizontalInset: CGFloat = 20
         let hint = ScreenshotHUDChrome.makeLabel(
             L10n.string("screenshot.recording.countdown.hint", language: language),
             font: .systemFont(ofSize: NSFont.systemFontSize),
-            color: .white.withAlphaComponent(0.87),
+            color: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? .white : .white.withAlphaComponent(0.87),
             alignment: .center
         )
         hint.sizeToFit()
-        let cardWidth = max(264, ceil(hint.fittingSize.width) + 28)
+        let cardWidth = max(264, ceil(hint.fittingSize.width) + 2 * horizontalInset)
         let cardHeight: CGFloat = 138
+        var frame = NSRect(x: region.midX - cardWidth * 0.5, y: region.midY - cardHeight * 0.5, width: cardWidth, height: cardHeight)
+        if let screen = NSScreen.screens.first(where: { $0.frame.intersects(region) }) ?? NSScreen.main {
+            let visible = screen.visibleFrame.insetBy(dx: 8, dy: 8)
+            frame.origin.x = max(visible.minX, min(frame.minX.rounded(), visible.maxX - cardWidth))
+            frame.origin.y = max(visible.minY, min(frame.minY.rounded(), visible.maxY - cardHeight))
+        }
         let panel = CountdownPanel(
-            contentRect: NSRect(
-                x: region.midX - cardWidth * 0.5,
-                y: region.midY - cardHeight * 0.5,
-                width: cardWidth,
-                height: cardHeight
-            ),
+            contentRect: frame,
             styleMask: [.borderless], backing: .buffered, defer: false
         )
         ScreenshotHUDChrome.configureWindow(
@@ -40,8 +42,11 @@ final class ScreenRecordingCountdown {
         let surface = ScreenshotHUDChrome.makeDarkHUDContainer(cornerRadius: SaumRadius.panel)
         surface.frame = NSRect(x: 0, y: 0, width: cardWidth, height: cardHeight)
         let skipTitle = L10n.string("screenshot.recording.countdown.skip", language: language)
-        let button = NSButton(frame: NSRect(x: 0, y: 34, width: cardWidth, height: cardHeight - 38))
+        let hintHeight = ceil(hint.fittingSize.height)
+        hint.frame = NSRect(x: horizontalInset, y: 16, width: cardWidth - 2 * horizontalInset, height: hintHeight)
+        let button = NSButton(frame: NSRect(x: 0, y: hint.frame.maxY, width: cardWidth, height: cardHeight - hint.frame.maxY - 8))
         button.isBordered = false
+        button.title = "3"
         button.font = Self.makeCountdownFont(size: 68)
         button.wantsLayer = true
         button.contentTintColor = .white
@@ -50,7 +55,6 @@ final class ScreenRecordingCountdown {
         button.toolTip = skipTitle
         button.setAccessibilityLabel(skipTitle)
         surface.contentContainer.addSubview(button)
-        hint.frame = NSRect(x: 14, y: 12, width: cardWidth - 28, height: 18)
         surface.contentContainer.addSubview(hint)
         panel.contentView = surface
         return (panel, button)
@@ -165,7 +169,7 @@ func centeredCaptureHUDFrame(_ panel: NSWindow, fittingSize: NSSize) -> NSRect {
 func captureHUDDragGrip() -> NSImageView {
     let grip = NSImageView()
     grip.image = NSImage(systemSymbolName: "line.3.horizontal", accessibilityDescription: nil)
-    grip.contentTintColor = NSColor.white.withAlphaComponent(0.28)
+    grip.contentTintColor = NSColor.white.withAlphaComponent(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 0.76 : 0.42)
     grip.setAccessibilityElement(false)
     grip.translatesAutoresizingMaskIntoConstraints = false
     ScreenshotHUDChrome.constrainSize(grip, width: 12, height: 16)

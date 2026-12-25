@@ -10,6 +10,7 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
     private var copyButton: ScreenshotPillButton?
     private var copyFeedbackTask: Task<Void, Never>?
     private var openButton: ScreenshotPillButton?
+    private var availableOpenWidth: CGFloat = 0
     private var localMonitor: Any?
     private var globalMonitor: Any?
     private var language: AppLanguage = .system
@@ -19,13 +20,16 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         self.language = language
         let screen = NSScreen.screens.first { $0.frame.intersects(anchor) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? anchor.insetBy(dx: -200, dy: -200)
+        let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let contentInset: CGFloat = 14
+        let textHeightAllowance: CGFloat = 100
         var size = NSSize(width: min(400, visible.width - 24), height: 0)
         let measuredTextHeight = (result.combinedText as NSString).boundingRect(
             with: NSSize(width: size.width - 36, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             attributes: [.font: NSFont.systemFont(ofSize: 13)]
         ).height
-        size.height = min(min(300, visible.height - 24), max(152, ceil(measuredTextHeight) + 98))
+        size.height = min(min(300, visible.height - 24), max(154, ceil(measuredTextHeight) + textHeightAllowance))
         let origin = CGPoint(
             x: min(max(visible.minX + 12, anchor.midX - size.width / 2), visible.maxX - size.width - 12),
             y: min(max(visible.minY + 12, anchor.minY - size.height - 12), visible.maxY - size.height - 12)
@@ -56,7 +60,7 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         let countLabel = ScreenshotHUDChrome.makeLabel(
             "",
             font: .monospacedDigitSystemFont(ofSize: 11, weight: .regular),
-            color: .white.withAlphaComponent(0.52)
+            color: .white.withAlphaComponent(highContrast ? 1 : 0.74)
         )
         countLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         self.countLabel = countLabel
@@ -72,14 +76,14 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
             target: self,
             action: #selector(close)
         )
-        closeButton.contentTintColor = .white.withAlphaComponent(0.76)
+        closeButton.contentTintColor = .white.withAlphaComponent(highContrast ? 1 : 0.84)
         content.addSubview(closeButton)
 
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
-        let text = NSTextView(frame: CGRect(x: 0, y: 0, width: size.width - 28, height: max(48, size.height - 98)))
+        let text = NSTextView(frame: CGRect(x: 0, y: 0, width: size.width - 2 * contentInset, height: max(48, size.height - textHeightAllowance)))
         text.isEditable = true
         text.isSelectable = true
         text.isRichText = false
@@ -88,7 +92,7 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         text.insertionPointColor = .white
         text.font = .systemFont(ofSize: 13)
         text.textContainerInset = NSSize(width: 0, height: 4)
-        text.textContainer?.lineFragmentPadding = 2
+        text.textContainer?.lineFragmentPadding = 0
         text.autoresizingMask = [.width]
         text.isVerticallyResizable = true
         text.textContainer?.widthTracksTextView = true
@@ -125,12 +129,21 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         self.openButton = openButton
         actions.addArrangedSubview(openButton)
 
+        // Reserve the widest copy state so selecting text never squeezes the URL action.
+        let copyWidths = ["screenshot.ocr.copy_all", "screenshot.ocr.copy_selected", "footer.copied", "clipboard.preview.copy_failed"].map {
+            copyButton.width(forTitle: L10n.string($0, language: language))
+        }
+        availableOpenWidth = size.width - 2 * contentInset - actions.spacing - (copyWidths.max() ?? copyButton.intrinsicContentSize.width)
+        if openButton.intrinsicContentSize.width > availableOpenWidth {
+            actions.orientation = .vertical
+            actions.alignment = .leading
+            availableOpenWidth = size.width - 2 * contentInset
+        }
         let separator = NSView()
         separator.wantsLayer = true
-        separator.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.12).cgColor
+        separator.layer?.backgroundColor = NSColor.white.withAlphaComponent(highContrast ? 0.5 : 0.18).cgColor
         separator.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(separator)
-        let contentInset: CGFloat = 14
         let controlInset: CGFloat = 8
         let separatorHeight = 1 / (screen?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
         content.addSubview(actions)
@@ -144,13 +157,13 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
             scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -contentInset),
             scroll.topAnchor.constraint(equalTo: content.topAnchor, constant: 38),
             scroll.bottomAnchor.constraint(equalTo: separator.topAnchor, constant: -4),
-            separator.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
-            separator.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
+            separator.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: contentInset),
+            separator.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -contentInset),
             separator.bottomAnchor.constraint(equalTo: actions.topAnchor, constant: -8),
             separator.heightAnchor.constraint(equalToConstant: separatorHeight),
-            actions.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: controlInset),
-            actions.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -controlInset),
-            actions.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -controlInset)
+            actions.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: contentInset),
+            actions.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -10),
+            actions.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -contentInset)
         ])
         panel.contentView = surface
         self.panel = panel
@@ -200,26 +213,29 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
             openButton.isHidden = true
             return
         }
-        openButton.isHidden = false
+        var title = L10n.string("screenshot.ocr.open_url", language: language)
         if let host = url.host, !host.isEmpty {
-            let displayHost = host.count > 24 ? String(host.prefix(23)) + "…" : host
-            openButton.title = L10n.format("screenshot.ocr.open_host_fmt", language: language, displayHost)
-        } else {
-            openButton.title = L10n.string("screenshot.ocr.open_url", language: language)
+            let hostTitle = L10n.format("screenshot.ocr.open_host_fmt", language: language, host)
+            if openButton.width(forTitle: hostTitle) <= availableOpenWidth { title = hostTitle }
         }
+        if openButton.title != title { openButton.title = title }
         openButton.toolTip = url.absoluteString
+        openButton.setAccessibilityHelp(url.absoluteString)
+        openButton.isHidden = false
     }
 
     private func updateCopyButton() {
         guard let textView, let copyButton else { return }
-        copyButton.isEnabled = !textView.string.isEmpty
+        let enabled = !textView.string.isEmpty
+        if copyButton.isEnabled != enabled {
+            copyButton.isEnabled = enabled
+            copyButton.alphaValue = enabled ? 1 : 0.45
+        }
         guard copyFeedbackTask == nil else { return }
         let key = textView.selectedRange().length > 0 ? "screenshot.ocr.copy_selected" : "screenshot.ocr.copy_all"
         let title = L10n.string(key, language: language)
-        if copyButton.title != title {
-            copyButton.title = title
-            copyButton.toolTip = "\(title) (⌘↩)"
-        }
+        if copyButton.title != title { copyButton.title = title }
+        copyButton.toolTip = "\(title) (⌘↩)"
         copyButton.setSymbol("doc.on.doc.fill")
     }
 
@@ -242,15 +258,14 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         guard let textView, !textView.string.isEmpty else { return }
         let selection = textView.selectedRange()
         let content = selection.length > 0 ? (textView.string as NSString).substring(with: selection) : textView.string
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(content, forType: .string)
-        if dismissAfter {
+        let copied = ScreenshotHUDChrome.writeTextToPasteboard(content)
+        if dismissAfter && copied {
             close()
             return
         }
         copyFeedbackTask?.cancel()
-        copyButton?.title = L10n.string("footer.copied", language: language)
-        copyButton?.setSymbol("checkmark")
+        copyButton?.title = L10n.string(copied ? "footer.copied" : "clipboard.preview.copy_failed", language: language)
+        copyButton?.setSymbol(copied ? "checkmark" : "exclamationmark.triangle")
         copyFeedbackTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(900))
             guard !Task.isCancelled, let self else { return }

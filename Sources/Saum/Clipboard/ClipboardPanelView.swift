@@ -117,6 +117,7 @@ struct ClipboardPanelView: View {
                         appState: appState,
                         itemCount: filteredResults.count,
                         canUndoDelete: monitor.canUndoDelete,
+                        confirmingClear: clearConfirmation,
                         selectedKind: selected?.kind,
                         searching: !query.isEmpty,
                         filtered: category != .all,
@@ -140,7 +141,7 @@ struct ClipboardPanelView: View {
                     .overlay(
                         panelShape.strokeBorder(
                             Color.primary.opacity(isHighContrast ? 0.36 : 0.14),
-                            lineWidth: isHighContrast ? 1.1 : 0.8
+                            lineWidth: SaumStroke.regular
                         )
                     )
             } else {
@@ -148,7 +149,7 @@ struct ClipboardPanelView: View {
                     .overlay(
                         panelShape.strokeBorder(
                             Color.primary.opacity(isHighContrast ? 0.36 : 0),
-                            lineWidth: isHighContrast ? 1.1 : 0
+                            lineWidth: isHighContrast ? SaumStroke.increased : 0
                         )
                     )
             }
@@ -338,7 +339,17 @@ struct ClipboardPanelView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .frame(minHeight: 34)
-        .liquidGlassSurface(in: RoundedRectangle(cornerRadius: ClipboardPanelMetrics.paneRadius, style: .continuous))
+        .background {
+            let shape = RoundedRectangle(cornerRadius: ClipboardPanelMetrics.paneRadius, style: .continuous)
+            if reduceTransparency {
+                shape.fill(Color(nsColor: .controlBackgroundColor))
+            } else {
+                Color.clear.liquidGlassSurface(in: shape)
+            }
+            if isHighContrast || reduceTransparency {
+                shape.strokeBorder(paneStroke, lineWidth: SaumStroke.regular)
+            }
+        }
     }
 
     private var clearConfirmationBanner: some View {
@@ -403,17 +414,22 @@ struct ClipboardPanelView: View {
                     if selected.kind == .color, let hex = selected.colorHex {
                         Circle()
                             .fill(ClipboardColorParser.swatchColor(fromHex: hex))
-                            .overlay(Circle().stroke(.primary.opacity(0.2), lineWidth: 0.75))
+                            .overlay(Circle().strokeBorder(ClipboardPanelMetrics.swatchBorder(highContrast: isHighContrast), lineWidth: SaumStroke.regular))
                             .frame(width: 12, height: 12)
+                            .accessibilityHidden(true)
                     }
                     Text(selected.sourceAppName ?? appState.t(selected.kind.localizationKey))
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    Spacer()
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 0)
                     Text(metaSummary(for: selected))
                         .font(.footnote)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(ClipboardPanelMetrics.detailText(highContrast: isHighContrast))
                         .monospacedDigit()
+                        .lineLimit(1)
+                        .layoutPriority(1)
                 }
                 if selected.kind == .image {
                     ClipboardThumbnail(monitor: monitor, item: selected, isLargePreview: true).id(selected.id)
@@ -457,7 +473,7 @@ struct ClipboardPanelView: View {
         .clipShape(RoundedRectangle(cornerRadius: ClipboardPanelMetrics.paneRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: ClipboardPanelMetrics.paneRadius, style: .continuous)
-                .strokeBorder(paneStroke, lineWidth: isHighContrast ? 1.1 : 0.6)
+                .strokeBorder(paneStroke, lineWidth: isHighContrast ? SaumStroke.increased : SaumStroke.hairline)
         )
     }
 
@@ -476,9 +492,10 @@ struct ClipboardPanelView: View {
                 Button { onSelect(item, false) } label: {
                     HStack(spacing: 5) {
                         Text(appState.t(willAutoPaste ? "clipboard.action.paste" : "clipboard.action.copy"))
+                            .fontWeight(.medium)
                         Text("↩")
                             .font(.footnote.weight(.medium))
-                            .opacity(0.75)
+                            .opacity(isHighContrast ? 1 : 0.9)
                             .accessibilityHidden(true)
                     }
                 }
@@ -520,14 +537,27 @@ struct ClipboardPanelView: View {
     }
 
     private var disabledView: some View {
-        ContentUnavailableView {
-            Label(appState.t("clipboard.disabled.title"), systemImage: "doc.on.clipboard")
-        } description: {
-            Text(appState.t("clipboard.disabled.subtitle"))
-        } actions: {
+        VStack(spacing: SaumSpace.section) {
+            Image(systemName: "doc.on.clipboard")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 34, height: 34)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            VStack(spacing: SaumSpace.xs) {
+                Text(appState.t("clipboard.disabled.title"))
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .accessibilityAddTraits(.isHeader)
+                Text(appState.t("clipboard.disabled.subtitle"))
+                    .font(.callout)
+                    .foregroundStyle(Color.readableSecondary)
+            }
             Button(appState.t("clipboard.disabled.enable_now"), action: onEnable)
-                .saumGlassButton(prominent: true)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
         }
+        .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 

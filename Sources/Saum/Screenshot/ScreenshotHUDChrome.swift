@@ -522,8 +522,10 @@ enum ScreenshotHUDChrome {
         weight: NSFont.Weight,
         tint: NSColor
     ) -> NSButton {
-        let button = NSButton(frame: .zero)
+        let button = ScreenshotHUDButton(frame: .zero)
         button.isBordered = false
+        button.title = ""
+        button.imagePosition = .imageOnly
         button.bezelStyle = .regularSquare
         button.setButtonType(.momentaryChange)
         button.toolTip = tooltip
@@ -532,7 +534,7 @@ enum ScreenshotHUDChrome {
         button.action = action
         styleLayer(button, cornerRadius: cornerRadius, backgroundColor: backgroundColor)
         button.image = makeSymbolImage(symbol, description: tooltip, pointSize: pointSize, weight: weight)
-        button.contentTintColor = tint
+        button.contentTintColor = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? .white : tint
         button.translatesAutoresizingMaskIntoConstraints = false
         constrainSize(button, width: size.width, height: size.height)
         return button

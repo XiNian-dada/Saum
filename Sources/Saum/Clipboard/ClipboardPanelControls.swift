@@ -9,6 +9,15 @@ enum ClipboardPanelMetrics {
     static let rowRadius = SaumRadius.row
     static let listInset: CGFloat = 4
     static let leadingSlot: CGFloat = 28
+
+    // Small captions need more contrast than secondaryLabelColor on the light panel.
+    static func detailText(highContrast: Bool) -> Color {
+        Color.primary.opacity(highContrast ? 1 : 0.66)
+    }
+
+    static func swatchBorder(highContrast: Bool) -> Color {
+        Color.primary.opacity(highContrast ? 0.65 : 0.30)
+    }
 }
 
 extension ClipboardFilterCategory {
@@ -101,8 +110,8 @@ struct ClipboardFilterBar: View {
                             .fixedSize()
                         Image(systemName: filter.symbolName)
                     }
-                    .font(.subheadline.weight(isSelected ? .medium : .regular))
-                    .foregroundStyle(isSelected ? Color.primary : Color.readableSecondary)
+                    .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? Color.primary : ClipboardPanelMetrics.detailText(highContrast: isHighContrast))
                     .animation(reduceMotion ? nil : SaumMotion.quickFade, value: isSelected)
                     .frame(minWidth: 0, maxWidth: .infinity)
                     .padding(.vertical, 5)
@@ -155,21 +164,29 @@ struct ClipboardRecordingControl: View {
     let monitor: ClipboardMonitor
     let appState: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         Group {
             if let pause = monitor.recording.manualPause {
                 Button { monitor.updateRecording(.resume) } label: {
-                    HStack(spacing: 4) {
-                        Text(status(pause)).font(.footnote.weight(.medium)).monospacedDigit().lineLimit(1)
+                    HStack(spacing: SaumSpace.sm) {
+                        Text(status(pause))
+                            .font(.subheadline.weight(.medium))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .foregroundStyle(.primary)
                         Image(systemName: "play.circle.fill")
-                            .font(.callout.weight(.medium))
+                            .font(.body.weight(.medium))
                             .foregroundStyle(Color.accentColor)
-                            .frame(width: 24, height: 24)
                     }
-                    .foregroundStyle(Color.readableSecondary)
-                    .padding(.leading, 6)
-                    .interactiveRow(cornerRadius: SaumRadius.control)
+                    .padding(.horizontal, SaumSpace.md)
+                    .frame(minHeight: 24)
+                    .background(HoverHighlightBackdrop(isCapsule: true))
+                    .background(reduceTransparency ? Color(nsColor: .controlBackgroundColor) : Color.primary.opacity(0.06), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.primary.opacity(contrast == .increased ? 0.5 : 0.12), lineWidth: 1))
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .help(appState.t("clipboard.recording.resume"))
@@ -201,7 +218,7 @@ struct ClipboardRecordingControl: View {
                 .transition(.opacity)
             }
         }
-        .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: monitor.recording.manualPause)
+        .animation(reduceMotion ? nil : SaumMotion.quickFade, value: monitor.recording.manualPause)
     }
 
     private func status(_ pause: ClipboardRecordingState.Pause) -> String {
@@ -256,12 +273,14 @@ struct ClipboardPanelFooter: View {
     let appState: AppState
     let itemCount: Int
     let canUndoDelete: Bool
+    let confirmingClear: Bool
     let selectedKind: ClipboardItemKind?
     let searching: Bool
     let filtered: Bool
     let autoPaste: Bool
     let onUndo: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         VStack(spacing: SaumSpace.sm) {
@@ -280,7 +299,6 @@ struct ClipboardPanelFooter: View {
                             .controlSize(.mini)
                         Text("⌘Z")
                             .font(.footnote.monospaced())
-                            .foregroundStyle(.tertiary)
                             .accessibilityHidden(true)
                     }
                     .transition(.opacity)
@@ -290,17 +308,21 @@ struct ClipboardPanelFooter: View {
                         .transition(.opacity)
                 }
                 Spacer(minLength: 8)
-                ClipboardShortcutHints(
-                    appState: appState,
-                    kind: selectedKind,
-                    searching: searching,
-                    filtered: filtered,
-                    autoPaste: autoPaste
-                )
+                if confirmingClear {
+                    Text("⎋ " + appState.t("clipboard.clear.cancel"))
+                } else {
+                    ClipboardShortcutHints(
+                        appState: appState,
+                        kind: selectedKind,
+                        searching: searching,
+                        filtered: filtered,
+                        autoPaste: autoPaste
+                    )
+                }
             }
             .animation(SaumMotion.adaptive(SaumMotion.gentle, reduceMotion: reduceMotion), value: canUndoDelete)
         }
         .font(.footnote)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(ClipboardPanelMetrics.detailText(highContrast: contrast == .increased))
     }
 }

@@ -59,14 +59,19 @@ struct ClipboardPanelListView: View {
                         .id(item.id)
                         .modifier(ClipboardDragModifier(item: item, monitor: monitor))
                         .listRowInsets(EdgeInsets(
-                            top: 1.5,
+                            top: 1,
                             leading: ClipboardPanelMetrics.listInset,
-                            bottom: 1.5,
+                            bottom: 2,
                             trailing: ClipboardPanelMetrics.listInset
                         ))
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
+                        .accessibilityElement(children: .combine)
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
+                        .accessibilityAction {
+                            onRowSelected(item.id)
+                            onSelect(item, false)
+                        }
                         .onTapGesture(count: 2) {
                             onRowSelected(item.id)
                             onSelect(item, false)
@@ -82,7 +87,8 @@ struct ClipboardPanelListView: View {
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
-                    .contentMargins(.vertical, 2.5, for: .scrollContent)
+                    .contentMargins(.top, 3, for: .scrollContent)
+                    .contentMargins(.bottom, 2, for: .scrollContent)
                     .onChange(of: selectedID) { _, nextID in
                         if let nextID { proxy.scrollTo(nextID, anchor: .center) }
                     }
@@ -95,7 +101,7 @@ struct ClipboardPanelListView: View {
         .clipShape(RoundedRectangle(cornerRadius: ClipboardPanelMetrics.paneRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: ClipboardPanelMetrics.paneRadius, style: .continuous)
-                .strokeBorder(paneStroke, lineWidth: isHighContrast ? 1.1 : 0.6)
+                .strokeBorder(paneStroke, lineWidth: isHighContrast ? SaumStroke.increased : SaumStroke.hairline)
         )
     }
 
@@ -172,11 +178,13 @@ struct ClipboardItemRowView: View {
 
     var body: some View {
         let ink = Color(nsColor: .alternateSelectedControlTextColor)
-        let detail = isSelected ? ink.opacity(isHighContrast ? 1 : 0.88) : Color.readableSecondary
+        let detail = isSelected ? ink.opacity(isHighContrast ? 1 : 0.94) : ClipboardPanelMetrics.detailText(highContrast: isHighContrast)
         let rowShape = RoundedRectangle(cornerRadius: ClipboardPanelMetrics.rowRadius, style: .continuous)
 
         HStack(spacing: 8) {
             leadingSlot(ink: ink, detail: detail)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(appState.t(item.kind.localizationKey))
             VStack(alignment: .leading, spacing: 1) {
                 Text(rowTitle)
                     .font(.callout)
@@ -190,15 +198,20 @@ struct ClipboardItemRowView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
-            if item.isPinned {
-                Image(systemName: "pin.fill")
-                    .font(.footnote)
-                    .foregroundStyle(detail)
-            }
-            if index < 9 {
-                Text("⌘\(index + 1)")
-                    .font(.footnote.monospaced())
-                    .foregroundStyle(detail)
+            if item.isPinned || index < 9 {
+                HStack(spacing: SaumSpace.xs) {
+                    if item.isPinned {
+                        Image(systemName: "pin.fill")
+                            .font(.footnote)
+                            .accessibilityLabel(appState.t("clipboard.filter.pinned"))
+                    }
+                    if index < 9 {
+                        Text("⌘\(index + 1)")
+                            .font(.footnote.monospaced())
+                    }
+                }
+                .foregroundStyle(detail)
+                .fixedSize()
             }
         }
         .padding(.horizontal, 6)
@@ -207,6 +220,9 @@ struct ClipboardItemRowView: View {
         .background {
             if isSelected {
                 rowShape.fill(Color(nsColor: .selectedContentBackgroundColor))
+                if isHighContrast {
+                    rowShape.strokeBorder(ink, lineWidth: SaumStroke.increased)
+                }
             } else {
                 HoverHighlightBackdrop(cornerRadius: ClipboardPanelMetrics.rowRadius)
             }
@@ -226,7 +242,7 @@ struct ClipboardItemRowView: View {
                 slotShape.fill(isSelected ? ink.opacity(0.16) : Color.primary.opacity(0.055))
                 Circle()
                     .fill(ClipboardColorParser.swatchColor(fromHex: hex))
-                    .overlay(Circle().stroke(.primary.opacity(0.22), lineWidth: 0.75))
+                    .overlay(Circle().strokeBorder(ClipboardPanelMetrics.swatchBorder(highContrast: isHighContrast), lineWidth: SaumStroke.regular))
                     .frame(width: 18, height: 18)
             }
             .frame(width: slotSize, height: slotSize)

@@ -54,6 +54,7 @@ struct ClipboardPreviewActionsView<PrimaryAction: View, LeadingActions: View, Tr
     @ViewBuilder let leadingActions: () -> LeadingActions
     @ViewBuilder let trailingActions: () -> TrailingActions
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var feedbackKey: String?
     @State private var isRecognizing = false
     @State private var feedbackID = UUID()
@@ -81,13 +82,16 @@ struct ClipboardPreviewActionsView<PrimaryAction: View, LeadingActions: View, Tr
             if item.kind == .file, verifiedFileItemID == item.id, hasMissingFile {
                 Text(L10n.string("clipboard.preview.file_missing", language: language))
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ClipboardPanelMetrics.detailText(highContrast: contrast == .increased))
             }
             if let color = pickedColor, let hex = item.colorHex {
                 RoundedRectangle(cornerRadius: SaumRadius.control, style: .continuous)
                     .fill(Color(.sRGB, red: Double(color.r) / 255, green: Double(color.g) / 255, blue: Double(color.b) / 255, opacity: 1))
                     .frame(height: 32)
-                    .overlay(RoundedRectangle(cornerRadius: SaumRadius.control, style: .continuous).strokeBorder(.primary.opacity(0.15), lineWidth: 0.75))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: SaumRadius.control, style: .continuous)
+                            .strokeBorder(ClipboardPanelMetrics.swatchBorder(highContrast: contrast == .increased), lineWidth: SaumStroke.regular)
+                    }
                     .accessibilityLabel(hex)
             }
             HStack(spacing: 8) {
@@ -96,8 +100,9 @@ struct ClipboardPreviewActionsView<PrimaryAction: View, LeadingActions: View, Tr
                 } else if let feedbackKey {
                     Text(L10n.string(feedbackKey, language: language))
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .foregroundStyle(ClipboardPanelMetrics.detailText(highContrast: contrast == .increased))
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                         .transition(.opacity)
                         .accessibilityAddTraits(.updatesFrequently)
                 }
@@ -112,12 +117,14 @@ struct ClipboardPreviewActionsView<PrimaryAction: View, LeadingActions: View, Tr
                 }
                 .menuStyle(.button)
                 .menuIndicator(.hidden)
+                .controlSize(.regular)
                 .fixedSize()
                 .help(L10n.string("footer.more", language: language))
                 .accessibilityLabel(L10n.string("footer.more", language: language))
                 primaryAction()
                     .buttonStyle(.borderedProminent)
                     .controlSize(.regular)
+                    .fixedSize()
             }
             .animation(SaumMotion.adaptive(SaumMotion.gentle, reduceMotion: reduceMotion), value: feedbackKey)
         }

@@ -114,6 +114,7 @@ final class ScreenRecordingHUDController {
     private var controls: [NSButton] = []
     private var savingSpinner: NSProgressIndicator?
     private var savingLabel: NSTextField?
+    private var trailingConstraint: NSLayoutConstraint?
 
     func start(region: ScreenRecordingRegion, language: AppLanguage, captureAudio: Bool = true) {
         dismissToast()
@@ -283,7 +284,7 @@ final class ScreenRecordingHUDController {
         let resLabel = ScreenshotHUDChrome.makeLabel(
             "\(Int(pixelSize.width))×\(Int(pixelSize.height))",
             font: .monospacedDigitSystemFont(ofSize: 11, weight: .regular),
-            color: .white.withAlphaComponent(0.62)
+            color: .white.withAlphaComponent(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 1 : 0.74)
         )
         stack.addArrangedSubview(resLabel)
 
@@ -326,17 +327,21 @@ final class ScreenRecordingHUDController {
         let savingText = ScreenshotHUDChrome.makeLabel(
             L10n.string("screenshot.recording.saving", language: language),
             font: .systemFont(ofSize: 11, weight: .medium),
-            color: .white.withAlphaComponent(0.78)
+            color: .white.withAlphaComponent(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 1 : 0.86)
         )
         savingText.isHidden = true
         savingLabel = savingText
         stack.addArrangedSubview(savingText)
-        container.contentContainer.addSubview(stack)
-        ScreenshotHUDChrome.pinToEdges(
-            stack,
-            of: container.contentContainer,
-            insets: NSEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
-        )
+        let content = container.contentContainer
+        content.addSubview(stack)
+        let trailing = stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -6)
+        trailingConstraint = trailing
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 6),
+            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 6),
+            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -6),
+            trailing
+        ])
         ScreenshotHUDChrome.constrainSize(container, height: 40)
 
         let panel = ScreenshotHUDChrome.presentFloatingPanel(
@@ -351,19 +356,17 @@ final class ScreenRecordingHUDController {
     private func showCompletionToast(url: URL, durationText: String, anchorRect: NSRect, isGIF: Bool = false) {
         dismissToast()
         toastAnchorRect = anchorRect
-        let container = ScreenshotHUDChrome.makeCapsuleHUDContainer()
-        let stack = ScreenshotHUDChrome.makeStack(spacing: 8)
-
+        let status = ScreenshotHUDChrome.makeStack(spacing: 8)
         let check = NSImageView()
         check.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 14, weight: .semibold))
         check.contentTintColor = .systemGreen
-        stack.addArrangedSubview(check)
+        status.addArrangedSubview(check)
 
         let title = isGIF
             ? L10n.string("screenshot.recording.gif_ready", language: language)
             : String(format: L10n.string("screenshot.recording.saved", language: language), durationText)
-        stack.addArrangedSubview(ScreenshotHUDChrome.makeLabel(
+        status.addArrangedSubview(ScreenshotHUDChrome.makeLabel(
             title, font: .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         ))
 
@@ -377,8 +380,8 @@ final class ScreenRecordingHUDController {
         ]
         if onStowRecording != nil { actions.append(("screenshot.recording.stow", #selector(handleStowRecording(_:)))) }
         let actionHeight: CGFloat = 28
-        for (key, action) in actions {
-            stack.addArrangedSubview(ScreenshotHUDChrome.makeTextButton(
+        let buttons = actions.map { key, action in
+            ScreenshotHUDChrome.makeTextButton(
                 title: L10n.string(key, language: language),
                 action: action,
                 representedURL: url,
@@ -386,21 +389,45 @@ final class ScreenRecordingHUDController {
                 cornerRadius: actionHeight * 0.5,
                 fixedHeight: actionHeight,
                 horizontalPadding: 11
-            ))
+            )
         }
 
-        ScreenshotHUDChrome.addCircularIconButton(
-            to: stack, symbol: "xmark", titleKey: "notch.dismiss", language: language,
-            diameter: 28, target: self, action: #selector(handleDismissToast)
+        let dismiss = ScreenshotHUDChrome.makeCircularIconButton(
+            symbol: "xmark", tooltip: L10n.string("notch.dismiss", language: language),
+            diameter: actionHeight, target: self, action: #selector(handleDismissToast)
         )
-
+        let screen = NSScreen.screens.first(where: { $0.frame.intersects(anchorRect) }) ?? NSScreen.main
+        let rowWidth = (screen?.visibleFrame.width ?? .greatestFiniteMagnitude) - 24 - 12 - 6
+        let widths = buttons.map { button -> CGFloat in
+            let width = button.intrinsicContentSize.width
+            guard button.action == #selector(handleExportGIF(_:)), let pill = button as? ScreenshotPillButton else { return width }
+            return max(width, pill.width(forTitle: L10n.string("screenshot.recording.exporting_gif", language: language)))
+        }
+        let spacing = status.spacing
+        let totalWidth = status.fittingSize.width + actionHeight + widths.reduce(0, +) + CGFloat(buttons.count + 1) * spacing
+        let wraps = totalWidth > rowWidth
+        let container = ScreenshotHUDChrome.makeDarkHUDContainer(cornerRadius: SaumRadius.panel, isCapsule: !wraps)
+        let stack = ScreenshotHUDChrome.makeStack(orientation: .vertical, alignment: .centerX, spacing: spacing)
+        stack.addArrangedSubview(status)
+        if wraps { status.addArrangedSubview(dismiss) }
+        var row = status
+        var remaining: CGFloat = 0
+        for (button, width) in zip(buttons, widths) {
+            if wraps && remaining < width {
+                row = ScreenshotHUDChrome.makeStack(spacing: spacing)
+                stack.addArrangedSubview(row)
+                remaining = rowWidth
+            }
+            row.addArrangedSubview(button)
+            remaining -= width + spacing
+        }
+        if !wraps { status.addArrangedSubview(dismiss) }
         container.contentContainer.addSubview(stack)
         ScreenshotHUDChrome.pinToEdges(
             stack,
             of: container.contentContainer,
-            insets: NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 6)
+            insets: NSEdgeInsets(top: 6, left: wraps ? 6 : 12, bottom: 6, right: 6)
         )
-        ScreenshotHUDChrome.constrainSize(container, height: 40)
 
         let panel = ScreenshotHUDChrome.presentFloatingPanel(
             containing: container,
@@ -442,7 +469,12 @@ final class ScreenRecordingHUDController {
                 self.elapsedSeconds += now.timeIntervalSince(previous)
             }
             self.lastTickDate = now
-            self.timerLabel?.stringValue = ScreenRecordingConfiguration.formatElapsed(self.elapsedSeconds)
+            guard let label = self.timerLabel else { return }
+            let elapsed = ScreenRecordingConfiguration.formatElapsed(self.elapsedSeconds)
+            guard elapsed != label.stringValue else { return }
+            let grows = elapsed.count > label.stringValue.count
+            label.stringValue = elapsed
+            if grows { self.resizeHUD() }
         }
         timer = source
         source.resume()
@@ -465,10 +497,8 @@ final class ScreenRecordingHUDController {
         if finalizing { savingSpinner?.startAnimation(nil) }
         else { savingSpinner?.stopAnimation(nil) }
         savingLabel?.isHidden = !finalizing
-        if let panel = hudPanel, let content = panel.contentView {
-            content.layoutSubtreeIfNeeded()
-            panel.setFrame(centeredCaptureHUDFrame(panel, fittingSize: content.fittingSize), display: true)
-        }
+        trailingConstraint?.constant = finalizing ? -12 : -6
+        resizeHUD()
         let isPaused = status == .paused
         statusDotView?.layer?.backgroundColor = (isPaused ? NSColor.systemOrange : NSColor.systemRed).cgColor
         statusDotView?.alphaValue = 1.0
@@ -481,6 +511,12 @@ final class ScreenRecordingHUDController {
         ScreenshotHUDChrome.updateIconButton(
             pauseButton, symbol: isPaused ? "play.fill" : "pause.fill", tooltip: pauseLabel
         )
+    }
+
+    private func resizeHUD() {
+        guard let panel = hudPanel, let content = panel.contentView else { return }
+        content.layoutSubtreeIfNeeded()
+        panel.setFrame(centeredCaptureHUDFrame(panel, fittingSize: content.fittingSize), display: true)
     }
 
     private func animateRecordingDot() {
@@ -501,6 +537,7 @@ final class ScreenRecordingHUDController {
         savingSpinner?.stopAnimation(nil)
         savingSpinner = nil
         savingLabel = nil
+        trailingConstraint = nil
         stopElapsedTimer()
         regionFrame.close()
         ScreenshotHUDChrome.closePanel(hudPanel)
@@ -578,9 +615,7 @@ final class ScreenRecordingHUDController {
         sender.isEnabled = false
         if let panel = toastPanel, let content = panel.contentView {
             content.layoutSubtreeIfNeeded()
-            let newSize = content.fittingSize
-            let originX = panel.frame.midX - newSize.width * 0.5
-            panel.setFrame(NSRect(x: originX, y: panel.frame.origin.y, width: newSize.width, height: newSize.height), display: true)
+            panel.setFrame(centeredCaptureHUDFrame(panel, fittingSize: content.fittingSize), display: true)
         }
         gifExportTask = Task { @MainActor [weak self] in
             do {
