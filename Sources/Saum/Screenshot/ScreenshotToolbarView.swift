@@ -53,7 +53,8 @@ final class ScreenshotToolbarView: NSView {
     private let actionSpacer = NSView(frame: .zero)
     private lazy var stackedActionWidth = actionRow.widthAnchor.constraint(equalTo: groups.widthAnchor)
     private let palette = ScreenshotHUDChrome.makeStack(spacing: 4)
-    private let colorMenu = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let colorMenu = ScreenshotToolbarMenu(frame: .zero, pullsDown: false)
+    private let widthMenu = ScreenshotToolbarMenu(frame: .zero, pullsDown: false)
     private var toolDivider: NSView!
     private var widthDivider: NSView!
     private var actionDivider: NSView!
@@ -79,7 +80,6 @@ final class ScreenshotToolbarView: NSView {
     var undoButton: NSButton!
     var redoButton: NSButton!
     var ocrButton: NSButton!
-    private var widthMenu: NSPopUpButton!
 
     init(language: AppLanguage, isStowEnabled: Bool) {
         self.language = language
@@ -134,6 +134,8 @@ final class ScreenshotToolbarView: NSView {
             }
             let btn = makeIconButton(symbolName: symbol, tooltip: title)
             btn.setButtonType(.toggle)
+            btn.layer?.cornerRadius = 13
+            btn.layer?.masksToBounds = true
             btn.target = self
             btn.action = #selector(handleToolTap(_:))
             btn.tag = toolButtons.count
@@ -145,7 +147,11 @@ final class ScreenshotToolbarView: NSView {
         toolRow.addArrangedSubview(toolDivider)
         toolRow.addArrangedSubview(toolOptions)
         toolOptions.addArrangedSubview(palette)
-        colorMenu.controlSize = .small
+        for menu in [colorMenu, widthMenu] {
+            menu.controlSize = .small
+            menu.focusRingType = .none
+            ScreenshotHUDChrome.styleLayer(menu, cornerRadius: SaumRadius.menuItem, borderColor: .white)
+        }
         colorMenu.imagePosition = .imageOnly
         colorMenu.target = self
         colorMenu.action = #selector(handleColorMenu(_:))
@@ -171,8 +177,6 @@ final class ScreenshotToolbarView: NSView {
         widthDivider = makeSeparator()
         toolOptions.addArrangedSubview(widthDivider)
 
-        widthMenu = NSPopUpButton(frame: .zero, pullsDown: false)
-        widthMenu.controlSize = .small
         widthMenu.target = self
         widthMenu.action = #selector(handleWidthMenu(_:))
         toolOptions.addArrangedSubview(widthMenu)
@@ -248,8 +252,9 @@ final class ScreenshotToolbarView: NSView {
         for (kind, button) in toolButtons {
             let active = kind == selectedTool
             button.state = active ? .on : .off
+            (button as? ScreenshotHUDButton)?.showsToolSelection = active
             button.layer?.backgroundColor = active
-                ? NSColor.white.withAlphaComponent(highContrast ? 0.32 : 0.20).cgColor
+                ? NSColor.white.withAlphaComponent(highContrast ? 0.28 : 0.14).cgColor
                 : NSColor.clear.cgColor
             button.contentTintColor = active || highContrast ? .white : NSColor.white.withAlphaComponent(0.84)
         }
@@ -487,12 +492,9 @@ final class ScreenshotToolbarView: NSView {
     }
 
     func makeSeparator() -> NSView {
-        let sep = NSView(frame: .zero)
-        sep.wantsLayer = true
-        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        sep.layer?.backgroundColor = NSColor.white.withAlphaComponent(contrast ? 0.5 : 0.18).cgColor
+        let sep = ScreenshotToolbarDivider(frame: .zero)
         sep.translatesAutoresizingMaskIntoConstraints = false
-        ScreenshotHUDChrome.constrainSize(sep, width: 1, height: 18)
+        ScreenshotHUDChrome.constrainSize(sep, width: 1, height: 16)
         return sep
     }
 
@@ -526,4 +528,16 @@ final class ScreenshotToolbarView: NSView {
     @objc func handleRecord() { onRecord?() }
     @objc func handleCancel() { onCancel?() }
     @objc func handleDone() { onDone?() }
+}
+
+/// Keep the same stack footprint in both orientations, with softer ends near the glass rim.
+@MainActor
+private final class ScreenshotToolbarDivider: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let end = NSColor.white.withAlphaComponent(contrast ? 0.38 : 0.09)
+        let middle = NSColor.white.withAlphaComponent(contrast ? 0.65 : 0.28)
+        let gradient: NSGradient? = NSGradient(colors: [end, middle, end])
+        gradient?.draw(in: bounds, angle: 90)
+    }
 }

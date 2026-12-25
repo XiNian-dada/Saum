@@ -8,6 +8,7 @@ struct MenuBarAppearanceView: View {
     @Bindable var state: AppState
     @Environment(\.displayScale) private var displayScale
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let icons = state.prefs.menuBarIcons
@@ -16,15 +17,20 @@ struct MenuBarAppearanceView: View {
         Section {
             ViewThatFits(in: .horizontal) {
                 previewStrip(samples)
-                VStack(spacing: 4) {
+                VStack(spacing: SaumSpace.sm) {
                     previewStrip(Array(samples.prefix(4)))
                     Divider()
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, SaumSpace.md)
                     previewStrip(Array(samples.dropFirst(4)))
                 }
+                .fixedSize(horizontal: true, vertical: false)
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, SaumSpace.md)
+            .background { MenuBarPreviewSurface() }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
+            .padding(.vertical, SaumSpace.xs)
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel(samples.map {
                 state.t($0.metric.titleKey) + " " + state.t(icons[$0.metric].titleKey) + " " + $0.text
             }.joined(separator: ", "))
@@ -35,7 +41,7 @@ struct MenuBarAppearanceView: View {
                 Spacer()
                 Text(state.t("settings.appearance.example"))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(contrast == .increased ? Color.primary : Color.secondary)
             }
         }
 
@@ -53,6 +59,8 @@ struct MenuBarAppearanceView: View {
                     state.prefs.menuBarIcons = .init()
                 }
                 .fixedSize()
+                .padding(.trailing, SaumSpace.sm)
+                .padding(.vertical, SaumSpace.sm)
                 .accessibilityIdentifier("appearance.reset")
                 .disabled(icons == .init())
                 .settingsAnchor("settings.appearance.reset")
@@ -63,14 +71,18 @@ struct MenuBarAppearanceView: View {
     }
 
     private func previewStrip(_ items: [MenuBarRenderer.MetricItem]) -> some View {
-        let appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
+        let dark = colorScheme == .dark
+        let name: NSAppearance.Name = contrast == .increased
+            ? (dark ? .accessibilityHighContrastDarkAqua : .accessibilityHighContrastAqua)
+            : (dark ? .darkAqua : .aqua)
         return Image(nsImage: MenuBarRenderer.render(
             statusSymbol: nil,
             tone: .monochrome,
             items: items,
-            appearance: appearance,
+            appearance: NSAppearance(named: name),
             scale: displayScale
         ))
+        .interpolation(.none)
         .fixedSize()
     }
 
@@ -78,6 +90,40 @@ struct MenuBarAppearanceView: View {
         let selection = Binding(get: { state.prefs.menuBarIcons[metric] }, set: { state.prefs.menuBarIcons[metric] = $0 })
         IconMenu(metric: metric, language: state.language, selection: selection, scale: displayScale)
             .frame(width: 220, height: 26)
+    }
+}
+
+/// Shared backing for the rendered specimens and the live AppKit status button.
+/// Keep the material and its single-pixel rim behind the image at its native scale.
+struct MenuBarPreviewSurface: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        let strip = RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
+        let dark = colorScheme == .dark
+        let pixel = 1 / max(1, displayScale)
+        ZStack {
+            if reduceTransparency || contrast == .increased {
+                strip.fill(Color(nsColor: .controlBackgroundColor))
+                strip.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.65 : 0.2), lineWidth: SaumStroke.regular)
+            } else {
+                strip.fill(.regularMaterial)
+                strip.fill(LinearGradient(
+                    colors: [.white.opacity(dark ? 0.10 : 0.46), .white.opacity(dark ? 0.03 : 0.12), .black.opacity(0.035)],
+                    startPoint: .top, endPoint: .bottom
+                ))
+                strip.strokeBorder(Color.primary.opacity(dark ? 0.12 : 0.16), lineWidth: pixel)
+                strip.inset(by: pixel).strokeBorder(
+                    LinearGradient(colors: [.white.opacity(dark ? 0.28 : 0.90), .clear], startPoint: .top, endPoint: .center),
+                    lineWidth: pixel
+                )
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -101,14 +147,14 @@ private struct RestoreIconsButton: NSViewRepresentable {
     func makeNSView(context: Context) -> NSButton {
         let button = NSButton(title: title, target: context.coordinator, action: #selector(Coordinator.restore(_:)))
         button.bezelStyle = .rounded
-        button.controlSize = .small
+        button.controlSize = .regular
         button.setAccessibilityIdentifier("appearance.reset")
         return button
     }
 
     func updateNSView(_ button: NSButton, context: Context) {
         context.coordinator.reset = reset
-        button.title = title
+        if button.title != title { button.title = title }
         button.isEnabled = isEnabled
     }
 }

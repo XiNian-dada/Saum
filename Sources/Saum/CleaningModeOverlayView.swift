@@ -25,7 +25,7 @@ struct CleaningModeOverlayView: View {
     }
 
     var body: some View {
-        let card = RoundedRectangle(cornerRadius: SaumRadius.card, style: .continuous)
+        let card = RoundedRectangle(cornerRadius: SaumRadius.panel, style: .continuous)
         let title = text("cleaning.title")
         let hint = text("cleaning.unlock_hint")
         let emergency = text("cleaning.emergency_hint")
@@ -37,23 +37,23 @@ struct CleaningModeOverlayView: View {
                 .accessibilityHidden(state.isVisible)
             VStack(spacing: 16) {
                 UnlockPrompt(state: state, title: title, hint: hint)
-                Text(emergency)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(NotchInk.primary)
-                if state.lockLevel == .screenAndLocalLock {
-                    Text(text("cleaning.local_detail"))
-                        .font(.callout)
-                        .foregroundStyle(isHighContrast ? NotchInk.primary : NotchInk.secondary)
+                Divider()
+                VStack(spacing: SaumSpace.sm) {
+                    Text(emergency)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(NotchInk.primary)
+                    if state.lockLevel == .screenAndLocalLock {
+                        Text(text("cleaning.local_detail"))
+                            .font(.callout)
+                            .foregroundStyle(isHighContrast ? NotchInk.primary : NotchInk.secondary)
+                    }
                 }
             }
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
             .padding(24)
             .frame(maxWidth: 420)
-            .background(Color(white: 0.05), in: card)
-            .overlay {
-                card.strokeBorder(Color.white.opacity(isHighContrast ? 0.48 : 0.16), lineWidth: SaumStroke.regular)
-            }
+            .background { ObsidianSurface(shape: card) }
             .padding(.horizontal, 16)
             .accessibilityHidden(!state.isVisible)
             .opacity(state.isVisible ? 1 : 0)
@@ -61,6 +61,36 @@ struct CleaningModeOverlayView: View {
         }
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
+    }
+
+    // Light only the two surfaces over the black shield. Never sample the desktop behind it.
+    private struct ObsidianSurface<S: InsettableShape>: View {
+        let shape: S
+        @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+        @Environment(\.colorSchemeContrast) private var contrast
+
+        var body: some View {
+            if reduceTransparency || contrast == .increased {
+                shape.fill(Color(white: 0.065))
+                    .overlay {
+                        shape.strokeBorder(Color.white.opacity(contrast == .increased ? 0.60 : 0.24), lineWidth: SaumStroke.regular)
+                    }
+            } else {
+                shape.fill(LinearGradient(
+                    colors: [.white.opacity(0.12), NotchSurface.cardFill, NotchSurface.wellFill],
+                    startPoint: .top, endPoint: .bottom
+                ))
+                .overlay {
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [.white.opacity(0.34), .white.opacity(0.10), .white.opacity(0.16)],
+                            startPoint: .top, endPoint: .bottom
+                        ),
+                        lineWidth: SaumStroke.regular
+                    )
+                }
+            }
+        }
     }
 
     // Keep timer-driven progress observations out of the card and its emergency instructions.
@@ -76,27 +106,27 @@ struct CleaningModeOverlayView: View {
             let percentage = (progress * 100).rounded(.down) / 100
             let progressText = Text(percentage, format: .percent.precision(.fractionLength(0)))
             let highContrast = contrast == .increased
-            let stroke = highContrast ? SaumStroke.ring : SaumStroke.glyph
             VStack(spacing: 8) {
                 ZStack {
-                    Circle().stroke(Color.white.opacity(highContrast ? 0.44 : 0.36), lineWidth: stroke)
+                    ObsidianSurface(shape: Circle())
+                        .padding(SaumSpace.sm)
+                    Circle().strokeBorder(Color.white.opacity(highContrast ? 0.44 : 0.24), lineWidth: SaumStroke.ring)
                     if reduceMotion && state.isHolding {
                         progressText
                             .font(.callout.weight(.semibold))
                             .monospacedDigit()
                     } else {
                         if progress > 0 {
-                            Circle()
-                                .trim(from: 0, to: progress)
-                                .stroke(style: StrokeStyle(lineWidth: stroke, lineCap: .round))
+                            progressRing(progress)
                                 .rotationEffect(.degrees(-90))
                         }
                         // A hold can still be cancelled. Only the controller confirms unlock by dismissing the overlay.
                         Image(systemName: "lock.fill")
-                            .font(.title3.weight(.medium))
+                            .font(.title2.weight(.medium))
                     }
                 }
-                .frame(width: 48, height: 48)
+                .frame(width: 60, height: 60)
+                .padding(.bottom, SaumSpace.xs)
                 .accessibilityHidden(true)
                 Text(title)
                     .font(.title2.weight(.semibold))
@@ -108,6 +138,24 @@ struct CleaningModeOverlayView: View {
                     .accessibilityValue(state.isHolding ? progressText : Text(verbatim: ""))
             }
             .foregroundStyle(NotchInk.primary)
+        }
+
+        @ViewBuilder
+        private func progressRing(_ progress: Double) -> some View {
+            // Rotate a continuous full turn with the leading cap, including the pixels beyond the trim.
+            let tail = contrast == .increased ? Color.white : Color.white.opacity(0.58)
+            let light = AngularGradient(
+                colors: [.white, tail, .white], center: .center, angle: .degrees(360 * progress)
+            )
+            if progress == 1 {
+                // Close the path at noon without overlapping two round caps.
+                Circle().strokeBorder(light, lineWidth: SaumStroke.ring)
+            } else {
+                Circle()
+                    .inset(by: SaumStroke.ring / 2)
+                    .trim(from: 0, to: progress)
+                    .stroke(light, style: StrokeStyle(lineWidth: SaumStroke.ring, lineCap: .round))
+            }
         }
     }
 

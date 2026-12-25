@@ -23,11 +23,13 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         let contentInset: CGFloat = 14
         let textHeightAllowance: CGFloat = 100
+        let textFont = NSFont.systemFont(ofSize: 13)
+        let scrollerWidth = NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
         var size = NSSize(width: min(400, visible.width - 24), height: 0)
         let measuredTextHeight = (result.combinedText as NSString).boundingRect(
-            with: NSSize(width: size.width - 36, height: .greatestFiniteMagnitude),
+            with: NSSize(width: size.width - 2 * contentInset - scrollerWidth, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: NSFont.systemFont(ofSize: 13)]
+            attributes: [.font: textFont]
         ).height
         size.height = min(min(300, visible.height - 24), max(154, ceil(measuredTextHeight) + textHeightAllowance))
         let origin = CGPoint(
@@ -49,18 +51,17 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         surface.frame = NSRect(origin: .zero, size: size)
         let content = surface.contentContainer
 
-        let header = ScreenshotHUDChrome.makeStack(spacing: 6)
+        let header = ScreenshotHUDChrome.makeStack(alignment: .firstBaseline, spacing: 8)
         let titleLabel = ScreenshotHUDChrome.makeLabel(
             L10n.string("screenshot.ocr.result", language: language),
-            font: .systemFont(ofSize: 12, weight: .semibold),
-            color: .white.withAlphaComponent(0.88)
+            font: .systemFont(ofSize: 13, weight: .semibold)
         )
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let countLabel = ScreenshotHUDChrome.makeLabel(
             "",
-            font: .monospacedDigitSystemFont(ofSize: 11, weight: .regular),
-            color: .white.withAlphaComponent(highContrast ? 1 : 0.74)
+            font: .monospacedDigitSystemFont(ofSize: 11, weight: .medium),
+            color: .white.withAlphaComponent(highContrast ? 1 : 0.78)
         )
         countLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         self.countLabel = countLabel
@@ -79,18 +80,35 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         closeButton.contentTintColor = .white.withAlphaComponent(highContrast ? 1 : 0.84)
         content.addSubview(closeButton)
 
+        // Place the inset surface behind the scroll view so the glyphs stay on the header and button axis.
+        let well = NSView()
+        well.translatesAutoresizingMaskIntoConstraints = false
+        let hairline = 1 / (screen?.backingScaleFactor ?? 2)
+        ScreenshotHUDChrome.styleLayer(
+            well,
+            cornerRadius: SaumRadius.tile,
+            backgroundColor: .black.withAlphaComponent(highContrast ? 0.26 : 0.15),
+            borderColor: .white.withAlphaComponent(highContrast ? 0.46 : 0.13),
+            borderWidth: highContrast ? SaumStroke.increased : hairline
+        )
+        content.addSubview(well)
+
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+        scroll.focusRingType = .none
         scroll.drawsBackground = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
         let text = NSTextView(frame: CGRect(x: 0, y: 0, width: size.width - 2 * contentInset, height: max(48, size.height - textHeightAllowance)))
         text.isEditable = true
         text.isSelectable = true
         text.isRichText = false
+        text.focusRingType = .none
         text.drawsBackground = false
         text.textColor = .white
         text.insertionPointColor = .white
-        text.font = .systemFont(ofSize: 13)
+        text.font = textFont
         text.textContainerInset = NSSize(width: 0, height: 4)
         text.textContainer?.lineFragmentPadding = 0
         text.autoresizingMask = [.width]
@@ -102,15 +120,15 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         scroll.documentView = text
         content.addSubview(scroll)
 
-        let actions = NSStackView()
-        actions.spacing = 8
-        actions.translatesAutoresizingMaskIntoConstraints = false
+        let actions = ScreenshotHUDChrome.makeStack(spacing: 8)
+        let actionHeight: CGFloat = 28
         let copyButton = ScreenshotPillButton(
             title: L10n.string("screenshot.ocr.copy_all", language: language),
             symbolName: "doc.on.doc.fill",
             backgroundColor: .controlAccentColor,
-            cornerRadius: SaumRadius.control,
-            fixedHeight: 26
+            cornerRadius: actionHeight / 2,
+            horizontalPadding: 12,
+            fixedHeight: actionHeight
         )
         copyButton.target = self
         copyButton.action = #selector(copyAndClose)
@@ -120,32 +138,34 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         let openButton = ScreenshotPillButton(
             title: L10n.string("screenshot.ocr.open_url", language: language),
             symbolName: "arrow.up.right.square",
-            backgroundColor: NSColor.white.withAlphaComponent(0.14),
-            cornerRadius: SaumRadius.control,
-            fixedHeight: 26
+            backgroundColor: NSColor.white.withAlphaComponent(highContrast ? 0.20 : 0.10),
+            cornerRadius: actionHeight / 2,
+            horizontalPadding: 12,
+            fixedHeight: actionHeight
         )
         openButton.target = self
         openButton.action = #selector(openURL)
         self.openButton = openButton
         actions.addArrangedSubview(openButton)
 
-        // Reserve the widest copy state so selecting text never squeezes the URL action.
-        let copyWidths = ["screenshot.ocr.copy_all", "screenshot.ocr.copy_selected", "footer.copied", "clipboard.preview.copy_failed"].map {
-            copyButton.width(forTitle: L10n.string($0, language: language))
+        // Keep the URL action under the pointer across selection and copy feedback changes.
+        let copyStates = [
+            ("screenshot.ocr.copy_all", "doc.on.doc.fill"), ("screenshot.ocr.copy_selected", "doc.on.doc.fill"),
+            ("footer.copied", "checkmark"), ("clipboard.preview.copy_failed", "exclamationmark.triangle")
+        ]
+        let copyWidths = copyStates.map { key, symbol in
+            copyButton.width(forTitle: L10n.string(key, language: language), symbol: symbol)
         }
-        availableOpenWidth = size.width - 2 * contentInset - actions.spacing - (copyWidths.max() ?? copyButton.intrinsicContentSize.width)
+        let copyWidth = copyWidths.max() ?? copyButton.intrinsicContentSize.width
+        copyButton.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        copyButton.widthAnchor.constraint(greaterThanOrEqualToConstant: copyWidth).isActive = true
+        availableOpenWidth = size.width - 2 * contentInset - actions.spacing - copyWidth
         if openButton.intrinsicContentSize.width > availableOpenWidth {
             actions.orientation = .vertical
             actions.alignment = .leading
             availableOpenWidth = size.width - 2 * contentInset
         }
-        let separator = NSView()
-        separator.wantsLayer = true
-        separator.layer?.backgroundColor = NSColor.white.withAlphaComponent(highContrast ? 0.5 : 0.18).cgColor
-        separator.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(separator)
         let controlInset: CGFloat = 8
-        let separatorHeight = 1 / (screen?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
         content.addSubview(actions)
         NSLayoutConstraint.activate([
             header.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: contentInset),
@@ -155,12 +175,12 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
             closeButton.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -controlInset),
             scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: contentInset),
             scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -contentInset),
-            scroll.topAnchor.constraint(equalTo: content.topAnchor, constant: 38),
-            scroll.bottomAnchor.constraint(equalTo: separator.topAnchor, constant: -4),
-            separator.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: contentInset),
-            separator.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -contentInset),
-            separator.bottomAnchor.constraint(equalTo: actions.topAnchor, constant: -8),
-            separator.heightAnchor.constraint(equalToConstant: separatorHeight),
+            scroll.topAnchor.constraint(equalTo: closeButton.bottomAnchor, constant: 8),
+            scroll.bottomAnchor.constraint(equalTo: actions.topAnchor, constant: -12),
+            well.leadingAnchor.constraint(equalTo: scroll.leadingAnchor, constant: -8),
+            well.trailingAnchor.constraint(equalTo: scroll.trailingAnchor, constant: 8),
+            well.topAnchor.constraint(equalTo: scroll.topAnchor, constant: -2),
+            well.bottomAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 2),
             actions.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: contentInset),
             actions.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -10),
             actions.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -contentInset)

@@ -74,16 +74,41 @@ struct OnboardingView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
+    // A background keeps the emblem's measured size stable on the compact permissions page.
+    @ViewBuilder
+    private func emblemAura(size: CGFloat) -> some View {
+        if !reduceTransparency && colorSchemeContrast != .increased {
+            let accent = Color.accentColor
+            let peak = colorScheme == .dark ? 0.18 : 0.09
+            RadialGradient(
+                colors: [accent.opacity(peak), accent.opacity(peak * 0.64), accent.opacity(peak * 0.28), accent.opacity(peak * 0.07), accent.opacity(0)],
+                center: .center,
+                startRadius: size * 0.24,
+                endRadius: size
+            )
+            .frame(width: size * 2, height: size * 2)
+            .scaleEffect(x: 1.32, y: 0.72)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
     // MARK: - Step 1: Welcome
 
     var welcomeStep: some View {
-        VStack(spacing: 18) {
-            Spacer(minLength: 0)
-            appIcon(size: 82)
-            pageHeading(title: state.t("welcome.title"), subtitle: state.t("welcome.subtitle"))
-            WelcomeExperienceView(state: state, model: model)
-                .padding(.top, 6)
-            Spacer(minLength: 0)
+        // Keep one live status button and one set of shortcut recorders as localized text wraps.
+        GeometryReader { viewport in
+            ScrollView {
+                VStack(spacing: 18) {
+                    appIcon(size: 82)
+                    pageHeading(title: state.t("welcome.title"), subtitle: state.t("welcome.subtitle"))
+                    WelcomeExperienceView(state: state, model: model)
+                        .padding(.top, 6)
+                }
+                .padding(.vertical, 20)
+                .frame(maxWidth: .infinity, minHeight: viewport.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
         }
     }
 
@@ -102,17 +127,7 @@ struct OnboardingView: View {
         VStack(spacing: spacing) {
             Spacer(minLength: 8)
 
-            let emblem = RoundedRectangle(cornerRadius: SaumRadius.card, style: .continuous)
-            let highContrast = colorSchemeContrast == .increased
-            Image(systemName: "hand.raised.fill")
-                .font(.largeTitle.weight(.semibold))
-                .foregroundStyle(highContrast ? Color.primary : Color.accentColor)
-                .frame(width: 64, height: 64)
-                .background(emblem.fill(Color.accentColor.opacity(0.14)))
-                .overlay {
-                    emblem.strokeBorder(Color.accentColor.opacity(highContrast ? 0.65 : 0.22), lineWidth: 1)
-                }
-                .accessibilityHidden(true)
+            permissionsEmblem
 
             pageHeading(title: state.t("onboarding.permissions.title"), subtitle: state.t("onboarding.permissions.subtitle"))
 
@@ -162,6 +177,29 @@ struct OnboardingView: View {
         .padding(.horizontal, 32)
     }
 
+    private var permissionsEmblem: some View {
+        let size: CGFloat = 64
+        let shape = RoundedRectangle(cornerRadius: SaumRadius.card, style: .continuous)
+        let highContrast = colorSchemeContrast == .increased
+        let ink = highContrast ? Color.primary : Color.accentColor
+        return Image(systemName: "hand.raised.fill")
+            .font(.largeTitle.weight(.semibold))
+            .foregroundStyle(ink)
+            .frame(width: size, height: size)
+            .background {
+                if reduceTransparency || highContrast {
+                    shape.fill(Color(nsColor: .controlBackgroundColor))
+                } else {
+                    shape.fill(LinearGradient(colors: [ink.opacity(0.08), ink.opacity(0.16)], startPoint: .top, endPoint: .bottom))
+                }
+            }
+            .overlay {
+                shape.strokeBorder(ink.opacity(highContrast ? 0.65 : 0.22), lineWidth: SaumStroke.regular)
+            }
+            .background { emblemAura(size: size) }
+            .accessibilityHidden(true)
+    }
+
     var accessibilityReason: String {
         var reasons: [String] = []
         if state.prefs.menuBarShelfMode == .bartenderBar { reasons.append(state.t("settings.shelf.perm.accessibility.subtitle")) }
@@ -180,14 +218,16 @@ struct OnboardingView: View {
         actionTitle: String,
         action: @escaping () -> Void
     ) -> some View {
-        HStack(alignment: .center, spacing: 12) {
+        let highContrast = colorSchemeContrast == .increased
+        let tint = granted ? SaumPalette.normal : Color.accentColor
+        return HStack(alignment: .center, spacing: 12) {
             Image(systemName: symbol)
                 .font(.body.weight(.semibold))
-                .foregroundStyle(granted ? SaumPalette.normal : Color.accentColor)
+                .foregroundStyle(highContrast ? Color.primary : tint)
                 .frame(width: 30, height: 30)
                 .background(
                     RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
-                        .fill((granted ? SaumPalette.normal : Color.accentColor).opacity(0.12))
+                        .fill(tint.opacity(0.12))
                 )
                 .accessibilityHidden(true)
 
@@ -200,7 +240,7 @@ struct OnboardingView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
 
-            // Keep the action's width on grant so the explanation and the following rows stay put.
+            // Either translation can be wider. Reserve both widths before a grant changes the row.
             ZStack(alignment: .trailing) {
                 Button(actionTitle, action: action)
                     .buttonStyle(.bordered)
@@ -209,20 +249,21 @@ struct OnboardingView: View {
                     .allowsHitTesting(!granted)
                     .accessibilityHidden(granted)
                     .opacity(granted ? 0 : 1)
-                if granted {
-                    HStack(spacing: 4) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(SaumPalette.normal)
-                            .accessibilityHidden(true)
-                        Text(state.t("settings.shelf.perm.granted"))
-                            .foregroundStyle(.primary)
-                    }
-                    .font(.subheadline.weight(.medium))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(SaumPalette.normal.opacity(0.12), in: Capsule())
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(highContrast ? Color.primary : SaumPalette.normal)
+                        .accessibilityHidden(true)
+                    Text(state.t("settings.shelf.perm.granted"))
+                        .foregroundStyle(.primary)
                 }
+                .font(.subheadline.weight(.medium))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(SaumPalette.normal.opacity(0.12), in: Capsule())
+                .allowsHitTesting(false)
+                .accessibilityHidden(!granted)
+                .scaleEffect(reduceMotion || granted ? 1 : 0.94)
+                .opacity(granted ? 1 : 0)
             }
             .fixedSize()
             .animation(SaumMotion.adaptive(SaumMotion.snappy, reduceMotion: reduceMotion), value: granted)
@@ -241,7 +282,7 @@ struct OnboardingView: View {
 
     private var readyPage: some View {
         VStack(spacing: 0) {
-            Spacer(minLength: 14)
+            Spacer(minLength: 20)
 
             appIcon(size: 84, ready: model.readyBadgePopped)
 
@@ -268,6 +309,7 @@ struct OnboardingView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                             } else {
                                 secondaryText(state.t("onboarding.ready.login_hint"))
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -354,13 +396,16 @@ struct OnboardingView: View {
             .interpolation(.high)
             .aspectRatio(contentMode: .fit)
             .frame(width: size, height: size)
+            .background { emblemAura(size: size) }
             .overlay(alignment: .bottomTrailing) {
                 if ready {
                     Image(systemName: "checkmark.circle.fill")
+                        .resizable()
                         .symbolRenderingMode(.palette)
-                        .font(.title.weight(.semibold))
+                        .scaledToFit()
                         .foregroundStyle(.black, SaumPalette.normal)
-                        .frame(width: 26, height: 26)
+                        .frame(width: 24, height: 24)
+                        .padding(2)
                         .background(Color(nsColor: .windowBackgroundColor), in: Circle())
                 }
             }

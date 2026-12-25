@@ -12,8 +12,6 @@ struct ClipboardPanelListView: View {
     let query: String
     let isSearching: Bool
     let willAutoPaste: Bool
-    let paneFill: Color
-    let paneStroke: Color
     let isHighContrast: Bool
     @Binding var selectedID: UUID?
     let onRowSelected: (UUID) -> Void
@@ -87,6 +85,7 @@ struct ClipboardPanelListView: View {
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
+                    .clipboardFocus(in: RoundedRectangle(cornerRadius: ClipboardPanelMetrics.paneRadius, style: .continuous))
                     .contentMargins(.top, 3, for: .scrollContent)
                     .contentMargins(.bottom, 2, for: .scrollContent)
                     .onChange(of: selectedID) { _, nextID in
@@ -97,12 +96,7 @@ struct ClipboardPanelListView: View {
         }
         .frame(width: ClipboardPanelMetrics.listWidth)
         .frame(maxHeight: .infinity)
-        .background(paneFill, in: RoundedRectangle(cornerRadius: ClipboardPanelMetrics.paneRadius, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: ClipboardPanelMetrics.paneRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: ClipboardPanelMetrics.paneRadius, style: .continuous)
-                .strokeBorder(paneStroke, lineWidth: isHighContrast ? SaumStroke.increased : SaumStroke.hairline)
-        )
+        .modifier(ClipboardPane())
     }
 
     @ViewBuilder
@@ -175,19 +169,22 @@ struct ClipboardItemRowView: View {
     let index: Int
     let isSelected: Bool
     let isHighContrast: Bool
+    @Environment(\.displayScale) private var scale
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let ink = Color(nsColor: .alternateSelectedControlTextColor)
-        let detail = isSelected ? ink.opacity(isHighContrast ? 1 : 0.94) : ClipboardPanelMetrics.detailText(highContrast: isHighContrast)
+        let detail = isSelected ? ink : ClipboardPanelMetrics.detailText(highContrast: isHighContrast)
+        let badgeTint = scheme == .light ? Color.black : ink
         let rowShape = RoundedRectangle(cornerRadius: ClipboardPanelMetrics.rowRadius, style: .continuous)
 
         HStack(spacing: 8) {
             leadingSlot(ink: ink, detail: detail)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(appState.t(item.kind.localizationKey))
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: SaumSpace.xxs) {
                 Text(rowTitle)
-                    .font(.callout)
+                    .font(.callout.weight(.medium))
                     .foregroundStyle(isSelected ? ink : Color.primary)
                     .monospacedDigit()
                     .lineLimit(1)
@@ -197,7 +194,7 @@ struct ClipboardItemRowView: View {
                     .monospacedDigit()
                     .lineLimit(1)
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
             if item.isPinned || index < 9 {
                 HStack(spacing: SaumSpace.xs) {
                     if item.isPinned {
@@ -206,22 +203,36 @@ struct ClipboardItemRowView: View {
                             .accessibilityLabel(appState.t("clipboard.filter.pinned"))
                     }
                     if index < 9 {
+                        let badge = RoundedRectangle(cornerRadius: SaumRadius.chip, style: .continuous)
                         Text("⌘\(index + 1)")
-                            .font(.footnote.monospaced())
+                            .font(.footnote.weight(.medium))
+                            .monospacedDigit()
+                            .frame(minWidth: 30, minHeight: 18)
+                            .background((isSelected ? badgeTint : Color.primary).opacity(isSelected ? 0.12 : 0.055), in: badge)
+                            .overlay {
+                                badge.strokeBorder(detail.opacity(isHighContrast ? 0.6 : 0.20), lineWidth: 1 / scale)
+                            }
                     }
                 }
                 .foregroundStyle(detail)
                 .fixedSize()
             }
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 4)
-        .frame(minHeight: 36)
+        .padding(.horizontal, SaumSpace.sm)
+        .padding(.vertical, 5)
+        .frame(minHeight: 40)
         .background {
             if isSelected {
                 rowShape.fill(Color(nsColor: .selectedContentBackgroundColor))
                 if isHighContrast {
                     rowShape.strokeBorder(ink, lineWidth: SaumStroke.increased)
+                } else {
+                    let top = scheme == .light ? Color.black.opacity(0.08) : Color.white.opacity(0.07)
+                    rowShape.fill(LinearGradient(colors: [top, .black.opacity(0.12)], startPoint: .top, endPoint: .bottom))
+                    rowShape.strokeBorder(
+                        LinearGradient(colors: [.white.opacity(0.32), .black.opacity(0.15)], startPoint: .top, endPoint: .bottom),
+                        lineWidth: 1 / scale
+                    )
                 }
             } else {
                 HoverHighlightBackdrop(cornerRadius: ClipboardPanelMetrics.rowRadius)
@@ -238,11 +249,12 @@ struct ClipboardItemRowView: View {
             ClipboardThumbnail(monitor: monitor, item: item, isLargePreview: false)
                 .frame(width: slotSize, height: slotSize)
         } else if item.kind == .color, let hex = item.colorHex {
+            let border = ClipboardPanelMetrics.swatchBorder(scheme: scheme, highContrast: isHighContrast)
             ZStack {
                 slotShape.fill(isSelected ? ink.opacity(0.16) : Color.primary.opacity(0.055))
                 Circle()
                     .fill(ClipboardColorParser.swatchColor(fromHex: hex))
-                    .overlay(Circle().strokeBorder(ClipboardPanelMetrics.swatchBorder(highContrast: isHighContrast), lineWidth: SaumStroke.regular))
+                    .overlay(Circle().strokeBorder(border, lineWidth: SaumStroke.regular))
                     .frame(width: 18, height: 18)
             }
             .frame(width: slotSize, height: slotSize)

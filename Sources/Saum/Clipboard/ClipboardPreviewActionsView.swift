@@ -29,6 +29,63 @@ struct ClipboardQuickLookView: NSViewRepresentable {
     }
 }
 
+private extension ClipboardItem {
+    var previewPixelColor: PickedPixelColor? {
+        guard kind == .color, let colorHex, let rgb = ClipboardColorParser.rgbComponents(fromHex: colorHex) else { return nil }
+        return PickedPixelColor(r: rgb.r, g: rgb.g, b: rgb.b)
+    }
+}
+
+/// Keep the native text view mounted when arrowing between colors and other text.
+struct ClipboardColorPreview: ViewModifier {
+    let item: ClipboardItem
+    let monitor: ClipboardMonitor
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.displayScale) private var scale
+    @ScaledMetric(relativeTo: .callout) private var valueHeight: CGFloat = 24
+
+    func body(content: Content) -> some View {
+        let color = item.previewPixelColor
+        let valueLine = max(22, valueHeight)
+        VStack(alignment: .leading, spacing: 0) {
+            if let color {
+                sample(color)
+                    .accessibilityLabel(color.hexString)
+                    .modifier(ClipboardDragModifier(item: item, monitor: monitor))
+                    .padding(.bottom, SaumSpace.md)
+            }
+            content.frame(minHeight: color == nil ? 0 : valueLine, maxHeight: color == nil ? .infinity : valueLine)
+            if let color {
+                let isHex = item.previewText.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#")
+                Text(isHex ? color.rgbString : color.hexString)
+                    .font(.footnote.monospaced())
+                    .foregroundStyle(ClipboardPanelMetrics.detailText(highContrast: contrast == .increased))
+            }
+        }
+    }
+
+    private func sample(_ color: PickedPixelColor) -> some View {
+        let frame = RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous)
+        let chip = RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
+        let highContrast = contrast == .increased
+        let border = ClipboardPanelMetrics.swatchBorder(scheme: scheme, highContrast: highContrast)
+        let fill = Color(.sRGB, red: Double(color.r) / 255, green: Double(color.g) / 255, blue: Double(color.b) / 255)
+        return chip.fill(fill)
+            .overlay {
+                chip.strokeBorder(border, lineWidth: highContrast ? SaumStroke.increased : 1 / scale)
+            }
+            .padding(SaumSpace.xs)
+            .background(Color.primary.opacity(0.08), in: frame)
+            .overlay {
+                frame.strokeBorder(
+                    LinearGradient(colors: [.white.opacity(0.40), .black.opacity(0.16)], startPoint: .top, endPoint: .bottom),
+                    lineWidth: 1 / scale
+                )
+            }
+    }
+}
+
 /// Architecture: provides item-specific actions while detached work is guarded by the current item identity.
 /// Lifecycle: invalidate asynchronous actions when the selected clipboard item changes.
 /// Troubleshooting: report pasteboard failure separately from a successful action or transform.
@@ -84,16 +141,7 @@ struct ClipboardPreviewActionsView<PrimaryAction: View, LeadingActions: View, Tr
                     .font(.footnote)
                     .foregroundStyle(ClipboardPanelMetrics.detailText(highContrast: contrast == .increased))
             }
-            if let color = pickedColor, let hex = item.colorHex {
-                RoundedRectangle(cornerRadius: SaumRadius.control, style: .continuous)
-                    .fill(Color(.sRGB, red: Double(color.r) / 255, green: Double(color.g) / 255, blue: Double(color.b) / 255, opacity: 1))
-                    .frame(height: 32)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: SaumRadius.control, style: .continuous)
-                            .strokeBorder(ClipboardPanelMetrics.swatchBorder(highContrast: contrast == .increased), lineWidth: SaumStroke.regular)
-                    }
-                    .accessibilityLabel(hex)
-            }
+            Divider()
             HStack(spacing: 8) {
                 if isRecognizing || isTransforming {
                     ProgressView().controlSize(.small)
@@ -117,16 +165,22 @@ struct ClipboardPreviewActionsView<PrimaryAction: View, LeadingActions: View, Tr
                 }
                 .menuStyle(.button)
                 .menuIndicator(.hidden)
+                .saumGlassButton()
+                .buttonBorderShape(.capsule)
                 .controlSize(.regular)
                 .fixedSize()
+                .clipboardFocus(in: Capsule())
                 .help(L10n.string("footer.more", language: language))
                 .accessibilityLabel(L10n.string("footer.more", language: language))
                 primaryAction()
-                    .buttonStyle(.borderedProminent)
+                    .saumGlassButton(prominent: true)
+                    .buttonBorderShape(.capsule)
                     .controlSize(.regular)
                     .fixedSize()
+                    .clipboardFocus(in: Capsule(), prominent: true)
             }
-            .animation(SaumMotion.adaptive(SaumMotion.gentle, reduceMotion: reduceMotion), value: feedbackKey)
+            .frame(minHeight: 30)
+            .animation(reduceMotion ? nil : SaumMotion.quickFade, value: feedbackKey)
         }
         .task(id: item.id) {
             let itemID = item.id
@@ -198,11 +252,6 @@ struct ClipboardPreviewActionsView<PrimaryAction: View, LeadingActions: View, Tr
         }
     }
 
-    private var pickedColor: PickedPixelColor? {
-        guard item.kind == .color, let hex = item.colorHex, let rgb = ClipboardColorParser.rgbComponents(fromHex: hex) else { return nil }
-        return PickedPixelColor(r: rgb.r, g: rgb.g, b: rgb.b)
-    }
-
     @ViewBuilder
     private var previewActions: some View {
         switch item.kind {
@@ -229,7 +278,7 @@ struct ClipboardPreviewActionsView<PrimaryAction: View, LeadingActions: View, Tr
             action("clipboard.preview.ocr", symbol: "text.viewfinder") { isRecognizing = true }
                 .disabled(isRecognizing)
         case .color:
-            if let color = pickedColor {
+            if let color = item.previewPixelColor {
                 ForEach(PickedColorFormat.allCases) { format in
                     Button(L10n.string(format.labelKey, language: language)) { copyText(color.formatted(as: format)) }
                 }

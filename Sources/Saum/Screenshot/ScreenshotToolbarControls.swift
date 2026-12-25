@@ -8,6 +8,30 @@ import SaumCore
 class ScreenshotHUDButton: NSButton {
     private var hoverArea: NSTrackingArea?
     private var hovered = false
+    private var hasKeyboardFocus = false
+    private static let sheen: NSGradient? = NSGradient(
+        starting: NSColor.white.withAlphaComponent(0.14),
+        ending: NSColor.white.withAlphaComponent(0.01)
+    )
+
+    var outlineColor: NSColor { .white }
+    var showsToolSelection = false {
+        didSet {
+            guard oldValue != showsToolSelection else { return }
+            refreshOutline()
+            needsDisplay = true
+        }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        focusRingType = .none
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        return nil
+    }
 
     override var isEnabled: Bool {
         didSet {
@@ -25,8 +49,25 @@ class ScreenshotHUDButton: NSButton {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window == nil { hovered = false }
+        if window == nil {
+            hovered = false
+            hasKeyboardFocus = false
+        }
         refreshOutline()
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        hasKeyboardFocus = true
+        refreshOutline()
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        hasKeyboardFocus = false
+        refreshOutline()
+        return true
     }
 
     override func mouseEntered(with event: NSEvent) {
@@ -42,9 +83,42 @@ class ScreenshotHUDButton: NSButton {
     private func refreshOutline() {
         guard let layer else { return }
         let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        let active = hovered && isEnabled
-        layer.borderWidth = active || contrast ? SaumStroke.regular : 0
-        layer.borderColor = NSColor.white.withAlphaComponent(active ? (contrast ? 0.95 : 0.45) : 0.5).cgColor
+        if hasKeyboardFocus && isEnabled {
+            // A layer border sits entirely inside the control, including at the edge of a clipped HUD.
+            layer.borderWidth = 2
+            layer.borderColor = outlineColor.cgColor
+        } else if (hovered && isEnabled) || contrast {
+            layer.borderWidth = SaumStroke.regular
+            layer.borderColor = outlineColor.withAlphaComponent(contrast ? (hovered ? 0.95 : 0.5) : 0.45).cgColor
+        } else {
+            layer.borderWidth = showsToolSelection ? 1 / (window?.backingScaleFactor ?? 2) : 0
+            layer.borderColor = outlineColor.withAlphaComponent(0.23).cgColor
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if showsToolSelection { drawSheen() }
+        super.draw(dirtyRect)
+    }
+
+    fileprivate func drawSheen() {
+        Self.sheen?.draw(in: bounds, angle: isFlipped ? 90 : -90)
+    }
+}
+
+/// Retain the native pop-up cell, menu tracking and key-view loop at compact widths.
+@MainActor
+final class ScreenshotToolbarMenu: NSPopUpButton {
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        layer?.borderWidth = 2
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        layer?.borderWidth = 0
+        return true
     }
 }
 
@@ -64,6 +138,7 @@ final class ScreenshotPillButton: ScreenshotHUDButton {
     private let fixedHeight: CGFloat
     private let iconTitleSpacing: CGFloat
     private let fillColor: NSColor
+    override var outlineColor: NSColor { labelColor }
 
     override var title: String {
         didSet {
@@ -117,7 +192,7 @@ final class ScreenshotPillButton: ScreenshotHUDButton {
         setButtonType(.momentaryChange)
         self.title = title
         setAccessibilityLabel(title)
-        ScreenshotHUDChrome.styleLayer(self, cornerRadius: cornerRadius, backgroundColor: backgroundColor)
+        ScreenshotHUDChrome.styleLayer(self, cornerRadius: cornerRadius, backgroundColor: backgroundColor, masksToBounds: true)
         translatesAutoresizingMaskIntoConstraints = false
         setContentHuggingPriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -172,12 +247,15 @@ final class ScreenshotPillButton: ScreenshotHUDButton {
         NSSize(width: buttonWidth(textWidth: labelAttributed.size().width), height: fixedHeight)
     }
 
-    func width(forTitle title: String) -> CGFloat {
-        buttonWidth(textWidth: (title as NSString).size(withAttributes: [.font: labelFont]).width)
+    func width(forTitle title: String, symbol: String? = nil) -> CGFloat {
+        let textWidth = (title as NSString).size(withAttributes: [.font: labelFont]).width
+        guard let symbol, symbol != symbolName else { return buttonWidth(textWidth: textWidth) }
+        let image = Self.makeSymbolImage(symbol, pointSize: symbolPointSize, weight: symbolWeight, color: labelColor, accessibilityDescription: title)
+        return buttonWidth(textWidth: textWidth, imageWidth: image?.size.width ?? 0)
     }
 
-    private func buttonWidth(textWidth: CGFloat) -> CGFloat {
-        let iconWidth = symbolImage?.size.width ?? 0
+    private func buttonWidth(textWidth: CGFloat, imageWidth: CGFloat? = nil) -> CGFloat {
+        let iconWidth = imageWidth ?? symbolImage?.size.width ?? 0
         let contentWidth = (iconWidth > 0 ? iconWidth + iconTitleSpacing : 0) + ceil(textWidth)
         return ceil(contentWidth + horizontalPadding * 2)
     }
@@ -196,6 +274,7 @@ final class ScreenshotPillButton: ScreenshotHUDButton {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        drawSheen()
         let textSize = labelAttributed.size()
         let iconSize = symbolImage?.size ?? .zero
         let hasIcon = symbolImage != nil && iconSize.width > 0
@@ -238,7 +317,7 @@ final class ScreenshotSwatchButton: ScreenshotHUDButton {
         super.init(frame: .zero)
         isBordered = false
         title = ""
-        ScreenshotHUDChrome.styleLayer(self, cornerRadius: 12)
+        ScreenshotHUDChrome.styleLayer(self, cornerRadius: SaumRadius.control)
         toolTip = L10n.string("screenshot.color.\(preset.rawValue)", language: language)
         setAccessibilityLabel(toolTip ?? "")
         translatesAutoresizingMaskIntoConstraints = false
@@ -251,25 +330,29 @@ final class ScreenshotSwatchButton: ScreenshotHUDButton {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let dotRect = bounds.insetBy(dx: 4, dy: 4)
+        // Reserve 2 pt for keyboard focus and a gap on each side of the selection ring.
+        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let selectionWidth: CGFloat = contrast ? 2 : 1
+        let inset = 4 + selectionWidth
+        let dotRect = backingAlignedRect(bounds.insetBy(dx: inset, dy: inset), options: .alignAllEdgesNearest)
         let c = preset.rgba
         let fillColor = NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a)
         fillColor.setFill()
         NSBezierPath(ovalIn: dotRect).fill()
 
-        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        if contrast || preset == .black || preset == .white {
-            let edge: NSColor = preset == .white ? .black : .white
-            edge.withAlphaComponent(contrast ? 0.8 : 0.45).setStroke()
-            let border = NSBezierPath(ovalIn: dotRect.insetBy(dx: 0.5, dy: 0.5))
-            border.lineWidth = 1
-            border.stroke()
-        }
+        let line: CGFloat = contrast ? 1 : 1 / (window?.backingScaleFactor ?? 2)
+        let edge: NSColor = preset == .white ? .black : .white
+        let opacity: CGFloat = (preset == .black || preset == .white) ? 0.52 : 0.32
+        edge.withAlphaComponent(contrast ? 0.85 : opacity).setStroke()
+        let border = NSBezierPath(ovalIn: dotRect.insetBy(dx: line / 2, dy: line / 2))
+        border.lineWidth = line
+        border.stroke()
 
         if isSelectedSwatch {
             NSColor.white.withAlphaComponent(0.95).setStroke()
-            let ring = NSBezierPath(ovalIn: bounds.insetBy(dx: 2, dy: 2))
-            ring.lineWidth = 2
+            let outer = backingAlignedRect(bounds.insetBy(dx: 3, dy: 3), options: .alignAllEdgesNearest)
+            let ring = NSBezierPath(ovalIn: outer.insetBy(dx: selectionWidth / 2, dy: selectionWidth / 2))
+            ring.lineWidth = selectionWidth
             ring.stroke()
         }
         if isHighlighted {

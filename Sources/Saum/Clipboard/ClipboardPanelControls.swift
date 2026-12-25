@@ -15,8 +15,79 @@ enum ClipboardPanelMetrics {
         Color.primary.opacity(highContrast ? 1 : 0.66)
     }
 
-    static func swatchBorder(highContrast: Bool) -> Color {
-        Color.primary.opacity(highContrast ? 0.65 : 0.30)
+    static func swatchBorder(scheme: ColorScheme, highContrast: Bool) -> Color {
+        let edge = scheme == .light ? Color.black : Color.white
+        return edge.opacity(highContrast ? 0.72 : (scheme == .light ? 0.44 : 0.36))
+    }
+}
+
+/// Keep Tab and Space on the native control. Only the focus drawing moves inside its hit target.
+private struct ClipboardControlFocus<Outline: InsettableShape>: ViewModifier {
+    let outline: Outline
+    let prominent: Bool
+    @FocusState private var focused: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        content
+            .focused($focused)
+            .focusEffectDisabled()
+            .overlay {
+                if focused {
+                    outline.strokeBorder(
+                        prominent ? Color.white : Color.primary.opacity(contrast == .increased ? 1 : 0.82),
+                        lineWidth: contrast == .increased ? SaumStroke.ring : SaumStroke.glyph
+                    )
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
+    }
+}
+
+extension View {
+    func clipboardFocus<S: InsettableShape>(in outline: S, prominent: Bool = false) -> some View {
+        modifier(ClipboardControlFocus(outline: outline, prominent: prominent))
+    }
+
+    func clipboardFocus() -> some View {
+        clipboardFocus(in: RoundedRectangle(cornerRadius: SaumRadius.control, style: .continuous))
+    }
+}
+
+struct ClipboardPane: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.displayScale) private var scale
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: ClipboardPanelMetrics.paneRadius, style: .continuous)
+        let fill = reduceTransparency ? Color(nsColor: .controlBackgroundColor) : Color.primary.opacity(scheme == .dark ? 0.04 : 0.045)
+        content
+            .background(fill, in: shape)
+            .clipShape(shape)
+            .overlay {
+                Group {
+                    if contrast == .increased {
+                        shape.strokeBorder(Color.primary.opacity(0.44), lineWidth: SaumStroke.increased)
+                    } else if scheme == .dark {
+                        let rim = LinearGradient(
+                            colors: [.white.opacity(0.18), .white.opacity(0.05)],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                        shape.strokeBorder(rim, lineWidth: 1 / scale)
+                    } else {
+                        shape.strokeBorder(Color.black.opacity(0.12), lineWidth: 1 / scale)
+                        shape.inset(by: 1 / scale).strokeBorder(
+                            LinearGradient(colors: [.white.opacity(0.85), .white.opacity(0)], startPoint: .top, endPoint: .center),
+                            lineWidth: 1 / scale
+                        )
+                    }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
     }
 }
 
@@ -125,6 +196,7 @@ struct ClipboardFilterBar: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .clipboardFocus(in: Capsule())
                 .help(title)
                 .accessibilityLabel(title)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -189,6 +261,7 @@ struct ClipboardRecordingControl: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .clipboardFocus(in: Capsule())
                 .help(appState.t("clipboard.recording.resume"))
                 .accessibilityLabel(appState.t("clipboard.recording.resume"))
                 .accessibilityValue(status(pause))
@@ -213,6 +286,7 @@ struct ClipboardRecordingControl: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
+                .clipboardFocus()
                 .help(appState.t("clipboard.recording.pause"))
                 .accessibilityLabel(appState.t("clipboard.recording.pause"))
                 .transition(.opacity)
@@ -239,19 +313,30 @@ struct ClipboardShortcutHints: View {
     @State private var flagsMonitor: Any?
 
     var body: some View {
-        Text(hints.joined(separator: " · "))
-            .lineLimit(1)
-            .onAppear {
-                modifiers = NSEvent.modifierFlags
-                flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
-                    modifiers = event.modifierFlags
-                    return event
-                }
+        let shortcuts = hints
+        ViewThatFits(in: .horizontal) {
+            hintRow(shortcuts)
+            hintRow(Array(shortcuts.suffix(2)))
+            Text(shortcuts.last ?? "").monospacedDigit().fixedSize()
+        }
+        .lineLimit(1)
+        .onAppear {
+            modifiers = NSEvent.modifierFlags
+            flagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
+                modifiers = event.modifierFlags
+                return event
             }
-            .onDisappear {
-                if let flagsMonitor { NSEvent.removeMonitor(flagsMonitor) }
-                flagsMonitor = nil
-            }
+        }
+        .onDisappear {
+            if let flagsMonitor { NSEvent.removeMonitor(flagsMonitor) }
+            flagsMonitor = nil
+        }
+    }
+
+    private func hintRow(_ labels: [String]) -> some View {
+        Text(labels.joined(separator: " · "))
+            .monospacedDigit()
+            .fixedSize()
     }
 
     private var hints: [String] {
@@ -296,7 +381,8 @@ struct ClipboardPanelFooter: View {
                             .foregroundStyle(.primary)
                         Button(appState.t("clipboard.undo.action"), action: onUndo)
                             .buttonStyle(.bordered)
-                            .controlSize(.mini)
+                            .controlSize(.small)
+                            .clipboardFocus()
                         Text("⌘Z")
                             .font(.footnote.monospaced())
                             .accessibilityHidden(true)
@@ -304,6 +390,7 @@ struct ClipboardPanelFooter: View {
                     .transition(.opacity)
                 } else {
                     Text(appState.f("clipboard.count.items", itemCount))
+                        .fontWeight(.medium)
                         .monospacedDigit()
                         .transition(.opacity)
                 }
@@ -320,6 +407,7 @@ struct ClipboardPanelFooter: View {
                     )
                 }
             }
+            .frame(minHeight: 22)
             .animation(SaumMotion.adaptive(SaumMotion.gentle, reduceMotion: reduceMotion), value: canUndoDelete)
         }
         .font(.footnote)

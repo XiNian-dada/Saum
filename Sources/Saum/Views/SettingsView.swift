@@ -8,6 +8,7 @@ struct SettingsView: View {
     let restoreScroll: () -> Void
     @Environment(\.displayScale) var displayScale
     @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) var contrast
     @State var weatherCityQuery = ""
     @State var weatherCityResults: [SavedWeatherCity] = []
@@ -53,6 +54,7 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .focusSection()
     }
 
     // MARK: - General
@@ -137,41 +139,7 @@ struct SettingsView: View {
                         state.applySystemProfile(profile)
                     }
                 } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: profile.symbolName)
-                            .foregroundStyle(isSelected ? Color.accentColor : .secondary)
-                            .frame(width: 18)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(state.t(profile.titleKey))
-                                .foregroundStyle(.primary)
-                            Text(state.t(profile.subtitleKey))
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 8)
-                        if isSelected {
-                            let status = state.systemProfileStatus
-                            let needsRetry = status?.needsRetry == true
-                            if let status {
-                                Text(state.t(status.titleKey))
-                                    .font(.subheadline)
-                                    .multilineTextAlignment(.trailing)
-                                    .foregroundStyle(contrast == .increased ? Color.primary : (needsRetry ? SaumPalette.warning : Color.secondary))
-                            }
-                            Image(systemName: needsRetry ? "arrow.clockwise" : "circle.inset.filled")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(needsRetry ? SaumPalette.warning : Color.accentColor)
-                                .frame(width: 16)
-                                .accessibilityHidden(true)
-                        } else {
-                            Image(systemName: "circle")
-                                .font(.subheadline)
-                                .foregroundStyle(contrast == .increased ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
-                                .frame(width: 16)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                    .contentShape(Rectangle())
+                    profileRow(profile, selected: isSelected)
                 }
                 .buttonStyle(.plain)
                 .disabled(state.systemProfileBusy)
@@ -211,6 +179,86 @@ struct SettingsView: View {
             Text(state.t("settings.section.hotkeys")).settingsAnchor("settings.section.hotkeys")
         }
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.globalHotkeysEnabled)
+    }
+
+    private func profileRow(_ profile: SystemProfile, selected: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
+        let status = selected ? state.systemProfileStatus : nil
+        let needsRetry = status?.needsRetry == true
+        let highContrast = contrast == .increased
+        let busy = state.systemProfileBusy
+        let ink = highContrast || busy ? Color.primary : Color.accentColor
+        let indicator = needsRetry && !highContrast ? SaumPalette.warning : ink
+        return HStack(spacing: 10) {
+            profileEmblem(profile, selected: selected, ink: ink)
+            VStack(alignment: .leading, spacing: SaumSpace.xxs) {
+                Text(state.t(profile.titleKey))
+                    .fontWeight(selected ? .medium : .regular)
+                    .foregroundStyle(.primary)
+                Text(state.t(profile.subtitleKey))
+                    .font(.subheadline)
+                    .foregroundStyle(highContrast ? Color.primary : Color.secondary)
+            }
+            .monospacedDigit()
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: SaumSpace.md)
+            if let status {
+                Text(state.t(status.titleKey))
+                    .font(.subheadline)
+                    .multilineTextAlignment(.trailing)
+                    .foregroundStyle(highContrast || needsRetry ? Color.primary : Color.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Image(systemName: needsRetry ? "arrow.clockwise" : (selected ? "circle.inset.filled" : "circle"))
+                .font(.subheadline.weight(selected ? .semibold : .regular))
+                .foregroundStyle(selected ? indicator : (highContrast ? Color.primary : Color.secondary))
+                .frame(width: 16)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, SaumSpace.sm)
+        .padding(.vertical, SaumSpace.xs)
+        .background {
+            ZStack {
+                if highContrast || reduceTransparency {
+                    shape.fill(Color(nsColor: .controlBackgroundColor))
+                    shape.strokeBorder(ink, lineWidth: SaumStroke.increased)
+                } else {
+                    shape.fill(LinearGradient(
+                        colors: [Color.accentColor.opacity(0.10), Color.accentColor.opacity(0.035)],
+                        startPoint: .leading, endPoint: .trailing
+                    ))
+                }
+            }
+            .opacity(selected ? 1 : 0)
+            .animation(SaumMotion.adaptive(SaumMotion.quickFade, reduceMotion: reduceMotion), value: selected)
+        }
+        .background {
+            if !busy { Color.clear.interactiveRow(cornerRadius: SaumRadius.tile) }
+        }
+        .contentShape(shape)
+        .contentShape(.focusEffect, shape)
+    }
+
+    private func profileEmblem(_ profile: SystemProfile, selected: Bool, ink: Color) -> some View {
+        let tile = RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
+        return Image(systemName: profile.symbolName)
+            .font(.body.weight(.semibold))
+            .foregroundStyle(selected ? ink : Color.secondary)
+            .frame(width: 28, height: 28)
+            .background {
+                if !reduceTransparency && contrast != .increased {
+                    tile.fill(Color.accentColor.opacity(0.14))
+                        .overlay {
+                            tile.strokeBorder(
+                                LinearGradient(colors: [.white.opacity(0.45), ink.opacity(0.16)], startPoint: .top, endPoint: .bottom),
+                                lineWidth: SaumStroke.hairline
+                            )
+                        }
+                        .opacity(selected ? 1 : 0)
+                }
+            }
+            .animation(SaumMotion.adaptive(SaumMotion.quickFade, reduceMotion: reduceMotion), value: selected)
+            .accessibilityHidden(true)
     }
 
     @ViewBuilder
@@ -266,6 +314,7 @@ struct SettingsView: View {
                 Text(state.t("settings.updates.channel.beta")).tag(UpdateChannel.beta)
             }
             .pickerStyle(.segmented)
+            .padding(.vertical, SaumSpace.xxs)
             .settingsAnchor("settings.updates.channel")
             .onChange(of: state.prefs.updateChannel) { _, _ in
                 state.handleUpdateChannelChanged()

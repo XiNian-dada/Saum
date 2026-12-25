@@ -44,11 +44,11 @@ final class ScreenRecordingCountdown {
         let skipTitle = L10n.string("screenshot.recording.countdown.skip", language: language)
         let hintHeight = ceil(hint.fittingSize.height)
         hint.frame = NSRect(x: horizontalInset, y: 16, width: cardWidth - 2 * horizontalInset, height: hintHeight)
-        let button = NSButton(frame: NSRect(x: 0, y: hint.frame.maxY, width: cardWidth, height: cardHeight - hint.frame.maxY - 8))
+        let button = ScreenshotHUDButton(frame: NSRect(x: 8, y: hint.frame.maxY, width: cardWidth - 16, height: cardHeight - hint.frame.maxY - 8))
         button.isBordered = false
         button.title = "3"
         button.font = Self.makeCountdownFont(size: 68)
-        button.wantsLayer = true
+        ScreenshotHUDChrome.styleLayer(button, cornerRadius: SaumRadius.card)
         button.contentTintColor = .white
         button.target = self
         button.action = #selector(skip)
@@ -94,14 +94,13 @@ final class ScreenRecordingCountdown {
         NSApp.activate()
         panel.makeKeyAndOrderFront(nil)
         defer { close() }
-        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let clock = ContinuousClock()
         var deadline = clock.now
         for number in [3, 2, 1] {
             if Task.isCancelled || cancelRequested { return false }
             if skipRequested { return true }
             button.title = String(number)
-            if !reduced { animateTick(button) }
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { animateTick(button) }
             deadline += .milliseconds(700)
             while clock.now < deadline {
                 if Task.isCancelled || cancelRequested { return false }
@@ -149,6 +148,86 @@ final class ScreenRecordingCountdown {
 
 private final class CountdownPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+}
+
+/// A fixed status slot keeps the time and resolution aligned. Only the halo pulses,
+/// so the live recording mark stays legible even at the trough of the animation.
+@MainActor
+final class RecordingStatusIndicator: NSView {
+    private let halo = NSView()
+    private let glyph = NSImageView()
+    private let spinner = ScreenshotHUDChrome.makeSpinner()
+    private var status: ScreenRecordingStatus?
+
+    init(diameter: CGFloat) {
+        super.init(frame: NSRect(x: 0, y: 0, width: diameter, height: diameter))
+        translatesAutoresizingMaskIntoConstraints = false
+        ScreenshotHUDChrome.constrainSize(self, width: diameter, height: diameter)
+        ScreenshotHUDChrome.styleLayer(halo, cornerRadius: diameter * 0.5)
+        glyph.imageScaling = .scaleNone
+        glyph.setAccessibilityElement(false)
+        let views: [NSView] = [halo, glyph, spinner]
+        for view in views {
+            view.frame = bounds
+            addSubview(view)
+        }
+        update(.idle)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { return nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let center = NSWorkspace.shared.notificationCenter
+        let name = NSWorkspace.accessibilityDisplayOptionsDidChangeNotification
+        center.removeObserver(self, name: name, object: nil)
+        if window != nil {
+            center.addObserver(self, selector: #selector(displayOptionsChanged(_:)), name: name, object: nil)
+        }
+        refreshPulse()
+    }
+
+    @objc private func displayOptionsChanged(_ notification: Notification) {
+        refreshPulse()
+    }
+
+    func update(_ next: ScreenRecordingStatus) {
+        guard status != next else { return }
+        status = next
+        refreshPulse()
+        halo.isHidden = !next.hasUnsavedRecording
+        glyph.isHidden = next == .finalizing
+        spinner.isHidden = next != .finalizing
+        if next == .finalizing {
+            spinner.startAnimation(nil)
+            return
+        }
+        spinner.stopAnimation(nil)
+        let paused = next == .paused
+        let tint: NSColor = paused ? .systemOrange : (next == .recording ? .systemRed : .secondaryLabelColor)
+        glyph.image = NSImage(systemSymbolName: paused ? "pause.fill" : "circle.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))
+        glyph.contentTintColor = tint
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            halo.layer?.backgroundColor = tint.withAlphaComponent(0.24).cgColor
+        }
+    }
+
+    private func refreshPulse() {
+        guard window != nil, status == .recording, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            halo.layer?.removeAnimation(forKey: "recordingPulse")
+            return
+        }
+        guard halo.layer?.animation(forKey: "recordingPulse") == nil else { return }
+        let pulse = CABasicAnimation(keyPath: "opacity")
+        pulse.fromValue = 1
+        pulse.toValue = 0.34
+        pulse.duration = 1.2
+        pulse.autoreverses = true
+        pulse.repeatCount = .infinity
+        halo.layer?.add(pulse, forKey: "recordingPulse")
+    }
 }
 
 @MainActor

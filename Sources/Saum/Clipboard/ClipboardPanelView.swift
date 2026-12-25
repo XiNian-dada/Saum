@@ -36,19 +36,9 @@ struct ClipboardPanelView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-    @Environment(\.colorScheme) private var colorScheme
 
     private var isHighContrast: Bool { colorSchemeContrast == .increased }
     private var gentleAnimation: Animation { SaumMotion.adaptive(SaumMotion.gentle, reduceMotion: reduceMotion) }
-
-    private var paneFill: Color {
-        if reduceTransparency { return Color(nsColor: .controlBackgroundColor) }
-        return colorScheme == .dark ? Color.primary.opacity(0.04) : Color.primary.opacity(0.045)
-    }
-
-    private var paneStroke: Color {
-        Color.primary.opacity(isHighContrast ? 0.36 : (colorScheme == .dark ? 0.08 : 0.10))
-    }
 
     private var selected: ClipboardItem? {
         filteredResults.first(where: { $0.id == selectedID }) ?? filteredResults.first
@@ -98,8 +88,6 @@ struct ClipboardPanelView: View {
                             query: query,
                             isSearching: isSearching,
                             willAutoPaste: willAutoPaste,
-                            paneFill: paneFill,
-                            paneStroke: paneStroke,
                             isHighContrast: isHighContrast,
                             selectedID: $selectedID,
                             onRowSelected: { id in
@@ -246,6 +234,7 @@ struct ClipboardPanelView: View {
                         .frame(width: 540, height: 360)
                     Button(L10n.string("clipboard.preview.close", language: appState.language)) { self.quickLookURL = nil }
                         .keyboardShortcut(.cancelAction)
+                        .clipboardFocus()
                 }
                 .padding(16)
             }
@@ -301,6 +290,7 @@ struct ClipboardPanelView: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
+        .clipboardFocus()
         .help(appState.t("footer.more"))
         .accessibilityLabel(appState.t("footer.more"))
     }
@@ -313,6 +303,7 @@ struct ClipboardPanelView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .clipboardFocus()
         .help(appState.t(labelKey))
         .accessibilityLabel(appState.t(labelKey))
     }
@@ -320,18 +311,27 @@ struct ClipboardPanelView: View {
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").font(.subheadline)
-                .foregroundStyle(Color.readableSecondary)
+                .foregroundStyle(searchFocused ? Color.accentColor : Color.readableSecondary)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             TextField(appState.t("clipboard.search.placeholder"), text: $query)
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
+                .focusEffectDisabled()
+                .accessibilityLabel(appState.t("clipboard.search.placeholder"))
             if !query.isEmpty {
-                Button { query = "" } label: {
+                Button {
+                    query = ""
+                    searchFocused = true
+                } label: {
                     Image(systemName: "xmark.circle.fill").font(.subheadline)
                         .foregroundStyle(.secondary)
                         .frame(width: 24, height: 24)
+                        .background(HoverHighlightBackdrop(isCapsule: true))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .clipboardFocus(in: Circle())
                 .help(appState.t("processes.clear_search"))
                 .accessibilityLabel(appState.t("processes.clear_search"))
             }
@@ -346,9 +346,14 @@ struct ClipboardPanelView: View {
             } else {
                 Color.clear.liquidGlassSurface(in: shape)
             }
-            if isHighContrast || reduceTransparency {
-                shape.strokeBorder(paneStroke, lineWidth: SaumStroke.regular)
-            }
+            Color.clear.contentShape(shape).onTapGesture { searchFocused = true }
+            let edge = isHighContrast ? Color.primary : Color.accentColor
+            shape.strokeBorder(
+                searchFocused ? edge.opacity(isHighContrast ? 1 : 0.68) : Color.primary.opacity(isHighContrast ? 0.36 : 0.10),
+                lineWidth: searchFocused && isHighContrast ? SaumStroke.ring : SaumStroke.regular
+            )
+            .animation(reduceMotion ? nil : SaumMotion.quickFade, value: searchFocused)
+            .allowsHitTesting(false)
         }
     }
 
@@ -364,11 +369,13 @@ struct ClipboardPanelView: View {
                 withAnimation(gentleAnimation) { clearConfirmation = false }
             }
             .buttonStyle(.bordered).controlSize(.small)
+            .clipboardFocus()
             Button(L10n.string("clipboard.clear.confirm", language: appState.language), role: .destructive) {
                 withAnimation(gentleAnimation) { clearConfirmation = false }
                 monitor.clearUnpinned()
             }
             .buttonStyle(.borderedProminent).tint(SaumPalette.critical).controlSize(.small)
+            .clipboardFocus(in: Capsule(), prominent: true)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
@@ -387,8 +394,12 @@ struct ClipboardPanelView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button(appState.t("clipboard.store_error.retry")) { monitor.retryStoreOperation() }
                 .buttonStyle(.bordered).controlSize(.small)
+                .clipboardFocus()
             Button(appState.t("clipboard.store_error.dismiss")) { monitor.dismissStoreError() }
                 .buttonStyle(.plain).controlSize(.small).foregroundStyle(.secondary)
+                .padding(.horizontal, SaumSpace.xs)
+                .padding(.vertical, SaumSpace.xxs)
+                .clipboardFocus()
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
@@ -403,6 +414,7 @@ struct ClipboardPanelView: View {
             Button(appState.t("clipboard.store_error.retry")) { monitor.retryStoreOperation() }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .clipboardFocus()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -411,15 +423,8 @@ struct ClipboardPanelView: View {
         VStack(alignment: .leading, spacing: 10) {
             if let selected {
                 HStack(spacing: 6) {
-                    if selected.kind == .color, let hex = selected.colorHex {
-                        Circle()
-                            .fill(ClipboardColorParser.swatchColor(fromHex: hex))
-                            .overlay(Circle().strokeBorder(ClipboardPanelMetrics.swatchBorder(highContrast: isHighContrast), lineWidth: SaumStroke.regular))
-                            .frame(width: 12, height: 12)
-                            .accessibilityHidden(true)
-                    }
                     Text(selected.sourceAppName ?? appState.t(selected.kind.localizationKey))
-                        .font(.subheadline.weight(.medium))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -444,6 +449,7 @@ struct ClipboardPanelView: View {
                         onNavigate: { offset in _ = moveSelection(offset) },
                         onAction: handlePreviewAction
                     )
+                    .modifier(ClipboardColorPreview(item: selected, monitor: monitor))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .task(id: selected.id) {
                         resolvedTextItemID = selected.id
@@ -453,7 +459,6 @@ struct ClipboardPanelView: View {
                         resolvedText = text
                     }
                 }
-                Spacer(minLength: 0)
                 actionButtons(selected)
             } else if !isSearching {
                 ContentUnavailableView {
@@ -469,12 +474,7 @@ struct ClipboardPanelView: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background(paneFill, in: RoundedRectangle(cornerRadius: ClipboardPanelMetrics.paneRadius, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: ClipboardPanelMetrics.paneRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: ClipboardPanelMetrics.paneRadius, style: .continuous)
-                .strokeBorder(paneStroke, lineWidth: isHighContrast ? SaumStroke.increased : SaumStroke.hairline)
-        )
+        .modifier(ClipboardPane())
     }
 
     private func actionButtons(_ item: ClipboardItem) -> some View {
@@ -486,18 +486,21 @@ struct ClipboardPanelView: View {
                     Label(appState.t("clipboard.autopaste.needs_ax"), systemImage: "accessibility")
                 }
                 .buttonStyle(.link)
+                .padding(SaumSpace.xs)
+                .clipboardFocus()
                 .help(appState.t("settings.clipboard.auto_paste.needs_ax"))
             }
             ClipboardPreviewActionsView(item: item, monitor: monitor, language: appState.language) {
                 Button { onSelect(item, false) } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: SaumSpace.sm) {
                         Text(appState.t(willAutoPaste ? "clipboard.action.paste" : "clipboard.action.copy"))
-                            .fontWeight(.medium)
-                        Text("↩")
-                            .font(.footnote.weight(.medium))
+                            .font(.callout.weight(.semibold))
+                        Image(systemName: "return")
+                            .font(.footnote.weight(.semibold))
                             .opacity(isHighContrast ? 1 : 0.9)
                             .accessibilityHidden(true)
                     }
+                    .frame(minWidth: 64)
                 }
                 .keyboardShortcut(.defaultAction)
             } leadingActions: {
@@ -554,8 +557,10 @@ struct ClipboardPanelView: View {
                     .foregroundStyle(Color.readableSecondary)
             }
             Button(appState.t("clipboard.disabled.enable_now"), action: onEnable)
-                .buttonStyle(.borderedProminent)
+                .saumGlassButton(prominent: true)
+                .buttonBorderShape(.capsule)
                 .controlSize(.large)
+                .clipboardFocus(in: Capsule(), prominent: true)
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

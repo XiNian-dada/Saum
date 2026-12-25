@@ -43,8 +43,9 @@ struct WelcomeExperienceView: View {
                     .id(model.experience)
                     .transition(.opacity)
             }
-            .frame(width: Self.panelWidth, height: 228)
             .animation(SaumMotion.adaptive(SaumMotion.quickFade, reduceMotion: reduceMotion), value: model.experience)
+            .frame(width: Self.panelWidth)
+            .frame(minHeight: 228)
         }
         .toggleStyle(.switch)
         .controlSize(.small)
@@ -61,8 +62,8 @@ struct WelcomeExperienceView: View {
     }
 
     private var monitor: some View {
-        VStack(spacing: 20) {
-            VStack(spacing: 10) {
+        VStack(spacing: 18) {
+            VStack(spacing: SaumSpace.md) {
                 Text(state.t("welcome.current")).font(.headline)
                 if let image = model.statusImage {
                     menuBarPreview(image)
@@ -94,17 +95,13 @@ struct WelcomeExperienceView: View {
     }
 
     private func menuBarPreview(_ image: NSImage) -> some View {
-        let tile = RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
-        let highContrast = contrast == .increased
-        return ScrollView(.horizontal) {
+        ScrollView(.horizontal) {
             WelcomeStatusButton(image: image, label: state.t("notch.action.open_saum")) { model.openPanel?() }
-                .frame(width: max(44, image.size.width + 24), height: max(36, image.size.height + 12))
-                .background(Color(nsColor: .controlBackgroundColor), in: tile)
-                .overlay {
-                    tile.strokeBorder(Color.primary.opacity(highContrast ? 0.55 : 0.18), lineWidth: 1)
-                }
+                .frame(width: max(52, image.size.width + 32), height: max(36, image.size.height + 14))
+                .background { MenuBarPreviewSurface() }
                 .environment(\.colorScheme, model.statusIsDark ? .dark : .light)
-                .padding(.horizontal, 4)
+                // Leave the focus ring inside the scroll viewport even for a full-width status item.
+                .padding(SaumSpace.sm)
                 .frame(minWidth: Self.panelWidth, minHeight: Self.previewHeight)
         }
         .scrollBounceBehavior(.basedOnSize)
@@ -119,7 +116,10 @@ struct WelcomeExperienceView: View {
                     ViewThatFits(in: .horizontal) {
                         previewButtons.controlSize(.large)
                         previewButtons.controlSize(.regular)
+                        VStack(spacing: 10) { previewActions }
+                            .controlSize(.regular)
                     }
+                    .padding(.horizontal, SaumSpace.sm)
                     .frame(minHeight: Self.previewHeight)
                     note("welcome.preview")
                 }
@@ -134,12 +134,14 @@ struct WelcomeExperienceView: View {
     }
 
     private var previewButtons: some View {
-        HStack(spacing: 10) {
-            sample(.nowPlaying, icon: "music.note")
-            sample(.airPodsConnect, icon: "airpodspro")
-            sample(.downloadComplete, icon: "arrow.down.circle")
-        }
-        .fixedSize()
+        HStack(spacing: 10) { previewActions }
+            .fixedSize()
+    }
+
+    @ViewBuilder private var previewActions: some View {
+        sample(.nowPlaying, icon: "music.note")
+        sample(.airPodsConnect, icon: "airpodspro")
+        sample(.downloadComplete, icon: "arrow.down.circle")
     }
 
     private func sample(_ effect: NotchPreviewEffect, icon: String) -> some View {
@@ -166,7 +168,7 @@ struct WelcomeExperienceView: View {
                 }
             }
             note("welcome.tools.note")
-                .frame(maxWidth: 352, minHeight: 30)
+                .frame(maxWidth: 460, minHeight: 30)
         }
     }
 

@@ -68,6 +68,7 @@ extension SettingsView {
                     .labelsHidden()
                     .pickerStyle(.segmented)
                     .fixedSize()
+                    .padding(.vertical, SaumSpace.xxs)
                 } label: {
                     Text(state.t("settings.shelf.layout_style"))
                     Text(state.t(state.prefs.menuBarLayoutStyle == .cleanMinimal
@@ -132,6 +133,8 @@ extension SettingsView {
                     }
                     .buttonStyle(.borderless)
                     .controlSize(.small)
+                    .fixedSize()
+                    .padding(.vertical, SaumSpace.xxs)
                     .textCase(nil)
                 }
                 .settingsAnchor("settings.shelf.subsection.permissions")
@@ -162,7 +165,7 @@ extension SettingsView {
                                 .accessibilityLabel(state.f("settings.shelf.right_zone_fmt", Int(state.prefs.menuBarOverflowRightZonePt.rounded())))
                             Text(state.t("settings.shelf.right_zone.subtitle"))
                                 .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(contrast == .increased ? Color.primary : Color.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -186,13 +189,14 @@ extension SettingsView {
 
     private func shelfStatus(_ key: String) -> some View {
         let ready = state.hideBarrierPlacedSafely
-        return Label {
+        return HStack(alignment: .firstTextBaseline, spacing: SaumSpace.sm) {
+            Image(systemName: ready ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .foregroundStyle(contrast == .increased ? Color.primary : (ready ? SaumPalette.normal : SaumPalette.warning))
+                .frame(width: 16)
+                .accessibilityHidden(true)
             Text(state.t(key))
                 .foregroundStyle(ready && contrast != .increased ? Color.secondary : Color.primary)
                 .fixedSize(horizontal: false, vertical: true)
-        } icon: {
-            Image(systemName: ready ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .foregroundStyle(ready ? SaumPalette.normal : SaumPalette.warning)
         }
         .font(.subheadline)
     }

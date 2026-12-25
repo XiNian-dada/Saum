@@ -25,6 +25,7 @@ final class ScrollingCaptureHUDController {
 
     private var metricsLabel: NSTextField?
     private var hintLabel: NSTextField?
+    private var captureIcon: NSImageView?
     private var autoScrollButton: NSButton?
     private var hudButtons: [NSButton] = []
     private var previewPanel: NSPanel?
@@ -41,8 +42,13 @@ final class ScrollingCaptureHUDController {
 
         let captureSession = ScrollingCaptureSession()
         captureSession.onProgress = { [weak self] progress in
-            self?.latestProgress = progress
-            self?.refreshHUD()
+            guard let self, !self.isFinishing else { return }
+            if let previous = self.latestProgress, progress.previewImage == nil,
+               previous.frameCount == progress.frameCount, previous.pixelWidth == progress.pixelWidth,
+               previous.pixelHeight == progress.pixelHeight, previous.reachedBottom == progress.reachedBottom,
+               previous.reachedHeightLimit == progress.reachedHeightLimit { return }
+            self.latestProgress = progress
+            self.refreshHUD()
         }
         captureSession.onAutoScrollChanged = { [weak self] _ in
             self?.refreshHUD()
@@ -157,8 +163,9 @@ final class ScrollingCaptureHUDController {
     }
 
     private func presentHUD(for region: ScreenRecordingRegion, session: ScrollingCaptureSession) {
-        let container = ScreenshotHUDChrome.makeDarkHUDContainer()
-        let rootStack = ScreenshotHUDChrome.makeStack(spacing: 10)
+        let container = ScreenshotHUDChrome.makeCapsuleHUDContainer()
+        let rootStack = ScreenshotHUDChrome.makeStack(spacing: 8)
+        let controlHeight: CGFloat = 30
         rootStack.addArrangedSubview(captureHUDDragGrip())
 
         let icon = NSImageView()
@@ -166,9 +173,15 @@ final class ScrollingCaptureHUDController {
             systemSymbolName: "scroll",
             accessibilityDescription: L10n.string("screenshot.action.scroll_capture", language: language)
         )?
-            .withSymbolConfiguration(.init(pointSize: 14, weight: .semibold))
-        icon.contentTintColor = .controlAccentColor
+            .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
+        icon.contentTintColor = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? .white : .controlAccentColor
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        ScreenshotHUDChrome.constrainSize(icon, width: 16, height: 16)
+        captureIcon = icon
         rootStack.addArrangedSubview(icon)
+        let spinner = ScreenshotHUDChrome.makeSpinner()
+        busyIndicator = spinner
+        rootStack.addArrangedSubview(spinner)
 
         let textStack = ScreenshotHUDChrome.makeStack(
             orientation: .vertical, alignment: .leading, spacing: 1
@@ -176,56 +189,65 @@ final class ScrollingCaptureHUDController {
 
         let metrics = ScreenshotHUDChrome.makeLabel(
             L10n.string("screenshot.scroll.title", language: language),
-            font: .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+            font: .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
         )
         metricsLabel = metrics
         textStack.addArrangedSubview(metrics)
 
+        let hintFont = NSFont.systemFont(ofSize: 11)
         let hint = ScreenshotHUDChrome.makeLabel(
             L10n.string("screenshot.scroll.hint.manual", language: language),
-            font: .systemFont(ofSize: 11, weight: .regular),
+            font: hintFont,
             color: .white.withAlphaComponent(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 1 : 0.78)
         )
         hintLabel = hint
         textStack.addArrangedSubview(hint)
+        // Keep the controls under the pointer when auto-scroll pauses or reaches the bottom.
+        let hintKeys = ["screenshot.scroll.hint.manual", "screenshot.scroll.hint.auto", "screenshot.scroll.hint.bottom",
+                        "screenshot.scroll.hint.limit", "screenshot.scroll.stitching"]
+        let hintWidth = hintKeys.map { key in
+            (L10n.string(key, language: language) as NSString).size(withAttributes: [.font: hintFont]).width
+        }.max() ?? 0
+        textStack.widthAnchor.constraint(greaterThanOrEqualToConstant: ceil(hintWidth) + 4).isActive = true
         rootStack.addArrangedSubview(textStack)
-        let spinner = ScreenshotHUDChrome.makeSpinner()
-        busyIndicator = spinner
-        rootStack.addArrangedSubview(spinner)
+        rootStack.setCustomSpacing(12, after: textStack)
 
         if session.canAutoScroll {
-            let toggleBtn = ScreenshotHUDChrome.addIconButton(
+            let toggleBtn = ScreenshotHUDChrome.addCircularIconButton(
                 to: rootStack, symbol: "pause.fill", titleKey: "screenshot.scroll.auto_pause",
-                language: language, target: self, action: #selector(handleToggleAutoScroll)
+                language: language, diameter: controlHeight, target: self, action: #selector(handleToggleAutoScroll)
             )
             autoScrollButton = toggleBtn
         } else {
-            let unavailable = ScreenshotHUDChrome.addIconButton(
+            let unavailable = ScreenshotHUDChrome.addCircularIconButton(
                 to: rootStack, symbol: "hand.draw", titleKey: "screenshot.scroll.auto_unavailable",
-                language: language, target: self, action: #selector(handleUnavailableAutoScroll)
+                language: language, diameter: controlHeight, target: self, action: #selector(handleUnavailableAutoScroll)
             )
             unavailable.setAccessibilityHelp(L10n.string("screenshot.scroll.hint.manual", language: language))
         }
 
-        ScreenshotHUDChrome.addIconButton(
+        ScreenshotHUDChrome.addCircularIconButton(
             to: rootStack, symbol: "square.and.arrow.down", titleKey: "screenshot.scroll.save",
-            language: language, target: self, action: #selector(handleSave)
+            language: language, diameter: controlHeight, target: self, action: #selector(handleSave)
         )
 
         let doneBtn = ScreenshotHUDChrome.makeDoneButton(
             title: L10n.string("screenshot.scroll.done", language: language),
             target: self,
-            action: #selector(handleDone)
+            action: #selector(handleDone),
+            cornerRadius: controlHeight * 0.5,
+            fixedHeight: controlHeight,
+            horizontalPadding: 12
         )
         rootStack.addArrangedSubview(doneBtn)
 
-        ScreenshotHUDChrome.addIconButton(
+        ScreenshotHUDChrome.addCircularIconButton(
             to: rootStack, symbol: "xmark", titleKey: "screenshot.scroll.cancel",
-            language: language, target: self, action: #selector(handleCancel)
+            language: language, diameter: controlHeight, target: self, action: #selector(handleCancel)
         )
-        let previewToggle = ScreenshotHUDChrome.addIconButton(
+        let previewToggle = ScreenshotHUDChrome.addCircularIconButton(
             to: rootStack, symbol: "rectangle.rightthird.inset.filled",
-            titleKey: "screenshot.scroll.preview_toggle", language: language,
+            titleKey: "screenshot.scroll.preview_toggle", language: language, diameter: controlHeight,
             target: self, action: #selector(handleTogglePreview(_:))
         )
         previewToggle.setButtonType(.pushOnPushOff)
@@ -236,7 +258,7 @@ final class ScrollingCaptureHUDController {
         ScreenshotHUDChrome.pinToEdges(
             rootStack,
             of: container.contentContainer,
-            insets: NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
+            insets: NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 8)
         )
 
         let panel = ScreenshotHUDChrome.presentFloatingPanel(
@@ -249,9 +271,23 @@ final class ScrollingCaptureHUDController {
     }
 
     private func refreshHUD() {
+        var needsResize = false
         if let progress = latestProgress, progress.frameCount > 0 {
             let framesText = String(format: L10n.string("screenshot.scroll.frames", language: language), progress.frameCount)
-            metricsLabel?.stringValue = "\(progress.pixelWidth)×\(progress.pixelHeight) · \(framesText)"
+            let dimensions = "\(progress.pixelWidth)×\(progress.pixelHeight)"
+            let metrics = "\(dimensions) · \(framesText)"
+            if let label = metricsLabel, label.stringValue != metrics {
+                needsResize = label.stringValue.count != metrics.count
+                let text = NSMutableAttributedString(string: metrics, attributes: [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold),
+                    .foregroundColor: NSColor.white
+                ])
+                text.addAttributes([
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
+                    .foregroundColor: NSColor.white.withAlphaComponent(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 1 : 0.82)
+                ], range: NSRange(location: 0, length: dimensions.utf16.count))
+                label.attributedStringValue = text
+            }
             if let preview = progress.previewImage {
                 previewImageView?.image = NSImage(
                     cgImage: preview,
@@ -273,7 +309,10 @@ final class ScrollingCaptureHUDController {
             hintKey = "screenshot.scroll.hint.manual"
         }
         let hint = L10n.string(hintKey, language: language)
-        if hintLabel?.stringValue != hint { hintLabel?.stringValue = hint }
+        if hintLabel?.stringValue != hint {
+            hintLabel?.stringValue = hint
+            needsResize = true
+        }
 
         if !isFinishing, let autoBtn = autoScrollButton {
             let autoOn = session?.isAutoScrolling == true
@@ -288,7 +327,7 @@ final class ScrollingCaptureHUDController {
             }
         }
 
-        if let panel = hudPanel, let container = panel.contentView {
+        if needsResize, let panel = hudPanel, let container = panel.contentView {
             container.layoutSubtreeIfNeeded()
             let size = container.fittingSize
             let fitted = NSSize(width: ceil(size.width), height: ceil(size.height))
@@ -324,6 +363,7 @@ final class ScrollingCaptureHUDController {
         previewImageView = nil
         busyIndicator?.stopAnimation(nil)
         busyIndicator = nil
+        captureIcon = nil
         metricsLabel = nil
         hintLabel = nil
         autoScrollButton = nil
@@ -371,6 +411,7 @@ final class ScrollingCaptureHUDController {
             $0.isEnabled = false
             $0.alphaValue = 0.35
         }
+        captureIcon?.isHidden = true
         busyIndicator?.isHidden = false
         busyIndicator?.startAnimation(nil)
         refreshHUD()

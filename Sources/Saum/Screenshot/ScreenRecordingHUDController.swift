@@ -106,15 +106,13 @@ final class ScreenRecordingHUDController {
     private var elapsedSeconds: TimeInterval = 0
     private var lastTickDate: Date?
 
-    private var statusDotView: NSView?
+    private var statusIndicator: RecordingStatusIndicator?
     private var timerLabel: NSTextField?
     private var audioButton: NSButton?
     private var pauseButton: NSButton?
     private let countdown = ScreenRecordingCountdown()
     private var controls: [NSButton] = []
-    private var savingSpinner: NSProgressIndicator?
     private var savingLabel: NSTextField?
-    private var trailingConstraint: NSLayoutConstraint?
 
     func start(region: ScreenRecordingRegion, language: AppLanguage, captureAudio: Bool = true) {
         dismissToast()
@@ -265,17 +263,22 @@ final class ScreenRecordingHUDController {
         )
         stack.addArrangedSubview(captureHUDDragGrip())
 
-        let dot = NSView(frame: .zero)
-        let dotDiameter: CGFloat = 9
-        ScreenshotHUDChrome.styleLayer(dot, cornerRadius: dotDiameter * 0.5, backgroundColor: .systemRed)
-        dot.translatesAutoresizingMaskIntoConstraints = false
-        ScreenshotHUDChrome.constrainSize(dot, width: dotDiameter, height: dotDiameter)
-        statusDotView = dot
-        stack.addArrangedSubview(dot)
+        let indicator = RecordingStatusIndicator(diameter: 16)
+        statusIndicator = indicator
+        stack.addArrangedSubview(indicator)
+        stack.setCustomSpacing(4, after: indicator)
+
+        let savingText = ScreenshotHUDChrome.makeLabel(
+            L10n.string("screenshot.recording.saving", language: language),
+            font: .systemFont(ofSize: 12, weight: .medium)
+        )
+        savingText.isHidden = true
+        savingLabel = savingText
+        stack.addArrangedSubview(savingText)
 
         let timerText = ScreenshotHUDChrome.makeLabel(
             "00:00",
-            font: .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+            font: .monospacedDigitSystemFont(ofSize: 14, weight: .semibold)
         )
         timerLabel = timerText
         stack.addArrangedSubview(timerText)
@@ -283,10 +286,11 @@ final class ScreenRecordingHUDController {
         let pixelSize = region.evenPixelSize
         let resLabel = ScreenshotHUDChrome.makeLabel(
             "\(Int(pixelSize.width))×\(Int(pixelSize.height))",
-            font: .monospacedDigitSystemFont(ofSize: 11, weight: .regular),
-            color: .white.withAlphaComponent(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 1 : 0.74)
+            font: .monospacedDigitSystemFont(ofSize: 11, weight: .medium),
+            color: .white.withAlphaComponent(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 1 : 0.78)
         )
         stack.addArrangedSubview(resLabel)
+        stack.setCustomSpacing(12, after: resLabel)
 
         let audioBtn = ScreenshotHUDChrome.addCircularIconButton(
             to: stack,
@@ -321,27 +325,9 @@ final class ScreenRecordingHUDController {
             button.isEnabled = false
             button.alphaValue = 0.45
         }
-        let spinner = ScreenshotHUDChrome.makeSpinner()
-        savingSpinner = spinner
-        stack.addArrangedSubview(spinner)
-        let savingText = ScreenshotHUDChrome.makeLabel(
-            L10n.string("screenshot.recording.saving", language: language),
-            font: .systemFont(ofSize: 11, weight: .medium),
-            color: .white.withAlphaComponent(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 1 : 0.86)
-        )
-        savingText.isHidden = true
-        savingLabel = savingText
-        stack.addArrangedSubview(savingText)
         let content = container.contentContainer
         content.addSubview(stack)
-        let trailing = stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -6)
-        trailingConstraint = trailing
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 6),
-            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 6),
-            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -6),
-            trailing
-        ])
+        ScreenshotHUDChrome.pinToEdges(stack, of: content, insets: NSEdgeInsets(top: 6, left: 6, bottom: 6, right: 6))
         ScreenshotHUDChrome.constrainSize(container, height: 40)
 
         let panel = ScreenshotHUDChrome.presentFloatingPanel(
@@ -493,17 +479,10 @@ final class ScreenRecordingHUDController {
         let cancelKey = status.hasUnsavedRecording ? "screenshot.recording.discard" : "screenshot.recording.cancel"
         ScreenshotHUDChrome.updateIconButton(controls.first, symbol: "xmark", tooltip: L10n.string(cancelKey, language: language))
         if status.hasUnsavedRecording { refreshAudioButton() }
-        savingSpinner?.isHidden = !finalizing
-        if finalizing { savingSpinner?.startAnimation(nil) }
-        else { savingSpinner?.stopAnimation(nil) }
+        statusIndicator?.update(status)
         savingLabel?.isHidden = !finalizing
-        trailingConstraint?.constant = finalizing ? -12 : -6
         resizeHUD()
         let isPaused = status == .paused
-        statusDotView?.layer?.backgroundColor = (isPaused ? NSColor.systemOrange : NSColor.systemRed).cgColor
-        statusDotView?.alphaValue = 1.0
-        statusDotView?.layer?.removeAnimation(forKey: "recordingPulse")
-        if !isPaused && status == .recording { animateRecordingDot() }
         let pauseLabel = L10n.string(
             isPaused ? "screenshot.recording.resume" : "screenshot.recording.pause",
             language: language
@@ -519,30 +498,16 @@ final class ScreenRecordingHUDController {
         panel.setFrame(centeredCaptureHUDFrame(panel, fittingSize: content.fittingSize), display: true)
     }
 
-    private func animateRecordingDot() {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-              let layer = statusDotView?.layer else { return }
-        let pulse = CABasicAnimation(keyPath: "opacity")
-        pulse.fromValue = 1.0
-        pulse.toValue = 0.62
-        pulse.duration = 1.2
-        pulse.autoreverses = true
-        pulse.repeatCount = .infinity
-        layer.add(pulse, forKey: "recordingPulse")
-    }
-
     private func tearDownLiveUI() {
         countdown.close()
         controls.removeAll()
-        savingSpinner?.stopAnimation(nil)
-        savingSpinner = nil
+        statusIndicator?.update(.idle)
+        statusIndicator = nil
         savingLabel = nil
-        trailingConstraint = nil
         stopElapsedTimer()
         regionFrame.close()
         ScreenshotHUDChrome.closePanel(hudPanel)
         hudPanel = nil
-        statusDotView = nil
         timerLabel = nil
         audioButton = nil
         pauseButton = nil

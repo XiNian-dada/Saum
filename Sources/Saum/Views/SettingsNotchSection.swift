@@ -53,7 +53,8 @@ extension SettingsView {
                 Label {
                     Text(state.t("settings.notch.atoll_conflict"))
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(contrast == .increased ? Color.primary : Color.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 } icon: {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(contrast == .increased ? Color.primary : SaumPalette.warning)
@@ -63,7 +64,7 @@ extension SettingsView {
                 Label {
                     Text(state.t("settings.notch.no_hardware_notch"))
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(contrast == .increased ? Color.primary : Color.secondary)
                 } icon: {
                     Image(systemName: "macbook")
                         .foregroundStyle(.secondary)
@@ -371,7 +372,7 @@ extension SettingsView {
                 Group {
                     Text(state.t(state.hasHardwareNotchScreen ? "settings.notch.preview_hint" : "settings.notch.no_hardware_notch"))
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(contrast == .increased ? Color.primary : Color.secondary)
                         .fixedSize(horizontal: false, vertical: true)
 
                     ForEach(Self.notchPreviewCategories) { category in
@@ -661,6 +662,7 @@ extension SettingsView {
         } label: {
             Text(state.t("settings.notch.timer_presets"))
             Text(state.f("settings.notch.timer_presets.help_fmt", state.prefs.primaryFocusTimerMinutes))
+                .monospacedDigit()
         }
     }
 
@@ -716,7 +718,7 @@ private struct SettingsNotchPreviewRowView: View, @MainActor Equatable {
                 .help(categoryTitle)
                 .padding(.top, 3)
 
-            SettingsPreviewFlowLayout(horizontalSpacing: 5, verticalSpacing: 5) {
+            SettingsPreviewFlowLayout(horizontalSpacing: SaumSpace.sm, verticalSpacing: SaumSpace.sm) {
                 ForEach(items) { item in
                     previewChip(for: item)
                 }
@@ -734,6 +736,7 @@ private struct SettingsNotchPreviewRowView: View, @MainActor Equatable {
                 .lineLimit(1)
         }
         .buttonStyle(SettingsPreviewChipButtonStyle(isDisabled: isDisabled))
+        .contentShape(.focusEffect, RoundedRectangle(cornerRadius: SaumRadius.chip, style: .continuous))
         .disabled(isDisabled)
         .accessibilityIdentifier("notchPreview.\(item.effect.rawValue)")
 

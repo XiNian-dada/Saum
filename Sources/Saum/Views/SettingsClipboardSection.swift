@@ -7,6 +7,7 @@ struct SettingsClipboardSection: View {
     static let clearActionsID = "clipboardClearActions"
 
     @Bindable var state: AppState
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var confirmsClearAll = false
     @State private var confirmsClearUnpinned = false
     @State private var excludedAppDetails: [String: ExcludedAppDetails?] = [:]
@@ -83,19 +84,23 @@ struct SettingsClipboardSection: View {
                 }
                 if state.prefs.clipboardHistoryEnabled && state.prefs.clipboardAutoPaste && !ClipboardPanelController.canSynthesizePaste {
                     HStack(spacing: 8) {
-                        Label(
-                            state.t("settings.clipboard.auto_paste.needs_ax"),
-                            systemImage: "exclamationmark.triangle.fill"
-                        )
-                        .font(.caption)
-                        .foregroundStyle(SaumPalette.warning)
+                        Label {
+                            Text(state.t("settings.clipboard.auto_paste.needs_ax"))
+                                .foregroundStyle(.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(contrast == .increased ? Color.primary : SaumPalette.warning)
+                        }
+                        .font(.subheadline)
                         Spacer(minLength: 8)
                         Button(state.t("settings.shelf.perm.authorize")) {
                             state.onRequestAccessibilityPermission?()
                         }
                         .controlSize(.small)
+                        .fixedSize()
                     }
-                    .padding(.top, 2)
+                    .padding(.top, SaumSpace.xs)
                 }
             }
             .settingsAnchor("settings.clipboard.auto_paste")
@@ -123,6 +128,7 @@ struct SettingsClipboardSection: View {
                         if let details {
                             Image(nsImage: details.icon)
                                 .resizable()
+                                .interpolation(.high)
                                 .frame(width: 20, height: 20)
                                 .accessibilityHidden(true)
                         } else {
@@ -143,9 +149,10 @@ struct SettingsClipboardSection: View {
                             sync()
                         } label: {
                             Image(systemName: "minus.circle")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(contrast == .increased ? Color.primary : Color.secondary)
                                 .frame(width: 24, height: 24)
                                 .contentShape(Rectangle())
+                                .contentShape(.focusEffect, Circle())
                         }
                         .buttonStyle(.borderless)
                         .help(state.f("settings.clipboard.excluded_apps.remove_fmt", displayLabel))
@@ -176,13 +183,22 @@ struct SettingsClipboardSection: View {
                 .buttonStyle(.link)
 
                 if state.prefs.globalHotkeysEnabled && state.prefs.hotkeyToggleClipboard {
+                    let keycap = RoundedRectangle(cornerRadius: SaumRadius.insetRow, style: .continuous)
                     Text(state.prefs.effectiveHotkeyBinding(for: .toggleClipboardHistory).shortcutBadge)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
+                        .font(.callout.monospaced().weight(.medium))
+                        .foregroundStyle(contrast == .increased ? Color.primary : Color.secondary)
+                        .fixedSize()
+                        .padding(.horizontal, SaumSpace.sm)
+                        .padding(.vertical, SaumSpace.xxs)
+                        .background(Color.primary.opacity(0.045), in: keycap)
+                        .overlay {
+                            keycap.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.55 : 0.14), lineWidth: SaumStroke.regular)
+                        }
                 } else {
                     HStack(spacing: 6) {
                         Text(state.t("settings.clipboard.shortcut.unavailable"))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(contrast == .increased ? Color.primary : Color.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                         Button(state.t("settings.clipboard.shortcut.configure")) {
                             state.openSettings(section: .general)
                         }
