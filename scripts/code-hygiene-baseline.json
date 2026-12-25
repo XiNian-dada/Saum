@@ -1,6 +1,6 @@
 {
-  "schema_version": 2,
-  "description": "Audited per-file hygiene ratchets. Reduce values to tighten; never increase without engineering justification in commit message.",
+  "schema_version": 3,
+  "description": "Audited per-file hygiene and Apple Design ratchets. Reduce values to tighten; never increase without engineering justification in commit message.",
   "file_line_ratchet": {},
   "unchecked_sendable": {
     "Sources/Saum/AirPodsProximityMonitor.swift": 1,
@@ -12,5 +12,19 @@
     "Sources/Saum/Views/PowerFlowView.swift": 1
   },
   "semicolon_lines": {},
-  "long_lines": {}
+  "long_lines": {},
+  "font_size_literal": {},
+  "font_size_fractional": {},
+  "font_size_below_10": {},
+  "font_weight_forbidden": {},
+  "rounded_rect_not_continuous": {},
+  "padding_fractional": {},
+  "inline_spring": {
+    "Sources/Saum/Notch/NotchIslandController+Peripherals.swift": 1,
+    "Sources/Saum/NotchAirPodsShowcaseView.swift": 3
+  },
+  "inline_easing": {},
+  "blur_effect": {},
+  "glow_shadow": {},
+  "minimum_scale_factor": {}
 }

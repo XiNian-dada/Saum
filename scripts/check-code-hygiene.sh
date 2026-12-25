@@ -52,6 +52,25 @@ INIT_CODER_FATAL_RE = re.compile(
 UNCHECKED_SENDABLE_RE = re.compile(r"@unchecked\s+Sendable")
 NONISOLATED_UNSAFE_RE = re.compile(r"\bnonisolated\s*\(\s*unsafe\s*\)")
 
+DESIGN_TOKEN_SOURCES = {
+    "Sources/Saum/DesignTokens.swift",
+    "Sources/Saum/DesignSystem.swift",
+}
+DESIGN_RATCHET_RULES: list[tuple[str, re.Pattern[str]]] = [
+    ("font_size_literal", re.compile(r"\.system\(\s*size:\s*[0-9]")),
+    ("font_size_fractional", re.compile(r"\.system\(\s*size:\s*\d+\.\d")),
+    ("font_size_below_10", re.compile(r"\.system\(\s*size:\s*[0-9](?:\.\d+)?\s*[,)]")),
+    ("font_weight_forbidden", re.compile(r"\bweight:\s*\.(heavy|black|light|thin|ultraLight)\b")),
+    ("padding_fractional", re.compile(r"\.padding\(\s*(?:\.\w+\s*,\s*)?[0-9]+\.[0-9]+\s*\)")),
+    ("inline_spring", re.compile(r"\.spring\(")),
+    ("inline_easing", re.compile(r"\.(easeOut|easeInOut|easeIn|linear)\s*\(")),
+    ("blur_effect", re.compile(r"\.blur\(\s*radius:")),
+    ("glow_shadow", re.compile(r"\.shadow\(\s*color:[^)]*opacity\(\s*0\.[4-9]")),
+    ("minimum_scale_factor", re.compile(r"\.minimumScaleFactor\(")),
+]
+ROUNDED_RECT_RE = re.compile(r"RoundedRectangle\(\s*cornerRadius:")
+STATIC_LET_DECL_RE = re.compile(r"^\s*static\s+let\s+([A-Za-z0-9_]+)\b")
+
 errors: list[str] = []
 hints: list[str] = []
 
@@ -233,6 +252,17 @@ for ratchet_key in (
     "nonisolated_unsafe",
     "semicolon_lines",
     "long_lines",
+    "font_size_literal",
+    "font_size_fractional",
+    "font_size_below_10",
+    "font_weight_forbidden",
+    "rounded_rect_not_continuous",
+    "padding_fractional",
+    "inline_spring",
+    "inline_easing",
+    "blur_effect",
+    "glow_shadow",
+    "minimum_scale_factor",
 ):
     for rel in sorted(baseline.get(ratchet_key, {})):
         if rel not in seen_swift_rel:
@@ -362,6 +392,58 @@ for path in swift_files:
         detail=f"lines {long_lines[:8]}" if long_lines else "",
         line=long_lines[0] if long_lines else 1,
     )
+
+    # 5b. Apple Design regression ratchets (Sources/Saum excluding Benchmark and token definitions)
+    if (
+        rel.startswith("Sources/Saum/")
+        and not rel.startswith("Sources/Saum/Benchmark/")
+        and rel not in DESIGN_TOKEN_SOURCES
+    ):
+        for key, pattern in DESIGN_RATCHET_RULES:
+            hits = [i for i, line in enumerate(clean_lines, 1) if pattern.search(line)]
+            check_ratchet(
+                baseline,
+                key,
+                len(hits),
+                rel,
+                detail=f"lines {hits[:8]}" if hits else "",
+                line=hits[0] if hits else 1,
+            )
+        non_continuous = [
+            i
+            for i, line in enumerate(clean_lines, 1)
+            if ROUNDED_RECT_RE.search(line) and "continuous" not in line
+        ]
+        check_ratchet(
+            baseline,
+            "rounded_rect_not_continuous",
+            len(non_continuous),
+            rel,
+            detail=f"lines {non_continuous[:8]}" if non_continuous else "",
+            line=non_continuous[0] if non_continuous else 1,
+        )
+
+# 5c. Unused DesignTokens check
+design_tokens_path = ROOT / "Sources/Saum/DesignTokens.swift"
+if design_tokens_path.exists():
+    saum_clean_corpus = "\n".join(
+        scrub_swift_source(p.read_text(errors="replace"))[0]
+        for p in swift_files
+        if p.relative_to(ROOT).as_posix().startswith("Sources/Saum/")
+    )
+    dt_clean, _ = scrub_swift_source(design_tokens_path.read_text(errors="replace"))
+    for i, line in enumerate(dt_clean.splitlines(), 1):
+        m = STATIC_LET_DECL_RE.match(line)
+        if not m:
+            continue
+        tok = m.group(1)
+        if len(re.findall(rf"\b{re.escape(tok)}\b", saum_clean_corpus)) <= 1:
+            fail(
+                "unused-design-token",
+                "Sources/Saum/DesignTokens.swift",
+                i,
+                f"static let {tok} is unused across Sources/Saum/",
+            )
 
 # 6. Localization, plist, shell, and workflow syntax validation
 plist_files = set((ROOT / "Sources/SaumCore/Resources").glob("*.lproj/Localizable.strings"))

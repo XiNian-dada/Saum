@@ -18,6 +18,9 @@ enum SaumMotion {
     static let numericRoll: Animation = .snappy(duration: 0.28, extraBounce: 0.04)
     static let gentle: Animation = .spring(duration: 0.24, bounce: 0.06)
     static let disclosure: Animation = .easeOut(duration: 0.20)
+    static let quickFade: Animation = .easeOut(duration: 0.16)
+    static let swiftEase: Animation = .easeOut(duration: 0.20)
+    static let calmEase: Animation = .easeInOut(duration: 0.24)
 }
 
 extension AnyTransition {
@@ -92,24 +95,6 @@ extension View {
 
     func readableSecondaryNumericText(font: Font = .subheadline) -> some View {
         readableSecondaryText(font: font).monospacedDigit()
-    }
-}
-
-struct SaumHairlineDivider: View {
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-    var leadingInset: CGFloat = 0
-    var horizontalInset: CGFloat = 0
-    var prominent: Bool = false
-
-    var body: some View {
-        let isHighContrast = (colorSchemeContrast == .increased)
-        let alpha: Double = isHighContrast ? 0.26 : (prominent ? 0.095 : 0.065)
-
-        Rectangle()
-            .fill(Color.primary.opacity(alpha))
-            .frame(height: isHighContrast ? 1.0 : 0.5)
-            .padding(.leading, leadingInset)
-            .padding(.horizontal, horizontalInset)
     }
 }
 

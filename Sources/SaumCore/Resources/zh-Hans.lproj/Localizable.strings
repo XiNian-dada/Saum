@@ -1691,3 +1691,9 @@
 "screenshot.error.no_display" = "未找到可用于截图的显示器。";
 "ports.terminate_process_with_ellipsis" = "终止进程…";
 "settings.disk.limit_fmt" = "%d MB/s";
+"onboarding.progress.step_fmt" = "第 %d 步，共 %d 步：%@";
+"onboarding.step.welcome" = "欢迎";
+"onboarding.step.permissions" = "权限";
+"onboarding.step.ready" = "就绪";
+"settings.shelf.advanced" = "高级设置…";
+"screenshot.save.filename_fmt" = "Saum 截图 %@.png";

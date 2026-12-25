@@ -1691,3 +1691,9 @@
 "screenshot.error.no_display" = "No display available for screenshot.";
 "ports.terminate_process_with_ellipsis" = "Terminate process…";
 "settings.disk.limit_fmt" = "%d MB/s";
+"onboarding.progress.step_fmt" = "Step %d of %d: %@";
+"onboarding.step.welcome" = "Welcome";
+"onboarding.step.permissions" = "Permissions";
+"onboarding.step.ready" = "Ready";
+"settings.shelf.advanced" = "Advanced…";
+"screenshot.save.filename_fmt" = "Saum Screenshot %@.png";

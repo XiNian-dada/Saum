@@ -55,8 +55,6 @@ enum SaumSpace {
     static let md: CGFloat = 8
     static let section: CGFloat = 12
     static let content: CGFloat = 14
-    static let lg: CGFloat = 16
-    static let xl: CGFloat = 20
     static let list: CGFloat = SaumRadius.card - SaumRadius.row
 }
 
@@ -70,8 +68,9 @@ enum SaumStroke {
 
 /// Shared Notch geometry insets after accounting for top concave earRadius.
 enum NotchLayout {
-    static let wingOuterInset: CGFloat = 12
+    static let wingOuterInset: CGFloat = 14
     static let cardInset: CGFloat = 14
+    static let compactCardInset: CGFloat = 12
     static let cutoutGap: CGFloat = 8
 }
 
@@ -102,20 +101,38 @@ enum SaumRadius {
 enum NotchType {
     /// 17 semibold: expanded card titles (track title, device name).
     static let title = Font.system(size: 17, weight: .semibold)
+    /// 15 semibold: medium card headings and compact hero titles.
+    static let title2 = Font.system(size: 15, weight: .semibold)
     /// 13 semibold: wing labels and row titles.
     static let headline = Font.system(size: 13, weight: .semibold)
     /// 13 regular: body text.
     static let body = Font.system(size: 13)
+    /// 12 semibold: section subheaders and compact titles.
+    static let calloutSemibold = Font.system(size: 12, weight: .semibold)
+    /// 12 medium: secondary controls and action labels.
+    static let calloutMedium = Font.system(size: 12, weight: .medium)
     /// 12 regular: secondary lines such as artist or status.
     static let callout = Font.system(size: 12)
+    /// 11 semibold: compact badges, tabs, and footer labels.
+    static let captionSemibold = Font.system(size: 11, weight: .semibold)
     /// 11 medium: captions and elapsed / remaining times.
     static let caption = Font.system(size: 11, weight: .medium)
+    /// 11 regular: muted secondary metadata lines.
+    static let captionRegular = Font.system(size: 11)
     /// 10 semibold: the floor, for units and badges.
     static let micro = Font.system(size: 10, weight: .semibold)
     /// 9 semibold rounded: strictly reserved for compact numerals inside tiny circular battery rings.
     static let glyphNumeral = Font.system(size: 9, weight: .semibold, design: .rounded).monospacedDigit()
+    /// Compact numerals: compact HUD readings, wing percentages, timer digits.
+    static let numeralCompact = Font.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit()
     /// Large numerals: timers, temperatures, hero percentages.
     static let numeral = Font.system(size: 22, weight: .semibold, design: .rounded).monospacedDigit()
+    /// Semantic SF Symbol sizes for pure-black Notch surfaces.
+    static let iconCompact = Font.system(size: 11, weight: .semibold)
+    static let iconRegular = Font.system(size: 13, weight: .medium)
+    static let iconMedium = Font.system(size: 15, weight: .semibold)
+    static let iconLarge = Font.system(size: 17, weight: .semibold)
+    static let iconHero = Font.system(size: 20, weight: .semibold)
 
     /// Optical title weight on pure-black Notch surfaces: PingFang SC `.medium` matches
     /// SF Pro `.semibold` stroke density under light-on-dark halation.
@@ -212,6 +229,8 @@ extension SaumMotion {
         static let glyphSettle: Animation = .spring(duration: 0.26, bounce: 0.10)
         static let glyphSequence: Animation = .spring(duration: 0.27, bounce: 0.08)
         static let glyphEmphasis: Animation = .spring(duration: 0.30, bounce: 0.08)
+        /// Continuous GPU orbital sweep strictly while a slow storage volume is actively mounting.
+        static let pendingOrbit: Animation = .linear(duration: 0.85).repeatForever(autoreverses: false)
 
         static let reducedFade: Animation = SaumMotion.reducedFade
 
