@@ -170,7 +170,7 @@ extension UIBenchmarkRunner {
             onSelect: { _, _ in }, onCopyOnly: { _ in }, onSendToDropShelf: { _ in },
             onEnable: {}, onSettings: {}, onClose: {}
         )
-        return motionPanel(view, width: 580, height: 440)
+        return motionPanel(view, width: ClipboardPanelMetrics.panelSize.width, height: ClipboardPanelMetrics.panelSize.height)
     }
 
     func motionCheck(

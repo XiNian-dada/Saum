@@ -4,7 +4,7 @@ public enum BenchmarkGate {
     public static let knownFilters: Set<String> = [
         "", "all",
         "idle_profile", "open_idle", "overview_steady", "trusted_apple_devices", "hover_overview", "hover_calayer", "hover_glass_chrome",
-        "tab_switch", "battery_flow", "processes_stress", "popover_open_close", "self_tree_check", "interaction_polish",
+        "tab_switch", "battery_flow", "processes_stress", "processes_synthetic_stress", "popover_open_close", "self_tree_check", "interaction_polish",
         "alerts_settings", "all_tabs_interactive", "cache_scan_restart", "onboarding", "disk_details",
         "menubar_readouts", "menubar_appearance", "shelf_idle", "shelf_motion", "menubar_shelf",
         "usb_handoff", "audio_connection", "notch_symmetry", "notch_island",
@@ -15,6 +15,31 @@ public enum BenchmarkGate {
     public static func validFilter(_ filter: String?) -> Bool {
         guard let filter else { return true }
         return knownFilters.contains(filter)
+    }
+
+    public struct ProcessTreeMetrics: Codable, Sendable, Equatable {
+        public let totalProcesses: Int
+        public let rootCount: Int
+        public let maxDepth: Int
+        public let maxChildren: Int
+        public var meets950Scale: Bool { totalProcesses >= 950 }
+
+        /// Counts the nodes actually present rather than cached subtree totals. A root has depth one.
+        public static func measure(roots: [ProcessNode]) -> ProcessTreeMetrics {
+            var pending = roots.map { (node: $0, depth: 1) }
+            var totalProcesses = 0
+            var maxDepth = 0
+            var maxChildren = 0
+            while let next = pending.popLast() {
+                totalProcesses += 1
+                maxDepth = max(maxDepth, next.depth)
+                maxChildren = max(maxChildren, next.node.children.count)
+                pending.append(contentsOf: next.node.children.map { (node: $0, depth: next.depth + 1) })
+            }
+            return ProcessTreeMetrics(
+                totalProcesses: totalProcesses, rootCount: roots.count, maxDepth: maxDepth, maxChildren: maxChildren
+            )
+        }
     }
 
     public enum Status: String, Codable, Sendable, Equatable {

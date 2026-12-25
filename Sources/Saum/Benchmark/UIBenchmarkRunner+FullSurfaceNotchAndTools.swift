@@ -444,7 +444,7 @@ extension UIBenchmarkRunner {
                 onCopyOnly: { _ in }, onSendToDropShelf: { _ in }, onEnable: {}, onSettings: {}, onClose: {})
             await captureMountedSwiftUIPanel(
                 view,
-                size: NSSize(width: 580, height: 440),
+                size: ClipboardPanelMetrics.panelSize,
                 appearance: appearance,
                 background: NSColor(calibratedWhite: suffix == "dark" ? 0.08 : 0.94, alpha: 1),
                 filename: "fs_07_clipboard_\(suffix).png"
@@ -500,7 +500,7 @@ extension UIBenchmarkRunner {
             onCopyOnly: { _ in }, onSendToDropShelf: { _ in }, onEnable: {}, onSettings: {}, onClose: {})
         await captureMountedSwiftUIPanel(
             disabled,
-            size: NSSize(width: 580, height: 440),
+            size: ClipboardPanelMetrics.panelSize,
             appearance: NSAppearance(named: .darkAqua),
             background: .black,
             filename: "fs_07_clipboard_disabled.png"
@@ -521,14 +521,36 @@ extension UIBenchmarkRunner {
         ]
         for (language, code) in [(AppLanguage.en, "en"), (.zhHans, "zh")] {
             let toolbar = ScreenshotToolbarView(language: language, isStowEnabled: true)
+            let toolbarPanel = NSPanel(
+                contentRect: NSRect(x: 180, y: 260, width: 640, height: 44),
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            toolbarPanel.isReleasedWhenClosed = false
+            toolbarPanel.level = .floating
+            toolbarPanel.backgroundColor = .clear
+            toolbarPanel.isOpaque = false
+            toolbarPanel.hasShadow = false
+            toolbarPanel.ignoresMouseEvents = true
+            toolbarPanel.contentView = toolbar
+            defer {
+                toolbarPanel.orderOut(nil)
+                toolbarPanel.contentView = nil
+                toolbarPanel.close()
+            }
             for (tool, width, suffix) in toolbarCases {
                 _ = toolbar.updateState(selectedTool: tool, selectedColor: .red, selectedWidth: .medium,
                                         canUndo: false, canRedo: false, availableWidth: width)
-                toolbar.frame = NSRect(origin: .zero, size: toolbar.fittingSize)
-                if toolbar.frame.width > width {
+                toolbar.layoutSubtreeIfNeeded()
+                let fitting = toolbar.fittingSize
+                if fitting.width > width {
                     recordAssertionFailure("Screenshot toolbar overflow \(code) \(tool) at \(width) pt")
                 }
-                captureViewSnapshot(toolbar, filename: "fs_07_screenshot_toolbar_\(code)\(suffix).png")
+                toolbarPanel.setFrame(NSRect(x: 180, y: 260, width: fitting.width, height: fitting.height), display: true)
+                toolbarPanel.orderFrontRegardless()
+                try? await Task.sleep(for: .milliseconds(60))
+                await captureWindowSnapshot(toolbarPanel, filename: "fs_07_screenshot_toolbar_\(code)\(suffix).png")
             }
         }
         await captureRecordingControls()
@@ -633,7 +655,7 @@ extension UIBenchmarkRunner {
                            "clipboard reopened with stale ordering or missing payload")
             let view = ClipboardPanelView(monitor: monitor, appState: appState, onSelect: { _, _ in },
                 onCopyOnly: { _ in }, onSendToDropShelf: { _ in }, onEnable: {}, onSettings: {}, onClose: {})
-            await captureMountedSwiftUIPanel(view, size: NSSize(width: 580, height: 440),
+            await captureMountedSwiftUIPanel(view, size: ClipboardPanelMetrics.panelSize,
                                             appearance: NSAppearance(named: .aqua), background: .white,
                                             filename: "fs_07_clipboard_reopened.png")
             monitor.setPanelVisible(false)
@@ -673,7 +695,7 @@ extension UIBenchmarkRunner {
         }
         panel.orderFrontRegardless()
         try? await Task.sleep(for: .milliseconds(240))
-        captureCompositedSnapshot(hosting, filename: filename, background: nil, expectedSize: size)
+        await captureWindowSnapshot(panel, filename: filename)
     }
 }
 

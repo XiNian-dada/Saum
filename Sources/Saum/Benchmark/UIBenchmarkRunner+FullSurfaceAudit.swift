@@ -242,16 +242,23 @@ extension UIBenchmarkRunner {
     }
 
     func capturePopoverAudit(dark: NSAppearance?, light: NSAppearance?) async {
+        let bindings = appState.motionBindings
+        let savedPausesForegroundTelemetry = bindings?.pausesForegroundTelemetry ?? false
+        let savedPausesAudits = bindings?.pausesAudits ?? false
+        bindings?.pausesForegroundTelemetry = true
+        bindings?.pausesAudits = true
+        appState.pendingVitalsRefresh = false
+        defer {
+            bindings?.pausesForegroundTelemetry = savedPausesForegroundTelemetry
+            bindings?.pausesAudits = savedPausesAudits
+        }
         openAction()
         try? await Task.sleep(for: .milliseconds(300))
         guard await stopBenchmarkSamplers() else { return }
         // Tab changes can request a foreground sample even after the periodic loops have stopped.
         appState.isSamplingVitals = true
-        appState.motionBindings?.pausesAudits = true
-        defer {
-            appState.isSamplingVitals = false
-            appState.motionBindings?.pausesAudits = false
-        }
+        appState.pendingVitalsRefresh = false
+        defer { appState.isSamplingVitals = false }
         appState.language = .en
         setBenchmarkAppearance(dark)
         let auditAnomalies = [
@@ -402,6 +409,9 @@ extension UIBenchmarkRunner {
         let state = appState
         guard checkBenchmark(state.suppressPreferencesPersistence && !state.hardwareControlEnabled && state.lastHelperCheckAt == nil,
                              "Helper fixtures require isolated preferences and hardware control") else { return }
+        let bindings = state.motionBindings
+        let savedPausesForegroundTelemetry = bindings?.pausesForegroundTelemetry ?? false
+        bindings?.pausesForegroundTelemetry = true
         let restore = [
             benchmarkRestoration(state, \.language), benchmarkRestoration(state, \.prefs),
             benchmarkRestoration(state, \.listeningPorts), benchmarkRestoration(state, \.largeLogs),
@@ -410,13 +420,16 @@ extension UIBenchmarkRunner {
             benchmarkRestoration(state, \.startupAuditIncomplete), benchmarkRestoration(state, \.showOnlyStartupIssues),
             benchmarkRestoration(state, \.focusedStartupItemID), benchmarkRestoration(state, \.temporarilyRevealedTabs),
             benchmarkRestoration(state, \.isSMCHelperInstalled), benchmarkRestoration(state, \.hasCheckedHelperVersion),
-            benchmarkRestoration(state, \.helperVersion), benchmarkRestoration(state, \.selectedTab)
+            benchmarkRestoration(state, \.helperVersion), benchmarkRestoration(state, \.selectedTab),
+            benchmarkRestoration(state, \.cachedTelemetryAnomalies), benchmarkRestoration(state, \.cachedAuditAnomalies),
+            benchmarkRestoration(state, \.pendingVitalsRefresh)
         ]
         defer {
             restore.forEach { $0() }
-            state.recomputeAuditAnomalies()
-            state.recomputeTelemetryAnomalies()
+            state.publishMergedAnomalies()
+            bindings?.pausesForegroundTelemetry = savedPausesForegroundTelemetry
         }
+        state.pendingVitalsRefresh = false
         func snapshot(runs: Int, exit: Int) -> AuditSnapshot<StartupItem> {
             let issue = LaunchdAuditor.classifyIssue(
                 brokenReason: nil, isEmptyPlaceholder: false, isDisabled: false,
@@ -439,13 +452,21 @@ extension UIBenchmarkRunner {
         AnomalyEngine.restoreAlerts([AnomalyEngine.startupMuteKey(label: SMCHelperProtocol.helperLabel)], in: &state.prefs)
         state.applyStartupAudit(snapshot(runs: 488, exit: -13))
         await selectBenchmarkTab(.overview, settlingFor: 420)
-        guard state.warningAnomalyCount == 1, state.criticalAnomalyCount == 0,
-              let alert = state.anomalies.first, alert.detail.contains("SIGPIPE"), !alert.detail.contains("488"),
-              case .startupItem(let id, _, _, false) = alert.target,
-              let expansion = state.motionBindings?.expandedAnomaly else {
-            recordAssertionFailure("Expected a single non-toggleable SMC exit warning")
-            return
+        checkBenchmark(state.warningAnomalyCount == 1, "SMC warning count expected=1 actual=\(state.warningAnomalyCount)")
+        checkBenchmark(state.criticalAnomalyCount == 0, "SMC critical count expected=0 actual=\(state.criticalAnomalyCount)")
+        checkBenchmark(state.anomalies.first != nil, "SMC warning missing actual=\(state.anomalies)")
+        guard let alert = state.anomalies.first else { return }
+        checkBenchmark(alert.detail.contains("SIGPIPE"), "SMC warning detail missing SIGPIPE actual=\(alert.detail)")
+        checkBenchmark(!alert.detail.contains("488"), "SMC warning detail includes run count actual=\(alert.detail)")
+        let startupID: String?
+        if case .startupItem(let id, _, _, false) = alert.target {
+            startupID = id
+        } else {
+            startupID = nil
         }
+        checkBenchmark(startupID != nil, "SMC warning target must be a non-toggleable startup item actual=\(alert.target)")
+        checkBenchmark(bindings?.expandedAnomaly != nil, "SMC warning expansion binding actual=\(String(describing: bindings?.expandedAnomaly))")
+        guard let id = startupID, let expansion = bindings?.expandedAnomaly else { return }
         expansion.wrappedValue = alert.id
         try? await Task.sleep(for: .milliseconds(300))
         await alignOverviewForCapture()
@@ -455,8 +476,9 @@ extension UIBenchmarkRunner {
         await capturePopoverSnapshot(filename: "fs_03_smc_startup_zh.png", settlingFor: 430, fallbackBackground: .black)
         checkBenchmark(state.motionBindings?.startup?.expanded.wrappedValue.contains(id) == true, "SMC details did not open")
         state.applyStartupAudit(snapshot(runs: 489, exit: 0))
-        checkBenchmark(state.startupAlertLevel == nil && state.startupWarningCount == 0 && state.anomalies.isEmpty,
-                       "Successful helper exit did not clear the stale warning")
+        checkBenchmark(state.startupAlertLevel == nil, "SMC recovered alert level expected=nil actual=\(String(describing: state.startupAlertLevel))")
+        checkBenchmark(state.startupWarningCount == 0, "SMC recovered warning count expected=0 actual=\(state.startupWarningCount)")
+        checkBenchmark(state.anomalies.isEmpty, "SMC recovered anomalies expected=[] actual=\(state.anomalies)")
         await selectBenchmarkTab(.overview, settlingFor: 400)
         await alignOverviewForCapture()
         await capturePopoverSnapshot(filename: "fs_03_smc_recovered_zh.png", fallbackBackground: .black)
@@ -465,16 +487,19 @@ extension UIBenchmarkRunner {
         state.hasCheckedHelperVersion = true
         state.helperVersion = SMCHelperProtocol.currentProtocolVersion
         await selectBenchmarkTab(.battery, settlingFor: 380)
-        guard let editor = state.motionBindings?.batteryLimitEditor, state.helperIsReady else {
-            recordAssertionFailure("Battery editor did not mount for a compatible helper")
-            return
-        }
+        checkBenchmark(bindings?.batteryLimitEditor != nil, "SMC battery editor binding actual=\(String(describing: bindings?.batteryLimitEditor))")
+        checkBenchmark(state.helperIsReady,
+                       "SMC helper readiness actual=\(state.helperIsReady) installed=\(state.isSMCHelperInstalled)"
+                           + " checked=\(state.hasCheckedHelperVersion) version=\(String(describing: state.helperVersion))")
+        guard let editor = bindings?.batteryLimitEditor else { return }
+        guard state.helperIsReady else { return }
         editor.wrappedValue = true
         await capturePopoverSnapshot(filename: "fs_03_smc_battery_zh.png", settlingFor: 380, fallbackBackground: .black)
         editor.wrappedValue = false
         state.selectedTab = .fans
         await capturePopoverSnapshot(filename: "fs_03_smc_fans_zh.png", settlingFor: 400, fallbackBackground: .black)
-        checkBenchmark(state.lastHelperCheckAt == nil && !state.isManagingHelper, "Fixture unexpectedly contacted the helper")
+        checkBenchmark(state.lastHelperCheckAt == nil, "Fixture changed lastHelperCheckAt actual=\(String(describing: state.lastHelperCheckAt))")
+        checkBenchmark(!state.isManagingHelper, "Fixture changed isManagingHelper actual=\(state.isManagingHelper)")
         log("SMC_AUDIT warning=1 critical=0 recovered=true helperProbe=false")
     }
 

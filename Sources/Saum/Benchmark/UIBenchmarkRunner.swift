@@ -148,7 +148,7 @@ final class UIBenchmarkRunner {
         log("UI_BENCH_START pid=\(pid) filter=\(filter ?? "all")")
         if filter == "motion_audit" || filter == "full_surface_audit" { appState.motionBindings = MotionBindings() }
 
-        // Open popover and let real async AppState samplers (vitals, 950+ processes, battery, fans) populate.
+        // Open popover and let live async AppState samplers populate the host's actual process snapshot.
         try? await Task.sleep(for: .milliseconds(200))
         openAction()
         await waitUntilDataReady(timeout: 5.0)
@@ -156,12 +156,11 @@ final class UIBenchmarkRunner {
         checkBenchmark(!appState.hardwareControlEnabled && appState.lastHelperCheckAt == nil,
                        "Benchmark setup or popover opening contacted the installed SMC helper")
 
-        let rootCount = appState.processTreeRoots.count
-        let procCount = appState.processTreeRoots.reduce(0) { $0 + $1.totalProcessCount }
-        let maxChildren = appState.processTreeRoots.map(\.children.count).max() ?? 0
+        let liveProcessTree = BenchmarkGate.ProcessTreeMetrics.measure(roots: appState.processTreeRoots)
         let batW = appState.battery?.systemPowerW.map { String(format: "%.1fW", $0) } ?? "nil"
         log(
-            "DATA_READY roots=\(rootCount) procs=\(procCount) maxChildren=\(maxChildren) "
+            "DATA_READY roots=\(liveProcessTree.rootCount) procs=\(liveProcessTree.totalProcesses) "
+                + "maxChildren=\(liveProcessTree.maxChildren) maxDepth=\(liveProcessTree.maxDepth) liveMeets950=\(liveProcessTree.meets950Scale) "
                 + "battery=\(appState.battery != nil)(\(batW)) fans=\(appState.fans.count) "
                 + "startup=\(appState.startupItems.count) ports=\(appState.listeningPorts.count)"
         )
@@ -212,6 +211,13 @@ final class UIBenchmarkRunner {
                 "hasHardwareNotch": appState.hasHardwareNotchScreen,
             ],
             "filter": filter ?? "all",
+            "liveProcessTree": [
+                "totalProcesses": liveProcessTree.totalProcesses,
+                "rootCount": liveProcessTree.rootCount,
+                "maxDepth": liveProcessTree.maxDepth,
+                "maxChildren": liveProcessTree.maxChildren,
+                "liveMeets950": liveProcessTree.meets950Scale,
+            ],
             "scenarios": scenarioResults.map { ["name": $0.name, "status": $0.status.rawValue, "reason": $0.reason ?? ""] },
             "summary": ["passed": passed, "skipped": skipped, "failed": failed],
             "metrics": recordedMetrics.map { m in

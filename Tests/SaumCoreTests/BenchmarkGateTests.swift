@@ -10,8 +10,81 @@ final class BenchmarkGateTests: XCTestCase {
         XCTAssertTrue(BenchmarkGate.validFilter("settings_reclaim"))
         XCTAssertTrue(BenchmarkGate.validFilter("usb_handoff"))
         XCTAssertTrue(BenchmarkGate.validFilter("trusted_apple_devices"))
+        XCTAssertTrue(BenchmarkGate.validFilter("processes_synthetic_stress"))
         XCTAssertTrue(BenchmarkGate.validFilter("motion_audit"))
         XCTAssertFalse(BenchmarkGate.validFilter("unknown_scenario_typo"))
+    }
+
+    func testProcessTreeMetricsCountsActualNodesAndHierarchy() {
+        func node(_ pid: Int32, children: [ProcessNode] = []) -> ProcessNode {
+            ProcessNode(
+                entry: ProcessTestFixtures.entry(pid: pid, name: "Process \(pid)"), children: children,
+                totalCPUPercent: 0, totalRSSBytes: 0, totalProcessCount: 999, ancestorNames: []
+            )
+        }
+        let branch = node(3, children: [node(4), node(5)])
+        let roots = [node(2, children: [branch, node(6)]), node(7)]
+        let metrics = BenchmarkGate.ProcessTreeMetrics.measure(roots: roots)
+        XCTAssertEqual(metrics.totalProcesses, 6)
+        XCTAssertEqual(metrics.rootCount, 2)
+        XCTAssertEqual(metrics.maxDepth, 3)
+        XCTAssertEqual(metrics.maxChildren, 2)
+        XCTAssertFalse(metrics.meets950Scale)
+
+        let empty = BenchmarkGate.ProcessTreeMetrics.measure(roots: [])
+        XCTAssertEqual(empty.totalProcesses, 0)
+        XCTAssertEqual(empty.rootCount, 0)
+        XCTAssertEqual(empty.maxDepth, 0)
+        XCTAssertEqual(empty.maxChildren, 0)
+        XCTAssertFalse(empty.meets950Scale)
+    }
+
+    func testProcessTreeMetrics950ScaleThreshold() {
+        for count in [949, 950] {
+            let entries = ProcessStressFixture.makeEntries(count: count)
+            let tree = ProcessTreeBuilder.buildTree(from: entries, sortByCPU: true)
+            let metrics = BenchmarkGate.ProcessTreeMetrics.measure(roots: tree.roots)
+            XCTAssertEqual(metrics.totalProcesses, count)
+            XCTAssertEqual(metrics.meets950Scale, count >= 950)
+        }
+    }
+
+    func testProcessStressFixtureIsDeterministicAndPreservesAllCoalitions() throws {
+        let entries = ProcessStressFixture.makeEntries()
+        XCTAssertEqual(entries, ProcessStressFixture.makeEntries())
+        XCTAssertEqual(entries.count, 1_000)
+        XCTAssertEqual(Set(entries.map(\.pid)).count, 1_000)
+        let appNames = Set(entries.compactMap(\.appGroupName))
+        XCTAssertEqual(appNames.count, 12)
+        XCTAssertEqual(entries.filter { $0.uid == 0 && $0.appGroupName == nil }.count, 40)
+        let allPIDs = Set(entries.map(\.pid))
+        XCTAssertTrue(entries.allSatisfy { $0.ppid == 1 || allPIDs.contains($0.ppid) })
+
+        let tree = ProcessTreeBuilder.buildTree(from: entries, sortByCPU: true)
+        let metrics = BenchmarkGate.ProcessTreeMetrics.measure(roots: tree.roots)
+        XCTAssertEqual(metrics.totalProcesses, 1_000)
+        XCTAssertEqual(metrics.rootCount, 32)
+        XCTAssertGreaterThanOrEqual(metrics.maxDepth, 3)
+        XCTAssertGreaterThanOrEqual(metrics.maxChildren, 20)
+        XCTAssertTrue(metrics.meets950Scale)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(tree.roots.first).children.count, 20)
+        for appName in appNames {
+            let root = try XCTUnwrap(tree.roots.first { $0.entry.appGroupName == appName })
+            XCTAssertEqual(root.entry.name, appName)
+            XCTAssertEqual(root.totalProcessCount, entries.filter { $0.appGroupName == appName }.count)
+            XCTAssertTrue(root.children.contains { $0.entry.ppid == 1 }, "Reparented helpers must merge beneath \(appName)")
+            XCTAssertTrue(root.children.contains { !$0.children.isEmpty }, "Missing multi-tier descendants in \(appName)")
+        }
+    }
+
+    func testProcessStressFixtureSupportsRequestedCounts() {
+        XCTAssertTrue(ProcessStressFixture.makeEntries(count: -1).isEmpty)
+        for count in [0, 1, 12, 24, 25, 137, 1_001] {
+            let entries = ProcessStressFixture.makeEntries(count: count)
+            XCTAssertEqual(entries.count, count)
+            let tree = ProcessTreeBuilder.buildTree(from: entries, sortByCPU: false)
+            XCTAssertEqual(BenchmarkGate.ProcessTreeMetrics.measure(roots: tree.roots).totalProcesses, count)
+        }
     }
 
     func testZeroNonSkippedScenarioGate() {

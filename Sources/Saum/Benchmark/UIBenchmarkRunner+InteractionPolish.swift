@@ -128,7 +128,7 @@ extension UIBenchmarkRunner {
         return waypoints
     }
 
-    private func interpolatedHoverPoint(tick: Int, ticks: Int, width: CGFloat, waypoints: [NSPoint]) -> NSPoint {
+    func interpolatedHoverPoint(tick: Int, ticks: Int, width: CGFloat, waypoints: [NSPoint]) -> NSPoint {
         guard waypoints.count >= 2 else {
             let t = Double(tick) / Double(max(1, ticks))
             let x = 30.0 + (width - 60.0) * (0.5 + 0.45 * sin(t * 16.0))

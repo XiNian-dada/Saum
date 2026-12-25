@@ -12,6 +12,7 @@ private let motionCaptureMatteColor = CGColor(red: 0.32, green: 0.40, blue: 0.48
 @MainActor
 final class MotionBindings {
     var pausesAudits = false
+    var pausesForegroundTelemetry = false
     var report: Binding<Bool>?
     var expandedAnomaly: Binding<String?>?
     var batteryLimitEditor: Binding<Bool>?

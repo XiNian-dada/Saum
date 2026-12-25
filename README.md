@@ -76,7 +76,7 @@
 
 - **低扰动菜单栏与自定义矢量图标 (`Menu Bar`)**
   - 支持自由组合 `CPU`、`内存`、`GPU`、`电池`、`整机功耗 W`、`SoC 峰值温度`、`风扇转速`、`上下行双行堆叠实时网速 (↓ / ↑)` 或纯状态圆点，为每项指标提供多套原生矢量仪表盘（芯片/内存条/标注进度条/表盘/扇叶/分段电芯等），并支持中英双语实时切换。
-  - 基于 Mach `host_statistics64`、`sysctl`、IOKit `IOBlockStorageDriver` 与 `getifaddrs` 零子进程采样；关窗期间显示值未变化时自动抑制主线程广播。
+  - 基于 Mach `host_statistics64`、`sysctl`、IOKit `IOBlockStorageDriver` 与 sysctl NET_RT_IFLIST2（统计活跃 en* 网卡 64 位计数，不含 utun* 等虚拟接口）零子进程采样；关窗期间显示值未变化时自动抑制主线程广播。
 - **仿 Bartender 扩展顶栏与顶栏让位 (`Menu Bar Shelf`)**
   - 提供「关闭 / 顶栏让位 / 扩展顶栏」三种模式与「追加 / 极简留白」布局风格，配合隐形推杆（Hide Barrier）收纳溢出菜单栏图标；支持 Force Touch、中键、右键或全局快捷键唤出独立二级扩展栏并按设定时长自动收回，支持原生面板直开与 AX 菜单镜像。
 - **极简灵动半岛 (`Notch Island`)**
@@ -249,7 +249,7 @@ python3 scripts/compare-idle.py candidate.log reference-1.log reference-2.log re
 | **概览页 100Hz+ 鼠标扫行 (`2a`)** | **`4.67%`** | **`53.8–58.9 MB`** | `NSTrackingArea` + `CALayer` GPU 悬停，107 Hz / 68 次切换 |
 | **顶部 Liquid Glass 导航栏扫动 (`2c`)** | **`3.14%`** | **`59.1–59.3 MB`** | 原生 `.glassEffect(.interactive())` + `CASpringAnimation`（109 Hz） |
 | **「概览 ↔ 进程」高频往返切页 12× (`3b`)** | **`25.01%`** | **`69.0–74.1 MB`** | 2-Tab LRU `NSHostingView` 缓存上限验证通过 |
-| **关窗满 12 秒自然内存回收 (`8`)** | **`1.48%`** | **`70.6 → 58.4 MB`** | 自动清空 757 进程树根节点、销毁弹窗并执行内存压力释放 |
+| **关窗满 12 秒自然内存回收 (`8`)** | **`1.48%`** | **`70.6 → 58.4 MB`** | 自动清空 757 进程树根节点、卸载弹窗内容（复用 NSPopover 外壳）并执行内存压力释放 |
 | **灵动半岛几何对称与全场景门禁 (`10d` / `all`)** | — | — | `pixelSymmetry=true`，全部 27 项实机场景（含 3D 音频、下载、顶栏与对齐观察）零失败通过 |
 
 ## 权限与设计边界
