@@ -36,9 +36,49 @@ public struct ProcessHoverOrder: Equatable, Sendable {
         return leftRank == rightRank ? nil : leftRank < rightRank
     }
 
-    public func orderedNodes(_ nodes: [ProcessNode]) -> [ProcessNode] {
-        nodes.enumerated().sorted { left, right in
-            precedes(left.element.entry.pid, right.element.entry.pid) ?? (left.offset < right.offset)
-        }.map(\.element)
+    public func orderedNodes(_ nodes: [ProcessNode], limit: Int? = nil) -> [ProcessNode] {
+        ordered(nodes, limit: limit) { $0.entry.pid }
+    }
+
+    public func orderedEntries(_ entries: [ProcessEntry], limit: Int? = nil) -> [ProcessEntry] {
+        ordered(entries, limit: limit) { $0.pid }
+    }
+
+    private func ordered<Element>(_ items: [Element], limit: Int?, pidOf: (Element) -> Int32) -> [Element] {
+        if let limit, limit <= 0 { return [] }
+        guard !items.isEmpty else { return [] }
+        if rankByPID.isEmpty {
+            return limit.map { Array(items.prefix($0)) } ?? items
+        }
+
+        let targetCount = limit.map { min($0, items.count) } ?? items.count
+        var ranked: [(rank: Int, offset: Int, element: Element)] = []
+        ranked.reserveCapacity(min(rankByPID.count, items.count))
+        var unranked: [Element] = []
+        unranked.reserveCapacity(targetCount)
+
+        for (offset, item) in items.enumerated() {
+            if let rank = rankByPID[pidOf(item)] {
+                ranked.append((rank, offset, item))
+            } else if unranked.count < targetCount {
+                unranked.append(item)
+            }
+        }
+
+        ranked.sort { lhs, rhs in
+            lhs.rank != rhs.rank ? lhs.rank < rhs.rank : lhs.offset < rhs.offset
+        }
+
+        var result: [Element] = []
+        result.reserveCapacity(min(targetCount, ranked.count + unranked.count))
+        for entry in ranked {
+            if result.count >= targetCount { break }
+            result.append(entry.element)
+        }
+        let remaining = targetCount - result.count
+        if remaining > 0 {
+            result.append(contentsOf: unranked.prefix(remaining))
+        }
+        return result
     }
 }

@@ -109,7 +109,7 @@ public actor VitalsSampler {
         if lightweightClosedMode {
             closedTickCounter &+= 1
             loads = (0, 0, 0)
-            // Check swap and disk I/O every 3rd closed tick for anomaly alerts, and skip getifaddrs unless menu bar net is active.
+            // Check swap and disk I/O every 3rd closed tick for anomaly alerts, and skip sysctl NET_RT_IFLIST2 unless menu bar net is active.
             if closedTickCounter % 3 == 1 {
                 swap = Self.readSwapUsage()
                 lastClosedSwap = swap
@@ -358,6 +358,8 @@ public actor VitalsSampler {
         return (total, free, importantFree, path)
     }
 
+    /// Reads 64-bit network byte counters via `sysctl NET_RT_IFLIST2` (`RTM_IFINFO2`) for active,
+    /// non-loopback `en*` interfaces (excluding virtual/tunnel interfaces such as `utun*`, `awdl*`, and `bridge*`).
     static func readNetworkInterfaceCounters() -> [NetworkInterfaceCounter] {
         var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0]
         var size = 0

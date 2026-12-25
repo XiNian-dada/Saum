@@ -38,7 +38,7 @@ struct PopoverSearchField: View {
             }
         }
         .frame(minHeight: 24)
-        .animation(reduceMotion ? nil : SaumMotion.snappy, value: text.isEmpty)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: text.isEmpty)
         .padding(.horizontal, 12)
         .padding(.vertical, 5)
         .background(

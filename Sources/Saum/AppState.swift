@@ -16,6 +16,12 @@ public enum AppUpdateCheckState: Equatable, Sendable {
     }
 }
 
+struct ProcessDisplayCommitTiming: Sendable {
+    let revision: UInt64
+    let debounceMs: Double
+    let modelMs: Double
+}
+
 /// Central `@MainActor` observable model coordinating telemetry loops, user preferences, and popover view state.
 ///
 /// Module Map:
@@ -58,7 +64,9 @@ public final class AppState {
             recomputeAuditAnomalies()
             recomputeTelemetryAnomalies()
             commitGuard.noteDisplayInputChanged()
-            scheduleProcessDisplayDerivation(debounceMs: 0)
+            if isPopoverOpen {
+                scheduleProcessDisplayDerivation(debounceMs: 0)
+            }
         }
     }
 
@@ -71,6 +79,10 @@ public final class AppState {
             }
             if !BatteryTelemetryPublicationPolicy.showsClosedStatus(prefs: oldValue, hasHardwareNotchScreen: hasHardwareNotchScreen),
                shouldPublishClosedBattery(from: battery, to: latestSampledBattery) {
+                battery = latestSampledBattery
+            }
+            if prefs.batteryShowDetailedStats && !oldValue.batteryShowDetailedStats,
+               let latestSampledBattery, battery != latestSampledBattery {
                 battery = latestSampledBattery
             }
             if prefs.menuBarOverflowIdleSeconds != oldValue.menuBarOverflowIdleSeconds { onOverflowIdleDelayChanged?() }
@@ -168,7 +180,10 @@ public final class AppState {
             if hasActiveFullProcessConsumer {
                 scheduleFullProcessRefreshIfStale(delayMs: target == .battery ? 80 : 180)
             }
-            triggerForegroundVitalsRefreshIfNeeded(delayMs: 80)
+            if target == .processes {
+                reconcileProcessDisplayIfDirty()
+            }
+            triggerForegroundVitalsRefreshIfNeeded(delayMs: 180)
             if (target == .startup && lastStartupAuditAt == nil) || (target == .ports && (lastPortsAuditAt == nil || lastLogsAuditAt == nil)) {
                 Task { [weak self] in
                     try? await Task.sleep(for: .milliseconds(220))
@@ -190,16 +205,21 @@ public final class AppState {
             guard processViewMode != oldValue else { return }
             clearProcessHoverOrder()
             commitGuard.noteDisplayInputChanged()
-            scheduleProcessDisplayDerivation(debounceMs: 0)
+            deriveProcessDisplaySynchronouslyIfFast()
         }
     }
     public var processSearchQuery = "" {
         didSet {
             guard processSearchQuery != oldValue else { return }
+            lastProcessSearchEditAt = ContinuousClock.now
             clearProcessHoverOrder()
             commitGuard.noteDisplayInputChanged()
             let isCleared = processSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            scheduleProcessDisplayDerivation(debounceMs: isCleared ? 0 : 60)
+            if isCleared {
+                deriveProcessDisplaySynchronouslyIfFast()
+            } else {
+                scheduleProcessDisplayDerivation(debounceMs: 60)
+            }
         }
     }
     public var focusedProcessPID: Int32?
@@ -238,6 +258,7 @@ public final class AppState {
             if hasActiveFullProcessConsumer {
                 scheduleFullProcessRefreshIfStale(delayMs: 80)
             }
+            reconcileProcessDisplayIfDirty()
             triggerForegroundVitalsRefreshIfNeeded(delayMs: 80)
         }
     }
@@ -370,6 +391,10 @@ public final class AppState {
     @ObservationIgnored var cacheScanCancelFlag: OSAllocatedUnfairLock<Bool>?
     @ObservationIgnored var cacheScanID: UUID?
     @ObservationIgnored var commitGuard = ProcessSnapshotCommitGuard()
+    @ObservationIgnored var lastProcessDisplayTiming: ProcessDisplayCommitTiming?
+    @ObservationIgnored var lastProcessSearchEditAt: ContinuousClock.Instant?
+    @ObservationIgnored var hasAttemptedInitialAudit = false
+    @ObservationIgnored var lastAuditLoopAttemptAt: Date?
     @ObservationIgnored var backgroundUserProcesses: [ProcessEntry] = []
     @ObservationIgnored var backgroundProcessSnapshot: BackgroundProcessSnapshotState = .unsampled
     @ObservationIgnored var cachedAuditAnomalies: [Anomaly] = []
@@ -382,10 +407,15 @@ public final class AppState {
     @ObservationIgnored var batteryPresenceTracker = BatteryPresenceTracker()
     var batteryPresence: BatteryPresence { batteryPresenceTracker.presence }
     @ObservationIgnored var lastVitalsSampleAt: Date?
+    @ObservationIgnored var lastFullVitalsSampleAt: Date?
     @ObservationIgnored var lastCompletedVitalsProbePlan: HardwareProbePlan?
     @ObservationIgnored var lastHardwareSMCSampleAt: Date?
+    @ObservationIgnored var lastSystemPowerSampleAt: Date?
     @ObservationIgnored var lastBatteryPowerSampleAt: Date?
+    @ObservationIgnored var lastBatteryControlSampleAt: Date?
+    @ObservationIgnored var lastSmartBatterySampleAt: Date?
     @ObservationIgnored var lastFansHardwareSampleAt: Date?
+    @ObservationIgnored var lastFanTargetsSampleAt: Date?
     var lastFullProcessSampleAt: Date?
     @ObservationIgnored var lastHelperCheckAt: Date?
     @ObservationIgnored var isSamplingVitals = false
@@ -516,7 +546,9 @@ public final class AppState {
             if selectedTab == .battery, !processTreeRoots.isEmpty {
                 recomputeHighEnergyApps()
             }
+            reconcileProcessDisplayIfDirty()
             rescheduleProcessLoop()
+            rescheduleAuditLoop()
             let now = Date()
             let helperStale = lastHelperCheckAt.map { now.timeIntervalSince($0) > 60 } ?? true
             if helperStale {
@@ -530,9 +562,19 @@ public final class AppState {
             disks.update([])
             memoryReclaim.resetForPopoverClose()
             cancelPendingForegroundRefreshTasks()
+            trimBackgroundUserProcessesToHot()
             rescheduleProcessLoop()
+            rescheduleAuditLoop()
             _ = preservingSettings
             showQuitFanGuard = false
+        }
+    }
+
+    private func trimBackgroundUserProcessesToHot() {
+        let retained = backgroundUserProcesses.filter { $0.cpuPercent >= 20.0 || $0.sustainedHighCPUSeconds > 0 }
+        backgroundUserProcesses = retained
+        if case .sampled(_, let ts) = backgroundProcessSnapshot {
+            backgroundProcessSnapshot = .sampled(retained, ts)
         }
     }
     private func cancelPendingForegroundRefreshTasks() {
@@ -568,9 +610,7 @@ public final class AppState {
         inFlightProcessDeriveTask = nil
         commitGuard.invalidateOnReclaim()
         topProcesses.removeAll(keepingCapacity: false)
-        let retained = backgroundUserProcesses.filter { $0.cpuPercent >= 20.0 || $0.sustainedHighCPUSeconds > 0 }
-        backgroundUserProcesses = retained
-        if case .sampled(_, let ts) = backgroundProcessSnapshot { backgroundProcessSnapshot = .sampled(retained, ts) }
+        trimBackgroundUserProcessesToHot()
         Task { [processMonitor] in await processMonitor.trimIdleCaches() }
         processTreeRoots.removeAll(keepingCapacity: false)
         highEnergyApps.removeAll(keepingCapacity: false)

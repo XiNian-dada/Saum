@@ -341,4 +341,103 @@ final class ProcessTreeTests: XCTestCase {
             "3-04:05:06"
         )
     }
+
+    func testFastFormattersMatchObjCStringFormatByteForByte() {
+        let byteSamples: [UInt64] = [
+            0, 1, 512, 1_023, 1_024, 1_535, 1_536, 1_537, 2_560, 1_048_575,
+            1_048_576, 1_572_864, 2_621_440, 1_073_741_823, 1_073_741_824,
+            1_073_741_824 + 53_687_091, 1_073_741_824 + 53_687_092,
+            1_342_177_280, 1_610_612_736, 1_879_048_192,
+            16 * 1_073_741_824, (1 << 53) - 1, 1 << 53, UInt64.max / 2
+        ]
+        for count in byteSamples {
+            let kb = 1024.0
+            let mb = kb * 1024.0
+            let gb = mb * 1024.0
+            let val = Double(count)
+            let reference: String
+            if val >= gb {
+                reference = String(format: "%.1f GB", val / gb)
+            } else if val >= mb {
+                reference = String(format: "%.0f MB", val / mb)
+            } else if val >= kb {
+                reference = String(format: "%.0f KB", val / kb)
+            } else {
+                reference = "\(count) B"
+            }
+            XCTAssertEqual(SaumFormat.bytes(count), reference, "Byte format mismatch for \(count)")
+        }
+
+        let cpuSamples: [Double] = [
+            0.0, -0.0, 0.04, 0.05, 0.06, 0.15, 0.25, 0.35, 0.75, 1.24, 1.25, 1.35,
+            12.34, 84.94, 84.95, 84.99, 85.0, 99.94, 99.95, 100.0, 1234.56, -1.25, .infinity, .nan
+        ]
+        for cpu in cpuSamples {
+            let actual = ProcessDisplayFormatting.metrics(cpuPercent: cpu, rssBytes: 4096)
+            XCTAssertEqual(actual.cpuText, String(format: "%.1f%%", cpu), "CPU format mismatch for \(cpu)")
+            XCTAssertEqual(actual.isHighCPU, cpu >= 85.0)
+            XCTAssertEqual(actual.rssText, "4 KB")
+        }
+    }
+
+    func testNativeHotPathReusesPathProbeTTLWithin60Seconds() async {
+        let myPID = getpid()
+        let myUID = getuid()
+        let monitor = ProcessMonitor(cpuThresholdPercent: 85.0, systemPSRefreshInterval: 120.0, enableNativeHotPath: true)
+        let probedPIDs = OSAllocatedUnfairLock(initialState: [Int32]())
+
+        let seedPS = """
+          \(myPID)     1   \(myUID)   1.5  50000 00:10 /Applications/Saum.app/Contents/MacOS/Saum
+             415     1      88  12.0 200000 10:00 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+        """
+        let runner: @Sendable ([String], TimeInterval) async -> CommandResult = { _, _ in
+            CommandResult(exitCode: 0, stdout: seedPS, stderr: "", timedOut: false)
+        }
+        let seedKInfo: [ProcessMonitor.NativeKInfoProc] = [
+            .init(pid: myPID, ppid: 1, uid: myUID, startTimeSec: 1_700_000_000, startTimeUsec: 123, comm: "Saum"),
+            .init(pid: 415, ppid: 1, uid: 88, startTimeSec: 1_699_990_000, startTimeUsec: 456, comm: "WindowServer")
+        ]
+        let rusage: @Sendable (Int32) -> (ok: Int32, err: Int32, info: rusage_info_v6) = { pid in
+            (0, 0, ProcessTestFixtures.rusage(pid: pid, footprint: 32_000_000))
+        }
+        let pathProvider: @Sendable (Int32) -> String = { pid in
+            probedPIDs.withLock { $0.append(pid) }
+            switch pid {
+            case 415: return "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer"
+            case 99_001: return "/opt/homebrew/bin/node"
+            default: return "/Applications/Saum.app/Contents/MacOS/Saum"
+            }
+        }
+
+        let t0 = Date(timeIntervalSince1970: 1_700_000_100)
+        _ = await monitor.sampleFullProcessesOutcome(
+            now: t0, psRunner: runner, nativeOverrides: nil,
+            kinfoProvider: { seedKInfo }, pathProvider: pathProvider, rusageProvider: rusage
+        )
+        probedPIDs.withLock { $0.removeAll() }
+
+        // Warm tick (+4s): unchanged PIDs must reuse 60s TTL cache; only newly spawned PID 99001 probes proc_pidpath.
+        let warmKInfo = seedKInfo + [
+            .init(pid: 99_001, ppid: myPID, uid: myUID, startTimeSec: 1_700_000_102, startTimeUsec: 0, comm: "node")
+        ]
+        _ = await monitor.sampleFullProcessesOutcome(
+            now: t0.addingTimeInterval(4), psRunner: runner, nativeOverrides: nil,
+            kinfoProvider: { warmKInfo }, argsProvider: { _ in "/opt/homebrew/bin/node app.js" },
+            pathProvider: pathProvider, rusageProvider: rusage
+        )
+        let backendWarm = await monitor.lastFullSampleBackend
+        XCTAssertEqual(backendWarm, .nativeHotPath)
+        XCTAssertEqual(probedPIDs.withLock { $0 }, [99_001])
+        probedPIDs.withLock { $0.removeAll() }
+
+        // Expired TTL tick (+61s from seed, +57s from warm): seeded PIDs expire and re-probe while 99001 stays cached.
+        _ = await monitor.sampleFullProcessesOutcome(
+            now: t0.addingTimeInterval(61), psRunner: runner, nativeOverrides: nil,
+            kinfoProvider: { warmKInfo }, argsProvider: { _ in "/opt/homebrew/bin/node app.js" },
+            pathProvider: pathProvider, rusageProvider: rusage
+        )
+        let backendExpired = await monitor.lastFullSampleBackend
+        XCTAssertEqual(backendExpired, .nativeHotPath)
+        XCTAssertEqual(Set(probedPIDs.withLock { $0 }), Set([myPID, 415]))
+    }
 }

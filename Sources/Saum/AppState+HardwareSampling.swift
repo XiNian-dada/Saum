@@ -25,8 +25,16 @@ extension AppState {
                 preloadedControlState: selective.batteryControl
             )
         }.value
-        lastBatteryPowerSampleAt = Date()
-        _ = applySampledBattery(readBat, forcePublish: isPopoverOpen)
+        let now = Date()
+        lastBatteryPowerSampleAt = now
+        lastSystemPowerSampleAt = now
+        lastBatteryControlSampleAt = now
+        if case .transientError = readBat {
+            _ = applySampledBattery(readBat, forcePublish: isPopoverOpen)
+        } else {
+            lastSmartBatterySampleAt = now
+            _ = applySampledBattery(readBat, forcePublish: isPopoverOpen)
+        }
     }
     var hardwareConsumerTab: HardwareConsumerTab {
         switch selectedTab {
@@ -39,6 +47,7 @@ extension AppState {
         }
     }
     func refreshVitalsOnce() async {
+        guard motionBindings?.pausesForegroundTelemetry != true else { return }
         guard !isSamplingVitals else {
             if isPopoverOpen {
                 pendingVitalsRefresh = true
@@ -48,6 +57,7 @@ extension AppState {
         isSamplingVitals = true
         defer { isSamplingVitals = false }
         repeat {
+            guard motionBindings?.pausesForegroundTelemetry != true else { return }
             pendingVitalsRefresh = false
             onMusicSamplingTick?()
             let plan = currentVitalsProbePlan
@@ -94,16 +104,32 @@ extension AppState {
                     includeGPU: prefs.showMenuBarGPU && !prefs.menuBarDotOnly,
                     includeNetwork: prefs.showMenuBarNetwork && !prefs.menuBarDotOnly
                 )
-                lastHardwareSMCSampleAt = now
+                guard motionBindings?.pausesForegroundTelemetry != true else { return }
+                if smcOptions.contains(.socTemp) {
+                    lastHardwareSMCSampleAt = now
+                }
+                if smcOptions.contains(.systemPower) || smcOptions.contains(.batteryTempAndPower) {
+                    lastSystemPowerSampleAt = now
+                }
                 if smcOptions.contains(.batteryTempAndPower) {
                     lastBatteryPowerSampleAt = now
                 }
+                if smcOptions.contains(.batteryControl) {
+                    lastBatteryControlSampleAt = now
+                }
                 if let batResult = hw.2 {
                     batteryFreshlySampled = applySampledBattery(batResult, forcePublish: isPopoverOpen)
-                    if case .transientError = batResult { await stopForcedDischargeForInvalidTelemetryIfNeeded() }
+                    if case .transientError = batResult {
+                        await stopForcedDischargeForInvalidTelemetryIfNeeded()
+                    } else {
+                        lastSmartBatterySampleAt = now
+                    }
                 }
                 if let readFans = hw.0.fans {
                     lastFansHardwareSampleAt = now
+                    if smcOptions.contains(.fanTargets) {
+                        lastFanTargetsSampleAt = now
+                    }
                     applySampledFans(readFans, forcePublish: isPopoverOpen)
                 }
             } else {
@@ -124,8 +150,12 @@ extension AppState {
                     includeGPU: prefs.showMenuBarGPU && !prefs.menuBarDotOnly,
                     includeNetwork: prefs.showMenuBarNetwork && !prefs.menuBarDotOnly
                 )
+                guard motionBindings?.pausesForegroundTelemetry != true else { return }
             }
             lastVitalsSampleAt = now
+            if !closedLightweight {
+                lastFullVitalsSampleAt = now
+            }
             lastCompletedVitalsProbePlan = plan
             latestSampledVitals = sampled
             swapGrowth.observe(sampled.swapUsedBytes, at: sampled.timestamp)
@@ -152,7 +182,7 @@ extension AppState {
                 await enforceFanCurveIfNeeded(sampledTempC: sampled.socPeakTempC, currentFans: latestSampledFans, at: now)
             }
             recomputeTelemetryAnomalies()
-        } while pendingVitalsRefresh && isPopoverOpen && !Task.isCancelled
+        } while pendingVitalsRefresh && isPopoverOpen && motionBindings?.pausesForegroundTelemetry != true && !Task.isCancelled
     }
     @discardableResult
     func applySampledBattery(_ result: BatteryReadResult, forcePublish: Bool) -> Bool {
@@ -163,7 +193,9 @@ extension AppState {
         updateActiveBatteryOverrideFlag()
         if resolution.shouldPublish,
            forcePublish || shouldPublishClosedBattery(from: self.battery, to: resolution.telemetry) {
-            if self.battery != resolution.telemetry {
+            let skipOpenJitter = isPopoverOpen && !prefs.batteryShowDetailedStats
+                && batteryEquivalentForSummary(self.battery, resolution.telemetry)
+            if !skipOpenJitter && self.battery != resolution.telemetry {
                 self.battery = resolution.telemetry
             }
         }
@@ -178,6 +210,33 @@ extension AppState {
         }
         if resolution.isFreshPresent || batteryChanged { onBatteryTelemetrySampled?(resolution.telemetry) }
         return resolution.isFreshPresent
+    }
+
+    private func batteryEquivalentForSummary(_ lhs: BatteryTelemetry?, _ rhs: BatteryTelemetry?) -> Bool {
+        guard let lhs, let rhs else { return lhs == nil && rhs == nil }
+        func roundedTenth(_ value: Double?) -> Int? {
+            value.map { Int(($0 * 10.0).rounded()) }
+        }
+        func roundedHalfWatt(_ value: Double?) -> Int? {
+            value.map { Int(($0 * 2.0).rounded()) }
+        }
+        return lhs.isPresent == rhs.isPresent
+            && lhs.chargePercent == rhs.chargePercent
+            && lhs.isCharging == rhs.isCharging
+            && lhs.isExternalConnected == rhs.isExternalConnected
+            && lhs.isFullyCharged == rhs.isFullyCharged
+            && roundedTenth(lhs.batteryTempC) == roundedTenth(rhs.batteryTempC)
+            && roundedHalfWatt(lhs.systemPowerW) == roundedHalfWatt(rhs.systemPowerW)
+            && roundedHalfWatt(lhs.adapterPowerW) == roundedHalfWatt(rhs.adapterPowerW)
+            && roundedHalfWatt(lhs.batteryPowerW) == roundedHalfWatt(rhs.batteryPowerW)
+            && lhs.isChargingInhibitedSMC == rhs.isChargingInhibitedSMC
+            && lhs.isAdapterInhibitedSMC == rhs.isAdapterInhibitedSMC
+            && lhs.supportsChargeControl == rhs.supportsChargeControl
+            && lhs.supportsDischargeControl == rhs.supportsDischargeControl
+            && lhs.cycleCount == rhs.cycleCount
+            && Int(lhs.rawHealthPercent.rounded()) == Int(rhs.rawHealthPercent.rounded())
+            && lhs.adapterWatts == rhs.adapterWatts
+            && lhs.timeRemainingMinutes == rhs.timeRemainingMinutes
     }
     func applySampledFans(_ sampled: [FanInfo], forcePublish: Bool) {
         latestSampledFans = sampled
@@ -225,6 +284,9 @@ extension AppState {
                 try? smc.readFans()
             }.value
             if let self, let readFans {
+                let now = Date()
+                self.lastFansHardwareSampleAt = now
+                self.lastFanTargetsSampleAt = now
                 self.applySampledFans(readFans, forcePublish: self.isPopoverOpen)
             }
         }

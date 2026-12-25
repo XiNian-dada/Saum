@@ -40,6 +40,8 @@ extension ProcessMonitor {
         nextRusage.reserveCapacity(kinfoList.count)
         var nextPaths: [Int32: String] = [:]
         nextPaths.reserveCapacity(kinfoList.count)
+        var nextPathProbeDates: [Int32: Date] = [:]
+        nextPathProbeDates.reserveCapacity(kinfoList.count)
         var nextIdentityCache: [Int32: CachedIdentity] = [:]
         nextIdentityCache.reserveCapacity(kinfoList.count)
         var nextSystemMetrics: [Int32: CachedSystemMetrics] = [:]
@@ -75,6 +77,7 @@ extension ProcessMonitor {
             var energyImpact: Double = 0
             var memoryBytes: UInt64 = 0
             var isReusedPID = false
+            var cpuRegressed = false
 
             if let cachedId = cachedIdentityByPID[pid],
                cachedId.startTimeSec != 0,
@@ -106,6 +109,9 @@ extension ProcessMonitor {
                 let idleWkups = ri.ri_pkg_idle_wkups
 
                 if !isReusedPID, let prev = previousRusage[pid] {
+                    if totalTicks < prev.cpuTicks {
+                        cpuRegressed = true
+                    }
                     let dt = now.timeIntervalSince(prev.timestamp)
                     if dt >= 0.10 && dt <= 60.0 {
                         let metrics = computeDeltaMetrics(
@@ -148,9 +154,25 @@ extension ProcessMonitor {
                 }
             }
 
-            // Probe each live image and re-read arguments only when instance or image identity changes.
+            // Reuse the 60s path-probe TTL for unchanged live instances instead of calling `proc_pidpath` on every PID each tick.
             let identity: CachedIdentity
-            let observedPath = resolvePath(pid)
+            let cachedPath = isReusedPID ? "" : (cachedPathsByPID[pid] ?? "")
+            let knownCachedPath = !cachedPath.isEmpty
+                ? cachedPath
+                : (isReusedPID ? "" : (cachedIdentityByPID[pid]?.executablePath ?? ""))
+            let prevProbeDate = isReusedPID ? nil : pathProbeDatesByPID[pid]
+            let shouldProbePath = ProcessPathProbeState(path: knownCachedPath, probedAt: prevProbeDate)
+                .shouldProbe(now: now, reused: isReusedPID, cpuRegressed: cpuRegressed)
+            let observedPath: String
+            if shouldProbePath {
+                observedPath = resolvePath(pid)
+                nextPathProbeDates[pid] = now
+            } else {
+                observedPath = knownCachedPath
+                if let prevProbeDate {
+                    nextPathProbeDates[pid] = prevProbeDate
+                }
+            }
             if !isReusedPID,
                let hit = cachedIdentityByPID[pid],
                (hit.hasFullArgs || !isOwned),
@@ -261,6 +283,7 @@ extension ProcessMonitor {
 
         previousRusage = nextRusage
         cachedPathsByPID = nextPaths
+        pathProbeDatesByPID = nextPathProbeDates
         cachedIdentityByPID = nextIdentityCache
         cachedSystemMetricsByPID = nextSystemMetrics
 

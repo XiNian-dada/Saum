@@ -36,6 +36,102 @@ final class ProcessHoverOrderTests: XCTestCase {
         XCTAssertEqual(live.rows.map(\.cpuText), ["5.0%", "95.0%"])
     }
 
+    func testOrderedNodesAndEntriesRespectLimitAndPreserveUnrankedOrder() {
+        let initialEntries: [ProcessEntry] = (0..<600).map { (idx: Int) -> ProcessEntry in
+            let cpu = Double(600 - idx)
+            let rss = UInt64(600 - idx) * 1024
+            return ProcessEntry(
+                pid: Int32(1_000 + idx), ppid: 1, uid: 501,
+                cpuPercent: cpu, rssBytes: rss, elapsedText: "1:00",
+                name: "proc-\(idx)", executablePath: "/bin/proc-\(idx)", commandLine: "proc-\(idx)",
+                isOwnedByCurrentUser: true, sustainedHighCPUSeconds: 0
+            )
+        }
+        let initialTree = ProcessTreeBuilder.buildTree(from: initialEntries, sortByCPU: true)
+        let initialDisplay = ProcessDisplayDeriver.derive(
+            isTreeMode: true, sortByCPU: true, query: "", roots: initialTree.roots, flatEntries: initialEntries,
+            ancestorChainByPID: initialTree.ancestorChainByPID, expandedPIDs: [], inspectedPID: nil,
+            runawayThresholdSeconds: 180, language: .en, maxTreeRoots: 50
+        )
+        let order = ProcessHoverOrder(rows: initialDisplay.rows)
+
+        // Reverse CPU ordering and drop 10 of the previously ranked PIDs so unranked items must backfill.
+        let droppedPIDs = Set((1_000..<1_010).map(Int32.init))
+        let nextEntries: [ProcessEntry] = (0..<600).compactMap { idx in
+            let pid = Int32(1_000 + idx)
+            guard !droppedPIDs.contains(pid) else { return nil }
+            return ProcessEntry(
+                pid: pid, ppid: 1, uid: 501,
+                cpuPercent: Double(idx + 1), rssBytes: UInt64(idx + 1) * 1024, elapsedText: "1:04",
+                name: "proc-\(idx)", executablePath: "/bin/proc-\(idx)", commandLine: "proc-\(idx)",
+                isOwnedByCurrentUser: true, sustainedHighCPUSeconds: 0
+            )
+        }
+        let nextTree = ProcessTreeBuilder.buildTree(from: nextEntries, sortByCPU: true)
+        let fullOrderedNodes = order.orderedNodes(nextTree.roots)
+        let limitedNodes = order.orderedNodes(nextTree.roots, limit: 50)
+        XCTAssertEqual(limitedNodes.map(\.id), Array(fullOrderedNodes.prefix(50).map(\.id)))
+        XCTAssertEqual(Array(limitedNodes.prefix(40).map(\.id)), (1_010..<1_050).map(Int32.init))
+        XCTAssertEqual(Array(limitedNodes.dropFirst(40).map(\.id)), Array(nextTree.roots.prefix(10).map(\.id)))
+
+        let sortedFlat = ProcessTreeBuilder.sortFlatEntries(nextEntries, sortByCPU: true)
+        let fullOrderedEntries = order.orderedEntries(sortedFlat)
+        let limitedEntries = order.orderedEntries(sortedFlat, limit: 60)
+        XCTAssertEqual(limitedEntries.map(\.pid), Array(fullOrderedEntries.prefix(60).map(\.pid)))
+        XCTAssertTrue(order.orderedNodes(nextTree.roots, limit: 0).isEmpty)
+        XCTAssertTrue(order.orderedEntries(sortedFlat, limit: 0).isEmpty)
+
+        let emptyOrder = ProcessHoverOrder(rows: [])
+        XCTAssertEqual(emptyOrder.orderedNodes(nextTree.roots, limit: 12).map(\.id), Array(nextTree.roots.prefix(12).map(\.id)))
+    }
+
+    func testPresortedFlatModeWithHoverOrderMatchesUnsortedParity() {
+        let initial: [ProcessEntry] = (0..<120).map { (idx: Int) -> ProcessEntry in
+            let cpu = Double(120 - idx)
+            let rss = UInt64(120 - idx) * 4096
+            let name = idx.isMultiple(of: 2) ? "worker-\(idx)" : "daemon-\(idx)"
+            return ProcessEntry(
+                pid: Int32(2_000 + idx), ppid: 1, uid: 501,
+                cpuPercent: cpu, rssBytes: rss, elapsedText: "1:00",
+                name: name,
+                executablePath: "/bin/p\(idx)", commandLine: "p\(idx)",
+                isOwnedByCurrentUser: true, sustainedHighCPUSeconds: 0
+            )
+        }
+        let seedDisplay = ProcessDisplayDeriver.derive(
+            isTreeMode: false, sortByCPU: true, query: "", roots: [], flatEntries: initial,
+            ancestorChainByPID: [:], expandedPIDs: [], inspectedPID: nil,
+            runawayThresholdSeconds: 180, language: .en
+        )
+        let order = ProcessHoverOrder(rows: seedDisplay.rows)
+
+        let updated: [ProcessEntry] = initial.enumerated().map { idx, entry in
+            ProcessEntry(
+                pid: entry.pid, ppid: 1, uid: 501,
+                cpuPercent: Double((idx * 37) % 100), rssBytes: UInt64((idx * 53) % 1000) * 4096, elapsedText: "1:04",
+                name: entry.name, executablePath: entry.executablePath, commandLine: entry.commandLine,
+                isOwnedByCurrentUser: true, sustainedHighCPUSeconds: 0
+            )
+        }
+        let presorted = ProcessTreeBuilder.sortFlatEntries(updated, sortByCPU: true)
+
+        for query in ["", "worker"] {
+            let expected = ProcessDisplayDeriver.derive(
+                isTreeMode: false, sortByCPU: true, query: query, roots: [],
+                flatEntries: updated, flatEntriesArePresorted: false,
+                ancestorChainByPID: [:], expandedPIDs: [], inspectedPID: nil,
+                runawayThresholdSeconds: 180, language: .en, hoverOrder: order
+            )
+            let actual = ProcessDisplayDeriver.derive(
+                isTreeMode: false, sortByCPU: true, query: query, roots: [],
+                flatEntries: presorted, flatEntriesArePresorted: true,
+                ancestorChainByPID: [:], expandedPIDs: [], inspectedPID: nil,
+                runawayThresholdSeconds: 180, language: .en, hoverOrder: order
+            )
+            XCTAssertEqual(actual, expected, "Mismatch for flat query '\(query)' with hoverOrder")
+        }
+    }
+
     private func makeEntries(cpuFirst: Double, cpuSecond: Double) -> [ProcessEntry] {
         [
             ProcessEntry(

@@ -4,10 +4,23 @@ import Foundation
 enum ProcessDisplayFormatting {
     static func metrics(cpuPercent: Double, rssBytes: UInt64) -> (cpuText: String, isHighCPU: Bool, rssText: String) {
         (
-            String(format: "%.1f%%", cpuPercent),
+            formatCPUPercent(cpuPercent),
             cpuPercent >= 85.0,
             SaumFormat.bytes(rssBytes)
         )
+    }
+
+    static func formatCPUPercent(_ cpuPercent: Double) -> String {
+        guard cpuPercent.isFinite, cpuPercent.sign == .plus, cpuPercent < 1_000_000_000 else {
+            return String(format: "%.1f%%", cpuPercent)
+        }
+        let base = (cpuPercent * 10.0).rounded(.down)
+        let diff = (-(base + 0.5)).addingProduct(cpuPercent, 10.0)
+        var tenths = UInt64(base)
+        if diff > 0 || (diff == 0 && (tenths & 1) == 1) {
+            tenths &+= 1
+        }
+        return "\(tenths / 10).\(tenths % 10)%"
     }
 }
 
@@ -25,6 +38,7 @@ public struct DerivedProcessRow: Identifiable, Equatable, Sendable {
     public let hasChildren: Bool
     public let childBadge: String?
     public let hotBadge: String?
+    public let isOwnedByCurrentUser: Bool
     public let isExpanded: Bool
     public let isInspected: Bool
     public var showDividerAfter: Bool
@@ -41,6 +55,7 @@ public struct DerivedProcessRow: Identifiable, Equatable, Sendable {
         hasChildren: Bool,
         childBadge: String?,
         hotBadge: String?,
+        isOwnedByCurrentUser: Bool = true,
         isExpanded: Bool,
         isInspected: Bool,
         showDividerAfter: Bool
@@ -56,6 +71,7 @@ public struct DerivedProcessRow: Identifiable, Equatable, Sendable {
         self.hasChildren = hasChildren
         self.childBadge = childBadge
         self.hotBadge = hotBadge
+        self.isOwnedByCurrentUser = isOwnedByCurrentUser
         self.isExpanded = isExpanded
         self.isInspected = isInspected
         self.showDividerAfter = showDividerAfter
@@ -67,16 +83,30 @@ public struct DerivedProcessDisplay: Sendable, Equatable {
     public let rows: [DerivedProcessRow]
     public let matchedCount: Int
     public let totalProcessCount: Int
+    public let isFiltered: Bool
     public let inspectedEntry: ProcessEntry?
 
-    public init(rows: [DerivedProcessRow], matchedCount: Int, totalProcessCount: Int = 0, inspectedEntry: ProcessEntry?) {
+    public init(
+        rows: [DerivedProcessRow],
+        matchedCount: Int,
+        totalProcessCount: Int = 0,
+        isFiltered: Bool = false,
+        inspectedEntry: ProcessEntry?
+    ) {
         self.rows = rows
         self.matchedCount = matchedCount
         self.totalProcessCount = totalProcessCount
+        self.isFiltered = isFiltered
         self.inspectedEntry = inspectedEntry
     }
 
-    public static let empty = DerivedProcessDisplay(rows: [], matchedCount: 0, totalProcessCount: 0, inspectedEntry: nil)
+    public static let empty = DerivedProcessDisplay(
+        rows: [],
+        matchedCount: 0,
+        totalProcessCount: 0,
+        isFiltered: false,
+        inspectedEntry: nil
+    )
 }
 
 /// Pure off-main-thread deriver for Processes tab tree/flat filtering, sorting, and row text formatting.
@@ -87,6 +117,7 @@ public enum ProcessDisplayDeriver {
         query: String,
         roots: [ProcessNode],
         flatEntries: [ProcessEntry],
+        flatEntriesArePresorted: Bool = false,
         ancestorChainByPID: [Int32: [ProcessEntry]],
         expandedPIDs: Set<Int32>,
         inspectedPID: Int32?,
@@ -99,6 +130,7 @@ public enum ProcessDisplayDeriver {
         shouldCancel: @Sendable () -> Bool = { false }
     ) -> DerivedProcessDisplay {
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isFiltered = !trimmedQuery.isEmpty
         let rootSysLabel = L10n.string("processes.root_sys", language: language)
         let inspectedEntry: ProcessEntry? = inspectedPID.flatMap { pid in
             if let chain = ancestorChainByPID[pid], let last = chain.last, last.pid == pid {
@@ -108,69 +140,197 @@ public enum ProcessDisplayDeriver {
         }
 
         if isTreeMode {
-            let filteredRoots: [ProcessNode]
+            let visibleRoots: ArraySlice<ProcessNode>
+            let keptPIDs: Set<Int32>?
             let matchedCount: Int
-            if trimmedQuery.isEmpty {
-                filteredRoots = roots
+            if !isFiltered {
                 matchedCount = flatEntries.count
+                keptPIDs = nil
+                if let hoverOrder {
+                    visibleRoots = ArraySlice(hoverOrder.orderedNodes(roots, limit: maxTreeRoots))
+                } else {
+                    visibleRoots = roots.prefix(maxTreeRoots)
+                }
             } else {
                 let search = ProcessSearchQuery(trimmedQuery)
                 let matches = search.matchingPIDs(in: flatEntries, shouldCancel: shouldCancel)
                 guard !shouldCancel() else { return .empty }
+                guard !matches.isEmpty else {
+                    return DerivedProcessDisplay(
+                        rows: [],
+                        matchedCount: 0,
+                        totalProcessCount: flatEntries.count,
+                        isFiltered: true,
+                        inspectedEntry: inspectedEntry
+                    )
+                }
                 matchedCount = matches.count
-                filteredRoots = roots.compactMap {
-                    filterNode($0, matches: { matches.contains($0.pid) }, shouldCancel: shouldCancel)
+                var kept = Set<Int32>()
+                kept.reserveCapacity(min(flatEntries.count, matches.count * 2 + 8))
+                var matchedRoots: [ProcessNode] = []
+                matchedRoots.reserveCapacity(min(roots.count, maxTreeRoots))
+                let stopAtLimit = (hoverOrder == nil)
+                for root in roots {
+                    if shouldCancel() { return .empty }
+                    if markKeptNodes(root, matches: matches, kept: &kept, shouldCancel: shouldCancel) {
+                        matchedRoots.append(root)
+                        if stopAtLimit && matchedRoots.count >= maxTreeRoots {
+                            break
+                        }
+                    }
                 }
                 guard !shouldCancel() else { return .empty }
+                guard !matchedRoots.isEmpty else {
+                    return DerivedProcessDisplay(
+                        rows: [],
+                        matchedCount: 0,
+                        totalProcessCount: flatEntries.count,
+                        isFiltered: true,
+                        inspectedEntry: inspectedEntry
+                    )
+                }
+                keptPIDs = kept
+                if let hoverOrder {
+                    visibleRoots = ArraySlice(hoverOrder.orderedNodes(matchedRoots, limit: maxTreeRoots))
+                } else {
+                    visibleRoots = matchedRoots.prefix(maxTreeRoots)
+                }
             }
-            guard !filteredRoots.isEmpty else {
-                return DerivedProcessDisplay(rows: [], matchedCount: 0, totalProcessCount: flatEntries.count, inspectedEntry: inspectedEntry)
+            guard !visibleRoots.isEmpty else {
+                return DerivedProcessDisplay(
+                    rows: [],
+                    matchedCount: 0,
+                    totalProcessCount: flatEntries.count,
+                    isFiltered: isFiltered,
+                    inspectedEntry: inspectedEntry
+                )
             }
-            let visibleRoots = (hoverOrder?.orderedNodes(filteredRoots) ?? filteredRoots).prefix(maxTreeRoots)
-            let forceExpand = !trimmedQuery.isEmpty
             let rows = flattenTree(
                 roots: visibleRoots,
-                forceExpand: forceExpand,
+                keptPIDs: keptPIDs,
+                forceExpand: isFiltered,
                 expandedPIDs: expandedPIDs,
                 inspectedPID: inspectedPID,
                 rootSysLabel: rootSysLabel,
                 runawayThreshold: runawayThresholdSeconds,
                 language: language,
-                maxRows: maxTreeVisibleRows, hoverOrder: hoverOrder, shouldCancel: shouldCancel
+                maxRows: maxTreeVisibleRows,
+                hoverOrder: hoverOrder,
+                shouldCancel: shouldCancel
             )
             guard !shouldCancel() else { return .empty }
-            return DerivedProcessDisplay(rows: rows, matchedCount: matchedCount, totalProcessCount: flatEntries.count, inspectedEntry: inspectedEntry)
+            return DerivedProcessDisplay(
+                rows: rows,
+                matchedCount: matchedCount,
+                totalProcessCount: flatEntries.count,
+                isFiltered: isFiltered,
+                inspectedEntry: inspectedEntry
+            )
         } else {
-            let matching: [ProcessEntry]
-            if trimmedQuery.isEmpty {
-                matching = flatEntries
-            } else {
-                let search = ProcessSearchQuery(trimmedQuery)
-                var results: [ProcessEntry] = []
-                results.reserveCapacity(flatEntries.count)
-                for entry in flatEntries {
-                    guard !shouldCancel() else { return .empty }
-                    if search.matches(entry) { results.append(entry) }
+            let matchedCount: Int
+            let topSlice: ArraySlice<ProcessEntry>
+            if flatEntriesArePresorted {
+                if !isFiltered {
+                    matchedCount = flatEntries.count
+                    guard matchedCount > 0 else {
+                        return DerivedProcessDisplay(
+                            rows: [],
+                            matchedCount: 0,
+                            totalProcessCount: flatEntries.count,
+                            isFiltered: false,
+                            inspectedEntry: inspectedEntry
+                        )
+                    }
+                    if let hoverOrder {
+                        topSlice = ArraySlice(hoverOrder.orderedEntries(flatEntries, limit: maxFlatRows))
+                    } else {
+                        topSlice = flatEntries.prefix(maxFlatRows)
+                    }
+                } else {
+                    let search = ProcessSearchQuery(trimmedQuery)
+                    if let hoverOrder {
+                        var matching: [ProcessEntry] = []
+                        matching.reserveCapacity(min(flatEntries.count, maxFlatRows * 2))
+                        for entry in flatEntries {
+                            guard !shouldCancel() else { return .empty }
+                            if search.matches(entry) { matching.append(entry) }
+                        }
+                        matchedCount = matching.count
+                        guard matchedCount > 0 else {
+                            return DerivedProcessDisplay(
+                                rows: [],
+                                matchedCount: 0,
+                                totalProcessCount: flatEntries.count,
+                                isFiltered: true,
+                                inspectedEntry: inspectedEntry
+                            )
+                        }
+                        topSlice = ArraySlice(hoverOrder.orderedEntries(matching, limit: maxFlatRows))
+                    } else {
+                        var topMatches: [ProcessEntry] = []
+                        topMatches.reserveCapacity(min(flatEntries.count, maxFlatRows))
+                        var totalMatched = 0
+                        for entry in flatEntries {
+                            guard !shouldCancel() else { return .empty }
+                            if search.matches(entry) {
+                                totalMatched += 1
+                                if topMatches.count < maxFlatRows {
+                                    topMatches.append(entry)
+                                }
+                            }
+                        }
+                        matchedCount = totalMatched
+                        guard matchedCount > 0 else {
+                            return DerivedProcessDisplay(
+                                rows: [],
+                                matchedCount: 0,
+                                totalProcessCount: flatEntries.count,
+                                isFiltered: true,
+                                inspectedEntry: inspectedEntry
+                            )
+                        }
+                        topSlice = ArraySlice(topMatches)
+                    }
                 }
-                matching = results
+            } else {
+                let matching: [ProcessEntry]
+                if !isFiltered {
+                    matching = flatEntries
+                } else {
+                    let search = ProcessSearchQuery(trimmedQuery)
+                    var results: [ProcessEntry] = []
+                    results.reserveCapacity(flatEntries.count)
+                    for entry in flatEntries {
+                        guard !shouldCancel() else { return .empty }
+                        if search.matches(entry) { results.append(entry) }
+                    }
+                    matching = results
+                }
+                matchedCount = matching.count
+                guard matchedCount > 0 else {
+                    return DerivedProcessDisplay(
+                        rows: [],
+                        matchedCount: 0,
+                        totalProcessCount: flatEntries.count,
+                        isFiltered: isFiltered,
+                        inspectedEntry: inspectedEntry
+                    )
+                }
+                let sorted = matching.sorted { lhs, rhs in
+                    if let stableComparison = hoverOrder?.precedes(lhs.pid, rhs.pid) { return stableComparison }
+                    return ProcessEntryMetricOrder.precedes(
+                        lhsCPU: lhs.cpuPercent,
+                        lhsRSS: lhs.rssBytes,
+                        lhsPID: lhs.pid,
+                        rhsCPU: rhs.cpuPercent,
+                        rhsRSS: rhs.rssBytes,
+                        rhsPID: rhs.pid,
+                        sortByCPU: sortByCPU
+                    )
+                }
+                topSlice = sorted.prefix(maxFlatRows)
             }
-            let matchedCount = matching.count
-            guard matchedCount > 0 else {
-                return DerivedProcessDisplay(rows: [], matchedCount: 0, totalProcessCount: flatEntries.count, inspectedEntry: inspectedEntry)
-            }
-            let sorted = matching.sorted { lhs, rhs in
-                if let stableComparison = hoverOrder?.precedes(lhs.pid, rhs.pid) { return stableComparison }
-                return ProcessEntryMetricOrder.precedes(
-                    lhsCPU: lhs.cpuPercent,
-                    lhsRSS: lhs.rssBytes,
-                    lhsPID: lhs.pid,
-                    rhsCPU: rhs.cpuPercent,
-                    rhsRSS: rhs.rssBytes,
-                    rhsPID: rhs.pid,
-                    sortByCPU: sortByCPU
-                )
-            }
-            let topSlice = sorted.prefix(maxFlatRows)
+
             let sliceCount = topSlice.count
             var rows: [DerivedProcessRow] = []
             rows.reserveCapacity(sliceCount)
@@ -203,6 +363,7 @@ public enum ProcessDisplayDeriver {
                         hasChildren: false,
                         childBadge: nil,
                         hotBadge: hotBadge,
+                        isOwnedByCurrentUser: proc.isOwnedByCurrentUser,
                         isExpanded: false,
                         isInspected: inspectedPID == proc.pid,
                         showDividerAfter: index < sliceCount - 1
@@ -210,8 +371,36 @@ public enum ProcessDisplayDeriver {
                 )
             }
 
-            return DerivedProcessDisplay(rows: rows, matchedCount: matchedCount, totalProcessCount: flatEntries.count, inspectedEntry: inspectedEntry)
+            return DerivedProcessDisplay(
+                rows: rows,
+                matchedCount: matchedCount,
+                totalProcessCount: flatEntries.count,
+                isFiltered: isFiltered,
+                inspectedEntry: inspectedEntry
+            )
         }
+    }
+
+    @discardableResult
+    private static func markKeptNodes(
+        _ node: ProcessNode,
+        matches: Set<Int32>,
+        kept: inout Set<Int32>,
+        shouldCancel: @Sendable () -> Bool
+    ) -> Bool {
+        if shouldCancel() { return false }
+        var anyChildKept = false
+        for child in node.children {
+            if markKeptNodes(child, matches: matches, kept: &kept, shouldCancel: shouldCancel) {
+                anyChildKept = true
+            }
+            if shouldCancel() { return false }
+        }
+        if anyChildKept || matches.contains(node.entry.pid) {
+            kept.insert(node.entry.pid)
+            return true
+        }
+        return false
     }
 
     public static func filterNode(_ node: ProcessNode, query: String) -> ProcessNode? {
@@ -248,6 +437,7 @@ public enum ProcessDisplayDeriver {
 
     private static func flattenTree(
         roots: ArraySlice<ProcessNode>,
+        keptPIDs: Set<Int32>?,
         forceExpand: Bool,
         expandedPIDs: Set<Int32>,
         inspectedPID: Int32?,
@@ -265,8 +455,14 @@ public enum ProcessDisplayDeriver {
             guard !shouldCancel() else { return }
             if forceExpand && result.count >= maxRows { return }
             let entry = node.entry
+            let visibleChildren: [ProcessNode]
+            if let keptPIDs {
+                visibleChildren = node.children.filter { keptPIDs.contains($0.entry.pid) }
+            } else {
+                visibleChildren = node.children
+            }
             let isExpanded = forceExpand || expandedPIDs.contains(entry.pid)
-            let hasChildren = !node.children.isEmpty
+            let hasChildren = !visibleChildren.isEmpty
             let title = (depth == 0 ? (entry.appGroupName ?? entry.name) : entry.name)
             let displayCPU = isExpanded ? entry.cpuPercent : node.totalCPUPercent
             let displayRSS = isExpanded ? entry.rssBytes : node.totalRSSBytes
@@ -275,7 +471,7 @@ public enum ProcessDisplayDeriver {
             var parts: [String] = []
             if let ctx = entry.contextDetail, !ctx.isEmpty {
                 parts.append(ctx)
-            } else if depth == 0, let childCtx = node.children.first?.entry.contextDetail {
+            } else if depth == 0, let childCtx = visibleChildren.first?.entry.contextDetail {
                 parts.append(childCtx)
             }
             parts.append("PID \(entry.pid)")
@@ -304,6 +500,7 @@ public enum ProcessDisplayDeriver {
                     hasChildren: hasChildren,
                     childBadge: childBadge,
                     hotBadge: hotBadge,
+                    isOwnedByCurrentUser: entry.isOwnedByCurrentUser,
                     isExpanded: isExpanded,
                     isInspected: inspectedPID == entry.pid,
                     showDividerAfter: showDividerOnSelf
@@ -311,12 +508,13 @@ public enum ProcessDisplayDeriver {
             )
 
             if isExpanded && hasChildren {
-                let children = hoverOrder?.orderedNodes(node.children) ?? node.children
+                let children = hoverOrder?.orderedNodes(visibleChildren) ?? visibleChildren
+                let childCount = children.count
                 for (childIdx, child) in children.enumerated() {
                     if shouldCancel() { return }
                     if forceExpand && result.count >= maxRows { break }
                     appendNode(child, depth: depth + 1, isLastRootGroup: true)
-                    if depth == 0 && !isLastRootGroup && childIdx == node.children.count - 1 {
+                    if depth == 0 && !isLastRootGroup && childIdx == childCount - 1 {
                         if let lastIdx = result.indices.last {
                             result[lastIdx].showDividerAfter = true
                         }
@@ -328,6 +526,7 @@ public enum ProcessDisplayDeriver {
         let rootCount = roots.count
         for (index, root) in roots.enumerated() {
             if shouldCancel() { return [] }
+            if forceExpand && result.count >= maxRows { break }
             appendNode(root, depth: 0, isLastRootGroup: index == rootCount - 1)
         }
         if shouldCancel() { return [] }

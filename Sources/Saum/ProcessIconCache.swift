@@ -152,16 +152,32 @@ final class ProcessIconCache {
 struct ProcessIconView: View {
     let executablePath: String
     let size: CGFloat
-    @State private var image: NSImage?
 
     var body: some View {
-        Image(nsImage: image ?? ProcessIconCache.shared.cachedIcon(forExecutablePath: executablePath)
-              ?? ProcessIconCache.shared.fallbackIcon())
+        if let cached = ProcessIconCache.shared.cachedLookup(forExecutablePath: executablePath) {
+            Image(nsImage: cached ?? ProcessIconCache.shared.fallbackIcon())
+                .resizable()
+                .frame(width: size, height: size)
+        } else {
+            AsyncProcessIconView(executablePath: executablePath, size: size)
+        }
+    }
+}
+
+private struct AsyncProcessIconView: View {
+    let executablePath: String
+    let size: CGFloat
+    @State private var loaded: (path: String, image: NSImage)?
+
+    var body: some View {
+        let displayImage = (loaded?.path == executablePath ? loaded?.image : nil)
+            ?? ProcessIconCache.shared.fallbackIcon()
+        Image(nsImage: displayImage)
             .resizable()
             .frame(width: size, height: size)
             .task(id: executablePath) {
-                if ProcessIconCache.shared.cachedLookup(forExecutablePath: executablePath) != nil { return }
-                image = await ProcessIconCache.shared.resolveIcon(forExecutablePath: executablePath)
+                let resolved = await ProcessIconCache.shared.resolveIcon(forExecutablePath: executablePath)
+                loaded = (executablePath, resolved)
             }
     }
 }

@@ -29,8 +29,6 @@ extension AppState {
         if hovering {
             guard processHoverOrder == nil else { return }
             processHoverOrder = ProcessHoverOrder(rows: derivedProcessDisplay.rows)
-            commitGuard.noteDisplayInputChanged()
-            scheduleProcessDisplayDerivation(debounceMs: 0)
             return
         }
 
@@ -40,7 +38,7 @@ extension AppState {
             return
         }
         clearProcessHoverOrder()
-        scheduleProcessDisplayDerivation(debounceMs: 0)
+        deriveProcessDisplaySynchronouslyIfFast()
     }
 
     func clearProcessHoverOrder() {
@@ -55,7 +53,6 @@ extension AppState {
         next.include(rows: derivedProcessDisplay.rows)
         guard next != processHoverOrder else { return }
         processHoverOrder = next
-        commitGuard.noteDisplayInputChanged()
     }
 
     private func scheduleDeferredProcessHoverClear() {
@@ -73,7 +70,7 @@ extension AppState {
             guard !ProcessHoverFreezeGuard.isTrackingMenuOrContextEvent,
                   self.processHoverOrder != nil else { return }
             self.clearProcessHoverOrder()
-            self.scheduleProcessDisplayDerivation(debounceMs: 0)
+            self.deriveProcessDisplaySynchronouslyIfFast()
         }
     }
 }

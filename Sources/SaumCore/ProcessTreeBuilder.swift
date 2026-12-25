@@ -24,6 +24,20 @@ enum ProcessEntryMetricOrder {
 }
 
 public enum ProcessTreeBuilder {
+    public static func sortFlatEntries(_ entries: [ProcessEntry], sortByCPU: Bool) -> [ProcessEntry] {
+        entries.sorted { lhs, rhs in
+            ProcessEntryMetricOrder.precedes(
+                lhsCPU: lhs.cpuPercent,
+                lhsRSS: lhs.rssBytes,
+                lhsPID: lhs.pid,
+                rhsCPU: rhs.cpuPercent,
+                rhsRSS: rhs.rssBytes,
+                rhsPID: rhs.pid,
+                sortByCPU: sortByCPU
+            )
+        }
+    }
+
     public static func buildTree(
         from entries: [ProcessEntry],
         sortByCPU: Bool

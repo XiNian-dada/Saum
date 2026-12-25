@@ -2,14 +2,16 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+private enum ProcessScrollAnchor: Hashable {
+    case search
+}
+
 /// Architecture: Renders the filtered process tree and delegates row actions to ProcessRowCell.
-/// Performance: Derived rows and Equatable cells limit sampling work and keyboard focus churn.
+/// Performance: Split controls, rows, and activity bridge prevent search double-invalidation and off-tab re-renders.
 /// Troubleshooting: Check the derived display, search focus, and stable PID identity when selection drifts.
 struct ProcessesTabView: View {
-    @Bindable var state: AppState
+    let state: AppState
     let scrollProxy: ScrollViewProxy
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var searchFocused: Bool
     @FocusState private var listFocused: Bool
     @State private var keyboardPID: Int32?
@@ -24,28 +26,38 @@ struct ProcessesTabView: View {
     }
 
     var body: some View {
-        let display = state.derivedProcessDisplay
-
         VStack(spacing: 12) {
-            controlsCard(display: display)
+            ProcessControlsCard(
+                state: state,
+                searchFocused: $searchFocused,
+                onNavigateDown: navigate
+            )
 
-            if display.rows.isEmpty {
-                emptyStateCard
-            } else {
-                rowsList(display: display)
-                    .focusable()
-                    .focused($listFocused)
-                    .focusEffectDisabled()
-                    .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .space, .return], action: navigate)
-            }
+            ProcessRowsListCard(
+                state: state,
+                keyboardPID: $keyboardPID,
+                listFocused: $listFocused,
+                listHovered: $listHovered,
+                processPendingTermination: $processPendingTermination,
+                onNavigate: navigate,
+                onUpdateHoverFreeze: { state.setProcessListHovered(shouldFreezeOrder) },
+                onKeyboardPIDMissing: focusSearch
+            )
+        }
+        .background {
+            ProcessTabActivityBridge(
+                state: state,
+                isMenuTracking: $isMenuTracking,
+                pendingSearchFocus: $pendingSearchFocus,
+                onFocusSearch: focusSearch,
+                onConsumePendingFocus: consumePendingSearchFocusIfNeeded,
+                onEndNavigation: endNavigation,
+                onUpdateHoverFreeze: { state.setProcessListHovered(shouldFreezeOrder) }
+            )
         }
         .onAppear {
             state.consumeFocusedProcessPID()
             consumePendingSearchFocusIfNeeded()
-        }
-        .onChange(of: state.focusedProcessPID) { _, _ in state.consumeFocusedProcessPID() }
-        .onChange(of: isActive) { _, active in
-            if active { consumePendingSearchFocusIfNeeded() } else { endNavigation() }
         }
         .onDisappear { endNavigation() }
         .onChange(of: listFocused) { _, focused in
@@ -55,37 +67,11 @@ struct ProcessesTabView: View {
         .onChange(of: processPendingTermination != nil) { _, _ in
             state.setProcessListHovered(shouldFreezeOrder)
         }
-        .onChange(of: keyboardPID.map { pid in display.rows.contains { $0.id == pid } }) { _, present in
-            if present == false { focusSearch() }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .saumFocusProcessSearch)) { note in
-            guard (note.object as? AppState).map({ $0 === state }) ?? true else { return }
-            pendingSearchFocus = true
-            consumePendingSearchFocusIfNeeded()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
-            guard isActive else { return }
-            isMenuTracking = true
-            state.setProcessListHovered(shouldFreezeOrder)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
-            guard isMenuTracking else { return }
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(40))
-                isMenuTracking = false
-                state.setProcessListHovered(shouldFreezeOrder)
-            }
-        }
         .processTerminationDialog($processPendingTermination, state: state)
-        .background {
-            if isActive {
-                Button(state.t("processes.search_placeholder"), action: focusSearch)
-                    .keyboardShortcut("f", modifiers: .command).hidden()
-            }
-        }
         .onExitCommand {
             guard isActive, processPendingTermination == nil else { return }
-            if let pid = state.inspectedProcessPID, display.rows.contains(where: { $0.id == pid }) {
+            if let pid = state.inspectedProcessPID,
+               state.derivedProcessDisplay.rows.contains(where: { $0.id == pid }) {
                 state.toggleProcessInspected(pid: pid)
             } else if !state.processSearchQuery.isEmpty {
                 state.processSearchQuery = ""
@@ -95,8 +81,6 @@ struct ProcessesTabView: View {
             }
         }
     }
-
-    private enum Anchor: Hashable { case search }
 
     private func endNavigation() {
         searchFocused = false
@@ -128,7 +112,7 @@ struct ProcessesTabView: View {
 
     private func focusSearch() {
         guard isActive else { return }
-        scrollProxy.scrollTo(Anchor.search)
+        scrollProxy.scrollTo(ProcessScrollAnchor.search)
         searchFocused = true
     }
 
@@ -180,18 +164,71 @@ struct ProcessesTabView: View {
         }
         return .handled
     }
+}
 
-    private func controlsCard(display: DerivedProcessDisplay) -> some View {
+private struct ProcessTabActivityBridge: View {
+    let state: AppState
+    @Binding var isMenuTracking: Bool
+    @Binding var pendingSearchFocus: Bool
+    let onFocusSearch: () -> Void
+    let onConsumePendingFocus: () -> Void
+    let onEndNavigation: () -> Void
+    let onUpdateHoverFreeze: () -> Void
+
+    private var isActive: Bool { state.isPopoverOpen && state.selectedTab == .processes }
+
+    var body: some View {
+        Color.clear
+            .allowsHitTesting(false)
+            .overlay {
+                if isActive {
+                    Button(state.t("processes.search_placeholder"), action: onFocusSearch)
+                        .keyboardShortcut("f", modifiers: .command)
+                        .hidden()
+                }
+            }
+            .onChange(of: state.focusedProcessPID) { _, _ in state.consumeFocusedProcessPID() }
+            .onChange(of: isActive) { _, active in
+                if active { onConsumePendingFocus() } else { onEndNavigation() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .saumFocusProcessSearch)) { note in
+                guard (note.object as? AppState).map({ $0 === state }) ?? true else { return }
+                pendingSearchFocus = true
+                onConsumePendingFocus()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
+                guard isActive else { return }
+                isMenuTracking = true
+                onUpdateHoverFreeze()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
+                guard isMenuTracking else { return }
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(40))
+                    isMenuTracking = false
+                    onUpdateHoverFreeze()
+                }
+            }
+    }
+}
+
+private struct ProcessControlsCard: View {
+    @Bindable var state: AppState
+    var searchFocused: FocusState<Bool>.Binding
+    let onNavigateDown: (KeyPress) -> KeyPress.Result
+
+    var body: some View {
+        let display = state.derivedProcessDisplay
         SurfaceCard(padding: 12) {
             VStack(spacing: 10) {
                 PopoverSearchField(
                     text: $state.processSearchQuery,
                     placeholder: state.t("processes.search_placeholder"),
                     clearLabel: state.t("processes.clear_search"),
-                    focused: $searchFocused
+                    focused: searchFocused
                 )
-                .id(Anchor.search)
-                .onKeyPress(keys: [.downArrow], action: navigate)
+                .id(ProcessScrollAnchor.search)
+                .onKeyPress(keys: [.downArrow], action: onNavigateDown)
 
                 HStack(spacing: 8) {
                     Picker(state.t("processes.mode.a11y"), selection: $state.processViewMode) {
@@ -204,9 +241,9 @@ struct ProcessesTabView: View {
 
                     Spacer(minLength: 6)
 
-                    Text(state.processSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                         ? state.f("processes.visible_summary_fmt", display.rows.count, display.totalProcessCount)
-                         : state.f("processes.count_summary_fmt", display.matchedCount, display.totalProcessCount))
+                    Text(display.isFiltered
+                         ? state.f("processes.count_summary_fmt", display.matchedCount, display.totalProcessCount)
+                         : state.f("processes.visible_summary_fmt", display.rows.count, display.totalProcessCount))
                         .font(.subheadline)
                         .readableSecondaryNumericText()
                         .lineLimit(1)
@@ -215,10 +252,43 @@ struct ProcessesTabView: View {
             }
         }
     }
+}
 
-    private func rowsList(display: DerivedProcessDisplay) -> some View {
-        let inspectTooltip = state.t("processes.inspect_tree")
+private struct ProcessRowsListCard: View {
+    let state: AppState
+    @Binding var keyboardPID: Int32?
+    var listFocused: FocusState<Bool>.Binding
+    @Binding var listHovered: Bool
+    @Binding var processPendingTermination: PendingProcessTermination?
+    let onNavigate: (KeyPress) -> KeyPress.Result
+    let onUpdateHoverFreeze: () -> Void
+    let onKeyboardPIDMissing: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let display = state.derivedProcessDisplay
+        Group {
+            if display.rows.isEmpty {
+                SurfaceCard(padding: 14) {
+                    ContentUnavailableView(state.t("processes.empty"), systemImage: "magnifyingglass")
+                        .frame(maxWidth: .infinity)
+                }
+            } else {
+                rowsCard(display: display)
+                    .focusable()
+                    .focused(listFocused)
+                    .focusEffectDisabled()
+                    .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .space, .return], action: onNavigate)
+            }
+        }
+        .onChange(of: keyboardPID.map { pid in display.rows.contains { $0.id == pid } }) { _, present in
+            if present == false { onKeyboardPIDMissing() }
+        }
+    }
+
+    private func rowsCard(display: DerivedProcessDisplay) -> some View {
         let isTreeMode = (state.processViewMode == .tree)
+        let labels = ProcessRowLabels(state: state)
 
         return SurfaceCard(padding: 10) {
             VStack(alignment: .leading, spacing: 4) {
@@ -241,38 +311,27 @@ struct ProcessesTabView: View {
                 SaumHairlineDivider(prominent: true)
 
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    let expandedLabel = state.t("common.expanded")
-                    let collapsedLabel = state.t("common.collapsed")
-                    let expandChildrenFormat = state.t("processes.a11y.expand_children_fmt")
-                    let inspectDetailFormat = state.t("processes.a11y.inspect_detail_fmt")
-                    let quittingLabel = state.t("processes.quitting")
-                    let forceKillShortLabel = state.t("processes.force_quit_short")
-                    let watchingBadgeTooltip = state.t("processes.watching_badge")
-                    let keepAwakeBadgeTooltip = state.t("keep_awake.badge")
                     ForEach(display.rows) { row in
                         let forceTarget = state.forceKillEligibleTargetsByPID[row.id]
                         let isWatchingExit = state.isWatchingProcessExit(pid: row.id)
                         let isKeepingAwake = state.isKeepingAwakeForProcess(pid: row.id)
+                        let inspectedEntry = (row.isInspected && display.inspectedEntry?.pid == row.id) ? display.inspectedEntry : nil
                         ProcessRowCell(
                             row: row,
+                            isTreeMode: isTreeMode,
+                            inspectedEntry: inspectedEntry,
                             isSelected: keyboardPID == row.id,
                             isSpotlighted: state.recentlyLocatedProcessPID == row.id,
                             isTerminating: state.terminatingPIDs.contains(row.id),
                             canForceKill: forceTarget != nil,
                             isWatchingExit: isWatchingExit,
                             isKeepingAwake: isKeepingAwake,
-                            inspectTooltip: inspectTooltip,
-                            expandedLabel: expandedLabel,
-                            collapsedLabel: collapsedLabel,
-                            expandChildrenFormat: expandChildrenFormat,
-                            inspectDetailFormat: inspectDetailFormat,
-                            quittingLabel: quittingLabel,
-                            forceKillShortLabel: forceKillShortLabel,
-                            watchingBadgeTooltip: watchingBadgeTooltip,
-                            keepAwakeBadgeTooltip: keepAwakeBadgeTooltip,
+                            labels: labels,
+                            state: state,
+                            processPendingTermination: $processPendingTermination,
                             onToggleExpand: isTreeMode ? { state.toggleProcessExpanded(pid: row.id) } : {},
                             onToggleInspect: {
-                                if listFocused { keyboardPID = row.id }
+                                if listFocused.wrappedValue { keyboardPID = row.id }
                                 state.toggleProcessInspected(pid: row.id)
                             },
                             onRequestForceKill: {
@@ -282,80 +341,13 @@ struct ProcessesTabView: View {
                             }
                         )
                         .equatable()
-                        .id(row.id)
-                        .contextMenu {
-                            Button(state.t("processes.copy_pid")) {
-                                SystemActions.copyToClipboard(String(row.id))
-                                state.setActionFeedback(state.f("ports.copied_fmt", "PID \(row.id)"), isError: false)
-                            }
-                            if !row.executablePath.isEmpty && row.executablePath.hasPrefix("/") {
-                                Button(state.t("processes.reveal_finder")) { SystemActions.revealInFinder(path: row.executablePath) }
-                            }
-                            if let entry = state.ancestorChainByPID[row.id]?.last {
-                                Button(state.t("processes.copy_cmd")) {
-                                    SystemActions.copyToClipboard(entry.commandLine)
-                                    state.setActionFeedback(state.t("feedback.cmd_copied"), isError: false)
-                                }
-                                if entry.isOwnedByCurrentUser {
-                                    Divider()
-                                    Button {
-                                        state.toggleWatchProcessExit(pid: entry.pid, name: entry.name)
-                                    } label: {
-                                        Label(
-                                            state.t(isWatchingExit ? "processes.unwatch_exit" : "processes.watch_exit"),
-                                            systemImage: isWatchingExit ? "bell.slash" : "bell"
-                                        )
-                                    }
-                                    Button {
-                                        if isKeepingAwake { state.stopKeepAwake(reason: .manual) }
-                                        else { state.startKeepAwakeUntilProcessExits(pid: entry.pid, name: entry.name) }
-                                    } label: {
-                                        Label(
-                                            state.t(isKeepingAwake ? "keep_awake.stop_for_process" : "keep_awake.until_process_exits"),
-                                            systemImage: isKeepingAwake ? "cup.and.saucer" : "cup.and.saucer.fill"
-                                        )
-                                    }
-                                    Divider()
-                                    if let forceTarget {
-                                        Button(state.t("processes.force_quit"), role: .destructive) { processPendingTermination = .forceKill(forceTarget) }
-                                    } else {
-                                        Button(state.t("processes.terminate"), role: .destructive) {
-                                            if let target = state.prepareProcessTermination(pid: entry.pid, name: entry.name) {
-                                                processPendingTermination = .graceful(target)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            if row.isInspected, let entry = display.inspectedEntry, entry.pid == row.id {
-                                ProcessInspectorDrawer(
-                                    entry: entry,
-                                    chain: state.ancestorChainByPID[entry.pid] ?? [entry],
-                                    state: state,
-                                    processPendingTermination: $processPendingTermination
-                                )
-                                .padding(.leading, isTreeMode ? CGFloat(min(row.depth, 5) * 14 + 26) : 0)
-                                .padding(.vertical, 2)
-                                .transition(reduceMotion ? .opacity : .appleReveal)
-                            }
-
-                            if row.showDividerAfter {
-                                SaumHairlineDivider(leadingInset: 40)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                        .clipped()
-                        .animation(reduceMotion ? nil : SaumMotion.disclosure, value: row.isInspected)
                     }
                 }
                 .contentShape(Rectangle())
                 .onHover { hovering in
-                    guard isActive else { return }
+                    guard state.isPopoverOpen && state.selectedTab == .processes else { return }
                     listHovered = hovering
-                    state.setProcessListHovered(shouldFreezeOrder)
+                    onUpdateHoverFreeze()
                 }
             }
         }
@@ -382,13 +374,6 @@ struct ProcessesTabView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(state.f("processes.a11y.sort_by_fmt", state.t(titleKey)))
         .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private var emptyStateCard: some View {
-        SurfaceCard(padding: 14) {
-            ContentUnavailableView(state.t("processes.empty"), systemImage: "magnifyingglass")
-                .frame(maxWidth: .infinity)
-        }
     }
 }
 

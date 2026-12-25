@@ -13,17 +13,35 @@ public enum SaumFormat {
     }
 
     public static func bytes(_ count: UInt64) -> String {
-        let kb = 1024.0
-        let mb = kb * 1024.0
-        let gb = mb * 1024.0
-        let val = Double(count)
+        let kb: UInt64 = 1_024
+        let mb: UInt64 = 1_048_576
+        let gb: UInt64 = 1_073_741_824
 
-        if val >= gb {
-            return String(format: "%.1f GB", val / gb)
-        } else if val >= mb {
-            return String(format: "%.0f MB", val / mb)
-        } else if val >= kb {
-            return String(format: "%.0f KB", val / kb)
+        if count >= gb {
+            if count < (1 << 53) {
+                let scaled = count * 10
+                var tenths = scaled >> 30
+                let rem = scaled & 0x3FFF_FFFF
+                if rem > 0x2000_0000 || (rem == 0x2000_0000 && (tenths & 1) == 1) {
+                    tenths &+= 1
+                }
+                return "\(tenths / 10).\(tenths % 10) GB"
+            }
+            return String(format: "%.1f GB", Double(count) / 1_073_741_824.0)
+        } else if count >= mb {
+            var whole = count >> 20
+            let rem = count & 0xF_FFFF
+            if rem > 0x8_0000 || (rem == 0x8_0000 && (whole & 1) == 1) {
+                whole &+= 1
+            }
+            return "\(whole) MB"
+        } else if count >= kb {
+            var whole = count >> 10
+            let rem = count & 0x3FF
+            if rem > 0x200 || (rem == 0x200 && (whole & 1) == 1) {
+                whole &+= 1
+            }
+            return "\(whole) KB"
         }
         return "\(count) B"
     }

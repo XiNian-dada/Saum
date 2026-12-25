@@ -3,7 +3,11 @@ import SaumCore
 
 extension AppState {
     func triggerForegroundVitalsRefreshIfNeeded(delayMs: Int) {
-        guard needsForegroundVitalsRefresh() else { return }
+        guard motionBindings?.pausesForegroundTelemetry != true, needsForegroundVitalsRefresh() else {
+            pendingVitalsRefreshTask?.cancel()
+            pendingVitalsRefreshTask = nil
+            return
+        }
         pendingVitalsRefreshTask?.cancel()
         pendingVitalsRefreshTask = Task { [weak self] in
             if delayMs > 0 {
@@ -15,18 +19,42 @@ extension AppState {
     }
 
     private func needsForegroundVitalsRefresh(at now: Date = Date()) -> Bool {
-        guard isPopoverOpen, !showSettings else { return false }
-        guard let lastCompletedVitalsProbePlan,
-              lastCompletedVitalsProbePlan.covers(currentVitalsProbePlan) else { return true }
-        let vitalsStale = lastVitalsSampleAt.map { now.timeIntervalSince($0) > 2.0 } ?? true
-        let needsBatteryPower = (selectedTab == .battery || (selectedTab == .overview && prefs.showOverviewBattery))
-            && batteryPresence != .absent
-            && (lastBatteryPowerSampleAt.map { now.timeIntervalSince($0) > 2.2 } ?? true)
-        let needsFans = (selectedTab == .fans || (selectedTab == .overview && prefs.showOverviewNetFans))
-            && (lastFansHardwareSampleAt.map { now.timeIntervalSince($0) > 2.2 } ?? true)
-        let needsSocTemp = (selectedTab == .fans || (selectedTab == .overview && prefs.showOverviewCPU))
-            && (lastHardwareSMCSampleAt.map { now.timeIntervalSince($0) > 2.5 } ?? true)
-        return vitalsStale || needsBatteryPower || needsFans || needsSocTemp
+        guard isPopoverOpen, !showSettings, motionBindings?.pausesForegroundTelemetry != true else { return false }
+        let plan = currentVitalsProbePlan
+        let staleThreshold: TimeInterval = 2.0
+
+        func isStale(_ timestamp: Date?) -> Bool {
+            timestamp.map { now.timeIntervalSince($0) >= staleThreshold } ?? true
+        }
+
+        if !plan.useLightweightClosedVitals && isStale(lastFullVitalsSampleAt) {
+            return true
+        }
+        if isStale(lastVitalsSampleAt) {
+            return true
+        }
+        if plan.smcOptions.contains(.socTemp) && isStale(lastHardwareSMCSampleAt) {
+            return true
+        }
+        if plan.smcOptions.contains(.systemPower) && isStale(lastSystemPowerSampleAt) {
+            return true
+        }
+        if plan.smcOptions.contains(.batteryTempAndPower) && isStale(lastBatteryPowerSampleAt) {
+            return true
+        }
+        if plan.smcOptions.contains(.batteryControl) && isStale(lastBatteryControlSampleAt) {
+            return true
+        }
+        if plan.readSmartBattery && isStale(lastSmartBatterySampleAt) {
+            return true
+        }
+        if plan.smcOptions.contains(.fans) && isStale(lastFansHardwareSampleAt) {
+            return true
+        }
+        if plan.smcOptions.contains(.fanTargets) && isStale(lastFanTargetsSampleAt) {
+            return true
+        }
+        return false
     }
 
     var currentVitalsProbePlan: HardwareProbePlan {
