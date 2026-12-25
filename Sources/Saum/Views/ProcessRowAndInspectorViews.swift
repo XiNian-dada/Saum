@@ -119,7 +119,7 @@ struct ProcessRowCell: View, Equatable {
             }
 
             if row.showDividerAfter {
-                Divider().padding(.leading, 40)
+                Divider().padding(.leading, isTreeMode ? 40 : SaumSpace.sm)
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -128,8 +128,11 @@ struct ProcessRowCell: View, Equatable {
     }
 
     private func rowHeader(highlightActive: Bool) -> some View {
-        HStack(spacing: 6) {
-            if row.hasChildren {
+        // SaumFormat.bytes switches to GB at 1 GiB. Use the displayed tier, including collapsed subtree totals.
+        let largeFootprint = row.rssText.hasSuffix(" GB")
+        let hot = row.isHighCPU || row.hotBadge != nil
+        return HStack(spacing: 6) {
+            if isTreeMode && row.hasChildren {
                 Button(action: onToggleExpand) {
                     Image(systemName: "chevron.right")
                         .readableSecondaryText(font: .caption.weight(.semibold))
@@ -139,9 +142,11 @@ struct ProcessRowCell: View, Equatable {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .focusable(false)
+                .focusEffectDisabled()
                 .accessibilityLabel(labels.expandChildrenFormat.formatted(row.title))
                 .accessibilityValue(row.isExpanded ? labels.expandedLabel : labels.collapsedLabel)
-            } else {
+            } else if isTreeMode {
                 Color.clear.frame(width: 24, height: 24)
             }
 
@@ -155,19 +160,18 @@ struct ProcessRowCell: View, Equatable {
                                 .font(.callout.weight(row.depth == 0 ? .semibold : .regular))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
-                            if let childBadge = row.childBadge {
+                                .truncationMode(.middle)
+                            if let childBadge = row.childBadge, !isTerminating {
                                 Text("· \(childBadge)")
                                     .readableSecondaryNumericText(font: .caption)
                                     .lineLimit(1)
-                                    .fixedSize()
                             }
-                            if let hotBadge = row.hotBadge {
+                            if let hotBadge = row.hotBadge, !isTerminating {
                                 Text(hotBadge)
                                     .font(.caption.weight(.semibold))
                                     .monospacedDigit()
-                                    .foregroundStyle(contrast == .increased ? Color.primary : SaumPalette.warning)
+                                    .foregroundStyle(Color.primary)
                                     .lineLimit(1)
-                                    .fixedSize()
                             }
                             if isWatchingExit {
                                 Image(systemName: "bell.fill")
@@ -185,7 +189,6 @@ struct ProcessRowCell: View, Equatable {
                                 Text(labels.quittingLabel)
                                     .readableSecondaryText(font: .caption.weight(.medium))
                                     .lineLimit(1)
-                                    .fixedSize()
                             }
                         }
                         Text(row.subtitle)
@@ -198,19 +201,25 @@ struct ProcessRowCell: View, Equatable {
 
                     if !canForceKill {
                         Text(row.cpuText)
-                            .font(.callout.weight(.semibold))
+                            .font(.callout.weight(hot ? .bold : .semibold))
                             .monospacedDigit()
-                            .foregroundStyle(row.isHighCPU && contrast != .increased ? SaumPalette.warning : .primary)
+                            .foregroundStyle(Color.primary)
+                            .lineLimit(1)
                             .frame(width: 54, alignment: .trailing)
 
                         Text(row.rssText)
-                            .readableSecondaryNumericText(font: .callout.weight(.medium))
+                            .font(.callout.weight(largeFootprint ? .semibold : .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(largeFootprint || contrast == .increased ? Color.primary : Color.readableSecondary)
+                            .lineLimit(1)
                             .frame(width: 64, alignment: .trailing)
                     }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .focusable(false)
+            .focusEffectDisabled()
             .accessibilityLabel(labels.inspectDetailFormat.formatted(row.title))
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .accessibilityHint(labels.inspectTooltip)
@@ -219,25 +228,32 @@ struct ProcessRowCell: View, Equatable {
             if canForceKill {
                 Button(labels.forceKillShortLabel, role: .destructive, action: requestForceKill)
                     .compactPillButton(.destructive)
+                    .insetCapsuleFocus()
                     .disabled(isTerminating)
             }
         }
         .padding(.vertical, 5)
         .padding(.horizontal, 6)
-        .padding(.leading, CGFloat(min(row.depth, 5) * 14))
+        .padding(.leading, isTreeMode ? CGFloat(min(row.depth, 5) * 10) : 0)
         .background {
             if highlightActive {
                 RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
-                    .fill(Color.accentColor.opacity(isSpotlighted || isSelected ? 0.22 : 0.09))
+                    .fill(Color.accentColor.opacity(isSpotlighted || isSelected ? 0.15 : 0.08))
                     .animation(reduceMotion ? nil : SaumMotion.swiftEase, value: isSpotlighted)
+            } else if hot {
+                RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
+                    .fill(SaumPalette.warning.opacity(0.07))
             }
         }
         .overlay {
-            if highlightActive {
-                let focusStroke = isSelected && contrast == .increased ? Color.primary : Color.accentColor.opacity(isSpotlighted || isSelected ? 0.62 : 0)
+            if isSelected || isSpotlighted {
+                let focusStroke = isSelected ? SaumPalette.keyboardFocus : Color.accentColor.opacity(contrast == .increased ? 1 : 0.62)
+                let width = contrast == .increased ? SaumStroke.ring : SaumStroke.focus
                 RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
-                    .strokeBorder(focusStroke, lineWidth: isSelected && contrast == .increased ? 2 : 1.2)
+                    .strokeBorder(focusStroke, lineWidth: isSelected ? width : SaumStroke.regular)
                     .animation(reduceMotion ? nil : SaumMotion.swiftEase, value: isSpotlighted)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
         }
         .interactiveRow(cornerRadius: SaumRadius.row)
@@ -252,9 +268,8 @@ struct ProcessRowCell: View, Equatable {
     private var contextMenuItems: some View {
         Button(labels.copyPIDLabel) {
             let pidText = SaumFormat.pid(row.id)
-            SystemActions.copyToClipboard(pidText)
             let pidLabel = state.f("processes.pid_label_fmt", pidText)
-            state.setActionFeedback(state.f("ports.copied_fmt", pidLabel), isError: false)
+            InstrumentClipboard.copy(pidText, success: state.f("ports.copied_fmt", pidLabel), state: state)
         }
         if !row.executablePath.isEmpty && row.executablePath.hasPrefix("/") {
             Button(labels.revealFinderLabel) {
@@ -263,12 +278,13 @@ struct ProcessRowCell: View, Equatable {
         }
         Button(labels.copyCmdLabel) {
             let cmd = state.ancestorChainByPID[row.id]?.last?.commandLine ?? row.executablePath
-            SystemActions.copyToClipboard(cmd)
-            state.setActionFeedback(state.t("feedback.cmd_copied"), isError: false)
+            InstrumentClipboard.copy(cmd, success: state.t("feedback.cmd_copied"), state: state)
         }
         if row.isOwnedByCurrentUser {
             Divider()
             Button {
+                guard state.isWatchingProcessExit(pid: row.id) == isWatchingExit,
+                      isWatchingExit || !state.terminatingPIDs.contains(row.id) else { return }
                 let name = state.ancestorChainByPID[row.id]?.last?.name ?? row.title
                 state.toggleWatchProcessExit(pid: row.id, name: name)
             } label: {
@@ -277,7 +293,10 @@ struct ProcessRowCell: View, Equatable {
                     systemImage: isWatchingExit ? "bell.slash" : "bell"
                 )
             }
+            .disabled(isTerminating && !isWatchingExit)
             Button {
+                guard state.isKeepingAwakeForProcess(pid: row.id) == isKeepingAwake,
+                      isKeepingAwake || !state.terminatingPIDs.contains(row.id) else { return }
                 if isKeepingAwake {
                     state.stopKeepAwake(reason: .manual)
                 } else {
@@ -290,6 +309,7 @@ struct ProcessRowCell: View, Equatable {
                     systemImage: isKeepingAwake ? "cup.and.saucer" : "cup.and.saucer.fill"
                 )
             }
+            .disabled(isTerminating && !isKeepingAwake)
             Divider()
             if canForceKill {
                 Button(labels.forceQuitLabel, role: .destructive, action: requestForceKill)
@@ -308,10 +328,34 @@ struct ProcessRowCell: View, Equatable {
     }
 }
 
+/// Recessed surface for selectable output and inset details on a SurfaceCard.
+struct InstrumentWell: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    var radius: CGFloat = SaumRadius.row
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let opaque = reduceTransparency || contrast == .increased
+        let fill = scheme == .dark ? Color.black.opacity(0.18) : Color.primary.opacity(0.035)
+        shape.fill(opaque ? Color(nsColor: .textBackgroundColor) : fill)
+            .overlay {
+                shape.strokeBorder(
+                    contrast == .increased ? Color.readableSecondary : Color.primary.opacity(0.13),
+                    lineWidth: contrast == .increased ? SaumStroke.increased : SaumStroke.hairline
+                )
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
 struct ProcessInspectorDrawer: View {
     let entry: ProcessEntry
     @Bindable var state: AppState
     @Binding var processPendingTermination: PendingProcessTermination?
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -319,43 +363,36 @@ struct ProcessInspectorDrawer: View {
         let chain = state.ancestorChainByPID[entry.pid] ?? [entry]
         let lineagePrefix = (chain.first?.ppid == 1) ? "launchd (1) › " : ""
         let lineageText = lineagePrefix + chain.map { "\($0.name) (\($0.pid))" }.joined(separator: " › ")
-        let shape = RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous)
-        let increased = contrast == .increased
-        let captionColor: Color = increased ? .primary : .readableSecondary
         VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(state.t("processes.inspector.lineage"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(captionColor)
-                    .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: SaumSpace.xs) {
+                sectionLabel("processes.inspector.lineage", symbol: "list.bullet.indent")
                 Text(lineageText)
-                    .font(.subheadline)
+                    .font(.callout)
                     .monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                Label(state.f("processes.inspector.uptime_owner", entry.elapsedText.isEmpty ? "—" : entry.elapsedText, entry.uid), systemImage: "clock")
+                    .font(.subheadline.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(contrast == .increased ? Color.primary : Color.readableSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(state.t("processes.inspector.command"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(captionColor)
-                    .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: SaumSpace.sm) {
+                sectionLabel("processes.inspector.command", symbol: "terminal")
                 // Keep unusually long argument lists selectable without pushing actions off the screen.
                 ViewThatFits(in: .vertical) {
                     commandText
-                    ScrollView(.vertical) { commandText }
+                    ScrollView(.vertical) { commandText.padding(SaumSpace.xs) }
                         .scrollBounceBehavior(.basedOnSize)
                         .frame(height: 112)
+                        .modifier(InstrumentControlFocus())
                 }
                 .frame(maxHeight: 112, alignment: .topLeading)
+                .padding(SaumSpace.md)
+                .background(InstrumentWell())
             }
-
-            Text(state.f("processes.inspector.uptime_owner", entry.elapsedText.isEmpty ? "—" : entry.elapsedText, entry.uid))
-                .font(.subheadline)
-                .monospacedDigit()
-                .foregroundStyle(captionColor)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
 
             VStack(alignment: .leading, spacing: SaumSpace.sm) {
                 ViewThatFits(in: .horizontal) {
@@ -364,6 +401,7 @@ struct ProcessInspectorDrawer: View {
                     VStack(alignment: .leading, spacing: SaumSpace.sm) { fileActions }
                 }
                 if entry.isOwnedByCurrentUser {
+                    Divider()
                     HStack(spacing: SaumSpace.sm) {
                         processToggles
                         Spacer(minLength: 0)
@@ -374,13 +412,39 @@ struct ProcessInspectorDrawer: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(SaumSpace.section)
-        .background(shape.fill(reduceTransparency ? Color(nsColor: .windowBackgroundColor) : Color.primary.opacity(0.05)))
-        .overlay(shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: increased ? SaumStroke.increased : SaumStroke.hairline))
+        .background { drawerSurface }
+    }
+
+    private var drawerSurface: some View {
+        let shape = RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous)
+        return Group {
+            if reduceTransparency || contrast == .increased {
+                shape.fill(Color(nsColor: .windowBackgroundColor))
+                    .overlay(shape.strokeBorder(Color.readableSecondary, lineWidth: SaumStroke.increased))
+            } else {
+                let rim = LinearGradient(
+                    colors: [.white.opacity(scheme == .dark ? 0.32 : 0.86), Color.primary.opacity(0.09), Color.primary.opacity(0.15)],
+                    startPoint: .top, endPoint: .bottom
+                )
+                shape.fill(.clear)
+                    .liquidGlassSurface(in: shape)
+                    .overlay(shape.strokeBorder(rim, lineWidth: SaumStroke.regular))
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func sectionLabel(_ key: String, symbol: String) -> some View {
+        Label(state.t(key), systemImage: symbol)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color.primary)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private var commandText: some View {
         Text(verbatim: entry.commandLine.isEmpty ? "—" : entry.commandLine)
             .font(.subheadline.monospaced())
+            .lineSpacing(2)
             .monospacedDigit()
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -389,33 +453,45 @@ struct ProcessInspectorDrawer: View {
 
     @ViewBuilder
     private var fileActions: some View {
-        Button(state.t("processes.copy_cmd")) {
-            SystemActions.copyToClipboard(entry.commandLine)
-            state.setActionFeedback(state.t("feedback.cmd_copied"), isError: false)
+        Button {
+            InstrumentClipboard.copy(entry.commandLine, success: state.t("feedback.cmd_copied"), state: state)
+        } label: {
+            Label(state.t("processes.copy_cmd"), systemImage: "doc.on.doc")
         }
-        .compactPillButton(.neutral)
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .modifier(InstrumentControlFocus())
         .disabled(entry.commandLine.isEmpty)
 
         if entry.executablePath.hasPrefix("/") {
-            Button(state.t("processes.reveal_finder")) { SystemActions.revealInFinder(path: entry.executablePath) }
-                .compactPillButton(.neutral)
+            Button { SystemActions.revealInFinder(path: entry.executablePath) } label: {
+                Label(state.t("processes.reveal_finder"), systemImage: "folder")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .modifier(InstrumentControlFocus())
         }
     }
 
     @ViewBuilder
     private var processToggles: some View {
+        let isTerminating = state.terminatingPIDs.contains(entry.pid)
         let isWatching = state.isWatchingProcessExit(pid: entry.pid)
         let watchLabel = state.t(isWatching ? "processes.unwatch_exit" : "processes.watch_exit")
         Toggle(isOn: Binding(
             get: { isWatching },
             set: { enabled in
-                if enabled != isWatching { state.toggleWatchProcessExit(pid: entry.pid, name: entry.name) }
+                guard enabled != state.isWatchingProcessExit(pid: entry.pid),
+                      !enabled || !state.terminatingPIDs.contains(entry.pid) else { return }
+                state.toggleWatchProcessExit(pid: entry.pid, name: entry.name)
             }
         )) {
             Image(systemName: isWatching ? "bell.fill" : "bell")
         }
         .toggleStyle(.button)
         .tint(isWatching ? Color.accentColor : nil)
+        .disabled(isTerminating && !isWatching)
+        .modifier(InstrumentControlFocus())
         .frame(minWidth: 28, minHeight: 28)
         .contentShape(Rectangle())
         .help(watchLabel)
@@ -426,14 +502,18 @@ struct ProcessInspectorDrawer: View {
         Toggle(isOn: Binding(
             get: { isAwake },
             set: { enabled in
-                if enabled && !isAwake { state.startKeepAwakeUntilProcessExits(pid: entry.pid, name: entry.name) }
-                else if !enabled && isAwake { state.stopKeepAwake() }
+                guard enabled != state.isKeepingAwakeForProcess(pid: entry.pid),
+                      !enabled || !state.terminatingPIDs.contains(entry.pid) else { return }
+                if enabled { state.startKeepAwakeUntilProcessExits(pid: entry.pid, name: entry.name) }
+                else { state.stopKeepAwake() }
             }
         )) {
             Image(systemName: isAwake ? "cup.and.saucer.fill" : "cup.and.saucer")
         }
         .toggleStyle(.button)
         .tint(isAwake ? Color.accentColor : nil)
+        .disabled(isTerminating && !isAwake)
+        .modifier(InstrumentControlFocus())
         .frame(minWidth: 28, minHeight: 28)
         .contentShape(Rectangle())
         .help(awakeLabel)
@@ -454,6 +534,7 @@ struct ProcessInspectorDrawer: View {
             }
         }
         .compactPillButton(.destructive)
+        .insetCapsuleFocus()
         .disabled(isTerminating)
     }
 }

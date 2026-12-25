@@ -1,11 +1,35 @@
 import SwiftUI
 import SaumCore
 
+/// A single clipped track keeps the memory segments and the disk fill on the same baseline.
+struct CapacityTrack: ViewModifier {
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        let increased = contrast == .increased
+        let track = reduceTransparency ? Color(nsColor: .controlBackgroundColor) : Color.primary.opacity(increased ? 0.16 : 0.08)
+        content
+            .frame(height: 12)
+            .background(track)
+            .clipShape(Capsule())
+            .overlay {
+                if !increased && !reduceTransparency {
+                    Capsule().inset(by: SaumStroke.hairline)
+                        .strokeBorder(SaumSurface.lightCatchlight, lineWidth: SaumStroke.regular)
+                        .allowsHitTesting(false)
+                }
+                Capsule().strokeBorder(Color.primary.opacity(increased ? 0.55 : 0.14), lineWidth: increased ? SaumStroke.increased : SaumStroke.hairline)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
 struct MemoryReclaimView: View {
     let state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.displayScale) private var displayScale
     @State private var firstProcessReadFailed = false
     @State private var pendingQuit: [PreparedMemoryQuitTarget] = []
 
@@ -44,10 +68,18 @@ struct MemoryReclaimView: View {
                 }
             }
         }
-        .onChange(of: candidates.map(\.pid)) { _, pids in
-            if !state.memoryReclaim.selectedPIDs.isSubset(of: pids) {
-                state.memoryReclaim.selectedPIDs.formIntersection(pids)
+        .onChange(of: candidates.map(\.pid), initial: true) { _, pids in
+            guard !state.memoryReclaim.selectedPIDs.isEmpty || !pendingQuit.isEmpty else { return }
+            let eligible = Set(pids)
+            if !state.memoryReclaim.selectedPIDs.isSubset(of: eligible) {
+                state.memoryReclaim.selectedPIDs.formIntersection(eligible)
             }
+            if pendingQuit.contains(where: { !eligible.contains($0.candidate.pid) }) {
+                pendingQuit = []
+            }
+        }
+        .onChange(of: state.memoryReclaim.isPresented) { _, visible in
+            if !visible { pendingQuit = [] }
         }
         .onExitCommand {
             if pendingQuit.isEmpty {
@@ -67,10 +99,11 @@ struct MemoryReclaimView: View {
         ) { targetsToQuit in
             Button(state.t("memory.reclaim.confirm.action"), role: .destructive) {
                 defer { pendingQuit = [] }
-                guard state.memoryReclaim.isPresented, !isBusy else { return }
+                guard state.memoryReclaim.isPresented, !isBusy,
+                      !targetsToQuit.contains(where: { state.terminatingPIDs.contains($0.candidate.pid) }) else { return }
                 state.gracefullyQuitPreparedMemoryTargets(targetsToQuit)
             }
-            .disabled(isBusy)
+            .disabled(isBusy || targetsToQuit.contains { state.terminatingPIDs.contains($0.candidate.pid) })
             Button(state.t("common.cancel"), role: .cancel) { pendingQuit = [] }
         } message: { targetsToQuit in
             Text(confirmationMessage(targetsToQuit))
@@ -133,8 +166,10 @@ struct MemoryReclaimView: View {
                 state.inspectMemoryConsumers()
             }
             .buttonStyle(.bordered)
+            .modifier(InstrumentControlFocus())
             Button(state.t("settings.done")) { state.closeMemoryReclaim() }
                 .buttonStyle(.borderedProminent)
+                .modifier(InstrumentControlFocus())
         }
         .controlSize(.regular)
         .fixedSize()
@@ -178,6 +213,7 @@ struct MemoryReclaimView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .modifier(InstrumentControlFocus())
                 .foregroundStyle(Color.readableSecondary)
                 .help(state.t("memory.reclaim.outcome.dismiss"))
                 .accessibilityLabel(state.t("memory.reclaim.outcome.dismiss"))
@@ -188,22 +224,24 @@ struct MemoryReclaimView: View {
     private func breakdownCard(_ breakdown: MemoryBreakdown) -> some View {
         SurfaceCard {
             VStack(alignment: .leading, spacing: SaumSpace.section) {
-                HStack {
-                    Text(state.t("memory.reclaim.breakdown.title"))
-                        .font(.subheadline.weight(.semibold))
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 4)
-                    Text(state.f("memory.reclaim.free_fmt", SaumFormat.bytes(breakdown.freeBytes)))
-                        .font(.subheadline)
-                        .monospacedDigit()
-                        .foregroundStyle(Color.readableSecondary)
+                VStack(alignment: .leading, spacing: SaumSpace.xs) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(state.t("memory.reclaim.breakdown.title"))
+                            .font(.callout.weight(.semibold))
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: SaumSpace.xs)
+                        Text(state.f("memory.reclaim.free_fmt", SaumFormat.bytes(breakdown.freeBytes)))
+                            .readableSecondaryNumericText(font: .callout.weight(.medium))
+                    }
+                    Text(state.f("memory.reclaim.used_total_fmt", SaumFormat.bytes(breakdown.usedBytes), SaumFormat.bytes(breakdown.totalBytes)))
+                        .font(.title.weight(.semibold))
+                        .fontDesign(.rounded)
+                        .appleNumericRoll(value: SaumFormat.bytesDisplayValue(breakdown.usedBytes))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Text(state.f("memory.reclaim.used_total_fmt", SaumFormat.bytes(breakdown.usedBytes), SaumFormat.bytes(breakdown.totalBytes)))
-                    .font(.title2.weight(.semibold))
-                    .monospacedDigit()
                 memoryBar(breakdown)
                 ViewThatFits(in: .horizontal) {
-                    Grid(horizontalSpacing: SaumSpace.content, verticalSpacing: SaumSpace.md) {
+                    Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: SaumSpace.md) {
                         GridRow {
                             legendItem("memory.reclaim.legend.app", bytes: breakdown.appBytes, color: .blue)
                             legendItem("memory.reclaim.legend.wired", bytes: breakdown.wiredBytes, color: .indigo)
@@ -221,73 +259,102 @@ struct MemoryReclaimView: View {
                     }
                 }
                 if breakdown.swapUsedBytes > 0 {
-                    let hasPressure = breakdown.pressure == .warning || breakdown.pressure == .critical
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text(state.t("memory.reclaim.swap_title"))
-                                .font(.callout.weight(.medium))
-                            Spacer(minLength: 4)
-                            Text("\(SaumFormat.bytes(breakdown.swapUsedBytes)) / \(SaumFormat.bytes(breakdown.swapTotalBytes))")
-                                .font(.callout.weight(.medium))
-                                .monospacedDigit()
-                                .foregroundStyle(hasPressure && contrast != .increased ? pressureColor : Color.readableSecondary)
-                                .fixedSize()
-                        }
-                        AnimatedGaugeBar(progress: breakdown.swapFraction, tint: hasPressure ? pressureColor : SaumPalette.neutral)
-                        Text(state.t("memory.reclaim.swap_note"))
-                            .font(.caption)
-                            .foregroundStyle(Color.readableSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(10)
-                    .background {
-                        let shape = RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
-                        shape.fill(reduceTransparency ? Color(nsColor: .windowBackgroundColor) : Color.primary.opacity(0.05))
-                            .overlay(shape.strokeBorder(contrast == .increased ? Color(nsColor: .separatorColor) : .clear, lineWidth: SaumStroke.increased))
-                    }
+                    swapCard(breakdown)
                 } else {
-                    Text(state.t("memory.reclaim.swap_empty"))
-                        .font(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(Color.readableSecondary)
+                    Divider()
+                    Label(state.t("memory.reclaim.swap_empty"), systemImage: "arrow.left.arrow.right")
+                        .readableSecondaryNumericText()
                 }
             }
         }
     }
 
+    private func swapCard(_ breakdown: MemoryBreakdown) -> some View {
+        let hasPressure = breakdown.pressure == .warning || breakdown.pressure == .critical
+        let tint = contrast == .increased ? Color.primary : (hasPressure ? pressureColor : SaumPalette.neutral)
+        let used = SaumFormat.bytes(breakdown.swapUsedBytes)
+        let reading = breakdown.swapTotalBytes > 0 ? used + " / " + SaumFormat.bytes(breakdown.swapTotalBytes) : used
+        return VStack(alignment: .leading, spacing: SaumSpace.md) {
+            HStack(alignment: .firstTextBaseline) {
+                Label(state.t("memory.reclaim.swap_title"), systemImage: "arrow.left.arrow.right")
+                    .font(.callout.weight(.semibold))
+                Spacer(minLength: SaumSpace.xs)
+                Text(verbatim: reading)
+                    .font(.callout.weight(.semibold))
+                    .fontDesign(.rounded)
+                    .appleNumericRoll(value: SaumFormat.bytesDisplayValue(breakdown.swapUsedBytes))
+                    .foregroundStyle(Color.primary)
+                    .fixedSize()
+            }
+            if breakdown.swapTotalBytes > 0 {
+                AnimatedGaugeBar(progress: breakdown.swapFraction, tint: tint)
+                    .accessibilityHidden(true)
+            }
+            Text(state.t("memory.reclaim.swap_note"))
+                .font(.subheadline)
+                .foregroundStyle(contrast == .increased ? Color.primary : Color.readableSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        .background(InstrumentWell(radius: SaumRadius.tile))
+    }
+
     private func memoryBar(_ breakdown: MemoryBreakdown) -> some View {
-        let segments: [(fraction: Double, color: Color)] = [
+        let components: [(fraction: Double, color: Color)] = [
             (breakdown.appFraction, .blue), (breakdown.wiredFraction, .indigo),
             (breakdown.compressedFraction, .orange), (breakdown.cachedFraction, .teal),
             (breakdown.freeFraction, Color.clear)
-        ].filter { $0.fraction > 0 }
+        ]
+        let scale = max(1, displayScale)
+        let fractions = components.map { $0.fraction }
         return GeometryReader { geometry in
-            let availableWidth = max(0, geometry.size.width - CGFloat(max(0, segments.count - 1)))
-            HStack(spacing: 1) {
-                ForEach(segments.indices, id: \.self) { index in
-                    Rectangle()
-                        .fill(segments[index].color)
-                        .frame(width: availableWidth * CGFloat(segments[index].fraction))
+            let widths = Self.segmentWidths(fractions, width: geometry.size.width, scale: scale)
+            let last = widths.lastIndex { $0 > 0 }
+            let gap: CGFloat = contrast == .increased ? 2 : 1
+            HStack(spacing: 0) {
+                ForEach(components.indices, id: \.self) { index in
+                    let span = widths[index]
+                    let inset = index == last ? 0 : min(gap, max(0, span - 1 / scale))
+                    RoundedRectangle(cornerRadius: SaumRadius.chip, style: .continuous)
+                        .fill(components[index].color)
+                        .frame(width: span - inset)
+                        .frame(width: span, alignment: .leading)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(reduceTransparency ? Color(nsColor: .windowBackgroundColor) : Color.primary.opacity(contrast == .increased ? 0.16 : 0.08))
-            .clipShape(Capsule())
-            .overlay(Capsule().strokeBorder(Color.primary.opacity(contrast == .increased ? 0.50 : 0.12), lineWidth: SaumStroke.regular))
         }
-        .frame(height: 8)
+        .modifier(CapacityTrack())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(state.t("memory.reclaim.breakdown.title"))
         .accessibilityValue(state.f("memory.reclaim.used_total_fmt", SaumFormat.bytes(breakdown.usedBytes), SaumFormat.bytes(breakdown.totalBytes)))
         .help(state.f("memory.reclaim.free_fmt", SaumFormat.bytes(breakdown.freeBytes)))
     }
 
+    // Snap cumulative boundaries so a subpixel component never introduces a full separator.
+    private static func segmentWidths(_ fractions: [Double], width: CGFloat, scale: CGFloat) -> [CGFloat] {
+        var fraction = 0.0
+        var edge: CGFloat = 0
+        return fractions.map { part in
+            fraction = min(1, fraction + max(0, part))
+            let snapped = (width * CGFloat(fraction) * scale).rounded() / scale
+            let next = fraction >= 1 ? width : min(width, snapped)
+            let span = max(0, next - edge)
+            edge = next
+            return span
+        }
+    }
+
     private func legendItem(_ key: String, bytes: UInt64, color: Color) -> some View {
-        HStack(spacing: SaumSpace.xs) {
-            Circle().fill(color).frame(width: 6, height: 6).accessibilityHidden(true)
-            Text(state.t(key)).foregroundStyle(Color.readableSecondary)
-            Spacer(minLength: 4)
-            Text(SaumFormat.bytes(bytes)).monospacedDigit().fixedSize()
+        HStack(spacing: SaumSpace.sm) {
+            Circle().fill(color)
+                .frame(width: 8, height: 8)
+                .overlay {
+                    if contrast == .increased { Circle().strokeBorder(Color.primary, lineWidth: SaumStroke.regular) }
+                }
+                .accessibilityHidden(true)
+            Text(state.t(key)).foregroundStyle(contrast == .increased ? Color.primary : Color.readableSecondary)
+            Spacer(minLength: SaumSpace.xs)
+            Text(SaumFormat.bytes(bytes)).fontWeight(.semibold).monospacedDigit().fixedSize()
         }
         .font(.subheadline)
         .frame(maxWidth: .infinity)
@@ -305,13 +372,14 @@ struct MemoryReclaimView: View {
                     Spacer(minLength: 0)
                     Button { state.runFileCachePurge() } label: {
                         HStack(spacing: 5) {
-                            if state.memoryReclaim.isPurgingFileCache {
+                            if state.memoryReclaim.isPurgingFileCache && state.memoryReclaim.isPresented && !reduceMotion {
                                 ProgressView().controlSize(.small).accessibilityHidden(true)
                             }
                             Text(state.t("memory.reclaim.purge.action"))
                         }
                     }
                     .compactPillButton(breakdown.hasMeaningfulCache ? .prominent : .neutral)
+                    .insetCapsuleFocus()
                     .disabled(isBusy || breakdown.cachedBytes == 0)
                     .fixedSize()
                 }
@@ -341,6 +409,7 @@ struct MemoryReclaimView: View {
                         }
                         .monospacedDigit()
                         .compactPillButton(.destructive)
+                        .insetCapsuleFocus()
                         .disabled(isBusy)
                         .fixedSize()
                     }
@@ -363,7 +432,7 @@ struct MemoryReclaimView: View {
                         ForEach(candidates) { candidate in
                             candidateRow(candidate)
                             if candidate.id != candidates.last?.id {
-                                Divider().padding(.leading, 36).padding(.trailing, SaumSpace.sm)
+                                Divider().padding(.leading, 60).padding(.trailing, SaumSpace.sm)
                             }
                         }
                     }
@@ -384,6 +453,7 @@ struct MemoryReclaimView: View {
                     firstProcessReadFailed = false
                 }
                 .buttonStyle(.bordered)
+                .modifier(InstrumentControlFocus())
             }
         } else {
             Text(state.t("memory.reclaim.loading"))
@@ -401,56 +471,44 @@ struct MemoryReclaimView: View {
         let isQuitting = state.terminatingPIDs.contains(candidate.pid)
         let processLabel = state.f("processes.pid_label_fmt", SaumFormat.pid(candidate.pid))
         let identity = candidate.displayName + " · " + processLabel
-        return HStack(spacing: SaumSpace.sm) {
+        let footprint = SaumFormat.bytes(candidate.totalMemoryBytes)
+        let subtitle = candidateSubtitle(candidate)
+        return HStack(spacing: SaumSpace.md) {
             Button { state.toggleMemoryReclaimSelection(pid: candidate.pid) } label: {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.body)
-                    .foregroundStyle(isSelected ? Color.accentColor : Color.readableSecondary)
-                    .frame(width: 24, height: 28)
-                    .contentShape(Rectangle())
+                HStack(spacing: SaumSpace.sm) {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.readableSecondary)
+                        .frame(width: 24, height: 28)
+                    ProcessIconView(executablePath: candidate.executablePath, size: 18)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: SaumSpace.xxs) {
+                        Text(candidate.displayName)
+                            .font(.callout.weight(.semibold))
+                        if !subtitle.isEmpty {
+                            Text(verbatim: subtitle)
+                                .readableSecondaryNumericText(font: .caption)
+                        }
+                    }
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(footprint)
+                        .font(.callout.weight(.semibold))
+                        .monospacedDigit()
+                        .fixedSize()
+                }
+                .padding(.vertical, SaumSpace.xs)
+                .padding(.trailing, SaumSpace.sm)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .modifier(InstrumentControlFocus())
             .disabled(isBusy || isQuitting)
             .accessibilityLabel(state.f("memory.reclaim.select_fmt", candidate.displayName))
-            .accessibilityValue(processLabel)
+            .accessibilityValue([processLabel, footprint, subtitle].filter { !$0.isEmpty }.joined(separator: " · "))
             .accessibilityAddTraits(isSelected ? .isSelected : [])
-            .help(state.f("memory.reclaim.select_fmt", identity))
-            ProcessIconView(executablePath: candidate.executablePath, size: 18)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: SaumSpace.xxs) {
-                HStack(spacing: 5) {
-                    Text(candidate.displayName)
-                        .font(.callout.weight(.medium))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if candidate.processCount > 1 {
-                        Text(verbatim: "· " + state.f("memory.reclaim.process_count_fmt", candidate.processCount))
-                            .readableSecondaryNumericText(font: .caption)
-                            .lineLimit(1)
-                            .fixedSize()
-                    }
-                }
-                if !candidate.isGUIApp || candidate.contextDetail?.isEmpty == false {
-                    HStack(spacing: SaumSpace.xs) {
-                        if !candidate.isGUIApp {
-                            StatusBadge(text: state.t("memory.reclaim.background"), color: Color.readableSecondary)
-                        }
-                        if let detail = candidate.contextDetail, !detail.isEmpty {
-                            Text(detail)
-                                .readableSecondaryNumericText()
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
-            .help(candidate.contextDetail.map { identity + "\n" + $0 } ?? identity)
-            Text(SaumFormat.bytes(candidate.totalMemoryBytes))
-                .font(.callout.weight(.medium))
-                .monospacedDigit()
-                .fixedSize()
+            .help(state.f("memory.reclaim.select_fmt", identity) + (subtitle.isEmpty ? "" : "\n" + subtitle))
             if isQuitting {
                 Text(state.t("processes.quitting")).readableSecondaryText().fixedSize()
             } else {
@@ -459,15 +517,31 @@ struct MemoryReclaimView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .modifier(InstrumentControlFocus())
                 .disabled(isBusy)
                 .fixedSize()
                 .accessibilityValue(identity)
                 .help(state.f("memory.reclaim.confirm.single_title_fmt", identity))
             }
         }
-        .padding(.vertical, 5)
+        .padding(.vertical, SaumSpace.xxs)
         .padding(.horizontal, SaumSpace.sm)
+        .background {
+            if isSelected {
+                RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
+                    .fill(Color.accentColor.opacity(contrast == .increased ? 0.16 : 0.09))
+            }
+        }
         .interactiveRow(cornerRadius: SaumRadius.row)
+    }
+
+    private func candidateSubtitle(_ candidate: MemoryReclaimCandidate) -> String {
+        let parts: [String?] = [
+            candidate.isGUIApp ? nil : state.t("memory.reclaim.background"),
+            candidate.processCount > 1 ? state.f("memory.reclaim.process_count_fmt", candidate.processCount) : nil,
+            candidate.contextDetail
+        ]
+        return parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     private func outcomeTitle(_ outcome: MemoryReclaimOutcome) -> String {

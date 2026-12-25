@@ -6,6 +6,27 @@ private enum ProcessScrollAnchor: Hashable {
     case search
 }
 
+/// Keyboard feedback for individual controls inside clipped cards. Process rows share one list focus instead.
+struct InstrumentControlFocus: ViewModifier {
+    @FocusState private var focused: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
+    var radius: CGFloat = SaumRadius.control
+
+    func body(content: Content) -> some View {
+        content
+            .focused($focused)
+            .focusEffectDisabled()
+            .overlay {
+                if focused {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .strokeBorder(SaumPalette.keyboardFocus, lineWidth: contrast == .increased ? SaumStroke.ring : SaumStroke.focus)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+}
+
 /// Architecture: Renders the filtered process tree and delegates row actions to ProcessRowCell.
 /// Performance: Split controls, rows, and activity bridge prevent search double-invalidation and off-tab re-renders.
 /// Troubleshooting: Check the derived display, search focus, and stable PID identity when selection drifts.
@@ -65,7 +86,7 @@ struct ProcessesTabView: View {
         .onChange(of: listFocused) { _, focused in
             if !focused {
                 keyboardPID = nil
-            } else if isActive, keyboardPID == nil {
+            } else if isActive, keyboardPID == nil, processPendingTermination == nil {
                 // Tab enters the list directly, without the search field's down-arrow selection.
                 if let first = state.derivedProcessDisplay.rows.first {
                     select(first.id)
@@ -100,6 +121,7 @@ struct ProcessesTabView: View {
         menuTrackingGeneration &+= 1
         isMenuTracking = false
         pendingSearchFocus = false
+        processPendingTermination = nil
         keyboardPID = nil
         if ProcessSearchFocusRequest.pendingForState == ObjectIdentifier(state) {
             ProcessSearchFocusRequest.pendingForState = nil
@@ -123,7 +145,7 @@ struct ProcessesTabView: View {
     }
 
     private func focusSearch() {
-        guard isActive else { return }
+        guard isActive, processPendingTermination == nil else { return }
         scrollProxy.scrollTo(ProcessScrollAnchor.search)
         searchFocused = true
     }
@@ -255,16 +277,16 @@ private struct ProcessControlsCard: View {
                     .labelsHidden()
                     .pickerStyle(.segmented)
                     .frame(width: 118)
+                    .modifier(InstrumentControlFocus())
 
                     Spacer(minLength: 6)
 
                     Text(display.isFiltered
                          ? state.f("processes.count_summary_fmt", display.matchedCount, display.totalProcessCount)
                          : state.f("processes.visible_summary_fmt", display.rows.count, display.totalProcessCount))
-                        .font(.subheadline)
                         .readableSecondaryNumericText()
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                        .multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -292,13 +314,20 @@ private struct ProcessRowsListCard: View {
                 }
             } else {
                 rowsCard(display: display)
+                    // Only the selected PID draws a ring, entirely inside its header.
                     .focusable()
                     .focused(listFocused)
                     .focusEffectDisabled()
                     .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .space, .return], action: onNavigate)
             }
         }
-        .onChange(of: keyboardPID.map { pid in display.rows.contains { $0.id == pid } }) { _, present in
+        .onChange(of: display.rows.isEmpty, initial: true) { _, empty in
+            // Removing the hovered stack can skip its mouse-exit event.
+            guard empty, listHovered else { return }
+            listHovered = false
+            onUpdateHoverFreeze()
+        }
+        .onChange(of: keyboardPID.map { pid in display.rows.contains { $0.id == pid } }, initial: true) { _, present in
             if present == false { onKeyboardPIDMissing() }
         }
     }
@@ -322,7 +351,8 @@ private struct ProcessRowsListCard: View {
                     sortButton(.cpu, titleKey: "processes.sort.cpu", width: 54)
                     sortButton(.ram, titleKey: "processes.sort.ram", width: 64)
                 }
-                .padding(.horizontal, 6)
+                .padding(.leading, SaumSpace.sm)
+                .padding(.trailing, SaumSpace.xxs)
                 .padding(.bottom, 2)
 
                 Divider()
@@ -380,15 +410,19 @@ private struct ProcessRowsListCard: View {
                 if selected {
                     Image(systemName: "chevron.down")
                         .font(.caption2.weight(.bold))
+                        .foregroundStyle(Color.accentColor)
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
                 }
             }
             .font(.caption.weight(selected ? .semibold : .medium))
             .foregroundStyle(selected ? .primary : Color.readableSecondary)
+            .padding(.trailing, SaumSpace.xs)
+            .padding(.vertical, SaumSpace.xs)
             .frame(width: width, alignment: .trailing)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .modifier(InstrumentControlFocus())
         .accessibilityLabel(state.f("processes.a11y.sort_by_fmt", state.t(titleKey)))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

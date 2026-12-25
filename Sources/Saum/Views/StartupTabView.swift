@@ -41,6 +41,7 @@ private struct StartupSearchEntry: Identifiable {
 struct StartupTabView: View {
     @Bindable var state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var itemPendingToggle: StartupItem?
     @State private var expandedItemIDs: Set<String> = []
     @State private var search = ""
@@ -80,31 +81,27 @@ struct StartupTabView: View {
                 clearLabel: state.t("processes.clear_search"),
                 focused: $searchFocused
             )
-            SurfaceCard(padding: 12) {
-                HStack {
-                    Toggle(state.t("startup.issues_only"), isOn: $state.showOnlyStartupIssues)
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .font(.callout)
-                    Spacer()
-                    Text(state.f("startup.count_summary_fmt", items.count, issueCount))
-                        .readableSecondaryNumericText()
-                }
-            }
+            filterCard
 
             if state.lastStartupAuditAt == nil || state.startupAuditIncomplete {
-                Text(state.t(state.lastStartupAuditAt == nil ? "audit.pending" : "audit.incomplete"))
-                    .font(.callout)
-                    .foregroundStyle(state.startupAuditIncomplete ? SaumPalette.warning : Color.readableSecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 4)
+                Label {
+                    Text(state.t(state.startupAuditIncomplete ? "audit.incomplete" : "audit.pending"))
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: state.startupAuditIncomplete ? "exclamationmark.triangle" : "clock")
+                        .foregroundStyle(state.startupAuditIncomplete ? SaumPalette.warning : Color.readableSecondary)
+                }
+                .font(.callout)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, SaumSpace.xs)
             }
 
             if items.isEmpty, state.lastStartupAuditAt != nil, !state.startupAuditIncomplete {
+                let hasQuery = !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 SurfaceCard(padding: 16) {
                     ContentUnavailableView(
-                        !search.isEmpty ? state.t("common.no_results") : state.t(state.showOnlyStartupIssues ? "startup.empty_issues" : "startup.empty_all"),
-                        systemImage: !search.isEmpty ? "magnifyingglass" : "checkmark.seal.fill"
+                        hasQuery ? state.t("common.no_results") : state.t(state.showOnlyStartupIssues ? "startup.empty_issues" : "startup.empty_all"),
+                        systemImage: hasQuery ? "magnifyingglass" : "checkmark.seal.fill"
                     )
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
@@ -117,7 +114,7 @@ struct StartupTabView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 startupRow(item)
                                 if item.id != lastItemID {
-                                    Divider().padding(.leading, 28)
+                                    Divider().padding(.leading, 32).padding(.trailing, SaumSpace.sm)
                                 }
                             }
                             .id(item.id)
@@ -127,8 +124,20 @@ struct StartupTabView: View {
                 .clipShape(RoundedRectangle(cornerRadius: SaumRadius.card, style: .continuous))
             }
         }
-        .onAppear { state.motionBindings?.startup = (toggleStartupExpansion, $expandedItemIDs) }
+        .onChange(of: reduceMotion, initial: true) { _, reduced in
+            // The stored callback needs the binding, not the view's full search index and scroll proxy.
+            let expanded = $expandedItemIDs
+            state.motionBindings?.startup = ({ id in
+                Self.toggleStartupExpansion(id, expanded: expanded, reduceMotion: reduced)
+            }, expanded)
+        }
         .onDisappear { state.motionBindings?.startup = nil }
+        .onChange(of: isActive) { _, active in
+            if !active {
+                searchFocused = false
+                itemPendingToggle = nil
+            }
+        }
         .onChange(of: target, initial: true) { _, item in
             if let item { revealFocusedItem(item) }
         }
@@ -143,11 +152,14 @@ struct StartupTabView: View {
             state.focusedStartupItemID = nil
         }
         .onChange(of: search) { _, query in updateVisibleItems(query: query) }
-        .onChange(of: state.startupItems) { _, _ in refreshSearchIndex() }
+        .onChange(of: state.startupItems) { _, updated in
+            if !expandedItemIDs.isEmpty { expandedItemIDs.formIntersection(updated.map(\.id)) }
+            refreshSearchIndex()
+        }
         .onChange(of: state.showOnlyStartupIssues) { _, _ in refreshSearchIndex() }
         .onChange(of: state.language) { _, _ in refreshSearchIndex() }
         .background {
-            if isActive {
+            if isActive && itemPendingToggle == nil {
                 Button(state.t("common.filter")) { searchFocused = true }
                     .keyboardShortcut("f", modifiers: .command).hidden()
             }
@@ -171,8 +183,9 @@ struct StartupTabView: View {
                 enabling ? state.f("startup.confirm.enable_action", item.label) : state.f("startup.confirm.disable_action", item.label),
                 role: enabling ? nil : .destructive
             ) {
+                defer { itemPendingToggle = nil }
+                guard isActive, item.canToggleInUserDomain else { return }
                 state.toggleStartupItem(item)
-                itemPendingToggle = nil
             }
             Button(state.t("common.cancel"), role: .cancel) { itemPendingToggle = nil }
         } message: { item in
@@ -180,14 +193,38 @@ struct StartupTabView: View {
         }
     }
 
+    private var filterCard: some View {
+        SurfaceCard(padding: SaumSpace.section) {
+            let filter = Toggle(state.t("startup.issues_only"), isOn: $state.showOnlyStartupIssues)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .font(.callout)
+                .modifier(InstrumentControlFocus())
+            let summary = Text(state.f("startup.count_summary_fmt", visibleItems.count, issueCount))
+                .readableSecondaryNumericText()
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    filter
+                    Spacer(minLength: SaumSpace.xs)
+                    summary
+                }
+                VStack(alignment: .leading, spacing: SaumSpace.sm) {
+                    filter
+                    summary
+                }
+            }
+        }
+    }
+
     private func startupRow(_ entry: StartupSearchEntry) -> some View {
         let item = entry.item
         let isExpanded = expandedItemIDs.contains(item.id)
         let titleInfo = entry.identity
+        let issue = problemBadge(for: item)
         let subtitleParts = [
-            entry.scopeText,
             entry.runtimeText,
             entry.enablementText,
+            entry.scopeText,
             titleInfo.disambiguator
         ].compactMap { $0 }
         let subtitle = subtitleParts.joined(separator: " · ")
@@ -195,7 +232,7 @@ struct StartupTabView: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
                 Button {
-                    toggleStartupExpansion(item.id)
+                    Self.toggleStartupExpansion(item.id, expanded: $expandedItemIDs, reduceMotion: reduceMotion)
                 } label: {
                     HStack(alignment: .center, spacing: 6) {
                         Image(systemName: "chevron.right")
@@ -206,25 +243,31 @@ struct StartupTabView: View {
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text(titleInfo.title)
-                                .font(.callout.weight(.medium))
+                                .font(.callout.weight(.semibold))
                                 .foregroundStyle(item.isDisabled ? Color.readableSecondary : .primary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
 
-                            Text(subtitle)
-                                .readableSecondaryText(font: .caption)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
+                            HStack(spacing: SaumSpace.xs) {
+                                runtimeIndicator(item)
+                                Text(subtitle)
+                                    .readableSecondaryText(font: .subheadline)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, SaumSpace.xs)
+                    .padding(.trailing, SaumSpace.sm)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(subtitle)
+                .modifier(InstrumentControlFocus(radius: SaumRadius.row))
+                .help(titleInfo.title + "\n" + subtitle)
                 .accessibilityValue(state.t(isExpanded ? "common.expanded" : "common.collapsed"))
 
-                if let issueBadge = problemBadge(for: item) {
+                if let issueBadge = issue, issueBadge.inline {
                     StatusBadge(text: issueBadge.text, color: issueBadge.color)
                 }
 
@@ -243,10 +286,16 @@ struct StartupTabView: View {
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
+                .modifier(InstrumentControlFocus())
                 .fixedSize()
                 .accessibilityLabel(state.t("footer.more"))
+                .accessibilityValue(titleInfo.title)
             }
 
+            if let issue, !issue.inline {
+                StatusBadge(text: issue.text, color: issue.color)
+                    .padding(.leading, 26)
+            }
             if case .brokenPlist(let reason) = item.issue {
                 startupIssueDetail(reason, lineLimit: isExpanded ? nil : 2)
             } else if case .missingExecutable(let path) = item.issue {
@@ -254,87 +303,104 @@ struct StartupTabView: View {
             }
 
             if isExpanded {
-                VStack(alignment: .leading, spacing: 8) {
-                    if let fullIdentifier = titleInfo.identifier {
-                        Text(fullIdentifier)
-                            .readableSecondaryText(font: .caption.monospaced())
-                            .lineLimit(nil)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .textSelection(.enabled)
-                    }
-
-                    if let exec = item.executablePath {
-                        Text(exec)
-                            .readableSecondaryText()
-                            .lineLimit(nil)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .textSelection(.enabled)
-                    }
-
-                    if item.pid != nil || item.runs != nil {
-                        HStack(spacing: 10) {
-                            if let pid = item.pid {
-                                Text(state.f("startup.pid_fmt", pid))
-                                    .readableSecondaryNumericText()
-                            }
-                            if let runs = item.runs {
-                                Text(state.f("startup.runs_fmt", runs))
-                                    .readableSecondaryNumericText()
-                            }
-                            Spacer()
-                        }
-                    }
-
-                    HStack(spacing: 8) {
-                        Button(state.t("startup.reveal_plist")) { SystemActions.revealInFinder(path: item.plistPath) }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-
-                        if item.issue.hasProblem {
-                            let muteKey = AnomalyEngine.startupMuteKey(label: item.label)
-                            let isMuted = state.isMuteKeySuppressed(muteKey)
-                            Button(state.t(isMuted ? "alerts.restore" : "alerts.action.ignore")) {
-                                if isMuted { state.unmuteAnomalyKey(muteKey) }
-                                else { state.muteAnomalyKey(muteKey, displayName: item.label) }
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
-
-                        Spacer()
-
-                        if item.canToggleInUserDomain {
-                            startupToggleButton(item, disableLabel: state.t("startup.disable_with_ellipsis"))
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                        }
-                    }
-                }
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous).fill(.quinary))
-                .overlay(
-                    RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
-                        .strokeBorder(Color(nsColor: .separatorColor), lineWidth: SaumStroke.hairline)
-                )
-                .padding(.leading, 26)
-                .transition(reduceMotion ? .opacity : .appleReveal)
+                startupDetails(entry)
+                    .padding(.leading, 26)
+                    .padding(.bottom, SaumSpace.sm)
+                    .transition(reduceMotion ? .opacity : .appleReveal)
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, SaumSpace.xxs)
         .padding(.horizontal, 6)
         .clipped()
         .interactiveRow(cornerRadius: SaumRadius.row)
         .contextMenu {
             Button(state.t("common.copy_path")) {
-                SystemActions.copyToClipboard(item.plistPath)
                 let copiedName = URL(fileURLWithPath: item.plistPath).lastPathComponent
-                state.setActionFeedback(state.f("ports.copied_fmt", copiedName.isEmpty ? item.plistPath : copiedName), isError: false)
+                let feedback = state.f("ports.copied_fmt", copiedName.isEmpty ? item.plistPath : copiedName)
+                InstrumentClipboard.copy(item.plistPath, success: feedback, state: state)
             }
             Button(state.t("startup.reveal_plist")) { SystemActions.revealInFinder(path: item.plistPath) }
             if item.canToggleInUserDomain {
                 Divider()
                 startupToggleButton(item, disableLabel: state.t("startup.disable_with_ellipsis"))
             }
+        }
+    }
+
+    private func runtimeIndicator(_ item: StartupItem) -> some View {
+        let symbol = switch item.runtimeState {
+        case .running: "circle.fill"
+        case .loaded: "circle.lefthalf.filled"
+        case .notLoaded: "circle"
+        case .unknown: "questionmark.circle"
+        }
+        let running = item.runtimeState == .running && !item.isDisabled && !item.issue.hasProblem
+        return Image(systemName: symbol)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(contrast == .increased ? Color.primary : (running ? SaumPalette.normal : Color.readableSecondary))
+            .accessibilityHidden(true)
+    }
+
+    private func startupDetails(_ entry: StartupSearchEntry) -> some View {
+        let item = entry.item
+        return VStack(alignment: .leading, spacing: SaumSpace.md) {
+            if let identifier = entry.identity.identifier {
+                Text(verbatim: identifier)
+                    .font(.subheadline.monospaced().weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            if let exec = item.executablePath {
+                Text(verbatim: exec)
+                    .readableSecondaryText(font: .subheadline.monospaced())
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            if item.pid != nil || item.runs != nil {
+                HStack(spacing: SaumSpace.section) {
+                    if let pid = item.pid {
+                        Text(state.f("startup.pid_fmt", pid))
+                    }
+                    if let runs = item.runs {
+                        Text(state.f("startup.runs_fmt", runs))
+                    }
+                }
+                .font(.subheadline.weight(.medium))
+                .monospacedDigit()
+            }
+            if entry.identity.identifier != nil || item.executablePath != nil || item.pid != nil || item.runs != nil {
+                Divider()
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: SaumSpace.sm) { detailActions(item) }
+                    .fixedSize()
+                VStack(alignment: .leading, spacing: SaumSpace.sm) { detailActions(item) }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(InstrumentWell(radius: SaumRadius.tile))
+    }
+
+    @ViewBuilder
+    private func detailActions(_ item: StartupItem) -> some View {
+        Button(state.t("startup.reveal_plist")) { SystemActions.revealInFinder(path: item.plistPath) }
+            .modifier(InstrumentControlFocus())
+        if item.issue.hasProblem {
+            let muteKey = AnomalyEngine.startupMuteKey(label: item.label)
+            let isMuted = state.isMuteKeySuppressed(muteKey)
+            Button(state.t(isMuted ? "alerts.restore" : "alerts.action.ignore")) {
+                if isMuted { state.unmuteAnomalyKey(muteKey) }
+                else { state.muteAnomalyKey(muteKey, displayName: item.label) }
+            }
+            .modifier(InstrumentControlFocus())
+        }
+        if item.canToggleInUserDomain {
+            startupToggleButton(item, disableLabel: state.t("startup.disable_with_ellipsis"))
+                .modifier(InstrumentControlFocus())
         }
     }
 
@@ -347,16 +413,17 @@ struct StartupTabView: View {
     private func startupIssueDetail(_ text: String, lineLimit: Int?) -> some View {
         Text(text)
             .font(.subheadline)
-            .foregroundStyle(SaumPalette.warning)
+            .foregroundStyle(Color.primary)
             .lineLimit(lineLimit)
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
             .padding(.leading, 26)
     }
 
-    private func toggleStartupExpansion(_ id: String) {
+    private static func toggleStartupExpansion(_ id: String, expanded: Binding<Set<String>>, reduceMotion: Bool) {
         withAnimation(SaumMotion.adaptive(SaumMotion.panel, reduceMotion: reduceMotion)) {
-            if expandedItemIDs.contains(id) { expandedItemIDs.remove(id) } else { expandedItemIDs.insert(id) }
+            if expanded.wrappedValue.contains(id) { expanded.wrappedValue.remove(id) }
+            else { expanded.wrappedValue.insert(id) }
         }
     }
 
@@ -438,16 +505,16 @@ struct StartupTabView: View {
         value.folding(options: [.caseInsensitive], locale: .current)
     }
 
-    private func problemBadge(for item: StartupItem) -> (text: String, color: Color)? {
+    private func problemBadge(for item: StartupItem) -> (text: String, color: Color, inline: Bool)? {
         switch item.issue {
         case .crashLoop(_, let exitCode):
-            return (state.f("startup.badge.crash_loop_fmt", StartupIssue.exitDescription(exitCode, language: state.language)), SaumPalette.critical)
+            return (state.f("startup.badge.crash_loop_fmt", StartupIssue.exitDescription(exitCode, language: state.language)), SaumPalette.critical, false)
         case .brokenPlist:
-            return (state.t("startup.badge.broken"), SaumPalette.warning)
+            return (state.t("startup.badge.broken"), SaumPalette.warning, true)
         case .missingExecutable:
-            return (state.t("startup.badge.missing"), SaumPalette.warning)
+            return (state.t("startup.badge.missing"), SaumPalette.warning, true)
         case .nonZeroExit(let code):
-            return item.issue.hasProblem ? (StartupIssue.exitDescription(code, language: state.language), SaumPalette.warning) : nil
+            return item.issue.hasProblem ? (StartupIssue.exitDescription(code, language: state.language), SaumPalette.warning, true) : nil
         case .none:
             return nil
         }

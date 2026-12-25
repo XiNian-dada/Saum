@@ -97,6 +97,7 @@ struct PortsLogsTabView: View {
     private var isActive: Bool { state.isPopoverOpen && state.selectedTab == .ports }
 
     private var hasQuery: Bool { !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var hasCacheSnapshot: Bool { state.hasScannedCaches || !state.devCaches.isEmpty }
 
     init(state: AppState) {
         self.state = state
@@ -120,15 +121,11 @@ struct PortsLogsTabView: View {
                 clearLabel: state.t("processes.clear_search"),
                 focused: $searchFocused
             )
-            .background {
-                if reduceTransparency {
-                    Capsule().fill(Color(nsColor: .windowBackgroundColor))
-                }
-            }
             ViewThatFits(in: .horizontal) {
                 sectionPicker(showCounts: true)
                 sectionPicker(showCounts: false)
             }
+            .frame(maxWidth: .infinity)
 
             VStack(spacing: 0) {
                 switch activeSection {
@@ -163,6 +160,9 @@ struct PortsLogsTabView: View {
                 portPendingTermination = nil
             }
         }
+        .onChange(of: activeSection) { _, section in
+            if section != .ports { portPendingTermination = nil }
+        }
         .onChange(of: state.focusedPortID) { _, id in
             if let id, hasQuery, !searchSnapshot.ports.contains(where: { $0.id == id }) {
                 search = ""
@@ -182,8 +182,10 @@ struct PortsLogsTabView: View {
     private func sectionPicker(showCounts: Bool) -> some View {
         let ports = state.t("ports.segment.ports")
         let logs = state.t("ports.segment.logs")
+        let caches = state.t("ports.segment.caches")
         let portCount = "\(ports) (\(searchSnapshot.ports.count))"
         let logCount = "\(logs) (\(searchSnapshot.logs.count))"
+        let cacheCount = hasCacheSnapshot ? "\(caches) (\(searchSnapshot.caches.count))" : caches
         return Picker(state.t("tab.ports"), selection: Binding(
             get: { state.activePortsSection },
             set: { state.selectedPortsSection = $0 }
@@ -197,12 +199,16 @@ struct PortsLogsTabView: View {
                 .accessibilityLabel(logCount)
                 .tag(AppState.PortsSubSection.logs)
             if state.prefs.showCacheScannerInPorts {
-                Text(state.t("ports.segment.caches"))
+                Text(verbatim: showCounts ? cacheCount : caches)
+                    .monospacedDigit()
+                    .accessibilityLabel(cacheCount)
                     .tag(AppState.PortsSubSection.caches)
             }
         }
         .pickerStyle(.segmented)
+        .controlSize(.large)
         .labelsHidden()
+        .modifier(InstrumentControlFocus())
     }
 
     private func refreshSearchSnapshot() {
@@ -235,6 +241,7 @@ struct PortsLogsTabView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .modifier(InstrumentControlFocus())
                 .accessibilityLabel(state.t("header.refresh.help"))
                 .help(state.t("header.refresh.help"))
             }
@@ -250,19 +257,24 @@ struct PortsLogsTabView: View {
 
         return SurfaceCard(padding: SaumSpace.list) {
             VStack(alignment: .leading, spacing: SaumSpace.md) {
-                HStack {
-                    Text(state.t("ports.title"))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.readableSecondary)
-                    Spacer(minLength: SaumSpace.xs)
-                    Toggle(
-                        state.t("ports.hide_system"),
-                        isOn: $state.hideExpectedSystemPorts
-                    )
+                let title = Text(state.t("ports.title"))
+                    .font(.callout.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                let hideSystem = Toggle(state.t("ports.hide_system"), isOn: $state.hideExpectedSystemPorts)
                     .toggleStyle(.switch)
                     .controlSize(.small)
                     .font(.callout)
-                    .fixedSize()
+                    .modifier(InstrumentControlFocus())
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        title
+                        Spacer(minLength: SaumSpace.xs)
+                        hideSystem
+                    }
+                    VStack(alignment: .leading, spacing: SaumSpace.sm) {
+                        title
+                        hideSystem
+                    }
                 }
                 .padding(.horizontal, SaumSpace.sm)
                 .padding(.top, SaumSpace.xs)
@@ -286,7 +298,7 @@ struct PortsLogsTabView: View {
                                 suppression: suppression
                             )
                             if port.id != lastPortID {
-                                Divider().padding(.horizontal, SaumSpace.sm)
+                                Divider().padding(.horizontal, 10)
                             }
                         }
                     }
@@ -352,7 +364,7 @@ struct PortsLogsTabView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 4) {
                             Text(displayName)
-                                .font(.callout.weight(.medium))
+                                .font(.callout.weight(.semibold))
                                 .foregroundStyle(.primary)
                                 .monospacedDigit()
                                 .lineLimit(1)
@@ -364,7 +376,7 @@ struct PortsLogsTabView: View {
                             }
                         }
                         Text(verbatim: "\(endpoint) · \(port.protocolVersion)")
-                            .readableSecondaryNumericText()
+                            .readableSecondaryNumericText(font: .subheadline.monospaced())
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
@@ -385,9 +397,11 @@ struct PortsLogsTabView: View {
                         .fixedSize()
                     }
                 }
+                .padding(SaumSpace.xs)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .modifier(InstrumentControlFocus())
             .accessibilityLabel(identity)
             .accessibilityValue(detail)
             .accessibilityHint(state.t("ports.inspect_process"))
@@ -412,12 +426,13 @@ struct PortsLogsTabView: View {
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
+            .modifier(InstrumentControlFocus())
             .fixedSize()
             .accessibilityLabel(state.t("footer.more"))
             .accessibilityValue("\(displayName), \(endpoint)")
             .help(state.t("footer.more"))
         }
-        .padding(.vertical, 5)
+        .padding(.vertical, SaumSpace.xxs)
         .padding(.horizontal, SaumSpace.sm)
         .background(
             isFocused
@@ -453,8 +468,7 @@ struct PortsLogsTabView: View {
         suppression: PortSuppression
     ) -> some View {
         Button(state.t("ports.copy_tooltip")) {
-            SystemActions.copyToClipboard(endpoint)
-            state.setActionFeedback(state.f("ports.copied_fmt", endpoint), isError: false)
+            InstrumentClipboard.copy(endpoint, success: state.f("ports.copied_fmt", endpoint), state: state)
         }
         Button(state.t("ports.inspect_process")) {
             state.focusedPortID = nil
@@ -517,15 +531,20 @@ struct PortsLogsTabView: View {
         return true
     }
 
-    private func fileRow(name: String, path: String, size: UInt64, reveal: String) -> some View {
+    private func fileRow(name: String, path: String, size: UInt64, reveal: String, symbol: String) -> some View {
         HStack(spacing: SaumSpace.md) {
+            Image(systemName: symbol)
+                .font(.title3.weight(.medium))
+                .foregroundStyle(contrast == .increased ? Color.primary : Color.accentColor)
+                .frame(width: 22)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: SaumSpace.xxs) {
-                Text(name)
-                    .font(.callout.weight(.medium))
+                Text(verbatim: name)
+                    .font(.callout.weight(.semibold))
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Text(path)
-                    .readableSecondaryText()
+                Text(verbatim: path)
+                    .readableSecondaryText(font: .caption.monospaced())
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -534,25 +553,25 @@ struct PortsLogsTabView: View {
             .help(path)
 
             Text(SaumFormat.bytes(size))
-                .font(.subheadline)
-                .foregroundStyle(Color.readableSecondary)
+                .font(.callout.weight(.semibold))
+                .fontDesign(.rounded)
                 .monospacedDigit()
                 .fixedSize()
 
             Button(reveal) { SystemActions.revealInFinder(path: path) }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .modifier(InstrumentControlFocus())
                 .fixedSize()
                 .accessibilityValue(name)
                 .help(path)
         }
-        .padding(.vertical, 5)
+        .padding(.vertical, SaumSpace.md)
         .padding(.horizontal, SaumSpace.sm)
         .interactiveRow(cornerRadius: SaumRadius.row)
         .contextMenu {
             Button(state.t("common.copy_path")) {
-                SystemActions.copyToClipboard(path)
-                state.setActionFeedback(state.f("ports.copied_fmt", name), isError: false)
+                InstrumentClipboard.copy(path, success: state.f("ports.copied_fmt", name), state: state)
             }
             Button(reveal) { SystemActions.revealInFinder(path: path) }
         }
@@ -564,8 +583,8 @@ struct PortsLogsTabView: View {
             VStack(alignment: .leading, spacing: SaumSpace.md) {
                 HStack {
                     Text(state.t("logs.title"))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.readableSecondary)
+                        .font(.callout.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
                     Spacer()
                     Text(verbatim: "\(logs.count)")
                         .font(.subheadline)
@@ -590,9 +609,9 @@ struct PortsLogsTabView: View {
                     let lastLogID = logs.last?.id
                     LazyVStack(spacing: SaumSpace.xxs) {
                         ForEach(logs) { log in
-                            fileRow(name: log.name, path: log.path, size: log.sizeBytes, reveal: state.t("logs.reveal"))
+                            fileRow(name: log.name, path: log.path, size: log.sizeBytes, reveal: state.t("logs.reveal"), symbol: "doc.text")
                             if log.id != lastLogID {
-                                Divider().padding(.horizontal, SaumSpace.sm)
+                                Divider().padding(.leading, 36).padding(.trailing, SaumSpace.sm)
                             }
                         }
                     }
@@ -605,72 +624,25 @@ struct PortsLogsTabView: View {
         let caches = searchSnapshot.caches
         return SurfaceCard(padding: SaumSpace.list) {
             VStack(alignment: .leading, spacing: SaumSpace.md) {
-                if state.hasScannedCaches || state.isScanningCaches {
-                    HStack {
-                        Text(state.t("caches.title"))
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color.readableSecondary)
-                        Spacer()
-                        HStack(spacing: 6) {
-                            if state.isScanningCaches {
-                                if let progress = state.cacheScanProgress {
-                                    Text(progress)
-                                        .font(.caption)
-                                        .foregroundStyle(Color.readableSecondary)
-                                        .monospacedDigit()
-                                }
-                                Button(state.t("common.cancel")) {
-                                    state.cancelDevCacheScan()
-                                }
-                                .compactPillButton(.neutral)
-                            } else {
-                                Button(state.t("caches.scan")) {
-                                    state.scanDevCachesNow()
-                                }
-                                .compactPillButton(.neutral)
-                            }
-                        }
-                        .fixedSize()
-                    }
-                    .padding(.horizontal, SaumSpace.sm)
-                    .padding(.top, SaumSpace.xs)
+                if hasCacheSnapshot || state.isScanningCaches {
+                    cacheHeader
                 }
-
-                if !state.hasScannedCaches || (state.isScanningCaches && caches.isEmpty) {
-                    ContentUnavailableView {
-                        Label(state.t(state.isScanningCaches ? "caches.scanning" : "caches.title"), systemImage: "internaldrive")
-                    } description: {
-                        Text(state.t("caches.hint"))
-                    } actions: {
-                        if state.isScanningCaches {
-                            ProgressView()
-                                .controlSize(.small)
-                                .accessibilityHidden(true)
-                        } else {
-                            Button(state.t("caches.scan")) {
-                                state.scanDevCachesNow()
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.regular)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 240)
-                    .padding(.vertical, 4)
+                if !hasCacheSnapshot || (state.isScanningCaches && caches.isEmpty) {
+                    cachePrompt
                 } else if caches.isEmpty {
                     ContentUnavailableView(
                         state.t(hasQuery ? "common.no_results" : "caches.empty"),
-                        systemImage: hasQuery ? "magnifyingglass" : "internaldrive.fill"
+                        systemImage: hasQuery ? "magnifyingglass" : "internaldrive"
                     )
-                        .frame(maxWidth: .infinity, minHeight: 240)
-                        .padding(.vertical, 4)
-                        .transition(reduceMotion ? .opacity : .appleReveal)
+                    .frame(maxWidth: .infinity, minHeight: 200)
+                    .transition(reduceMotion ? .opacity : .appleReveal)
                 } else {
                     let lastCacheID = caches.last?.id
                     LazyVStack(spacing: SaumSpace.xxs) {
                         ForEach(caches) { item in
-                            fileRow(name: item.name, path: item.path, size: item.sizeBytes, reveal: state.t("caches.reveal"))
+                            fileRow(name: item.name, path: item.path, size: item.sizeBytes, reveal: state.t("caches.reveal"), symbol: "folder.fill")
                             if item.id != lastCacheID {
-                                Divider().padding(.horizontal, SaumSpace.sm)
+                                Divider().padding(.leading, 36).padding(.trailing, SaumSpace.sm)
                             }
                         }
                     }
@@ -678,5 +650,69 @@ struct PortsLogsTabView: View {
                 }
             }
         }
+    }
+
+    private var cacheHeader: some View {
+        HStack(spacing: SaumSpace.sm) {
+            Text(state.t("caches.title"))
+                .font(.callout.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if state.isScanningCaches {
+                if let progress = state.cacheScanProgress {
+                    Text(verbatim: progress)
+                        .readableSecondaryNumericText(font: .subheadline.weight(.medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel(state.t("caches.scanning"))
+                        .accessibilityValue(progress)
+                }
+                Button(state.t("common.cancel")) { state.cancelDevCacheScan() }
+                    .compactPillButton(.neutral)
+                    .insetCapsuleFocus()
+                    .fixedSize()
+            } else {
+                Button { state.scanDevCachesNow() } label: {
+                    Label(state.t("caches.scan"), systemImage: "arrow.clockwise")
+                }
+                .compactPillButton(.neutral)
+                .insetCapsuleFocus()
+                .fixedSize()
+            }
+        }
+        .padding(.horizontal, SaumSpace.sm)
+        .padding(.top, SaumSpace.xs)
+    }
+
+    private var cachePrompt: some View {
+        VStack(spacing: SaumSpace.section) {
+            Image(systemName: "internaldrive")
+                .font(.largeTitle.weight(.medium))
+                .foregroundStyle(contrast == .increased ? Color.primary : Color.accentColor)
+                .frame(width: 52, height: 48)
+                .background(InstrumentWell(radius: SaumRadius.subcard))
+                .accessibilityHidden(true)
+            VStack(spacing: SaumSpace.sm) {
+                Text(state.t(state.isScanningCaches ? "caches.scanning" : "caches.title"))
+                    .font(.title3.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Text(state.t("caches.hint"))
+                    .readableSecondaryText(font: .callout)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 300)
+            }
+            if state.isScanningCaches {
+                if isActive && !reduceMotion {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                }
+            } else {
+                Button(state.t("caches.scan")) { state.scanDevCachesNow() }
+                    .saumGlassButton(prominent: true)
+                    .insetCapsuleFocus()
+            }
+        }
+        .padding(SaumSpace.content)
+        .frame(maxWidth: .infinity, minHeight: 240)
     }
 }
