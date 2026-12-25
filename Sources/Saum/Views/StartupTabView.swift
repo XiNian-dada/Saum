@@ -78,12 +78,12 @@ struct StartupTabView: View {
                 }
             } else if !items.isEmpty {
                 let lastItemID = items.last?.id
-                SurfaceCard(padding: 10) {
+                SurfaceCard(padding: SaumSpace.list) {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(items) { item in
                             startupRow(item)
                             if item.id != lastItemID {
-                                SaumHairlineDivider(leadingInset: 28)
+                                Divider().padding(.leading, 28)
                             }
                         }
                     }
@@ -156,7 +156,7 @@ struct StartupTabView: View {
                         Image(systemName: "chevron.right")
                             .readableSecondaryText(font: .caption.weight(.semibold))
                             .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                            .animation(reduceMotion ? nil : SaumMotion.snappy, value: isExpanded)
+                            .animation(reduceMotion ? nil : SaumMotion.panel, value: isExpanded)
                             .frame(width: 20, height: 20)
 
                         VStack(alignment: .leading, spacing: 2) {
@@ -242,7 +242,8 @@ struct StartupTabView: View {
 
                     HStack(spacing: 8) {
                         Button(state.t("startup.reveal_plist")) { SystemActions.revealInFinder(path: item.plistPath) }
-                            .compactPillButton(.neutral)
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
 
                         if item.issue.hasProblem {
                             let muteKey = AnomalyEngine.startupMuteKey(label: item.label)
@@ -251,23 +252,24 @@ struct StartupTabView: View {
                                 if isMuted { state.unmuteAnomalyKey(muteKey) }
                                 else { state.muteAnomalyKey(muteKey, displayName: item.label) }
                             }
-                            .compactPillButton(.neutral)
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
                         }
 
                         Spacer()
 
                         if item.canToggleInUserDomain {
-                            startupToggleButton(item, disableLabel: "\(state.t("startup.disable"))…")
-                                .compactPillButton(item.isDisabled ? .neutral : .destructive)
+                            startupToggleButton(item, disableLabel: state.t("startup.disable_with_ellipsis"))
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
                         }
                     }
                 }
                 .padding(10)
-                .background(Color.primary.opacity(0.045))
-                .clipShape(RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
+                .background(RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous).fill(.quinary))
                 .overlay(
                     RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6)
+                        .strokeBorder(Color(nsColor: .separatorColor), lineWidth: SaumStroke.hairline)
                 )
                 .padding(.leading, 26)
                 .transition(reduceMotion ? .opacity : .appleReveal)
@@ -286,7 +288,7 @@ struct StartupTabView: View {
             Button(state.t("startup.reveal_plist")) { SystemActions.revealInFinder(path: item.plistPath) }
             if item.canToggleInUserDomain {
                 Divider()
-                startupToggleButton(item, disableLabel: "\(state.t("startup.disable"))…")
+                startupToggleButton(item, disableLabel: state.t("startup.disable_with_ellipsis"))
             }
         }
     }
@@ -306,7 +308,7 @@ struct StartupTabView: View {
     }
 
     private func toggleStartupExpansion(_ id: String) {
-        withAnimation(SaumMotion.adaptive(SaumMotion.snappy, reduceMotion: reduceMotion)) {
+        withAnimation(SaumMotion.adaptive(SaumMotion.panel, reduceMotion: reduceMotion)) {
             if expandedItemIDs.contains(id) { expandedItemIDs.remove(id) } else { expandedItemIDs.insert(id) }
         }
     }

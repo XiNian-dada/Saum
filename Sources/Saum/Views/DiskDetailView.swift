@@ -11,7 +11,7 @@ struct DiskDetailView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            SaumHairlineDivider(prominent: true)
+            Divider()
             ScrollView {
                 VStack(spacing: 12) {
                     capacity
@@ -64,7 +64,7 @@ struct DiskDetailView: View {
             VStack(spacing: 10) {
                 HStack(spacing: 10) {
                     Image(systemName: volume.isSystem ? "internaldrive.fill" : "externaldrive.fill")
-                        .font(.system(size: 23))
+                        .font(.title2)
                         .foregroundStyle(Color.accentColor)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
@@ -120,7 +120,7 @@ struct DiskDetailView: View {
                     }
                     switch health {
                     case .nvme(let log):
-                        SaumHairlineDivider()
+                        Divider()
                         metrics(log)
                     case .ata:
                         note("disk.ata_help")
@@ -164,7 +164,7 @@ struct DiskDetailView: View {
             VStack(alignment: .leading, spacing: 9) {
                 Label(state.t("disk.hardware"), systemImage: "cpu")
                     .font(.body.weight(.semibold))
-                SaumHairlineDivider()
+                Divider()
                 if !volume.model.isEmpty { item("disk.model", volume.model) }
                 if let size = volume.deviceBytes { item("disk.device_size", DiskVolume.capacity(size)) }
                 if let revision = volume.revision { item("disk.firmware", revision) }

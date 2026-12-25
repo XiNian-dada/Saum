@@ -235,7 +235,7 @@ struct PortsLogsTabView: View {
                                 suppressedMuteKeys: suppressedMuteKeys
                             )
                             if port.id != lastPortID {
-                                SaumHairlineDivider(horizontalInset: 6)
+                                Divider().padding(.horizontal, 6)
                             }
                         }
                     }
@@ -425,7 +425,7 @@ struct PortsLogsTabView: View {
                     portPendingTermination = .forceKill(forceTarget)
                 }
             } else {
-                Button("\(state.t("ports.terminate_process"))…", role: .destructive) {
+                Button(state.t("ports.terminate_process_with_ellipsis"), role: .destructive) {
                     if let target = state.prepareProcessTermination(pid: port.pid, name: displayName) {
                         portPendingTermination = .graceful(target)
                     }
@@ -485,7 +485,8 @@ struct PortsLogsTabView: View {
                                 Button(state.t("logs.reveal")) {
                                     SystemActions.revealInFinder(path: log.path)
                                 }
-                                .compactPillButton(.neutral)
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
                             }
                             .padding(.vertical, 6)
                             .padding(.horizontal, 6)
@@ -501,7 +502,7 @@ struct PortsLogsTabView: View {
                             }
 
                             if log.id != lastLogID {
-                                SaumHairlineDivider(horizontalInset: 6)
+                                Divider().padding(.horizontal, 6)
                             }
                         }
                     }
@@ -531,7 +532,7 @@ struct PortsLogsTabView: View {
                                 state.cancelDevCacheScan()
                             }
                             .compactPillButton(.neutral)
-                        } else {
+                        } else if state.hasScannedCaches {
                             Button(state.t("caches.scan")) {
                                 state.scanDevCachesNow()
                             }
@@ -541,9 +542,24 @@ struct PortsLogsTabView: View {
                 }
 
                 if !state.hasScannedCaches {
-                    Text(state.t("caches.hint"))
-                        .font(.subheadline)
-                        .foregroundStyle(Color.readableSecondary)
+                    ContentUnavailableView {
+                        Label(state.t("caches.title"), systemImage: "internaldrive")
+                    } description: {
+                        Text(state.t("caches.hint"))
+                    } actions: {
+                        if state.isScanningCaches {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Button(state.t("caches.scan")) {
+                                state.scanDevCachesNow()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.regular)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 240)
+                    .padding(.vertical, 4)
                 } else if caches.isEmpty {
                     ContentUnavailableView(
                         state.t(search.isEmpty ? "caches.empty" : "common.no_results"),
@@ -570,12 +586,13 @@ struct PortsLogsTabView: View {
                                 Spacer()
                                 StatusBadge(
                                     text: SaumFormat.bytes(item.sizeBytes),
-                                    color: item.sizeBytes >= 1024 * 1024 * 1024 ? SaumPalette.warning : .secondary
+                                    color: Color.readableSecondary
                                 )
                                 Button(state.t("caches.reveal")) {
                                     SystemActions.revealInFinder(path: item.path)
                                 }
-                                .compactPillButton(.neutral)
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
                             }
                             .padding(.vertical, 6)
                             .padding(.horizontal, 6)
@@ -591,7 +608,7 @@ struct PortsLogsTabView: View {
                             }
 
                             if item.id != lastCacheID {
-                                SaumHairlineDivider(horizontalInset: 6)
+                                Divider().padding(.horizontal, 6)
                             }
                         }
                     }

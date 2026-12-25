@@ -98,7 +98,7 @@ final class FanRotorNSView: NSView {
         let cgImage = Self.glyphCache[key] ?? {
             var rendered: CGImage?
             effectiveAppearance.performAsCurrentDrawingAppearance {
-                let config = NSImage.SymbolConfiguration(pointSize: 11.5, weight: .semibold)
+                let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
                     .applying(NSImage.SymbolConfiguration(hierarchicalColor: currentTint))
                 if let symbol = NSImage(systemSymbolName: "fan.fill", accessibilityDescription: nil)?.withSymbolConfiguration(config) {
                     let ctm = NSAffineTransform()

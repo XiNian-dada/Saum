@@ -38,6 +38,7 @@ struct SettingsHotkeyRecorderView: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(SaumPalette.warning)
                     .help(L10n.string("settings.hotkeys.conflict", language: language))
+                    .accessibilityLabel(L10n.string("settings.hotkeys.conflict", language: language))
             }
             ShortcutRecorderControl(
                 badge: state.prefs.effectiveHotkeyBinding(for: action).shortcutBadge,
@@ -56,7 +57,7 @@ struct SettingsHotkeyRecorderView: View {
                 state.prefs.customHotkeys?[action] = binding
                 sync()
             }
-            .frame(width: 108, height: 24)
+            .frame(minWidth: 108, minHeight: 24)
             if state.prefs.customHotkeys?[action] != nil {
                 Button {
                     state.prefs.customHotkeys?.removeValue(forKey: action)
@@ -68,6 +69,7 @@ struct SettingsHotkeyRecorderView: View {
                 }
                 .buttonStyle(.plain)
                 .help(L10n.string("settings.hotkeys.reset", language: language))
+                .accessibilityLabel(L10n.string("settings.hotkeys.reset", language: language))
             }
         }
         .onChange(of: state.prefs.customHotkeys) { _, _ in sync() }
@@ -92,6 +94,9 @@ private struct ShortcutRecorderControl: NSViewRepresentable {
         button.bezelStyle = .rounded
         button.controlSize = .small
         button.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
+        button.setContentHuggingPriority(.required, for: .vertical)
+        button.setContentCompressionResistancePriority(.required, for: .vertical)
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
         return button
     }
 
@@ -104,6 +109,11 @@ private struct ShortcutRecorderControl: NSViewRepresentable {
         button.onRecordingChanged = onRecordingChanged
         button.setAccessibilityLabel(accessibilityTitle)
         if !button.recording { button.title = badge }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: ShortcutRecorderButton, context: Context) -> CGSize? {
+        let fitting = nsView.fittingSize
+        return CGSize(width: max(108, ceil(fitting.width) + 8), height: max(24, ceil(fitting.height)))
     }
 }
 

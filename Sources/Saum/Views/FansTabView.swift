@@ -52,11 +52,6 @@ struct FansTabView: View {
             } else {
                 unifiedFansTelemetryCard
 
-                if state.hasManualFans && !state.isFanCurveDrivingFans {
-                    manualWarningBanner
-                        .transition(reduceMotion ? .opacity : .appleReveal)
-                }
-
                 controlCard
 
                 if !state.isSMCHelperInstalled || state.helperNeedsUpgrade {
@@ -124,28 +119,6 @@ struct FansTabView: View {
         }
     }
 
-    private var manualWarningBanner: some View {
-        SurfaceCard(padding: 14, tint: Color.accentColor) {
-            HStack(spacing: 10) {
-                Image(systemName: "fan.fill")
-                    .foregroundStyle(Color.accentColor)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(state.t("fans.manual_banner.title"))
-                        .font(.callout.weight(.semibold))
-                    Text(state.t("fans.manual_banner.subtitle"))
-                        .font(.subheadline)
-                        .foregroundStyle(Color.readableSecondary)
-                }
-                Spacer()
-                Button(state.t("fans.restore_auto")) {
-                    pendingChange = .request(.restoreAuto(fanIndex: nil))
-                }
-                .compactPillButton(.prominent)
-                .disabled(state.isApplyingFan)
-            }
-        }
-    }
-
     private var unifiedFansTelemetryCard: some View {
         SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
@@ -178,10 +151,28 @@ struct FansTabView: View {
                         ForEach(state.fans) { fan in
                             fanColumn(fan)
                             if fan.id != state.fans.last?.id {
-                                SaumHairlineDivider()
+                                Divider()
                             }
                         }
                     }
+                }
+
+                if state.hasManualFans && !state.isFanCurveDrivingFans {
+                    Divider()
+                    HStack(spacing: 10) {
+                        Text(state.t("fans.manual_banner.subtitle"))
+                            .font(.subheadline)
+                            .foregroundStyle(Color.readableSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        Button(state.t("fans.restore_auto")) {
+                            pendingChange = .request(.restoreAuto(fanIndex: nil))
+                        }
+                        .compactPillButton(.prominent)
+                        .fixedSize()
+                        .disabled(state.isApplyingFan)
+                    }
+                    .transition(reduceMotion ? .opacity : .appleReveal)
                 }
             }
         }
@@ -306,33 +297,23 @@ struct FansTabView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .transition(reduceMotion ? .opacity : .appleControlSwap)
 
-                    HStack(spacing: 6) {
-                        ForEach([35, 60, 85, 100], id: \.self) { pct in
-                            Button(pct == 100 ? state.t("fans.control.max") : "\(pct)%") {
-                                stagePresetPercent(Double(pct))
-                            }
-                            .monospacedDigit()
-                            .compactPillButton(.neutral, fullWidth: true)
-                            .disabled(state.isApplyingFan)
+                    VStack(spacing: 6) {
+                        presetButtonsGrid
+                        Button {
+                            enterCustomEditing()
+                        } label: {
+                            Text(state.t("fans.control.custom"))
+                                .frame(maxWidth: .infinity)
                         }
-                        Button(state.t("fans.control.custom")) { enterCustomEditing() }
-                            .compactPillButton(.neutral, fullWidth: true)
-                            .disabled(state.isApplyingFan)
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
+                        .disabled(state.isApplyingFan)
                     }
                     .transition(reduceMotion ? .opacity : .appleControlSwap)
                 } else {
                     // State 2 (Editing Draft) & State 3 (Manual Active)
-                    HStack(spacing: 6) {
-                        ForEach([35, 60, 85, 100], id: \.self) { pct in
-                            Button(pct == 100 ? state.t("fans.control.max") : "\(pct)%") {
-                                stagePresetPercent(Double(pct))
-                            }
-                            .monospacedDigit()
-                            .compactPillButton(.neutral, fullWidth: true)
-                            .disabled(state.isApplyingFan)
-                        }
-                    }
-                    .transition(reduceMotion ? .opacity : .appleControlSwap)
+                    presetButtonsGrid
+                        .transition(reduceMotion ? .opacity : .appleControlSwap)
 
                     if syncAllFans || state.fans.count == 1 {
                         let range = syncedRPMRange
@@ -414,37 +395,40 @@ struct FansTabView: View {
                         .transition(reduceMotion ? .opacity : .appleControlSwap)
                     }
 
-                    HStack(spacing: 8) {
-                        Button { applySliders() } label: {
-                            HStack(spacing: 5) {
-                                if state.isApplyingFan {
-                                    ProgressView().controlSize(.mini)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            Button { applySliders() } label: {
+                                HStack(spacing: 5) {
+                                    if state.isApplyingFan {
+                                        ProgressView().controlSize(.mini)
+                                    }
+                                    Text(state.t("fans.control.apply"))
                                 }
-                                Text(state.t("fans.control.apply"))
                             }
-                        }
-                        .compactPillButton(hasPendingManualChanges ? .prominent : .neutral)
-                        .disabled(state.isApplyingFan || !hasPendingManualChanges)
+                            .compactPillButton(hasPendingManualChanges ? .prominent : .neutral)
+                            .disabled(state.isApplyingFan || !hasPendingManualChanges)
 
-                        if !state.hasManualFans {
-                            Button(state.t("fans.control.cancel")) { cancelDraftEditing() }
-                                .compactPillButton(.neutral)
-                                .disabled(state.isApplyingFan)
-                        }
+                            if !state.hasManualFans {
+                                Button(state.t("fans.control.cancel")) { cancelDraftEditing() }
+                                    .compactPillButton(.neutral)
+                                    .disabled(state.isApplyingFan)
+                            }
 
-                        Spacer()
+                            Spacer()
+                        }
 
                         if !state.isSMCHelperInstalled {
                             Text(state.t("fans.helper.note_prompt"))
-                                .font(.caption).foregroundStyle(Color.readableSecondary)
-                                .multilineTextAlignment(.trailing)
+                                .font(.caption)
+                                .foregroundStyle(Color.readableSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     .transition(reduceMotion ? .opacity : .appleControlSwap)
                 }
 
                 if state.helperIsReady {
-                    SaumHairlineDivider()
+                    Divider()
                     HardwareHelperReadyRow(state: state)
                 }
 
@@ -459,6 +443,24 @@ struct FansTabView: View {
         .clipShape(RoundedRectangle(cornerRadius: SaumRadius.card, style: .continuous))
         .animation(reduceMotion ? nil : SaumMotion.snappy, value: syncAllFans)
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: showingManualEditor)
+    }
+
+    private var presetButtonsGrid: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+            ForEach([35, 60, 85, 100], id: \.self) { pct in
+                Button {
+                    stagePresetPercent(Double(pct))
+                } label: {
+                    Text(pct == 100 ? state.t("fans.control.max") : "\(pct)%")
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+                .disabled(state.isApplyingFan)
+            }
+        }
     }
 
     private func syncedScaleNote(range: ClosedRange<Double>) -> String {

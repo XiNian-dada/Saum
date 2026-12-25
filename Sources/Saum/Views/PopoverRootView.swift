@@ -33,8 +33,7 @@ struct PopoverRootView: View {
     }
 
     private var showsDisks: Bool {
-        state.isPopoverOpen && state.selectedTab == .overview && state.prefs.showOverviewDisk
-            && !showingReport && !state.memoryReclaim.isPresented
+        state.isPopoverOpen && state.prefs.showOverviewDisk
     }
 
     private var canClosePopoverOnEscape: Bool {
@@ -79,6 +78,7 @@ struct PopoverRootView: View {
         .clipped()
         .background {
             if showsDisks { DiskOverviewSampling(disks: state.disks) }
+            TrustedAppleDeviceSampling(state: state)
         }
         // A change in appearance can remount the background while the disk is still selected.
         .onChange(of: showsDisks) { _, visible in
@@ -113,25 +113,23 @@ struct PopoverRootView: View {
             SaumHairlineDivider(prominent: true)
 
             PopoverFooterBar(state: state) {
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { showingReport = true }
+                withAnimation(reduceMotion ? nil : SaumMotion.panel) { showingReport = true }
             }
         }
         .background {
-            if state.isPopoverOpen, isNonSearchTabSelected, state.visibleTabs.contains(.processes) {
-                Button(state.t("processes.search_placeholder"), action: focusProcessSearchFromGlobalShortcut)
-                    .keyboardShortcut("f", modifiers: .command).hidden()
-            }
-            if canClosePopoverOnEscape {
-                Button(state.t("feedback.dismiss"), action: handleNonSearchEscape)
-                    .keyboardShortcut(.cancelAction).hidden()
-            }
+            PopoverGlobalShortcuts(
+                state: state,
+                showingReport: showingReport,
+                onFocusProcessSearch: focusProcessSearchFromGlobalShortcut,
+                onEscape: handleNonSearchEscape
+            )
         }
         .onExitCommand(perform: handleNonSearchEscape)
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.showQuitFanGuard)
     }
 
     private func focusProcessSearchFromGlobalShortcut() {
-        guard state.isPopoverOpen, !showingReport, !state.memoryReclaim.isPresented,
+        guard state.isPopoverOpen, isNonSearchTabSelected, !showingReport, !state.memoryReclaim.isPresented,
               state.visibleTabs.contains(.processes) else { return }
         ProcessSearchFocusRequest.pendingForState = ObjectIdentifier(state)
         state.selectedTab = .processes
@@ -143,6 +141,60 @@ struct PopoverRootView: View {
         let window = AppDelegate.sharedDelegate.popover?.contentViewController?.view.window
         guard window?.attachedSheet == nil, NSApp.modalWindow == nil else { return }
         AppDelegate.sharedDelegate.popover?.performClose(nil)
+    }
+}
+
+private struct PopoverGlobalShortcuts: View {
+    let state: AppState
+    let showingReport: Bool
+    let onFocusProcessSearch: () -> Void
+    let onEscape: () -> Void
+
+    private var isNonSearchTabSelected: Bool {
+        switch state.selectedTab {
+        case .overview, .battery, .fans: return true
+        case .processes, .startup, .ports: return false
+        }
+    }
+
+    private var canFocusProcessSearch: Bool {
+        state.isPopoverOpen && isNonSearchTabSelected && !showingReport
+            && !state.memoryReclaim.isPresented && state.visibleTabs.contains(.processes)
+    }
+
+    private var canCloseOnEscape: Bool {
+        state.isPopoverOpen && isNonSearchTabSelected && !showingReport
+            && !state.memoryReclaim.isPresented && state.disks.selection == nil && !state.showQuitFanGuard
+    }
+
+    var body: some View {
+        ZStack {
+            Button(state.t("processes.search_placeholder"), action: onFocusProcessSearch)
+                .keyboardShortcut("f", modifiers: .command)
+                .disabled(!canFocusProcessSearch)
+                .hidden()
+            Button(state.t("feedback.dismiss"), action: onEscape)
+                .keyboardShortcut(.cancelAction)
+                .disabled(!canCloseOnEscape)
+                .hidden()
+        }
+    }
+}
+
+private struct TrustedAppleDeviceSampling: View {
+    let state: AppState
+
+    private var isActive: Bool {
+        state.prefs.showTrustedAppleDevices && state.isPopoverOpen && !state.showSettings
+    }
+
+    var body: some View {
+        Color.clear
+            .allowsHitTesting(false)
+            .task(id: isActive) {
+                guard isActive else { return }
+                await state.trustedAppleDevices.monitorWhileVisible()
+            }
     }
 }
 
@@ -384,13 +436,14 @@ struct PopoverTabBar: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         let tabs = state.visibleTabs
         let selectedIndex = tabs.firstIndex(of: state.selectedTab) ?? 0
         let isHighContrast = (colorSchemeContrast == .increased)
 
-        HStack(spacing: 2) {
+        let track = HStack(spacing: 2) {
             ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
                 let isSelected = (state.selectedTab == tab)
                 let alertLevel = tabAlertLevel(for: tab)
@@ -401,13 +454,11 @@ struct PopoverTabBar: View {
                     state.selectedTab = tab
                 } label: {
                     HStack(spacing: 3) {
-                        ViewThatFits(in: .horizontal) {
-                            Text(title).fixedSize()
-                            Image(systemName: tabSymbol(for: tab))
-                        }
-                        .font(.callout)
-                        .foregroundStyle(isSelected ? Color.primary : Color.readableSecondary)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isSelected)
+                        Text(title)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                            .font(.callout)
+                            .foregroundStyle(isSelected ? Color.primary : Color.readableSecondary)
                         if let alertLevel {
                             Circle()
                                 .frame(width: 5, height: 5)
@@ -417,8 +468,8 @@ struct PopoverTabBar: View {
                         }
                     }
                     .frame(minWidth: 0, maxWidth: .infinity)
-                    .padding(.vertical, 7.5)
-                    .padding(.horizontal, 1)
+                    .padding(.vertical, SaumSpace.md)
+                    .padding(.horizontal, 2)
                     .contentShape(Capsule())
                     .background(HoverHighlightBackdrop(isCapsule: true, hoverAlpha: colorScheme == .dark ? 0.065 : 0.050))
                 }
@@ -441,16 +492,22 @@ struct PopoverTabBar: View {
             .allowsHitTesting(false)
         )
         .padding(4)
-    }
 
-    private func tabSymbol(for tab: AppState.Tab) -> String {
-        switch tab {
-        case .overview: "rectangle.grid.2x2"
-        case .processes: "waveform.path.ecg"
-        case .battery: "battery.75percent"
-        case .fans: "fan"
-        case .startup: "power"
-        case .ports: "network"
+        if #available(macOS 26.0, *) {
+            if reduceTransparency {
+                track
+                    .background(Capsule().fill(Color(nsColor: .controlBackgroundColor)))
+                    .overlay(
+                        Capsule().strokeBorder(
+                            Color(nsColor: .separatorColor),
+                            lineWidth: isHighContrast ? SaumStroke.increased : SaumStroke.hairline
+                        )
+                    )
+            } else {
+                track.liquidGlassCapsule()
+            }
+        } else {
+            track
         }
     }
 

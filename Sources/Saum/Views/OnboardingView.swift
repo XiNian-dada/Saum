@@ -41,26 +41,22 @@ struct OnboardingView: View {
                 onSkip: onSkip,
                 onComplete: onComplete
             ) {
-                ZStack {
-                    ForEach(steps, id: \.self) { step in
-                        let selected = step == (displayedStep ?? model.currentStep)
-                        Group {
-                            switch step {
-                            case .welcome: welcomeStep
-                            case .permissions: permissionsStep
-                            case .ready: readyStep
-                            }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .opacity(selected ? pageOpacity : 0)
-                        .allowsHitTesting(selected && step == model.currentStep)
-                        .disabled(!selected || step != model.currentStep)
-                        .accessibilityHidden(!selected || step != model.currentStep)
+                let activeStep = displayedStep ?? model.currentStep
+                Group {
+                    switch activeStep {
+                    case .welcome: welcomeStep
+                    case .permissions: permissionsStep
+                    case .ready: readyStep
                     }
                 }
+                .id(activeStep)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .opacity(pageOpacity)
+                .allowsHitTesting(activeStep == model.currentStep)
+                .disabled(activeStep != model.currentStep)
                 .overlayPreferenceValue(OnboardingIconBounds.self) { bounds in
                     GeometryReader { proxy in
-                        if let anchor = bounds[model.currentStep] ?? bounds[lastIconAnchorStep] ?? bounds[.welcome] {
+                        if let anchor = bounds[model.currentStep] ?? bounds[activeStep] ?? bounds[lastIconAnchorStep] ?? bounds[.welcome] {
                             sharedAppIcon(in: proxy[anchor])
                         }
                     }
@@ -300,14 +296,14 @@ struct OnboardingView: View {
                         .fill((granted ? SaumPalette.normal : Color.accentColor).opacity(0.12))
                 )
 
-            VStack(alignment: .leading, spacing: 2.5) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(title)
                         .font(.headline)
                     Text(state.t("onboarding.permissions.optional_badge"))
                         .readableSecondaryText(font: .caption.weight(.medium))
-                        .padding(.horizontal, 6.5)
-                        .padding(.vertical, 1.5)
+                        .padding(.horizontal, SaumSpace.sm)
+                        .padding(.vertical, SaumSpace.xxs)
                         .background(Color.primary.opacity(0.065), in: Capsule())
                 }
                 secondaryText(reason)
@@ -362,7 +358,7 @@ struct OnboardingView: View {
             SurfaceCard(padding: 16) {
                 VStack(alignment: .leading, spacing: 13) {
                     HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2.5) {
+                        VStack(alignment: .leading, spacing: 3) {
                             Text(state.t("settings.launch_at_login"))
                                 .font(.headline)
                             if let message = state.launchAtLoginMessage {
@@ -435,11 +431,35 @@ struct OnboardingView: View {
         }
     }
 
+    private static let downsampledAppIcon: NSImage = {
+        let source: NSImage = NSApp.applicationIconImage
+        let pointSize = NSSize(width: 84, height: 84)
+        guard let context = CGContext(
+            data: nil,
+            width: 168,
+            height: 168,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else {
+            return source
+        }
+        context.interpolationQuality = .high
+        context.scaleBy(x: 2.0, y: 2.0)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        source.draw(in: NSRect(origin: .zero, size: pointSize), from: .zero, operation: .copy, fraction: 1.0)
+        NSGraphicsContext.restoreGraphicsState()
+        guard let cgImage = context.makeImage() else { return source }
+        return NSImage(cgImage: cgImage, size: pointSize)
+    }()
+
     func sharedAppIcon(in rect: CGRect) -> some View {
         let activeStep = model.currentStep
         let ready = activeStep == .ready
         let revealed = revealStage >= 1 || (ready && stepRevealStage(for: .ready) >= 1)
-        return Image(nsImage: NSApp.applicationIconImage)
+        return Image(nsImage: Self.downsampledAppIcon)
             .resizable()
             .interpolation(.high)
             .aspectRatio(contentMode: .fit)

@@ -80,14 +80,14 @@ struct OnboardingNavigationChrome<Content: View>: View {
                         }
                         .frame(width: active ? 26 : 7, height: 6)
                         .padding(.vertical, 6)
-                        .padding(.horizontal, 1.5)
+                        .padding(.horizontal, SaumSpace.xxs)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                     .accessibilityLabel(Text(verbatim: "\(idx + 1) / \(steps.count)"))
                 }
             }
-            .animation(reduceMotion ? nil : SaumMotion.snappy, value: model.currentStep)
+            .animation(reduceMotion ? nil : SaumMotion.panel, value: model.currentStep)
 
             HStack {
                 Spacer()
@@ -153,21 +153,20 @@ struct OnboardingNavigationChrome<Content: View>: View {
                 HStack(spacing: 5) {
                     Text(state.t(next == nil ? "onboarding.action.finish" : advanceKey))
                         .lineLimit(1)
-                        .minimumScaleFactor(0.85)
                     Image(systemName: next == nil ? "checkmark" : "chevron.right")
                         .font(.caption.weight(.semibold))
                 }
-                .frame(width: 132)
+                .padding(.horizontal, SaumSpace.sm)
                 .id(model.currentStep == .ready)
                 .transition(.identity)
                 .transaction { $0.animation = nil }
                 .contentTransition(.identity)
             }
-            .buttonStyle(.borderedProminent)
+            .saumGlassButton(prominent: true)
             .controlSize(.large)
             .keyboardShortcut(.defaultAction)
         }
-        .animation(reduceMotion ? nil : SaumMotion.snappy, value: model.currentStep)
+        .animation(reduceMotion ? nil : SaumMotion.panel, value: model.currentStep)
         .padding(.horizontal, 30)
         .padding(.vertical, 16)
     }

@@ -16,7 +16,7 @@ struct DiagnosticReportView: View {
                     .font(.title3.weight(.semibold))
                 Spacer()
                 Button(state.t("settings.done"), action: close)
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.borderedProminent)
                     .controlSize(.regular)
                     .keyboardShortcut(.cancelAction)
             }
@@ -37,7 +37,7 @@ struct DiagnosticReportView: View {
 
                         ScrollView {
                             Text(redacted ? summary : full)
-                                .font(.caption.monospaced())
+                                .font(.callout.monospaced())
                                 .foregroundStyle(.primary)
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)

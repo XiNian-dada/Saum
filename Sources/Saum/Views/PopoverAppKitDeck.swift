@@ -291,6 +291,7 @@ final class AppKitTabDeckNSView: NSView {
                         .padding(.horizontal, 16)
                         .padding(.vertical, 12)
                 }
+                .popoverBottomScrollEdgeEffect()
             })
         case .battery:
             Self.scrollable(BatteryTabView(state: state))
@@ -313,7 +314,23 @@ final class AppKitTabDeckNSView: NSView {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
             }
+            .popoverBottomScrollEdgeEffect()
         )
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func popoverBottomScrollEdgeEffect() -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            scrollEdgeEffectStyle(.soft, for: .bottom)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
     }
 }
 
@@ -329,6 +346,7 @@ private struct OverviewScrollView: View {
                     .padding(.vertical, 12)
                     .id(AppState.Tab.overview)
             }
+            .popoverBottomScrollEdgeEffect()
             .task(id: state.alertScrollRequested) {
                 guard state.alertScrollRequested, state.selectedTab == .overview else { return }
                 state.alertScrollRequested = false

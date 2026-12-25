@@ -5,7 +5,6 @@ import SaumCore
 
 struct SettingsClipboardSection: View {
     @Bindable var state: AppState
-    @State private var bundleID = ""
     @State private var confirmsClearAll = false
     @State private var confirmsClearUnpinned = false
     @State private var excludedAppDetails: [String: ExcludedAppDetails?] = [:]
@@ -110,30 +109,33 @@ struct SettingsClipboardSection: View {
             .settingsAnchor("settings.clipboard.ignore_concealed")
 
             VStack(alignment: .leading, spacing: 8) {
-                Text(state.t("settings.clipboard.excluded_apps"))
-                    .font(.subheadline.weight(.medium))
-                HStack(spacing: 8) {
-                    TextField(text: $bundleID, prompt: Text(state.t("settings.clipboard.excluded_apps.placeholder"))) {
-                        Text(state.t("settings.clipboard.excluded_apps"))
-                    }
-                        .textFieldStyle(.roundedBorder)
-                        .labelsHidden()
-                        .onSubmit(addBundleID)
-                    Button(state.t("settings.clipboard.excluded_apps.add"), action: addBundleID)
-                        .disabled(bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                HStack {
+                    Text(state.t("settings.clipboard.excluded_apps"))
+                        .font(.subheadline.weight(.medium))
+                    Spacer()
                     Button(state.t("settings.clipboard.choose_app"), action: chooseApp)
                 }
                 ForEach(state.prefs.clipboardExcludedBundleIDs, id: \.self) { identifier in
-                    HStack {
-                        if let entry = excludedAppDetails[identifier], let details = entry {
+                    let details = excludedAppDetails[identifier].flatMap { $0 }
+                    let displayLabel = details?.displayName ?? identifier
+                    HStack(spacing: 8) {
+                        if let details {
                             Image(nsImage: details.icon)
-                                .resizable().frame(width: 20, height: 20)
-                            Text(details.displayName)
-                                .lineLimit(1)
+                                .resizable()
+                                .frame(width: 20, height: 20)
+                                .accessibilityHidden(true)
+                        } else {
+                            Image(systemName: "app")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 20, height: 20)
+                                .accessibilityHidden(true)
                         }
-                        Text(identifier)
-                            .font(.callout.monospaced())
-                            .textSelection(.enabled)
+                        Text(displayLabel)
+                            .font(details == nil ? .callout.monospaced() : .callout)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(identifier)
                         Spacer()
                         Button {
                             state.prefs.clipboardExcludedBundleIDs.removeAll { $0 == identifier }
@@ -144,6 +146,7 @@ struct SettingsClipboardSection: View {
                         }
                         .buttonStyle(.plain)
                         .help(state.t("clipboard.action.delete"))
+                        .accessibilityLabel(state.f("settings.clipboard.excluded_apps.remove_fmt", displayLabel))
                     }
                 }
             }
@@ -210,27 +213,32 @@ struct SettingsClipboardSection: View {
         )
     }
 
-    private func addBundleID() {
-        let identifier = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !identifier.isEmpty,
-              !state.prefs.clipboardExcludedBundleIDs.contains(where: { $0.caseInsensitiveCompare(identifier) == .orderedSame }) else {
-            return
+    private func addExcludedBundleIDs(_ identifiers: [String]) {
+        var changed = false
+        for raw in identifiers {
+            let identifier = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !identifier.isEmpty,
+                  !state.prefs.clipboardExcludedBundleIDs.contains(where: { $0.caseInsensitiveCompare(identifier) == .orderedSame }) else {
+                continue
+            }
+            state.prefs.clipboardExcludedBundleIDs.append(identifier)
+            changed = true
         }
-        state.prefs.clipboardExcludedBundleIDs.append(identifier)
-        bundleID = ""
-        sync()
+        if changed {
+            sync()
+        }
     }
 
     private func chooseApp() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.applicationBundle]
+        panel.allowedContentTypes = [.application]
         panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
         panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
+        panel.allowsMultipleSelection = true
         panel.begin { response in
-            guard response == .OK, let url = panel.url, let identifier = Bundle(url: url)?.bundleIdentifier else { return }
-            bundleID = identifier
-            addBundleID()
+            guard response == .OK else { return }
+            let identifiers = panel.urls.compactMap { Bundle(url: $0)?.bundleIdentifier }
+            addExcludedBundleIDs(identifiers)
         }
     }
 

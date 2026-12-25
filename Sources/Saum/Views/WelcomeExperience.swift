@@ -54,8 +54,8 @@ struct WelcomeExperienceView: View {
                     ScrollView(.horizontal) {
                         WelcomeStatusButton(image: image, label: state.t("welcome.open")) { model.openPanel?() }
                             .frame(width: max(44, image.size.width + 24), height: max(36, image.size.height + 12))
-                            .background(.background, in: RoundedRectangle(cornerRadius: 10))
-                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.14), lineWidth: 1))
+                            .background(.background, in: RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous).strokeBorder(.primary.opacity(0.14), lineWidth: 1))
                             .environment(\.colorScheme, model.statusIsDark ? .dark : .light)
                             .frame(minWidth: 544)
                     }

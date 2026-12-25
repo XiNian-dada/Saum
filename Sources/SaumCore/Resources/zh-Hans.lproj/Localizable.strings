@@ -643,7 +643,6 @@
 "overflow.feedback.menu_action_failed" = "无法执行 %@ 的所选菜单操作。";
 
 "settings.section.shelf" = "菜单栏收纳";
-"settings.shelf.trigger_badge" = "用力点按 / 右键";
 "settings.shelf.mode.off" = "关闭";
 "settings.shelf.mode.yield" = "临时腾出空间";
 "settings.shelf.mode.bartender" = "扩展栏";
@@ -998,7 +997,6 @@
 "settings.notch.section.permissions" = "系统权限";
 "settings.notch.preview.count_fmt" = "%d 项动效";
 "settings.section.interface" = "界面显示";
-"settings.shelf.subsection.behavior" = "收纳行为";
 "settings.shelf.subsection.permissions" = "权限";
 "notch.weather.tip.storm" = "雷雨天气，出行注意安全";
 "notch.weather.tip.snow" = "今日有雪，注意防滑保暖";
@@ -1378,8 +1376,6 @@
 "settings.clipboard.ignore_concealed" = "跳过敏感内容";
 "settings.clipboard.ignore_concealed.subtitle" = "不保存来源 App 标记为隐私的内容。";
 "settings.clipboard.excluded_apps" = "排除的 App";
-"settings.clipboard.excluded_apps.placeholder" = "App 标识符，如 com.apple.Passwords";
-"settings.clipboard.excluded_apps.add" = "添加 App";
 "settings.clipboard.section.storage" = "存储";
 "settings.clipboard.open_panel" = "打开剪贴板历史";
 "settings.clipboard.shortcut.unavailable" = "全局快捷键不可用";

@@ -123,6 +123,9 @@ extension MenuBarOverflowController {
 
     func updatePanelContent() {
         guard let p = panel else { return }
+        if let overflowPanel = p as? OverflowKeyboardPanel {
+            overflowPanel.barTitle = state.t("settings.section.shelf")
+        }
         panelNeedsContentUpdate = inlineMenu != nil
         guard !panelNeedsContentUpdate else { return }
         let rootView = OverflowShelfPanelView(

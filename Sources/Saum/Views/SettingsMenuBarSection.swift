@@ -114,15 +114,7 @@ extension SettingsView {
                 }
             }
         } header: {
-            HStack {
-                Text(state.t("settings.section.shelf"))
-                if state.prefs.menuBarShelfMode != .off {
-                    Spacer()
-                    Text(state.t("settings.shelf.trigger_badge"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
+            Text(state.t("settings.section.shelf"))
         } footer: {
             Text(shelfModeDescription)
         }

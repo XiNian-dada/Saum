@@ -40,14 +40,11 @@ struct OverviewTabView: View {
 
 private struct OverviewPrimaryVitalsSection: View {
     let state: AppState
-    private var shouldMonitorAppleDevices: Bool {
-        state.prefs.showTrustedAppleDevices && state.isPopoverOpen && state.selectedTab == .overview && !state.showSettings
-    }
 
     var body: some View {
         VStack(spacing: SaumSpace.section) {
             if state.prefs.showOverviewCPU || state.prefs.showOverviewMemory {
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     if state.prefs.showOverviewCPU {
                         Button {
                             state.temporarilyRevealedTabs.insert(.processes)
@@ -97,20 +94,17 @@ private struct OverviewPrimaryVitalsSection: View {
                 }
             }
         }
-        .task(id: shouldMonitorAppleDevices) {
-            guard shouldMonitorAppleDevices else { return }
-            await state.trustedAppleDevices.monitorWhileVisible()
-        }
     }
 
     private func metricTile<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 3, content: content)
-            .lineLimit(1)
-            .minimumScaleFactor(0.85)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .interactiveRow(cornerRadius: SaumRadius.subcard)
+        SurfaceCard(padding: 0) {
+            VStack(alignment: .leading, spacing: 3, content: content)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .interactiveRow(cornerRadius: SaumRadius.card)
+        }
     }
 
     private func reading(_ value: String?, detail: String? = nil) -> some View {
@@ -120,7 +114,7 @@ private struct OverviewPrimaryVitalsSection: View {
                 .layoutPriority(1)
             if let detail {
                 Text(detail)
-                    .font(.title3)
+                    .font(.callout)
                     .foregroundStyle(Color.readableSecondary)
             }
         }
@@ -427,7 +421,11 @@ private struct OverviewNetAndFansSection: View {
                                 if !state.fans.isEmpty {
                                     let mode = (state.hasManualFans ? FanMode.manual : FanMode.auto).localizedLabel(language: state.language)
                                     Text("\(state.t("tab.fans")) · \(mode)")
-                                        .font(.subheadline.weight(.medium))
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(Color.readableSecondary)
+                                } else {
+                                    Text(state.t("tab.fans"))
+                                        .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(Color.readableSecondary)
                                 }
                             }
@@ -447,7 +445,7 @@ private struct OverviewNetAndFansSection: View {
                     }
                     .padding(.vertical, 4)
                     .padding(.horizontal, 6)
-                    .interactiveRow(cornerRadius: 10)
+                    .interactiveRow(cornerRadius: SaumRadius.row)
                 }
                 .buttonStyle(.plain)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -519,7 +517,7 @@ private struct OverviewTopGroupsSection: View {
                         ForEach(slots) { slot in
                             groupRow(slot, node: slot.liveNode(in: roots))
                             if slot.id != slots.last?.id {
-                                SaumHairlineDivider(leadingInset: 32)
+                                Divider().padding(.leading, 32)
                             }
                         }
                     }

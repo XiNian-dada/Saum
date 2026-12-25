@@ -81,7 +81,7 @@ struct MemoryReclaimView: View {
             .buttonStyle(.bordered)
             .controlSize(.regular)
             Button(state.t("settings.done")) { state.closeMemoryReclaim() }
-                .buttonStyle(.bordered)
+                .buttonStyle(.borderedProminent)
                 .controlSize(.regular)
                 .keyboardShortcut(.cancelAction)
         }
@@ -171,7 +171,7 @@ struct MemoryReclaimView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(10)
-                    .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous))
+                    .background(RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous).fill(.quinary))
                 } else {
                     Text(state.t("memory.reclaim.swap_empty"))
                         .font(.caption)
@@ -256,7 +256,7 @@ struct MemoryReclaimView: View {
                     Text(state.t("memory.reclaim.candidates.title")).font(.headline)
                     Spacer(minLength: 4)
                     if !selected.isEmpty {
-                        Button(state.f("memory.reclaim.quit_selected_fmt", selected.count)) {
+                        Button(state.f("memory.reclaim.quit_selected_fmt", selected.count), role: .destructive) {
                             pendingQuit = state.prepareMemoryQuitTargets(for: selected)
                         }
                             .compactPillButton(.destructive)
@@ -268,7 +268,7 @@ struct MemoryReclaimView: View {
                     }
                 }
                 Text(state.t("memory.reclaim.candidates.subtitle"))
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(Color.readableSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if candidates.isEmpty {
@@ -328,8 +328,9 @@ struct MemoryReclaimView: View {
                 Button(state.t("memory.reclaim.quit")) {
                     pendingQuit = state.prepareMemoryQuitTargets(for: [candidate])
                 }
-                    .compactPillButton(.neutral)
-                    .disabled(isBusy)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(isBusy)
             }
         }
         .padding(.vertical, 6)

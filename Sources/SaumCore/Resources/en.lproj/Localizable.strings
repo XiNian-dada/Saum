@@ -643,7 +643,6 @@
 "overflow.feedback.menu_action_failed" = "Could not complete the selected action for %@.";
 
 "settings.section.shelf" = "Menu Bar Shelf";
-"settings.shelf.trigger_badge" = "Force Click / Right-Click";
 "settings.shelf.mode.off" = "Off";
 "settings.shelf.mode.yield" = "Make Room Temporarily";
 "settings.shelf.mode.bartender" = "Overflow Bar";
@@ -998,7 +997,6 @@
 "settings.notch.section.permissions" = "Permissions";
 "settings.notch.preview.count_fmt" = "%d effects";
 "settings.section.interface" = "Interface Display";
-"settings.shelf.subsection.behavior" = "Shelf Behavior";
 "settings.shelf.subsection.permissions" = "Permissions";
 "notch.weather.tip.storm" = "Storms expected — stay safe outdoors";
 "notch.weather.tip.snow" = "Snow today — watch your step and bundle up";
@@ -1378,8 +1376,6 @@
 "settings.clipboard.ignore_concealed" = "Skip Sensitive Content";
 "settings.clipboard.ignore_concealed.subtitle" = "Don’t save content marked as concealed by the source app.";
 "settings.clipboard.excluded_apps" = "Excluded Apps";
-"settings.clipboard.excluded_apps.placeholder" = "App bundle ID, e.g. com.apple.Passwords";
-"settings.clipboard.excluded_apps.add" = "Add App";
 "settings.clipboard.section.storage" = "Storage";
 "settings.clipboard.open_panel" = "Open Clipboard History";
 "settings.clipboard.shortcut.unavailable" = "Global shortcut unavailable";

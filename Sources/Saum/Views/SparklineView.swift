@@ -100,7 +100,7 @@ struct SparklineView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5))
+                        .liquidGlassSurface(in: RoundedRectangle(cornerRadius: SaumRadius.chip, style: .continuous))
                         .frame(maxWidth: .infinity, alignment: fraction < 0.5 ? .leading : .trailing)
                         .offset(y: leader?(sample.timestamp) == nil ? -23 : -37)
                     }

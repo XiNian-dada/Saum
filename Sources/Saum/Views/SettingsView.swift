@@ -407,9 +407,9 @@ struct SettingsView: View {
             .settingsAnchor("settings.runaway_threshold")
 
             Picker(state.t("settings.disk_write_threshold"), selection: $state.prefs.highDiskWriteAlertMBPerSec) {
-                Text(state.f("settings.network.limit_fmt", 80)).tag(80.0)
-                Text(state.f("settings.network.limit_fmt", 120)).tag(120.0)
-                Text(state.f("settings.network.limit_fmt", 250)).tag(250.0)
+                Text(state.f("settings.disk.limit_fmt", 80)).tag(80.0)
+                Text(state.f("settings.disk.limit_fmt", 120)).tag(120.0)
+                Text(state.f("settings.disk.limit_fmt", 250)).tag(250.0)
             }
             .pickerStyle(.menu)
             .settingsAnchor("settings.disk_write_threshold")

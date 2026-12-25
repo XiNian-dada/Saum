@@ -12,11 +12,11 @@ struct TrustedAppleDeviceCard: View {
     var body: some View {
         VStack(spacing: 0) {
             Button {
-                withAnimation(reduceMotion ? nil : SaumMotion.gentle) { monitor.setExpanded(device.id, expanded: !isExpanded) }
+                withAnimation(reduceMotion ? nil : SaumMotion.panel) { monitor.setExpanded(device.id, expanded: !isExpanded) }
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: rowSymbol)
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.title3.weight(.medium))
                         .foregroundStyle(Color.accentColor)
                         .frame(width: 34, height: 34)
                         .background(
@@ -29,7 +29,6 @@ struct TrustedAppleDeviceCard: View {
                         Text(device.name)
                             .font(.body.weight(.semibold))
                             .lineLimit(1)
-                            .minimumScaleFactor(0.82)
                         Text(rowDetail)
                             .font(.subheadline)
                             .monospacedDigit()
@@ -74,7 +73,7 @@ struct TrustedAppleDeviceCard: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SaumHairlineDivider()
+            Divider()
             detailRow("trusted_device.model", value: device.productType)
             if device.chargePercent == nil { detailRow("settings.overview.battery", value: chargeText) }
             if device.cycleCount == nil { detailRow("trusted_device.cycles", value: cycleText) }
@@ -129,7 +128,7 @@ struct TrustedAppleDeviceCard: View {
             Spacer(minLength: 4)
             Text(value).multilineTextAlignment(.trailing)
         }
-        .font(.caption)
+        .font(.subheadline)
         .monospacedDigit()
         .lineLimit(2)
         .fixedSize(horizontal: false, vertical: true)

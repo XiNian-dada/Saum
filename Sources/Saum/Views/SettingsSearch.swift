@@ -204,7 +204,6 @@ struct SearchableSettings<Content: View>: View {
                     selected = min(max(0, selected + offset), results.count - 1)
                 }
             }
-            .frame(height: 26)
             .padding(.horizontal, 20)
             .padding(.top, 10)
             .padding(.bottom, 8)
@@ -280,19 +279,32 @@ struct SearchableSettings<Content: View>: View {
                 VStack(spacing: 2) {
                     ForEach(Array(results.enumerated()), id: \.element.id) { index, result in
                         Button { navigate(to: result) } label: {
-                            HStack(spacing: 10) {
+                            HStack(alignment: .center, spacing: 10) {
                                 Image(systemName: SettingsWindowController.symbolName(for: result.section))
                                     .foregroundStyle(.secondary)
                                     .frame(width: 20)
+                                    .accessibilityHidden(true)
                                 Text(state.t(result.id))
-                                Spacer()
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .layoutPriority(1)
+                                Spacer(minLength: 8)
                                 Text(state.t(result.prerequisite(state) == "settings.notch.enable" ? "settings.search.enable_notch" : SettingsWindowController.titleKey(for: result.section)))
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
-                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                                    .accessibilityHidden(true)
                             }
-                            .padding(10)
-                            .background(Color.accentColor.opacity(index == selected ? 0.12 : 0), in: RoundedRectangle(cornerRadius: SaumRadius.row))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .frame(minHeight: 34)
+                            .background(
+                                Color.accentColor.opacity(index == selected ? 0.12 : 0),
+                                in: RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
+                            )
                             .interactiveRow()
                         }
                         .buttonStyle(.plain)
@@ -323,6 +335,8 @@ private struct SettingsSearchField: NSViewRepresentable {
         field.sendsSearchStringImmediately = true
         field.recentsAutosaveName = nil
         field.setAccessibilityIdentifier("settings.search")
+        field.setContentHuggingPriority(.required, for: .vertical)
+        field.setContentCompressionResistancePriority(.required, for: .vertical)
         register(field)
         return field
     }
@@ -332,6 +346,13 @@ private struct SettingsSearchField: NSViewRepresentable {
         field.placeholderString = placeholder
         field.setAccessibilityLabel(placeholder)
         if field.stringValue != query { field.stringValue = query }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSSearchField, context: Context) -> CGSize? {
+        let fitting = nsView.fittingSize
+        let width = proposal.width ?? max(fitting.width, 160)
+        let height = max(26, ceil(fitting.height))
+        return CGSize(width: width, height: height)
     }
 
     @MainActor

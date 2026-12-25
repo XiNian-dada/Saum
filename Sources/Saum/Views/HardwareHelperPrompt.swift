@@ -8,30 +8,35 @@ struct HardwareHelperPrompt: View {
     var body: some View {
         let upgrade = state.helperNeedsUpgrade
         SurfaceCard(padding: 14) {
-            HStack(spacing: 10) {
-                Image(systemName: upgrade ? "bolt.shield.fill" : "lock.shield.fill")
-                    .foregroundStyle(SaumPalette.warning)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(state.t(upgrade ? "fans.helper.upgrade_title" : "fans.helper.missing_title"))
-                        .font(.callout.weight(.semibold))
-                    Text(state.t(upgrade ? "fans.helper.upgrade_subtitle" : missingHint))
-                        .font(.subheadline)
-                        .foregroundStyle(Color.readableSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-                if state.isManagingHelper {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityLabel(state.t("fans.helper.managing"))
-                } else {
-                    Button(state.t(upgrade ? "fans.helper.upgrade" : "fans.helper.install")) {
-                        state.installSMCHelper()
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: upgrade ? "bolt.shield.fill" : "lock.shield.fill")
+                        .foregroundStyle(upgrade ? SaumPalette.info : Color.readableSecondary)
+                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(state.t(upgrade ? "fans.helper.upgrade_title" : "fans.helper.missing_title"))
+                            .font(.callout.weight(.semibold))
+                        Text(state.t(upgrade ? "fans.helper.upgrade_subtitle" : missingHint))
+                            .font(.subheadline)
+                            .foregroundStyle(Color.readableSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .compactPillButton(.prominent)
-                    .fixedSize()
-                    .disabled(state.systemProfileBusy)
-                    if upgrade { HardwareHelperMenu(state: state) }
+                }
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    if state.isManagingHelper {
+                        ProgressView()
+                            .controlSize(.small)
+                            .accessibilityLabel(state.t("fans.helper.managing"))
+                    } else {
+                        if upgrade { HardwareHelperMenu(state: state) }
+                        Button(state.t(upgrade ? "fans.helper.upgrade" : "fans.helper.install")) {
+                            state.installSMCHelper()
+                        }
+                        .compactPillButton(.prominent)
+                        .fixedSize()
+                        .disabled(state.systemProfileBusy)
+                    }
                 }
             }
         }

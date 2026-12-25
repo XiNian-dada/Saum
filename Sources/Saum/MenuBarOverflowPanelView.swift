@@ -127,7 +127,7 @@ struct OverflowShelfPanelView: View {
                         .frame(width: 28, height: 28)
                         .interactiveRow(cornerRadius: 14)
                 }
-                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.88))
+                .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                 .help(state.t("overflow.action.close"))
                 .accessibilityLabel(state.t("overflow.action.close"))
                 .accessibilityIdentifier("SaumOverflowClose")
@@ -188,7 +188,7 @@ struct OverflowShelfPanelView: View {
         .padding(.trailing, isSlimCapsule ? 6 : 10)
         .padding(.vertical, isSlimCapsule ? 5 : 8)
         .background {
-            let shape = RoundedRectangle(cornerRadius: isSlimCapsule ? 20 : 16, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: SaumRadius.panel, style: .continuous)
             if reduceTransparency {
                 shape.fill(Color(nsColor: .windowBackgroundColor))
             } else {
@@ -225,7 +225,7 @@ struct OverflowShelfPanelView: View {
                 .frame(width: 26, height: 26)
                 .interactiveRow(cornerRadius: 13)
         }
-        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.90))
+        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
         .help(help)
         .accessibilityLabel(help)
     }
@@ -252,7 +252,7 @@ struct OverflowIconTile: View {
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
                     .frame(width: 19, height: 19)
-                    .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: SaumRadius.chip, style: .continuous))
             } else {
                 Image(systemName: item.fallbackSymbolName ?? "app.dashed")
                     .font(.body.weight(.medium))
@@ -262,7 +262,7 @@ struct OverflowIconTile: View {
         .accessibilityHidden(true)
         .frame(width: tileWidth, height: 28)
         .interactiveRow(cornerRadius: 12)
-        .scaleEffect(isPressed && !reduceMotion ? 0.92 : 1.0)
+        .scaleEffect(isPressed && !reduceMotion ? 0.94 : 1.0)
         .opacity(isPressed && !reduceMotion ? 0.82 : 1.0)
         .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: isPressed)
         .overlay(
@@ -306,6 +306,12 @@ final class OverflowClickCatcherNSView: NSView {
     override var acceptsFirstResponder: Bool { true }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override var focusRingMaskBounds: NSRect { bounds }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12).fill()
+    }
 
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {

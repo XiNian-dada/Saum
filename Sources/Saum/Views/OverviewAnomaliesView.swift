@@ -92,21 +92,26 @@ struct OverviewAnomaliesSection: View {
                     anomalyRow(
                         primaryAnomaly,
                         currentUser: currentUser,
-                        isPrimary: true,
-                        additionalAnomalies: additionalAnomalies
+                        isPrimary: true
                     )
 
-                    if showAdditionalAnomalies && hasAdditionalAnomalies {
-                        VStack(spacing: 4) {
-                            ForEach(additionalAnomalies) { anomaly in
-                                anomalyRow(anomaly, currentUser: currentUser)
+                    if hasAdditionalAnomalies {
+                        Divider()
+
+                        additionalAnomaliesDisclosureRow(additionalAnomalies)
+
+                        if showAdditionalAnomalies {
+                            VStack(spacing: 4) {
+                                ForEach(additionalAnomalies) { anomaly in
+                                    anomalyRow(anomaly, currentUser: currentUser)
+                                }
                             }
+                            .transition(reduceMotion ? .opacity : .appleReveal)
                         }
-                        .transition(reduceMotion ? .opacity : .appleReveal)
                     }
 
                     if showSuppressed && !state.suppressedAnomalies.isEmpty {
-                        SaumHairlineDivider()
+                        Divider()
                             .padding(.top, 2)
 
                         SuppressedAnomaliesList(state: state)
@@ -143,65 +148,59 @@ struct OverviewAnomaliesSection: View {
     func anomalyRow(
         _ anomaly: Anomaly,
         currentUser: String,
-        isPrimary: Bool = false,
-        additionalAnomalies: [Anomaly] = []
+        isPrimary: Bool = false
     ) -> some View {
         let defaultsToExpanded = isPrimary && anomaly.severity == .critical
         let isExpanded = defaultsToExpanded ? collapsedPrimaryAnomalyID != anomaly.id : expandedAnomalyID == anomaly.id
         let dotColor: Color = anomaly.severity == .critical ? SaumPalette.critical : SaumPalette.warning
 
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 6) {
-                Button {
-                    withAnimation(reduceMotion ? nil : SaumMotion.panel) {
-                        if defaultsToExpanded {
-                            collapsedPrimaryAnomalyID = isExpanded ? anomaly.id : nil
-                        } else {
-                            expandedAnomalyID = isExpanded ? nil : anomaly.id
-                        }
+            Button {
+                withAnimation(reduceMotion ? nil : SaumMotion.panel) {
+                    if defaultsToExpanded {
+                        collapsedPrimaryAnomalyID = isExpanded ? anomaly.id : nil
+                    } else {
+                        expandedAnomalyID = isExpanded ? nil : anomaly.id
                     }
-                } label: {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: anomaly.severity == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(dotColor)
-                            .padding(.top, 2)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(anomaly.title)
-                                .font(.body)
+                }
+            } label: {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: anomaly.severity == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(dotColor)
+                        .frame(width: 14)
+                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(anomaly.title)
+                            .font(.body)
+                            .monospacedDigit()
+                            .foregroundStyle(.primary)
+                            .lineLimit(isExpanded ? nil : 1)
+                            .truncationMode(.middle)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if isExpanded {
+                            Text(anomaly.detail)
+                                .font(.subheadline)
                                 .monospacedDigit()
-                                .foregroundStyle(.primary)
-                                .lineLimit(isExpanded ? nil : 1)
-                                .truncationMode(.middle)
+                                .foregroundStyle(Color.readableSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
-                            if isExpanded {
-                                Text(anomaly.detail)
-                                    .font(.subheadline)
-                                    .monospacedDigit()
-                                    .foregroundStyle(Color.readableSecondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
                         }
-                        Spacer(minLength: 0)
-                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.readableSecondary)
-                            .padding(.top, 3)
                     }
-                    .padding(.vertical, 5)
-                    .padding(.horizontal, 6)
-                    .interactiveRow(cornerRadius: SaumRadius.row)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.readableSecondary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .padding(.top, 3)
                 }
-                .buttonStyle(.plain)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .layoutPriority(1)
-                .accessibilityValue(state.t(isExpanded ? "common.expanded" : "common.collapsed"))
-                .help(anomaly.detail)
-
-                if !additionalAnomalies.isEmpty {
-                    additionalAnomaliesButton(additionalAnomalies)
-                }
+                .padding(.vertical, 5)
+                .padding(.horizontal, 6)
+                .interactiveRow(cornerRadius: SaumRadius.row)
             }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityValue(state.t(isExpanded ? "common.expanded" : "common.collapsed"))
+            .help(anomaly.detail)
 
             if isExpanded {
                 VStack(alignment: .leading, spacing: 8) {
@@ -215,38 +214,67 @@ struct OverviewAnomaliesSection: View {
                     actionButtons(for: anomaly, currentUser: currentUser)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 6)
+                .padding(.leading, 28)
+                .padding(.trailing, 6)
                 .padding(.bottom, 6)
                 .transition(reduceMotion ? .opacity : .appleReveal)
             }
         }
     }
 
-    private func additionalAnomaliesButton(_ anomalies: [Anomaly]) -> some View {
+    private func additionalAnomaliesDisclosureRow(_ anomalies: [Anomaly]) -> some View {
         let summary = severitySummary(for: anomalies)
+        let label = summary.isEmpty ? "+\(anomalies.count)" : "+\(anomalies.count) · \(summary)"
         return Button {
-            withAnimation(reduceMotion ? nil : SaumMotion.snappy) {
+            withAnimation(reduceMotion ? nil : SaumMotion.panel) {
                 showAdditionalAnomalies.toggle()
             }
         } label: {
-            HStack(spacing: 4) {
-                Text("+\(anomalies.count)")
+            HStack(spacing: 8) {
+                Text(label)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color.readableSecondary)
                     .monospacedDigit()
-                Image(systemName: showAdditionalAnomalies ? "chevron.up" : "chevron.down")
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.readableSecondary)
+                    .rotationEffect(.degrees(showAdditionalAnomalies ? 90 : 0))
             }
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(Color.readableSecondary)
+            .padding(.vertical, 5)
+            .padding(.horizontal, 6)
+            .interactiveRow(cornerRadius: SaumRadius.row)
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-        .fixedSize()
+        .buttonStyle(.plain)
         .accessibilityLabel("\(state.t("overview.alerts")), \(summary)")
         .accessibilityValue(state.t(showAdditionalAnomalies ? "common.expanded" : "common.collapsed"))
     }
 
     private func actionButtons(for anomaly: Anomaly, currentUser: String) -> some View {
         HStack(spacing: 6) {
+            primaryActionControl(for: anomaly)
+
+            Menu {
+                secondaryActions(for: anomaly, currentUser: currentUser)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(Color.readableSecondary)
+                    .frame(width: 24, height: 24)
+                    .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.control, hoverAlpha: 0.08))
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(state.t("footer.more"))
+            .accessibilityLabel(state.t("footer.more"))
+        }
+    }
+
+    @ViewBuilder
+    private func primaryActionControl(for anomaly: Anomaly) -> some View {
+        let content = Group {
             switch anomaly.target {
             case .process(let pid, _, _), .listeningPort(_, _, let pid, _, _, _):
                 Button(state.t("alerts.action.view_process")) { state.inspectProcessTree(pid: pid) }
@@ -258,24 +286,22 @@ struct OverviewAnomaliesSection: View {
                 Button(state.t("alerts.action.scan_caches")) { state.inspectDiskCaches() }
             case .diskWrite:
                 snoozeMenu(for: anomaly)
+                    .menuStyle(.button)
             case .largeLog(let path, _):
                 Button(state.t("alerts.action.reveal_file")) { SystemActions.revealInFinder(path: path) }
             case .none:
                 Button(state.t("alerts.action.inspect")) { state.routeToAnomaly(anomaly) }
             }
-
-            Menu {
-                secondaryActions(for: anomaly, currentUser: currentUser)
-            } label: {
-                Image(systemName: "ellipsis").frame(width: 14, height: 14)
-            }
-            .menuStyle(.button)
-            .menuIndicator(.hidden)
-            .help(state.t("footer.more"))
-            .accessibilityLabel(state.t("footer.more"))
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
+        if anomaly.severity == .critical {
+            content
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+        } else {
+            content
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+        }
     }
 
     @ViewBuilder
@@ -387,10 +413,10 @@ struct OverviewSuppressedFooter: View {
     @State private var isExpanded = false
 
     var body: some View {
-        SurfaceCard(padding: 12) {
+        SurfaceCard(padding: SaumSpace.list) {
             VStack(alignment: .leading, spacing: 8) {
                 Button {
-                    withAnimation(reduceMotion ? nil : SaumMotion.snappy) {
+                    withAnimation(reduceMotion ? nil : SaumMotion.panel) {
                         isExpanded.toggle()
                     }
                 } label: {

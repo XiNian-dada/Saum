@@ -6,32 +6,34 @@ struct RecentActivityView: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
-        DisclosureGroup(isExpanded: Bindable(state).activityExpanded) {
-            if state.activityExpanded {
-                // Refresh on the existing visible chart cadence. The buffer itself is observation-ignored.
-                let _ = state.cpuHistory.last
-                let episodes = state.recentActivity.episodes(at: .now)
-                VStack(alignment: .leading, spacing: 8) {
-                    if episodes.isEmpty {
-                        Text(state.t("activity.empty")).foregroundStyle(.secondary)
+        SurfaceCard(padding: SaumSpace.list) {
+            DisclosureGroup(isExpanded: Bindable(state).activityExpanded) {
+                if state.activityExpanded {
+                    // Refresh on the existing visible chart cadence. The buffer itself is observation-ignored.
+                    let _ = state.cpuHistory.last
+                    let episodes = state.recentActivity.episodes(at: .now)
+                    VStack(alignment: .leading, spacing: 8) {
+                        if episodes.isEmpty {
+                            Text(state.t("activity.empty")).foregroundStyle(.secondary)
+                        }
+                        ForEach(episodes) { episode in
+                            Divider()
+                            summary(episode)
+                        }
+                        Text(state.t("activity.storage"))
+                            .foregroundStyle(.secondary).font(.caption)
                     }
-                    ForEach(episodes) { episode in
-                        Divider()
-                        summary(episode)
-                    }
-                    Text(state.t("activity.storage"))
-                        .foregroundStyle(.secondary).font(.caption)
+                    .font(.callout)
+                    .monospacedDigit()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 6)
                 }
-                .font(.callout)
-                .monospacedDigit()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 6)
+            } label: {
+                Label(state.t("activity.title"), systemImage: "clock.arrow.circlepath")
+                    .font(.callout.weight(.medium))
             }
-        } label: {
-            Label(state.t("activity.title"), systemImage: "clock.arrow.circlepath")
-                .font(.callout.weight(.medium))
+            .padding(.horizontal, SaumSpace.xs)
         }
-        .padding(.horizontal, 10)
         .animation(reduced ? nil : SaumMotion.smooth, value: state.activityExpanded)
     }
 

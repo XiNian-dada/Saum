@@ -70,12 +70,12 @@ struct PowerFlowView: View {
                 let batteryLevel = HealthLevel.battery(percent: telemetry.chargePercent, isCharging: false)
                 let dischargeColor: Color = batteryLevel == .healthy ? Color.readableSecondary : SaumPalette.color(for: batteryLevel)
                 let dischargePulseColor: Color = batteryLevel == .healthy ? SaumPalette.neutral : SaumPalette.color(for: batteryLevel)
-                let dischargeNSPulseColor: NSColor = batteryLevel == .critical ? .systemRed : (batteryLevel == .warning ? .systemOrange : .secondaryLabelColor)
+                let dischargeNSPulseColor: NSColor = batteryLevel == .healthy ? .secondaryLabelColor : SaumPalette.nsColor(for: batteryLevel)
                 singleCircuit(
                     sourceIcon: MenuBarReading.batterySymbol(percent: telemetry.chargePercent),
                     sourceColor: dischargeColor,
                     sourceValue: "\(telemetry.chargePercent)%",
-                    sourceNumericValue: Double(telemetry.chargePercent),
+                    hasSourceValue: true,
                     sourceCaption: batteryTitle,
                     pulseColor: dischargePulseColor,
                     nsPulseColor: dischargeNSPulseColor,
@@ -90,10 +90,10 @@ struct PowerFlowView: View {
                     sourceIcon: "powerplug.fill",
                     sourceColor: .primary,
                     sourceValue: liveInputW.map { L10n.format("overview.power_fmt", language: language, $0) } ?? "—",
-                    sourceNumericValue: liveInputW?.rounded(),
+                    hasSourceValue: liveInputW != nil,
                     sourceCaption: adapterSourceCaption(hasLiveInput: liveInputW != nil),
                     pulseColor: SaumPalette.info,
-                    nsPulseColor: .systemBlue,
+                    nsPulseColor: SaumPalette.nsInfo,
                     systemWatts: liveSystemW
                 )
                 .transition(reduceMotion ? .opacity : .appleCardSwap)
@@ -135,15 +135,15 @@ struct PowerFlowView: View {
                 icon: "powerplug.fill",
                 iconColor: .primary,
                 value: liveAdapterW.map { L10n.format("overview.power_fmt", language: language, $0) } ?? "—",
-                numericValue: liveAdapterW?.rounded(),
+                hasValue: liveAdapterW != nil,
                 caption: adapterSourceCaption(hasLiveInput: liveAdapterW != nil),
                 height: 108
             )
 
             PowerConduitView(
                 isDual: true,
-                upperColor: .systemGreen,
-                lowerColor: .systemBlue,
+                upperColor: SaumPalette.nsColor(for: .healthy),
+                lowerColor: SaumPalette.nsInfo,
                 upperWatts: chargeW,
                 lowerWatts: systemW ?? 0,
                 isDark: colorScheme == .dark,
@@ -168,7 +168,7 @@ struct PowerFlowView: View {
                     share: systemW.map { min(1.0, max(0.0, $0 / totalW)) } ?? 0
                 )
             }
-            .frame(width: 164)
+            .frame(width: 148)
         }
     }
 
@@ -176,7 +176,7 @@ struct PowerFlowView: View {
         sourceIcon: String,
         sourceColor: Color,
         sourceValue: String,
-        sourceNumericValue: Double?,
+        hasSourceValue: Bool,
         sourceCaption: String,
         pulseColor: Color,
         nsPulseColor: NSColor,
@@ -187,7 +187,7 @@ struct PowerFlowView: View {
                 icon: sourceIcon,
                 iconColor: sourceColor,
                 value: sourceValue,
-                numericValue: sourceNumericValue,
+                hasValue: hasSourceValue,
                 caption: sourceCaption,
                 height: 66
             )
@@ -209,7 +209,7 @@ struct PowerFlowView: View {
                 title: systemTitle,
                 watts: systemWatts
             )
-            .frame(width: 164)
+            .frame(width: 148)
         }
     }
 
@@ -217,41 +217,36 @@ struct PowerFlowView: View {
         icon: String,
         iconColor: Color,
         value: String,
-        numericValue: Double?,
+        hasValue: Bool,
         caption: String,
         height: CGFloat
     ) -> some View {
-        VStack(spacing: 3) {
+        let shape = RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
+        return VStack(spacing: 3) {
             Image(systemName: icon)
-                .font(.callout.weight(.semibold)).symbolRenderingMode(.monochrome)
+                .font(.callout.weight(.semibold))
+                .symbolRenderingMode(.monochrome)
                 .foregroundStyle(iconColor)
                 .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-            if let numericValue {
-                Text(value)
-                    .font(.headline.bold())
-                    .monospacedDigit()
-                    .appleNumericRoll(value: numericValue)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-            } else {
-                Text(value)
-                    .font(.headline.bold())
-                    .foregroundStyle(Color.readableSecondary)
-                    .lineLimit(1)
-            }
+            Text(value)
+                .font(.headline.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(hasValue ? Color.primary : Color.readableSecondary)
+                .lineLimit(1)
             Text(caption)
                 .font(.caption)
                 .foregroundStyle(Color.readableSecondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
         }
-        .padding(.horizontal, 4)
-        .frame(width: 86, height: height)
-        .background(tileFill)
-        .clipShape(RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous))
+        .padding(.horizontal, 10)
+        .frame(width: 148, height: height)
+        .background(shape.fill(.quinary))
         .overlay(
-            RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
-                .stroke(tileStroke, lineWidth: 0.8)
+            shape.strokeBorder(
+                Color(nsColor: .separatorColor),
+                lineWidth: colorSchemeContrast == .increased ? SaumStroke.increased : SaumStroke.hairline
+            )
         )
     }
 
@@ -262,10 +257,12 @@ struct PowerFlowView: View {
         watts: Double?,
         share: Double
     ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let shape = RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
                 Image(systemName: icon)
-                    .font(.subheadline.weight(.semibold)).symbolRenderingMode(.monochrome)
+                    .font(.subheadline.weight(.semibold))
+                    .symbolRenderingMode(.monochrome)
                     .foregroundStyle(accentColor)
                 Text(title)
                     .font(.subheadline.weight(.medium))
@@ -275,15 +272,14 @@ struct PowerFlowView: View {
                 Spacer(minLength: 4)
                 if let watts {
                     Text(L10n.format("overview.power_fmt", language: language, watts))
-                        .font(.callout.bold())
+                        .font(.callout.weight(.semibold))
                         .monospacedDigit()
-                        .appleNumericRoll(value: (watts * 10).rounded() / 10)
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .fixedSize()
                 } else {
                     Text("—")
-                        .font(.callout.bold())
+                        .font(.callout.weight(.semibold))
                         .foregroundStyle(Color.readableSecondary)
                         .lineLimit(1)
                         .fixedSize()
@@ -295,11 +291,12 @@ struct PowerFlowView: View {
         .padding(.horizontal, 9)
         .frame(height: 49)
         .frame(maxWidth: .infinity)
-        .background(tileFill)
-        .clipShape(RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous))
+        .background(shape.fill(.quinary))
         .overlay(
-            RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
-                .stroke(tileStroke, lineWidth: colorSchemeContrast == .increased ? 1.1 : 0.8)
+            shape.strokeBorder(
+                Color(nsColor: .separatorColor),
+                lineWidth: colorSchemeContrast == .increased ? SaumStroke.increased : SaumStroke.hairline
+            )
         )
     }
 
@@ -309,10 +306,12 @@ struct PowerFlowView: View {
         title: String,
         watts: Double?
     ) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        let shape = RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
+        return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 5) {
                 Image(systemName: icon)
-                    .font(.callout.weight(.semibold)).symbolRenderingMode(.monochrome)
+                    .font(.callout.weight(.semibold))
+                    .symbolRenderingMode(.monochrome)
                     .foregroundStyle(accentColor)
                 Text(title)
                     .font(.subheadline.weight(.medium))
@@ -321,15 +320,14 @@ struct PowerFlowView: View {
             }
             if let watts {
                 Text(L10n.format("overview.power_fmt", language: language, watts))
-                    .font(.title3.bold())
+                    .font(.title3.weight(.semibold))
                     .monospacedDigit()
-                    .appleNumericRoll(value: (watts * 10).rounded() / 10)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .fixedSize()
             } else {
                 Text("—")
-                    .font(.title3.bold())
+                    .font(.title3.weight(.semibold))
                     .foregroundStyle(Color.readableSecondary)
                     .lineLimit(1)
                     .fixedSize()
@@ -338,24 +336,13 @@ struct PowerFlowView: View {
         .padding(.horizontal, 12)
         .frame(height: 66)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(tileFill)
-        .clipShape(RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous))
+        .background(shape.fill(.quinary))
         .overlay(
-            RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
-                .stroke(tileStroke, lineWidth: colorSchemeContrast == .increased ? 1.1 : 0.8)
+            shape.strokeBorder(
+                Color(nsColor: .separatorColor),
+                lineWidth: colorSchemeContrast == .increased ? SaumStroke.increased : SaumStroke.hairline
+            )
         )
-    }
-
-    private var tileFill: Color {
-        let isHighContrast = (colorSchemeContrast == .increased)
-        return colorScheme == .dark
-            ? Color(nsColor: .controlBackgroundColor).opacity(isHighContrast ? 0.65 : 0.48)
-            : Color.primary.opacity(isHighContrast ? 0.085 : 0.045)
-    }
-
-    private var tileStroke: Color {
-        let isHighContrast = (colorSchemeContrast == .increased)
-        return Color.primary.opacity(colorScheme == .light ? (isHighContrast ? 0.38 : 0.14) : (isHighContrast ? 0.34 : 0.12))
     }
 }
 
@@ -391,20 +378,25 @@ private struct PowerConduitView: NSViewRepresentable {
 
 @MainActor
 final class PowerConduitNSView: NSView {
+    private static let dashWidth: CGFloat = 14.0
+
     private let upperTrack = CAShapeLayer()
-    private let upperGlow = CAShapeLayer()
-    private let upperPulse = CAShapeLayer()
+    private let upperPulseHost = CALayer()
+    private let upperPulseMask = CAShapeLayer()
+    private let upperPulseStrip = CAReplicatorLayer()
+    private let upperPulseDash = CALayer()
 
     private let lowerTrack = CAShapeLayer()
-    private let lowerGlow = CAShapeLayer()
-    private let lowerPulse = CAShapeLayer()
+    private let lowerPulseHost = CALayer()
+    private let lowerPulseMask = CAShapeLayer()
+    private let lowerPulseStrip = CAReplicatorLayer()
+    private let lowerPulseDash = CALayer()
 
-    private let junctionHalo = CAShapeLayer()
     private let junctionDot = CAShapeLayer()
 
     private var isDual = false
-    private var upperColor: NSColor = .systemGreen
-    private var lowerColor: NSColor = .systemBlue
+    private var upperColor: NSColor = SaumPalette.nsColor(for: .healthy)
+    private var lowerColor: NSColor = SaumPalette.nsInfo
     private var upperDuration: Double?
     private var lowerDuration: Double?
     private var isDark = true
@@ -413,7 +405,7 @@ final class PowerConduitNSView: NSView {
 
     var suppressMotionForBenchmark = false { didSet { syncAnimations() } }
     var movingBranches: (upper: Bool, lower: Bool) {
-        (upperPulse.animation(forKey: "pulseFlow") != nil, lowerPulse.animation(forKey: "pulseFlow") != nil)
+        (upperPulseStrip.animation(forKey: "pulseFlow") != nil, lowerPulseStrip.animation(forKey: "pulseFlow") != nil)
     }
     private var lastBounds: CGRect = .zero
     private nonisolated(unsafe) var windowObservers: [NSObjectProtocol] = []
@@ -443,38 +435,36 @@ final class PowerConduitNSView: NSView {
 
         for shape in [upperTrack, lowerTrack] {
             shape.fillColor = nil
-            shape.lineWidth = 2.4
+            shape.lineWidth = 2.0
             shape.lineCap = .round
             shape.lineJoin = .round
             shape.contentsScale = scale
         }
 
-        for glow in [upperGlow, lowerGlow] {
-            glow.fillColor = nil
-            glow.lineWidth = 6.0
-            glow.lineCap = .round
-            glow.lineJoin = .round
-            glow.contentsScale = scale
+        let branches: [(CALayer, CAShapeLayer, CAReplicatorLayer, CALayer)] = [
+            (upperPulseHost, upperPulseMask, upperPulseStrip, upperPulseDash),
+            (lowerPulseHost, lowerPulseMask, lowerPulseStrip, lowerPulseDash)
+        ]
+        for (host, mask, strip, dash) in branches {
+            host.masksToBounds = true
+            mask.fillColor = nil
+            mask.strokeColor = NSColor.white.cgColor
+            mask.lineWidth = 2.2
+            mask.lineCap = .round
+            mask.lineJoin = .round
+            mask.contentsScale = scale
+            host.mask = mask
+            strip.instanceTransform = CATransform3DMakeTranslation(CGFloat(PowerFlowPulse.period), 0, 0)
+            strip.addSublayer(dash)
+            host.addSublayer(strip)
         }
 
-        // The stationary glow carries the branch color. Only the narrow dash moves.
-        for pulse in [upperPulse, lowerPulse] {
-            pulse.fillColor = nil
-            pulse.lineWidth = 2.8
-            pulse.lineCap = .round
-            pulse.lineJoin = .round
-            pulse.lineDashPattern = [14, 24]
-            pulse.contentsScale = scale
-        }
-
-        junctionHalo.contentsScale = scale
         junctionDot.contentsScale = scale
 
         [
             upperTrack, lowerTrack,
-            upperGlow, lowerGlow,
-            upperPulse, lowerPulse,
-            junctionHalo, junctionDot
+            upperPulseHost, lowerPulseHost,
+            junctionDot
         ].forEach {
             layer?.addSublayer($0)
         }
@@ -585,13 +575,9 @@ final class PowerConduitNSView: NSView {
             upperTrack.strokeColor = trackColor
             lowerTrack.strokeColor = trackColor
 
-            upperGlow.strokeColor = upperColor.withAlphaComponent(isDark ? 0.19 : 0.14).cgColor
-            lowerGlow.strokeColor = lowerColor.withAlphaComponent(isDark ? 0.19 : 0.14).cgColor
+            upperPulseDash.backgroundColor = upperColor.cgColor
+            lowerPulseDash.backgroundColor = lowerColor.cgColor
 
-            upperPulse.strokeColor = upperColor.cgColor
-            lowerPulse.strokeColor = lowerColor.cgColor
-
-            junctionHalo.fillColor = upperColor.withAlphaComponent(isDark ? 0.26 : 0.20).cgColor
             junctionDot.fillColor = (isDark ? NSColor.white : NSColor.labelColor).withAlphaComponent(0.82).cgColor
 
             CATransaction.commit()
@@ -603,8 +589,28 @@ final class PowerConduitNSView: NSView {
         let h = bounds.height
         guard w > 6, h > 6 else { return }
 
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        let period = CGFloat(PowerFlowPulse.period)
+        let stripFrame = CGRect(x: -period * 2, y: 0, width: w + period * 4, height: h)
+        let dashFrame = CGRect(x: 0, y: 0, width: Self.dashWidth, height: h)
+        let instances = max(1, Int(ceil(stripFrame.width / period)))
+
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+
+        for shape in [upperTrack, lowerTrack, upperPulseMask, lowerPulseMask, junctionDot] {
+            shape.frame = bounds
+            shape.contentsScale = scale
+        }
+        for host in [upperPulseHost, lowerPulseHost] {
+            host.frame = bounds
+        }
+        upperPulseHost.isHidden = upperDuration == nil
+        for (strip, dash) in [(upperPulseStrip, upperPulseDash), (lowerPulseStrip, lowerPulseDash)] {
+            strip.frame = stripFrame
+            strip.instanceCount = instances
+            dash.frame = dashFrame
+        }
 
         let midY = h * 0.5
         if isDual {
@@ -632,20 +638,15 @@ final class PowerConduitNSView: NSView {
             )
 
             upperTrack.path = upperPath
-            upperGlow.path = upperPath
-            upperPulse.path = upperPath
+            upperPulseMask.path = upperPath
 
             lowerTrack.path = lowerPath
-            lowerGlow.path = lowerPath
-            lowerPulse.path = lowerPath
+            lowerPulseMask.path = lowerPath
 
             lowerTrack.isHidden = false
-            lowerGlow.isHidden = false
-            lowerPulse.isHidden = false
+            lowerPulseHost.isHidden = lowerDuration == nil
 
-            junctionHalo.path = CGPath(ellipseIn: CGRect(x: junctionX - 5.5, y: midY - 5.5, width: 11, height: 11), transform: nil)
-            junctionDot.path = CGPath(ellipseIn: CGRect(x: junctionX - 3, y: midY - 3, width: 6, height: 6), transform: nil)
-            junctionHalo.isHidden = false
+            junctionDot.path = CGPath(ellipseIn: CGRect(x: junctionX - 2.5, y: midY - 2.5, width: 5, height: 5), transform: nil)
             junctionDot.isHidden = false
         } else {
             let linePath = CGMutablePath()
@@ -653,13 +654,10 @@ final class PowerConduitNSView: NSView {
             linePath.addLine(to: CGPoint(x: w, y: midY))
 
             upperTrack.path = linePath
-            upperGlow.path = linePath
-            upperPulse.path = linePath
+            upperPulseMask.path = linePath
 
             lowerTrack.isHidden = true
-            lowerGlow.isHidden = true
-            lowerPulse.isHidden = true
-            junctionHalo.isHidden = true
+            lowerPulseHost.isHidden = true
             junctionDot.isHidden = true
         }
 
@@ -667,35 +665,43 @@ final class PowerConduitNSView: NSView {
     }
 
     private func syncAnimations() {
-        guard isAnimating, !suppressMotionForBenchmark, isWindowActuallyVisible else {
-            stopAnimations()
-            return
-        }
-        updatePulse(upperPulse, duration: upperDuration)
-        updatePulse(lowerPulse, duration: lowerDuration)
+        updatePulse(upperPulseStrip, host: upperPulseHost, isVisibleBranch: true, duration: upperDuration)
+        updatePulse(lowerPulseStrip, host: lowerPulseHost, isVisibleBranch: isDual, duration: lowerDuration)
     }
 
     private func stopAnimations() {
-        updatePulse(upperPulse, duration: nil)
-        updatePulse(lowerPulse, duration: nil)
+        upperPulseStrip.removeAnimation(forKey: "pulseFlow")
+        lowerPulseStrip.removeAnimation(forKey: "pulseFlow")
     }
 
-    private func updatePulse(_ pulse: CAShapeLayer, duration: Double?) {
-        guard let duration else {
-            pulse.removeAnimation(forKey: "pulseFlow")
+    private func updatePulse(
+        _ strip: CAReplicatorLayer,
+        host: CALayer,
+        isVisibleBranch: Bool,
+        duration: Double?
+    ) {
+        host.isHidden = !isVisibleBranch || duration == nil
+        guard isVisibleBranch, let duration, isAnimating, !suppressMotionForBenchmark, isWindowActuallyVisible else {
+            strip.removeAnimation(forKey: "pulseFlow")
             return
         }
-        let previous = pulse.animation(forKey: "pulseFlow")
+        let previous = strip.animation(forKey: "pulseFlow")
         if previous?.duration == duration { return }
-        let currentPhase = previous == nil ? nil : pulse.presentation()?.lineDashPhase
-        let start = PowerFlowPulse.startingPhase(presentation: currentPhase.map { Double($0) })
-        let anim = CABasicAnimation(keyPath: "lineDashPhase")
+        let currentOffset = previous == nil ? nil : (strip.presentation()?.transform.m41).map(Double.init)
+        let start: Double
+        if let currentOffset, currentOffset.isFinite {
+            let wrapped = currentOffset.truncatingRemainder(dividingBy: PowerFlowPulse.period)
+            start = wrapped >= 0 ? wrapped : wrapped + PowerFlowPulse.period
+        } else {
+            start = 0
+        }
+        let anim = CABasicAnimation(keyPath: "transform.translation.x")
         anim.fromValue = start
-        anim.toValue = start - PowerFlowPulse.period
+        anim.toValue = start + PowerFlowPulse.period
         anim.duration = duration
         anim.repeatCount = .infinity
         anim.isRemovedOnCompletion = false
         anim.preferredFrameRateRange = CAFrameRateRange(minimum: 24, maximum: 30, preferred: 30)
-        pulse.add(anim, forKey: "pulseFlow")
+        strip.add(anim, forKey: "pulseFlow")
     }
 }
