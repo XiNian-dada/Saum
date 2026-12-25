@@ -23,10 +23,19 @@ extension MenuBarOverflowController {
     }
 
     private func dismissShelfIfNeeded(_ event: NSEvent) -> Bool {
-        guard let panel, panel.isVisible, inlineMenu == nil, forwardingTask == nil, nativeInterfaceIsOpen == nil else { return false }
+        guard let panel, isShown, inlineMenu == nil, forwardingTask == nil else { return false }
+        if event.type == .keyDown, event.keyCode != 53 { return false }
+        // Settings previews do not run a completion watch. Recheck their popup only on a dismissal gesture.
+        if let isOpen = nativeInterfaceIsOpen {
+            guard nativeInterfaceWatchTask == nil, !isOpen() else { return false }
+            nativeInterfaceIsOpen = nil
+        }
         if event.type == .keyDown {
-            guard event.keyCode == 53 else { return false }
-            close()
+            if event.window === panel {
+                panel.cancelOperation(nil)
+            } else {
+                close()
+            }
             return true
         }
         let point = NSEvent.mouseLocation

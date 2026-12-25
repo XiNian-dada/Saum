@@ -9,6 +9,7 @@ import SaumCore
 struct OverflowAXPath: Hashable, Sendable {
     let pid: pid_t
     let indices: [Int]
+    let expectedTitle: String
 }
 
 /// A value-only row snapshot safe to hand from the background AX walk to AppKit menu construction.
@@ -98,7 +99,7 @@ extension MenuBarOverflowController {
         target: AXUIElement?,
         at destination: PanelAnchor
     ) -> Bool {
-        guard let panel, panel.isVisible else { return false }
+        guard let panel, isShown else { return false }
         let copies = menuBarCopies(of: currentWindow, in: Self.scanRawStatusWindows())
         var targetPID = item.resolvedPID ?? currentWindow.ownerPID
         if let target {
@@ -115,25 +116,38 @@ extension MenuBarOverflowController {
             } : []
         let proxy = OverflowAXPathMenuActionProxy(nativeMenuTitle: state.t("overflow.action.open_original"))
         forwardingTask = Task { @MainActor [weak self, weak panel] in
-            let result = await Task.detached(priority: .userInitiated) {
+            guard !Task.isCancelled else { return }
+            let worker = Task.detached(priority: .userInitiated) {
                 let ownerPID = Self.resolveProxyOwnerPID(
                     candidatePIDs: candidatePIDs, frames: frames,
                     deadline: ContinuousClock.now.advanced(by: .milliseconds(450))
                 ) ?? resolvedTargetPID
                 return (pid: ownerPID, snapshot: Self.captureMirroredMenu(pid: ownerPID, frames: frames))
-            }.value
+            }
+            let result = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
             guard let self, !Task.isCancelled else { return }
             self.forwardingTask = nil
-            guard let panel, self.panel === panel, panel.isVisible else { return }
-            let resolvedTarget = target ?? Self.axMenuRoot(
-                pid: result.pid, frames: frames, deadline: ContinuousClock.now.advanced(by: .milliseconds(250))
-            )?.element
+            guard let panel, self.panel === panel, self.isShown else { return }
+            // Most selections use only a path. Resolve a live AX root only for native fallback.
+            func resolvedTarget() -> AXUIElement? {
+                target ?? Self.axMenuRoot(
+                    pid: result.pid, frames: frames, deadline: ContinuousClock.now.advanced(by: .milliseconds(250))
+                )?.element
+            }
             guard let snapshot = result.snapshot, !snapshot.items.isEmpty else {
-                self.fallbackAfterMirrorMiss(for: item, current: currentWindow, target: resolvedTarget, at: destination)
+                guard let fresh = self.currentWindow(for: item.snapshot, includingOffscreen: true) else {
+                    self.showMenuFeedback("overflow.feedback.native_click_unavailable", for: item)
+                    return
+                }
+                self.fallbackAfterMirrorMiss(for: item, current: fresh, target: resolvedTarget(), at: destination)
                 return
             }
             let menu = Self.makeMirroredMenu(snapshot, proxy: proxy)
-            _ = self.track(menu: menu, proxy: proxy, for: item, target: resolvedTarget, at: destination)
+            _ = self.track(menu: menu, proxy: proxy, for: item, target: resolvedTarget(), at: destination)
         }
         return true
     }
@@ -149,6 +163,7 @@ extension MenuBarOverflowController {
         let deadline = ContinuousClock.now.advanced(by: budget)
         guard pid > 0, !frames.isEmpty, ContinuousClock.now < deadline else { return nil }
         for attempt in 0..<2 {
+            guard !Task.isCancelled else { return nil }
             switch captureMirrorAttempt(pid: pid, frames: frames, deadline: deadline) {
             case let .captured(snapshot):
                 return snapshot
@@ -210,7 +225,7 @@ extension MenuBarOverflowController {
             (rows, prefix) = (rootChildren, [rootIndex])
         }
 
-        guard let snapshot = captureSingleLevelRows(rows, prefix: prefix, deadline: deadline),
+        guard let snapshot = captureSingleLevelRows(rows[...], prefix: prefix, deadline: deadline),
               !snapshot.isEmpty else { return .transientFailure }
         return .captured(OverflowAXMenuSnapshot(pid: pid, items: snapshot))
     }
@@ -224,7 +239,7 @@ extension MenuBarOverflowController {
         let deadline = ContinuousClock.now.advanced(by: budget)
         guard let menuElement = resolveAXElement(pid: pid, path: path, deadline: deadline),
               let subRows = axMenuChildren(menuElement, deadline: deadline) else { return nil }
-        return captureSingleLevelRows(subRows, prefix: path, deadline: deadline)
+        return captureSingleLevelRows(subRows[...], prefix: path, deadline: deadline)
     }
 
     @MainActor
@@ -262,28 +277,41 @@ extension MenuBarOverflowController {
             } else if let subtitle = node.subtitle {
                 item.title = "\(node.title) · \(subtitle)"
             }
-            if let path = node.path {
-                proxy.register(item, path: OverflowAXPath(pid: pid, indices: path))
+            if node.enabled, let path = node.path {
+                proxy.register(item, path: OverflowAXPath(pid: pid, indices: path, expectedTitle: node.title))
                 item.target = proxy
             }
             if let submenuPath = node.submenuPath {
                 let submenu = NSMenu(title: node.title)
-                proxy.populateLazilyOnOpen(submenu, submenuPath: OverflowAXPath(pid: pid, indices: submenuPath))
+                submenu.autoenablesItems = false
+                proxy.populateLazilyOnOpen(submenu, submenuPath: OverflowAXPath(pid: pid, indices: submenuPath, expectedTitle: node.title))
                 item.submenu = submenu
             }
             menu.addItem(item)
         }
     }
 
-    nonisolated static func performMirroredAction(pid: pid_t, path: [Int]) -> Bool {
+    nonisolated static func performMirroredAction(_ path: OverflowAXPath) -> Bool {
         let deadline = ContinuousClock.now.advanced(by: .milliseconds(350))
-        guard let element = resolveAXElement(pid: pid, path: path, deadline: deadline),
-              ContinuousClock.now < deadline else { return false }
+        let parentPath = Array(path.indices.dropLast())
+        guard !Task.isCancelled, let index = path.indices.last,
+              let parent = resolveAXElement(pid: path.pid, path: parentPath, deadline: deadline),
+              let children = axMenuChildren(parent, deadline: deadline), children.indices.contains(index) else { return false }
+        let element = children[index]
+        // A dynamic menu may have inserted a different command at the selected index.
+        if axMenuString(element, kAXRoleAttribute as String, deadline: deadline) == kAXMenuItemRole as String {
+            guard let row = captureSingleLevelRows(children[index...index], prefix: parentPath, deadline: deadline)?.first,
+                  row.path == path.indices, row.title == path.expectedTitle else { return false }
+        } else {
+            guard (2...3).contains(children.count),
+                  let row = captureSwitchRow(rowChildren: children, path: parentPath, deadline: deadline),
+                  row.path == path.indices, row.title == path.expectedTitle else { return false }
+        }
+        guard !Task.isCancelled, ContinuousClock.now < deadline else { return false }
         AXElementHelpers.stampTimeout(element, 0.06)
         let pressed = AXUIElementPerformAction(element, kAXPressAction as CFString)
-        return pressed == .actionUnsupported
-            ? AXUIElementPerformAction(element, kAXPickAction as CFString) == .success
-            : pressed == .success
+        guard pressed == .actionUnsupported, !Task.isCancelled, ContinuousClock.now < deadline else { return pressed == .success }
+        return AXUIElementPerformAction(element, kAXPickAction as CFString) == .success
     }
 
     // MARK: - Budgeted AX Traversal Helpers
@@ -311,7 +339,7 @@ extension MenuBarOverflowController {
     ) -> pid_t? {
         guard !candidatePIDs.isEmpty, !frames.isEmpty else { return nil }
         for pid in candidatePIDs {
-            guard ContinuousClock.now < deadline else { return nil }
+            guard !Task.isCancelled, ContinuousClock.now < deadline else { return nil }
             let app = AXUIElementCreateApplication(pid)
             let result = AXElementHelpers.attributeValue(
                 of: app,
@@ -395,7 +423,7 @@ extension MenuBarOverflowController {
               CFGetTypeID(rootRef) == AXUIElementGetTypeID() else { return nil }
         var element = unsafeDowncast(rootRef, to: AXUIElement.self)
         for index in path {
-            guard let children = axMenuChildren(element, deadline: deadline),
+            guard !Task.isCancelled, let children = axMenuChildren(element, deadline: deadline),
                   children.indices.contains(index) else { return nil }
             element = children[index]
         }
@@ -403,14 +431,15 @@ extension MenuBarOverflowController {
     }
 
     nonisolated private static func captureSingleLevelRows(
-        _ rows: [AXUIElement],
+        _ rows: ArraySlice<AXUIElement>,
         prefix: [Int],
         deadline: ContinuousClock.Instant
     ) -> [OverflowAXMenuNode]? {
         guard ContinuousClock.now < deadline else { return nil }
         var result: [OverflowAXMenuNode] = []
-        for (index, row) in rows.enumerated() {
-            guard ContinuousClock.now < deadline,
+        for index in rows.indices {
+            let row = rows[index]
+            guard !Task.isCancelled, ContinuousClock.now < deadline,
                   let rowRole = axMenuString(row, kAXRoleAttribute as String, deadline: deadline) else {
                 return nil
             }
@@ -452,6 +481,7 @@ extension MenuBarOverflowController {
                 axMenuString(child, kAXRoleAttribute as String, deadline: deadline) == (kAXMenuRole as String)
             }?.offset
             let resolvedTitle = title.isEmpty ? customRowFallbackTitle(in: rowChildren, deadline: deadline) : title
+            guard ContinuousClock.now < deadline else { return nil }
             guard !resolvedTitle.isEmpty else { continue }
 
             let hasSubmenu = submenuIndex != nil
@@ -500,7 +530,7 @@ extension MenuBarOverflowController {
             subtitle: labels.dropFirst().first,
             enabled: enabled,
             mark: isOn ? .on : .none,
-            path: path + [childIndex],
+            path: enabled ? path + [childIndex] : nil,
             submenuPath: nil,
             separator: false
         )

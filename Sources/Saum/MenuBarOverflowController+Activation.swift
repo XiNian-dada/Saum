@@ -45,8 +45,9 @@ extension MenuBarOverflowController {
         }
         forwardingTask = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
+            var handedOffToMirror = false
             defer {
-                if !Task.isCancelled { self.forwardingTask = nil }
+                if !Task.isCancelled && !handedOffToMirror { self.forwardingTask = nil }
             }
             @MainActor
             func waitForSettledWindow(timeout: Duration) async -> StatusBarWindowSnapshot? {
@@ -84,10 +85,15 @@ extension MenuBarOverflowController {
                 }
                 guard !Task.isCancelled else { return }
             }
-            let resolvedTarget: StatusBarWindowSnapshot? = self.activeMenuBarScreen()?.frame == screenFrame ? target : nil
-            let resolvedPoint = resolvedTarget.flatMap { clickPoint($0, checkingOwner: hasNativeMenu) }
             let windows = Self.scanRawStatusWindows()
-            let anchorWindow = resolvedTarget ?? initialWindow
+            guard self.activeMenuBarScreen()?.frame == screenFrame,
+                  let anchorWindow = windows.first(where: { $0.windowID == original.windowID && $0.ownerPID == original.ownerPID }) else {
+                self.restoreForwardingReveal()
+                self.showMenuFeedback("overflow.feedback.native_click_unavailable", for: item)
+                return
+            }
+            let resolvedTarget = target?.bounds == anchorWindow.bounds ? anchorWindow : nil
+            let resolvedPoint = resolvedTarget.flatMap { clickPoint($0, checkingOwner: hasNativeMenu) }
             let copies = self.menuBarCopies(of: anchorWindow, in: windows)
             let identifiedOwner = Self.applicationIdentified(by: [anchorWindow] + copies)
             let resolvedPID = identifiedOwner?.processIdentifier ?? item.resolvedPID
@@ -105,12 +111,17 @@ extension MenuBarOverflowController {
             guard let finalWindow = resolvedTarget, let point = resolvedPoint else {
                 // If the icon is still offscreen or behind the notch (e.g., too many icons on a notched display),
                 // non-native-menu items can still be triggered directly via AXPress when Accessibility is available.
-                if !hasNativeMenu, let axTarget,
-                   let status = Self.performNativeAXAction(on: axTarget, isRightClick: isRightClick),
+                guard !hasNativeMenu, let axTarget else {
+                    self.restoreForwardingReveal()
+                    self.showMenuFeedback("overflow.feedback.native_click_unavailable", for: item)
+                    return
+                }
+                // AXPress can synchronously open the popup before it returns.
+                let baselineOnScreenIDs = Self.currentOnScreenWindowIDs(excludingPID: getpid())
+                if let status = Self.performNativeAXAction(on: axTarget, isRightClick: isRightClick),
                    status == .success || status == .cannotComplete {
                     // AXPress can dispatch the menu and still return .cannotComplete when the app's AX tree changes.
                     // The native-interface watcher verifies the resulting window before the shelf is restored.
-                    let baselineOnScreenIDs = Self.currentOnScreenWindowIDs(excludingPID: getpid())
                     let deadline = ContinuousClock.now.advanced(by: .milliseconds(450))
                     var opened: (id: UInt32, pid: pid_t, frame: CGRect)?
                     while ContinuousClock.now < deadline {
@@ -125,6 +136,7 @@ extension MenuBarOverflowController {
                         }
                         try? await Task.sleep(for: .milliseconds(15))
                     }
+                    guard !Task.isCancelled else { return }
                     if let opened {
                         self.rememberNativeWindow(opened.id, pid: opened.pid)
                         if Self.normalAppWindowIDs(for: opened.pid).contains(opened.id) {
@@ -153,6 +165,7 @@ extension MenuBarOverflowController {
             }
             if retryMirror, didReveal, !isRightClick, let axTarget, let destination,
                self.presentMirroredMenu(for: item, currentWindow: finalWindow, target: axTarget, at: destination) {
+                handedOffToMirror = true
                 if !Task.isCancelled { self.restoreForwardingReveal() }
                 return
             }
@@ -196,6 +209,7 @@ extension MenuBarOverflowController {
                 activated = !hasNativeMenu && !isRightClick && electron && status == .success
                 if !activated { activated = await waitForInterface() }
             }
+            guard !Task.isCancelled else { return }
             if !activated && !clickFirst && CGPreflightPostEventAccess() {
                 activated = await clickNativeIcon()
                 if hasNativeMenu && activated { activated = await waitForInterface() }
@@ -225,7 +239,6 @@ extension MenuBarOverflowController {
                     didClose: { [weak self] in
                         guard let self else { return }
                         self.restoreForwardingReveal()
-                        self.nativeInterfaceIsOpen = nil
                         let currentNormalWindows = Set(menuOwnerPIDs.flatMap { Self.normalAppWindowIDs(for: $0) })
                         let openedNormal = !currentNormalWindows.subtracting(baselineNormalWindows).isEmpty
                         self.finishNativeInterfaceWatch(
@@ -437,13 +450,13 @@ extension MenuBarOverflowController {
         return unique
     }
     /// Unwrap singleton hosting groups. Keep real scroll views intact to measure their viewport.
-    static func panelChildren(_ root: AXUIElement) -> [AXUIElement] {
+    static func panelChildFrames(_ root: AXUIElement) -> [CGRect] {
         var children = axChildren(root)
         for _ in 0..<4 {
             guard children.count == 1, let group = children.first, axString(group, kAXRoleAttribute) == kAXGroupRole as String else { break }
             children = axChildren(group)
         }
-        return children.filter { axRect(of: $0)?.isEmpty == false }
+        return children.compactMap(axRect).filter { !$0.isEmpty }
     }
     func openAccessiblePanel(from target: AXUIElement, pid: pid_t, destination: PanelAnchor, item: CapturedOverflowItem) {
         AXElementHelpers.stampTimeout(target, 0.08)
@@ -530,7 +543,7 @@ extension MenuBarOverflowController {
         // NSPopover exposes a hosting surface inside its shadow, with the final size even while animating.
         if axString(window, kAXRoleAttribute) == kAXPopoverRole as String,
            let child = axChildren(window).first.flatMap(axRect), !child.isEmpty { return child }
-        let bounds = panelChildren(window).compactMap(axRect).reduce(CGRect.null) { $0.union($1) }
+        let bounds = panelChildFrames(window).reduce(CGRect.null) { $0.union($1) }
         guard !bounds.isEmpty, frame.contains(bounds),
               frame.height - bounds.height > 48 || frame.width - bounds.width > 48 else { return frame }
         return bounds.insetBy(dx: 0, dy: -12).intersection(frame)
@@ -538,8 +551,8 @@ extension MenuBarOverflowController {
     func cancelForwarding() {
         forwardingTask?.cancel()
         forwardingTask = nil
-        nativeInterfaceWatchTask?.cancel()
-        nativeInterfaceWatchTask = nil
+        cancelNativeInterfaceWatch()
+        nativeInterfaceIsOpen = nil
         restoreForwardingReveal()
     }
     func restoreForwardingReveal() {

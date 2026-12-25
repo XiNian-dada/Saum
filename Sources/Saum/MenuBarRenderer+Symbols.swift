@@ -190,7 +190,7 @@ extension MenuBarRenderer {
         ctx.fill(CGRect(origin: .zero, size: canvasSize))
 
         guard let cg = ctx.makeImage() else { return nil }
-        let entry = CachedSymbol(cgImage: cg, size: ptSize)
+        let entry = CachedSymbol(cgImage: cg, size: canvasSize)
         symbolCache.insert(entry, for: key)
         return entry
     }

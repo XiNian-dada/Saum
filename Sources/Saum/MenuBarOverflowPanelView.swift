@@ -47,6 +47,7 @@ struct OverflowShelfPanelView: View {
     let onOpenSettings: () -> Void
     let onRequestScreenRecording: () -> Void
     let onRequestAccessibility: () -> Void
+    var maximumPanelWidth: CGFloat = 760
 
     var body: some View {
         let isSlimCapsule = hasScreenRecording && hasAccessibility && forwardingFeedback == nil
@@ -56,12 +57,14 @@ struct OverflowShelfPanelView: View {
             HStack(spacing: 6) {
                 if items.isEmpty {
                     HStack(spacing: isLoading ? 6 : 5) {
-                        if isLoading {
+                        if isLoading && !reduceMotion {
                             ProgressView().controlSize(.small)
+                                .accessibilityHidden(true)
                         } else {
                             Image(systemName: "menubar.rectangle")
                                 .font(.body)
                                 .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
                         }
                         Text(state.t(isLoading ? "overflow.loading" : "overflow.empty"))
                             .readableSecondaryText(font: .callout)
@@ -69,6 +72,9 @@ struct OverflowShelfPanelView: View {
                     .padding(.leading, 2)
                     .frame(minHeight: 30)
                 } else {
+                    // Reserve the toolbar and both insets even when a narrow display caps the window.
+                    let stripLimit = max(0, maximumPanelWidth - 170)
+                    let itemsWidth = items.reduce(CGFloat(1)) { $0 + min(max($1.snapshot.bounds.width, 28), 64) + 3 }
                     ScrollView(.horizontal) {
                         HStack(spacing: 3) {
                             ForEach(items) { item in
@@ -84,9 +90,12 @@ struct OverflowShelfPanelView: View {
                         .padding(.horizontal, 2)
                     }
                     .scrollIndicators(.hidden)
-                    .frame(width: min(590, items.reduce(CGFloat(1)) { $0 + min(max($1.snapshot.bounds.width, 28), 64) + 3 }),
-                           height: 30)
+                    .frame(width: min(stripLimit, itemsWidth), height: 30)
                     .animation(reduceMotion ? nil : SaumMotion.snappy, value: items.map(\.id))
+                }
+
+                if !isSlimCapsule {
+                    Spacer(minLength: 0)
                 }
 
                 Rectangle()
@@ -120,12 +129,9 @@ struct OverflowShelfPanelView: View {
 
                 Button(action: onClose) {
                     Image(systemName: "xmark")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 20, height: 20)
-                        .background(.quaternary, in: Circle())
-                        .frame(width: 28, height: 28)
-                        .interactiveRow(cornerRadius: SaumRadius.card)
+                        .readableSecondaryText(font: .subheadline.weight(.medium))
+                        .frame(width: 26, height: 26)
+                        .interactiveRow(cornerRadius: SaumRadius.subcard)
                 }
                 .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
                 .help(state.t("overflow.action.close"))
@@ -168,24 +174,22 @@ struct OverflowShelfPanelView: View {
                     Image(systemName: "lock.shield.fill")
                         .font(.subheadline)
                         .foregroundStyle(SaumPalette.warning)
+                        .accessibilityHidden(true)
                     Text(permissionHintText)
                         .readableSecondaryText()
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
-                    if !hasScreenRecording {
-                        Button(state.t("overflow.perm.grant_screen"), action: onRequestScreenRecording)
-                        .compactPillButton(.neutral)
-                    }
-                    if !hasAccessibility {
-                        Button(state.t("overflow.perm.grant_ax"), action: onRequestAccessibility)
-                        .compactPillButton(.neutral)
+                    if maximumPanelWidth < 560 {
+                        VStack(alignment: .trailing, spacing: 6) { permissionButtons }
+                    } else {
+                        HStack(spacing: 8) { permissionButtons }
                     }
                 }
                 .padding(.top, 1)
             }
         }
-        .padding(.leading, 12)
-        .padding(.trailing, isSlimCapsule ? 6 : 10)
+        .padding(.leading, isSlimCapsule ? 8 : 10)
+        .padding(.trailing, 10)
         .padding(.vertical, isSlimCapsule ? 5 : 8)
         .background {
             let shape = RoundedRectangle(cornerRadius: SaumRadius.panel, style: .continuous)
@@ -199,8 +203,23 @@ struct OverflowShelfPanelView: View {
             }
         }
         .padding(MenuBarOverflowController.shelfSurfaceInset)
+        .frame(maxWidth: isSlimCapsule ? nil : maximumPanelWidth, alignment: .leading)
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: forwardingFeedback != nil)
         .coordinateSpace(name: "overflowShelf")
+    }
+
+    @ViewBuilder
+    private var permissionButtons: some View {
+        if !hasScreenRecording {
+            Button(state.t("overflow.perm.grant_screen"), action: onRequestScreenRecording)
+                .compactPillButton(.neutral)
+                .fixedSize()
+        }
+        if !hasAccessibility {
+            Button(state.t("overflow.perm.grant_ax"), action: onRequestAccessibility)
+                .compactPillButton(.neutral)
+                .fixedSize()
+        }
     }
 
     var permissionHintText: String {
@@ -285,6 +304,7 @@ struct OverflowClickCatcher: NSViewRepresentable {
 
     func makeNSView(context: Context) -> OverflowClickCatcherNSView {
         let view = OverflowClickCatcherNSView()
+        view.focusRingType = .exterior
         view.setAccessibilityElement(true)
         view.setAccessibilityRole(.button)
         updateNSView(view, context: context)
@@ -310,21 +330,35 @@ final class OverflowClickCatcherNSView: NSView {
     override var focusRingMaskBounds: NSRect { bounds }
 
     override func drawFocusRingMask() {
-        NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12).fill()
+        NSBezierPath(roundedRect: bounds, xRadius: SaumRadius.subcard, yRadius: SaumRadius.subcard).fill()
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        _ = scrollToVisible(bounds)
+        return true
     }
 
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
-        case 36, 49: onClick?(event.modifierFlags.contains(.control), self, bounds.midX)
+        case 36, 49, 76:
+            guard !event.isARepeat else { return }
+            onClick?(event.modifierFlags.contains(.control), self, bounds.midX)
+        case 48 where event.modifierFlags.intersection([.control, .option, .command]).isEmpty:
+            if event.modifierFlags.contains(.shift) {
+                window?.selectPreviousKeyView(self)
+            } else {
+                window?.selectNextKeyView(self)
+            }
         default: super.keyDown(with: event)
         }
     }
 
     override func accessibilityPerformPress() -> Bool {
-        guard let onClick else { return false }
+        guard onClick != nil, window?.isVisible == true else { return false }
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            onClick(false, self, self.bounds.midX)
+            guard let self, self.window?.isVisible == true else { return }
+            self.onClick?(false, self, self.bounds.midX)
         }
         return true
     }

@@ -11,22 +11,19 @@ import SaumCore
 /// Troubleshooting: Missing tiles usually trace to permission, capture capability, or owner-frame matching.
 extension MenuBarOverflowController {
     func reloadItems(force: Bool = false) {
+        guard isShown else { return }
         activeLoadTask?.cancel()
         activeLoadTask = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
             defer { if !Task.isCancelled { self.activeLoadTask = nil } }
             guard let screen = self.activeMenuBarScreen() else {
-                self.capturedItems = []
-                self.lastRawSnapshots = []
-                self.lastScan = nil
-                self.isLoading = false
-                self.updatePanelContent()
+                self.clearShelfSnapshots()
                 return
             }
             let scale = screen.backingScaleFactor
             let appearance = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
             let windows = await Self.statusWindowsForShelf()
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, self.isShown else { return }
             let snapshots = self.scanOverflowSnapshots(on: screen, windows: windows)
             self.requiresVisibleIcon.formIntersection(snapshots.map(\.windowID))
             let sameRendering = scale == self.lastScanScale && appearance == self.lastScanAppearance
@@ -45,7 +42,7 @@ extension MenuBarOverflowController {
             let canResolve = self.state.hasAccessibilityPermission
             async let extras = Self.discoverExtras(enabled: canResolve && !snapshots.isEmpty)
             let images = canCapture ? await Self.captureCGImages(for: snapshots, scale: scale) : [:]
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, self.isShown else { return }
             struct CandidateEntry {
                 let snapshot: StatusBarWindowSnapshot
                 let owner: NSRunningApplication?
@@ -70,14 +67,14 @@ extension MenuBarOverflowController {
                 }
                 let image = images[snapshot.windowID].map { NSImage(cgImage: $0, size: snapshot.bounds.size) }
                     ?? (sameRendering && canCapture ? cached?.image : nil)
-                let fallback = image == nil ? Self.resolveFallbackBadge(for: snapshot) : (nil, nil)
                 let ownerIsSystemHost = owner?.bundleIdentifier?.lowercased() == "com.apple.controlcenter"
                     || owner?.bundleIdentifier?.lowercased() == "com.apple.systemuiserver"
-                let ownerIcon = ownerIsSystemHost ? nil : owner?.icon
+                let ownerIcon = image == nil ? ((ownerIsSystemHost ? nil : owner?.icon) ?? cached?.fallbackAppIcon) : nil
+                let fallback = image == nil && ownerIcon == nil ? Self.resolveFallbackBadge(for: snapshot) : (nil, nil)
                 let item = CapturedOverflowItem(
                     snapshot: snapshot,
                     image: image,
-                    fallbackAppIcon: image == nil ? (ownerIcon ?? cached?.fallbackAppIcon ?? fallback.0) : nil,
+                    fallbackAppIcon: ownerIcon ?? fallback.0,
                     fallbackSymbolName: fallback.1,
                     resolvedAppName: cached?.resolvedAppName ?? (ownerIsSystemHost ? nil : owner?.localizedName),
                     resolvedPID: owner?.processIdentifier ?? cached?.resolvedPID,
@@ -104,10 +101,11 @@ extension MenuBarOverflowController {
                 }
             }
             self.capturedItems = provisionalItems
-            self.isLoading = false
+            // A hidden proxy may still resolve to a real app. Avoid briefly announcing an empty shelf.
+            self.isLoading = provisionalItems.isEmpty && canResolve && !candidateEntries.isEmpty
             self.updatePanelContent()
             let resolved = await extras
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, self.isShown else { return }
             var finalItems: [CapturedOverflowItem] = []
             finalItems.reserveCapacity(candidateEntries.count)
             var matchedAny = false
@@ -153,7 +151,8 @@ extension MenuBarOverflowController {
                 }
                 finalItems.append(finalItem)
             }
-            let itemsChanged = matchedAny || finalItems.map(\.id) != self.capturedItems.map(\.id)
+            let itemsChanged = self.isLoading || matchedAny || finalItems.map(\.id) != self.capturedItems.map(\.id)
+            self.isLoading = false
             self.capturedItems = finalItems
             self.lastRawSnapshots = snapshots
             self.lastScan = .now
@@ -231,19 +230,21 @@ extension MenuBarOverflowController {
     func scanOverflowSnapshots(on screen: NSScreen, windows: [StatusBarWindowSnapshot]) -> [StatusBarWindowSnapshot] {
         let displayQuartz = cocoaToQuartz(screen.frame)
         var excluded: [CGRect] = []
-        if let mainFrame = statusItem?.button?.window?.frame {
+        if let mainFrame = statusItem?.button?.window?.frame, abs(mainFrame.maxY - screen.frame.maxY) <= 12 {
             excluded.append(cocoaToQuartz(mainFrame))
         }
-        if let barrierFrame = barrierStatusItem?.button?.window?.frame {
+        if let barrierFrame = barrierStatusItem?.button?.window?.frame, abs(barrierFrame.maxY - screen.frame.maxY) <= 12 {
             excluded.append(cocoaToQuartz(barrierFrame))
         }
+        // On another display, Control Center may use our autosave name or bundle ID for a proxy.
+        let ownNames = Set([statusItem?.autosaveName, barrierStatusItem?.autosaveName, Bundle.main.bundleIdentifier].compactMap { $0 })
         return MenuBarOverflowPlanner.selectOverflowWindows(
             from: windows,
             displayBounds: displayQuartz,
             rightSafeZoneWidth: state.prefs.menuBarOverflowRightZonePt,
             ownPID: getpid(),
             excludedRects: excluded
-        )
+        ).filter { !ownNames.contains($0.windowTitle) && !MenuBarOverflowPlanner.isHideBarrierWindowTitle($0.windowTitle) }
     }
     /// Captures WindowServer window surfaces through SkyLight's CGS window-list image service.
     /// CGWindowList provides status-item metadata, while this API can capture known off-screen menu extras by window ID.
@@ -288,7 +289,7 @@ extension MenuBarOverflowController {
         for snapshots: [StatusBarWindowSnapshot],
         scale: CGFloat
     ) async -> [UInt32: CGImage] {
-        guard !snapshots.isEmpty else { return [:] }
+        guard !snapshots.isEmpty, !Task.isCancelled else { return [:] }
         var captured: [UInt32: CGImage] = [:]
         captured.reserveCapacity(snapshots.count)
         if SkyLightWindowCapture.isAvailable {
@@ -338,6 +339,7 @@ extension MenuBarOverflowController {
         }
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            guard !Task.isCancelled else { return [:] }
             var scByID: [UInt32: SCWindow] = [:]
             scByID.reserveCapacity(content.windows.count)
             for win in content.windows {
@@ -345,7 +347,8 @@ extension MenuBarOverflowController {
             }
             for snap in snapshots where snap.isOnscreen {
                 if Task.isCancelled { break }
-                guard let scWin = scByID[snap.windowID] else { continue }
+                guard let scWin = scByID[snap.windowID], scWin.owningApplication?.processID == snap.ownerPID,
+                      MenuBarOverflowPlanner.isValidOffscreenCaptureBounds(snap.bounds, scale: scale) else { continue }
                 let logicalSize = snap.bounds.size
                 let pxW = max(1, Int((logicalSize.width * scale).rounded()))
                 let pxH = max(1, Int((logicalSize.height * scale).rounded()))
@@ -403,9 +406,7 @@ extension MenuBarOverflowController {
             || lowerOwner.contains("systemuiserver")
             || lowerOwner.contains("windowserver")
         if !isSystemHost, let running = NSRunningApplication(processIdentifier: snap.ownerPID), let icon = running.icon {
-            let sized = icon.copy() as? NSImage ?? icon
-            sized.size = NSSize(width: 20, height: 20)
-            return (sized, nil)
+            return (icon, nil)
         }
         if lowerTitle.contains("wifi") || lowerTitle.contains("wi-fi") { return (nil, "wifi") }
         if lowerTitle.contains("bluetooth") { return (nil, "dot.radiowaves.left.and.right") }
@@ -458,6 +459,7 @@ extension MenuBarOverflowController {
             let appName = app.localizedName ?? bid
             let isControlCenter = bid.lowercased() == "com.apple.controlcenter"
             for child in children {
+                if Task.isCancelled { return [] }
                 AXElementHelpers.stampTimeout(child, 0.04)
                 guard AXElementHelpers.string(child, kAXRoleAttribute, timeout: 0.04) != kAXPopoverRole as String else {
                     continue

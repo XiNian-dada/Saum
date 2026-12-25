@@ -13,8 +13,8 @@ import SaumCore
 ///    barrier unfold when space allows, otherwise full yield) and trigger AX press or synthetic `CGEvent` click.
 extension MenuBarOverflowController {
     func track(menu: NSMenu, proxy: OverflowAXPathMenuActionProxy, for item: CapturedOverflowItem,
-               target: AXUIElement?, at destination: PanelAnchor) -> Bool {
-        guard let panel, panel.isVisible, let content = panel.contentView else { return false }
+               target: @autoclosure () -> AXUIElement?, at destination: PanelAnchor) -> Bool {
+        guard let panel, isShown, let content = panel.contentView else { return false }
         restoreForwardingReveal()
         inlineMenu = menu
         let origin = MenuBarOverflowPlanner.panelOrigin(at: destination.point, size: menu.size,
@@ -23,8 +23,9 @@ extension MenuBarOverflowController {
             y: (NSScreen.screens.first?.frame.maxY ?? panel.frame.maxY) - origin.y - 5))
         let presses = CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown)
         menu.popUp(positioning: nil, at: content.convert(shelfBottom, from: nil), in: content)
+        guard inlineMenu === menu else { return true }
         inlineMenu = nil
-        guard self.panel === panel, panel.isVisible else { return true }
+        guard self.panel === panel, isShown else { return true }
         if proxy.selectedPath == nil, !proxy.requestedNativeMenu,
            CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown) != presses,
            let event = NSApp.currentEvent, event.type == .leftMouseDown || event.type == .leftMouseUp,
@@ -36,13 +37,21 @@ extension MenuBarOverflowController {
             }
         }
         if proxy.requestedNativeMenu {
-            openOriginalMenu(for: item, target: target)
+            openOriginalMenu(for: item, target: target())
         } else if let path = proxy.selectedPath {
-            Task { @MainActor [weak self] in
-                let result = await Task.detached(priority: .userInitiated) {
-                    Self.performMirroredAction(pid: path.pid, path: path.indices)
-                }.value
-                guard let self else { return }
+            forwardingTask = Task { @MainActor [weak self, weak panel] in
+                guard !Task.isCancelled else { return }
+                let worker = Task.detached(priority: .userInitiated) {
+                    Self.performMirroredAction(path)
+                }
+                let result = await withTaskCancellationHandler {
+                    await worker.value
+                } onCancel: {
+                    worker.cancel()
+                }
+                guard let self, !Task.isCancelled else { return }
+                self.forwardingTask = nil
+                guard let panel, self.panel === panel, self.isShown else { return }
                 if result { self.close() }
                 else { self.showMenuFeedback("overflow.feedback.menu_action_failed", for: item) }
             }
@@ -63,10 +72,6 @@ extension MenuBarOverflowController {
     }
     func activateItem(_ item: CapturedOverflowItem, isRightClick: Bool, destination: PanelAnchor?) {
         guard isShown, inlineMenu == nil, forwardingTask == nil else { return }
-        nativeInterfaceWatchTask?.cancel()
-        nativeInterfaceWatchTask = nil
-        nativeInterfaceIsOpen = nil
-        resetIdleCountdown()
         cancelForwarding()
         forwardingFeedback = nil
         let windows = Self.scanRawStatusWindows()

@@ -13,6 +13,10 @@ extension MenuBarOverflowController {
         let panel = ensurePanel()
         let firstShow = !panel.isVisible
         updatePanelContent()
+        guard panel.contentViewController != nil else {
+            removePanel(panel)
+            return
+        }
         panel.ignoresMouseEvents = false
         if firstShow || reversingDismissal, let layer = panel.contentView?.layer {
             animatePanel(panel, layer: layer, showing: true, firstShow: firstShow)
@@ -24,7 +28,7 @@ extension MenuBarOverflowController {
     /// Transform the same live surface in both directions. Keep the NSPanel frame still
     /// so that native menu anchors, pointer tracking and the status item never jump.
     func animatePanel(_ panel: NSPanel, layer: CALayer, showing: Bool, firstShow: Bool = false,
-                              completion: (@MainActor () -> Void)? = nil) {
+                      completion: (@MainActor () -> Void)? = nil) {
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let scaleX: CGFloat = reduced ? 1 : 0.96
         let scaleY: CGFloat = reduced ? 1 : 0.94
@@ -43,40 +47,10 @@ extension MenuBarOverflowController {
         let startOpacity = firstShow ? Float(0) : current.opacity
         let endTransform = showing ? CATransform3DIdentity : folded
         let endOpacity: Float = showing ? 1 : 0
-
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = startOpacity
-        fade.toValue = endOpacity
-
-        let transition = CAAnimationGroup()
-        if reduced {
-            fade.duration = 0.15
-            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            transition.animations = [fade]
-            transition.duration = 0.15
-        } else if showing {
-            fade.duration = 0.14
-            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
-
-            let spring = CASpringAnimation(keyPath: "transform")
-            spring.fromValue = NSValue(caTransform3D: startTransform)
-            spring.toValue = NSValue(caTransform3D: endTransform)
-            spring.mass = 1.0
-            spring.stiffness = 380.0
-            spring.damping = 26.0
-            spring.initialVelocity = 0.0
-            spring.duration = spring.settlingDuration
-
-            transition.animations = [spring, fade]
-            transition.duration = max(spring.settlingDuration, fade.duration)
-        } else {
-            let move = CABasicAnimation(keyPath: "transform")
-            move.fromValue = NSValue(caTransform3D: startTransform)
-            move.toValue = NSValue(caTransform3D: endTransform)
-            transition.animations = [move, fade]
-            transition.duration = 0.18
-            transition.timingFunction = CAMediaTimingFunction(controlPoints: 0.36, 0.0, 0.78, 1.0)
-        }
+        let transition = SaumMotion.shelfVisibility(
+            showing: showing, reduced: reduced, startOpacity: startOpacity, endOpacity: endOpacity,
+            startTransform: startTransform, endTransform: endTransform
+        )
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -88,7 +62,55 @@ extension MenuBarOverflowController {
         layer.add(transition, forKey: "shelfVisibility")
         CATransaction.commit()
     }
+}
 
+private extension SaumMotion {
+    static func shelfVisibility(
+        showing: Bool, reduced: Bool, startOpacity: Float, endOpacity: Float,
+        startTransform: CATransform3D, endTransform: CATransform3D
+    ) -> CAAnimationGroup {
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = startOpacity
+        fade.toValue = endOpacity
+
+        let transition = CAAnimationGroup()
+        if reduced {
+            fade.duration = 0.15
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            transition.animations = [fade]
+            transition.duration = fade.duration
+        } else if showing {
+            fade.duration = 0.15
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+
+            let spring = CASpringAnimation(keyPath: "transform")
+            spring.fromValue = NSValue(caTransform3D: startTransform)
+            spring.toValue = NSValue(caTransform3D: endTransform)
+            spring.mass = 1.0
+            spring.stiffness = 380.0
+            spring.damping = 26.0
+            spring.initialVelocity = 0.0
+            spring.duration = spring.settlingDuration
+            // Play the complete spring within the panel transition instead of cutting off its last frames.
+            transition.duration = 0.28
+            spring.speed = Float(spring.duration / transition.duration)
+            transition.animations = [spring, fade]
+        } else {
+            let move = CABasicAnimation(keyPath: "transform")
+            move.fromValue = NSValue(caTransform3D: startTransform)
+            move.toValue = NSValue(caTransform3D: endTransform)
+            transition.duration = 0.18
+            move.duration = transition.duration
+            fade.duration = transition.duration
+            transition.animations = [move, fade]
+            transition.timingFunction = CAMediaTimingFunction(controlPoints: 0.36, 0.0, 0.78, 1.0)
+        }
+
+        return transition
+    }
+}
+
+extension MenuBarOverflowController {
     func ensurePanel() -> NSPanel {
         if let existing = panel {
             return existing
@@ -122,7 +144,12 @@ extension MenuBarOverflowController {
     }
 
     func updatePanelContent() {
-        guard let p = panel else { return }
+        guard let p = panel, dismissalID == nil, let screen = activeMenuBarScreen() else { return }
+        let visible = screen.visibleFrame
+        let safeTop = min(visible.maxY, screen.frame.maxY - screen.safeAreaInsets.top)
+        let widthLimit = min(760, visible.width - 20)
+        let heightLimit = min(widthLimit < 560 ? 220 : 170, safeTop - visible.minY - 4)
+        guard widthLimit > 0, heightLimit > 0 else { return }
         if let overflowPanel = p as? OverflowKeyboardPanel {
             overflowPanel.barTitle = state.t("settings.section.shelf")
         }
@@ -153,7 +180,6 @@ extension MenuBarOverflowController {
                     )
                 } ?? []
                 let displayBounds = screen.map { self.cocoaToQuartz($0.frame) } ?? .zero
-                self.cancelForwarding()
                 self.close()
                 self.onRequestYieldSpace?(true, true)
                 if self.state.prefs.menuBarLayoutStyle == .cleanMinimal {
@@ -161,8 +187,11 @@ extension MenuBarOverflowController {
                 }
             },
             onRefresh: { [weak self] in
-                guard let self else { return }
+                guard let self, self.isShown else { return }
                 self.forwardingFeedback = nil
+                self.refreshPermissionAndScreenInfo(reloadVisibleShelf: false)
+                self.isLoading = self.capturedItems.isEmpty
+                self.updatePanelContent()
                 self.reloadItems(force: true)
             },
             onOpenSettings: { [weak self] in
@@ -171,7 +200,8 @@ extension MenuBarOverflowController {
                 self.onOpenOverflowSettings?()
             },
             onRequestScreenRecording: { [weak self] in self?.requestScreenRecordingPermission() },
-            onRequestAccessibility: { [weak self] in self?.requestAccessibilityPermission() }
+            onRequestAccessibility: { [weak self] in self?.requestAccessibilityPermission() },
+            maximumPanelWidth: widthLimit
         )
 
         let hosting: NSHostingController<OverflowShelfPanelView>
@@ -184,12 +214,9 @@ extension MenuBarOverflowController {
             p.contentViewController = hosting
             hosting.view.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: p, userInfo: nil))
         }
-        p.recalculateKeyViewLoop()
         let fitting = hosting.view.fittingSize
-        guard let screen = activeMenuBarScreen() else { return }
-        let visible = screen.visibleFrame
-        let size = NSSize(width: min(max(ceil(fitting.width), 200), min(760, visible.width - 20)),
-                          height: min(max(ceil(fitting.height), 36), 170))
+        let size = NSSize(width: min(max(ceil(fitting.width), 200), widthLimit),
+                          height: min(max(ceil(fitting.height), 36), heightLimit))
         let mouse = NSEvent.mouseLocation
 
         // Anchor horizontally under the cursor when invoked along the menu bar (matching Bartender 6 feel),
@@ -199,7 +226,7 @@ extension MenuBarOverflowController {
             anchorMidX = shelfAnchorX
         } else if screen.frame.contains(mouse) && mouse.y >= visible.maxY - 12 {
             anchorMidX = mouse.x
-        } else if let anchorFrame = statusItem?.button?.window?.frame {
+        } else if let anchorFrame = statusItem?.button?.window?.frame, screen.frame.intersects(anchorFrame) {
             anchorMidX = anchorFrame.midX
         } else {
             anchorMidX = visible.maxX - size.width * 0.5 - 12
@@ -208,7 +235,7 @@ extension MenuBarOverflowController {
         shelfAnchorX = anchorMidX
         let desiredX = anchorMidX - size.width * 0.5
         let clampedX = min(max(desiredX, visible.minX + 10), visible.maxX - size.width - 10)
-        let topY = visible.maxY - size.height - 4
+        let topY = safeTop - size.height - 4
         // Commit the final top-anchored frame in one WindowServer update. An
         // intermediate content resize would move the bottom-attached panel first.
         let frame = NSRect(origin: NSPoint(x: clampedX, y: topY), size: size)
@@ -216,6 +243,7 @@ extension MenuBarOverflowController {
             p.setFrame(frame, display: true, animate: false)
             resetIdleCountdown()
         }
+        p.recalculateKeyViewLoop()
     }
 
 }

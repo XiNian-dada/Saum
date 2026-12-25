@@ -27,15 +27,16 @@ struct CapturedOverflowItem: Identifiable {
 /// Bartender-style overflow shelf (`NSPanel`), and Accessibility / CGEvent click forwarding.
 ///
 /// Module Map:
-/// - `MenuBarOverflowController.swift`: State, permissions, `ScreenCaptureKit` icon capture, and panel lifecycle.
-/// - `+Presentation.swift`: Shelf positioning, SwiftUI hosting setup, dismissal monitors, and 12s idle cache trim.
+/// - `MenuBarOverflowController.swift`: State, permissions, panel lifecycle and native interface watches.
+/// - `+Scanning.swift`: Window discovery, icon capture and AX owner matching.
+/// - `+Presentation.swift` and `+Dismissal.swift`: Placement, hosting, transitions and dismissal monitors.
 /// - `+Activation.swift` & `MenuBarOverflowMenus.swift`: Mirrored AX menu construction, native menu-bar reveal
 ///   (`ForwardingReveal.barrier` vs `.full`), and post-click restoration once native popovers/menus close.
 /// - `MenuBarOverflowAXMirror.swift`: Bounded-deadline Accessibility hierarchy traversal (`AXElementHelpers`).
 ///
 /// Troubleshooting:
 /// - Third-party icon click fails or hangs: check `MenuBarOverflowMenus.swift` (`activateItem`) and AX timeout
-///   stamps (80ms–250ms); unresponsive target apps fall back to brief barrier unfold + synthetic click.
+///   stamps (80ms–250ms). Unresponsive target apps fall back to a brief barrier unfold and synthetic click.
 @MainActor
 final class MenuBarOverflowController {
     static let shelfSurfaceInset: CGFloat = 4
@@ -110,14 +111,25 @@ final class MenuBarOverflowController {
         AXIsProcessTrusted()
     }
 
-    func refreshPermissionAndScreenInfo() {
+    func refreshPermissionAndScreenInfo(reloadVisibleShelf: Bool = true) {
         let screenRec = Self.hasScreenRecordingPermission
         let ax = Self.hasAccessibilityPermission
+        let permissionsChanged = state.hasScreenRecordingPermission != screenRec || state.hasAccessibilityPermission != ax
         if state.hasScreenRecordingPermission != screenRec {
             state.hasScreenRecordingPermission = screenRec
         }
         if state.hasAccessibilityPermission != ax {
             state.hasAccessibilityPermission = ax
+        }
+        if permissionsChanged || capturedItems.contains(where: { (!screenRec && $0.image != nil) || (!ax && $0.axMenuBarItem != nil) }) {
+            activeLoadTask?.cancel()
+            activeLoadTask = nil
+            clearShelfSnapshots()
+            if reloadVisibleShelf, isShown {
+                isLoading = true
+                updatePanelContent()
+                reloadItems(force: true)
+            }
         }
 
         if let screen = activeMenuBarScreen() {
@@ -184,30 +196,32 @@ final class MenuBarOverflowController {
 
     func show(takingKeyboardFocus: Bool = false, asSettingsPreview: Bool = false) {
         AXElementHelpers.ensureSystemWideTimeout()
+        yieldVisibilityTask?.cancel()
+        yieldVisibilityTask = nil
+        cancelForwarding()
         idleReclaimTask?.cancel()
         idleReclaimTask = nil
         statusItem?.button?.highlight(true)
         let wasClosing = dismissalID != nil
         dismissalID = nil
-        cancelForwarding()
-        nativeInterfaceIsOpen = nil
         inlineMenu?.cancelTracking()
+        inlineMenu = nil
         if panel == nil {
-            shelfScreenID = activeMenuBarScreen()?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+            let mouse = NSEvent.mouseLocation
+            let clickedScreen = takingKeyboardFocus || asSettingsPreview ? nil : NSScreen.screens.first { screen in
+                screen.frame.contains(mouse) && mouse.y >= screen.frame.maxY - max(screen.safeAreaInsets.top, NSStatusBar.system.thickness)
+            }
+            let screen = clickedScreen ?? activeMenuBarScreen()
+            shelfScreenID = screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
             shelfAnchorX = nil
             closeButtonFrame = .zero
         }
         isSettingsPreview = asSettingsPreview
         forwardingFeedback = nil
-        refreshPermissionAndScreenInfo()
-        if !state.hasScreenRecordingPermission && capturedItems.contains(where: { $0.image != nil })
-            || !state.hasAccessibilityPermission && capturedItems.contains(where: { $0.axMenuBarItem != nil }) {
-            capturedItems = []
-            lastRawSnapshots = []
-            lastScan = nil
-        }
+        refreshPermissionAndScreenInfo(reloadVisibleShelf: false)
         isLoading = capturedItems.isEmpty
         presentOrUpdatePanel(reversingDismissal: wasClosing)
+        guard panel != nil else { return }
         if takingKeyboardFocus { panel?.makeKey() }
         reloadItems()
         resetIdleCountdown()
@@ -239,19 +253,14 @@ final class MenuBarOverflowController {
 
     func rememberNativeWindow(_ id: CGWindowID, pid: pid_t) {
         if Self.normalAppWindowIDs(for: pid).contains(id) {
-            nativeInterfaceWatchTask?.cancel()
-            nativeInterfaceWatchTask = nil
+            cancelNativeInterfaceWatch()
             nativeInterfaceIsOpen = nil
             if !isSettingsPreview, forwardingReveal == nil {
                 close()
             }
             return
         }
-        // optionIncludingWindow can query a known popup even when it is outside the ordinary on-screen list.
-        let isOpen: () -> Bool = {
-            guard let window = (CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]])?.first else { return false }
-            return window[kCGWindowOwnerPID as String] as? Int32 == pid && window[kCGWindowIsOnscreen as String] as? Bool == true
-        }
+        let isOpen: () -> Bool = { Self.isWindowOnScreen(id, ownerPID: pid) }
         nativeInterfaceIsOpen = isOpen
         startNativeInterfaceCompletionWatch(ownerPID: pid, isOpen: isOpen)
     }
@@ -259,12 +268,18 @@ final class MenuBarOverflowController {
     func startNativeInterfaceCompletionWatch(ownerPID: pid_t, isOpen: @escaping () -> Bool) {
         guard isShown && !isSettingsPreview else { return }
         let initialMouseDownCount = CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown)
-        Task { @MainActor [weak self] in
-            guard let self else { return }
+        // A handoff can install a reveal-restoring watch while this baseline is in flight.
+        cancelNativeInterfaceWatch()
+        let generation = nativeInterfaceWatchGeneration
+        nativeInterfaceWatchTask = Task { @MainActor [weak self] in
+            guard !Task.isCancelled else { return }
             let baselineNormalWindows = await Task.detached(priority: .utility) {
                 Self.normalAppWindowIDs(for: ownerPID)
             }.value
+            guard let self, !Task.isCancelled, self.nativeInterfaceWatchGeneration == generation else { return }
+            self.nativeInterfaceWatchTask = nil
             guard self.isShown, !self.isSettingsPreview else { return }
+            var openedNormal = false
             self.watchNativeInterface(
                 deadline: ContinuousClock.now.advanced(by: .seconds(60)),
                 interval: { _ in .milliseconds(250) },
@@ -273,47 +288,58 @@ final class MenuBarOverflowController {
                     let currentWindows = await Task.detached(priority: .utility) {
                         Self.normalAppWindowIDs(for: ownerPID)
                     }.value
-                    let openedNormal = !currentWindows.subtracting(baselineNormalWindows).isEmpty
-                    return isOpen() && !openedNormal
+                    guard !Task.isCancelled, self.isShown else { return false }
+                    openedNormal = !currentWindows.isSubset(of: baselineNormalWindows)
+                    return !openedNormal && isOpen()
                 },
                 didClose: { [weak self] in
                     guard let self, self.isShown else { return }
-                    self.nativeInterfaceIsOpen = nil
-                    let currentWindows = await Task.detached(priority: .utility) {
-                        Self.normalAppWindowIDs(for: ownerPID)
-                    }.value
                     self.finishNativeInterfaceWatch(
-                        openedNormalWindow: !currentWindows.subtracting(baselineNormalWindows).isEmpty,
+                        openedNormalWindow: openedNormal,
                         initialMouseDownCount: initialMouseDownCount
                     )
                 },
-                didExpire: {}
+                didExpire: { [weak self] in
+                    guard let self, self.isShown else { return }
+                    // Stop polling, but keep protecting a long-lived popup until the next dismissal or idle check.
+                    self.nativeInterfaceIsOpen = isOpen
+                    self.resetIdleCountdown()
+                }
             )
         }
+    }
+
+    func cancelNativeInterfaceWatch() {
+        nativeInterfaceWatchGeneration &+= 1
+        nativeInterfaceWatchTask?.cancel()
+        nativeInterfaceWatchTask = nil
     }
 
     func watchNativeInterface(
         deadline: ContinuousClock.Instant,
         interval: @escaping (ContinuousClock.Instant) -> Duration,
         isOpen: @escaping @MainActor () async -> Bool,
-        didClose: @escaping @MainActor () async -> Void,
+        didClose: @escaping @MainActor () -> Void,
         didExpire: @escaping @MainActor () -> Void
     ) {
-        nativeInterfaceWatchTask?.cancel()
-        nativeInterfaceWatchGeneration &+= 1
+        cancelNativeInterfaceWatch()
         let generation = nativeInterfaceWatchGeneration
         nativeInterfaceWatchTask = Task { @MainActor [weak self] in
             while !Task.isCancelled, ContinuousClock.now < deadline {
                 try? await Task.sleep(for: interval(ContinuousClock.now))
                 guard !Task.isCancelled, let self, self.nativeInterfaceWatchGeneration == generation else { return }
-                if !(await isOpen()) {
+                let stillOpen = await isOpen()
+                guard !Task.isCancelled, self.nativeInterfaceWatchGeneration == generation else { return }
+                if !stillOpen {
                     self.nativeInterfaceWatchTask = nil
-                    await didClose()
+                    self.nativeInterfaceIsOpen = nil
+                    didClose()
                     return
                 }
             }
             guard !Task.isCancelled, let self, self.nativeInterfaceWatchGeneration == generation else { return }
             self.nativeInterfaceWatchTask = nil
+            self.nativeInterfaceIsOpen = nil
             didExpire()
         }
     }
@@ -357,45 +383,30 @@ final class MenuBarOverflowController {
     }
 
     func close(animated: Bool = true) {
-        removeDismissalMonitors()
-        guard let panel, !animated || dismissalID == nil else { return }
-        let id = UUID()
-        dismissalID = id
+        // A native handoff may already have removed the shelf while the menu bar is still revealed.
         cancelForwarding()
-        nativeInterfaceWatchTask?.cancel()
-        nativeInterfaceWatchTask = nil
-        inlineMenu?.cancelTracking()
-        idleTask?.cancel()
-        idleTask = nil
-        nativeInterfaceIsOpen = nil
-        activeLoadTask?.cancel()
-        activeLoadTask = nil
-
-        guard animated, panel.isVisible, let layer = panel.contentView?.layer else {
-            removePanel(panel)
-            return
-        }
-        panel.ignoresMouseEvents = true
-        animatePanel(panel, layer: layer, showing: false) { [weak self, weak panel] in
-            guard let self, let panel, self.panel === panel, self.dismissalID == id else { return }
-            self.removePanel(panel)
-        }
+        dismissPanel(animated: animated)
     }
 
     /// Fades out and removes the overflow shelf without cancelling an active top-bar reveal or
     /// native-interface close watcher (used when handing off to a top-bar-anchored native menu).
     func dismissShelfForNativeReveal() {
         guard !isSettingsPreview else { return }
+        dismissPanel(animated: true)
+    }
+
+    private func dismissPanel(animated: Bool) {
         removeDismissalMonitors()
-        guard let panel, dismissalID == nil else { return }
-        let id = UUID()
-        dismissalID = id
-        inlineMenu?.cancelTracking()
         idleTask?.cancel()
         idleTask = nil
         activeLoadTask?.cancel()
         activeLoadTask = nil
-        guard panel.isVisible, let layer = panel.contentView?.layer else {
+        guard let panel, !animated || dismissalID == nil else { return }
+        let id = UUID()
+        dismissalID = id
+        inlineMenu?.cancelTracking()
+        inlineMenu = nil
+        guard animated, panel.isVisible, let layer = panel.contentView?.layer else {
             removePanel(panel)
             return
         }
@@ -413,8 +424,23 @@ final class MenuBarOverflowController {
         panel.contentViewController = nil
         self.panel = nil
         shelfScreenID = nil
+        shelfAnchorX = nil
+        closeButtonFrame = .zero
+        panelNeedsContentUpdate = false
+        forwardingFeedback = nil
         dismissalID = nil
+        // Keep the live content through an interrupted exit, then drop all captured surfaces and AX items.
+        clearShelfSnapshots()
         scheduleIdleResourceReclaim()
+    }
+
+    func clearShelfSnapshots() {
+        capturedItems.removeAll(keepingCapacity: false)
+        lastRawSnapshots.removeAll(keepingCapacity: false)
+        lastScan = nil
+        lastScanScale = nil
+        lastScanAppearance = nil
+        isLoading = false
     }
 
     func scheduleIdleResourceReclaim() {
@@ -432,12 +458,10 @@ final class MenuBarOverflowController {
         guard panel == nil, forwardingReveal == nil else { return }
         yieldVisibilityTask?.cancel()
         yieldVisibilityTask = nil
-        nativeInterfaceWatchTask?.cancel()
-        nativeInterfaceWatchTask = nil
+        cancelNativeInterfaceWatch()
+        nativeInterfaceIsOpen = nil
         requiresVisibleIcon.removeAll()
-        capturedItems.removeAll(keepingCapacity: false)
-        lastRawSnapshots.removeAll(keepingCapacity: false)
-        lastScan = nil
+        clearShelfSnapshots()
     }
 
     func tearDown() {
@@ -446,18 +470,19 @@ final class MenuBarOverflowController {
     }
 
     /// Confirms that items displaced by Clean Minimal's wide barrier really return after a yield.
-    /// Control Center reorders status items asynchronously; if its first layout pass leaves them off-screen,
+    /// Control Center reorders status items asynchronously. If its first layout pass leaves them off-screen,
     /// remove the residual 20pt divider width and give it another bounded chance to settle.
     func verifyNativeItemsAfterYield(
         expected: [StatusBarWindowSnapshot],
         displayBounds: CGRect
     ) {
         yieldVisibilityTask?.cancel()
+        yieldVisibilityTask = nil
         guard !expected.isEmpty else { return }
         yieldVisibilityTask = Task { [weak self, weak barrierStatusItem] in
-            guard let self else { return }
+            defer { if !Task.isCancelled { self?.yieldVisibilityTask = nil } }
             try? await Task.sleep(for: .milliseconds(600))
-            guard !Task.isCancelled, self.state.isYieldingMenuBarSpace else { return }
+            guard !Task.isCancelled, let self, self.state.isYieldingMenuBarSpace else { return }
 
             let live = Self.scanRawStatusWindows()
             let missing = MenuBarOverflowPlanner.unrevealedStatusItemIDs(
@@ -467,7 +492,7 @@ final class MenuBarOverflowController {
                   let barrierStatusItem else { return }
 
             // `20pt` still reserves space in the tightly packed clean layout. A zero-length divider
-            // during the temporary yield forces a full Control Center reflow; SaumApp restores its
+            // during the temporary yield forces a full Control Center reflow. SaumApp restores its
             // configured barrier length when the yield state returns to false.
             barrierStatusItem.length = 0
             barrierStatusItem.button?.image = nil

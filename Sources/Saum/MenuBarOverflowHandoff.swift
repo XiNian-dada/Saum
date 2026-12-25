@@ -122,9 +122,8 @@ extension MenuBarOverflowController {
                             return
                         } else if !loggedUnmatched {
                             loggedUnmatched = true
-                            let panelCount = Self.statusPanels(of: pid).count
                             overflowHandoffLog.debug(
-                                "movableStatusPanel nil pid=\(pid, privacy: .public) frame=\(Self.formatRect(frame), privacy: .public) statusPanels=\(panelCount, privacy: .public)"
+                                "movableStatusPanel nil pid=\(pid, privacy: .public) frame=\(Self.formatRect(frame), privacy: .public)"
                             )
                         }
                     }
@@ -181,36 +180,36 @@ extension MenuBarOverflowController {
     }
 
     private static func movableStatusPanel(of pid: pid_t, matching frame: CGRect) -> AXUIElement? {
-        let panels = statusPanels(of: pid).filter { window in
+        // Compare all three match rules against the same sample while the owner animates.
+        let panels: [(window: AXUIElement, rect: CGRect)] = statusPanels(of: pid).compactMap { window in
             AXElementHelpers.stampTimeout(window, 0.08)
             var settable = DarwinBoolean(false)
-            return AXUIElementIsAttributeSettable(window, kAXPositionAttribute as CFString, &settable) == .success
-                && settable.boolValue
+            guard AXUIElementIsAttributeSettable(window, kAXPositionAttribute as CFString, &settable) == .success,
+                  settable.boolValue, let rect = axRect(of: window) else { return nil }
+            return (window, rect)
         }
-        let exact = panels.filter { window in
-            guard let rect = axRect(of: window) else { return false }
-            return abs(rect.minX - frame.minX) <= 2 && abs(rect.minY - frame.minY) <= 2
+        let exact = panels.filter { _, rect in
+            abs(rect.minX - frame.minX) <= 2 && abs(rect.minY - frame.minY) <= 2
                 && abs(rect.width - frame.width) <= 2 && abs(rect.height - frame.height) <= 2
         }
-        if exact.count == 1 { return exact.first }
-        let similarSize = panels.filter { window in
-            guard let rect = axRect(of: window) else { return false }
-            return abs(rect.width - frame.width) <= 48 && abs(rect.height - frame.height) <= 48
+        if exact.count == 1 { return exact.first?.window }
+        let similarSize = panels.filter { _, rect in
+            abs(rect.width - frame.width) <= 48 && abs(rect.height - frame.height) <= 48
         }
-        if similarSize.count == 1 { return similarSize.first }
-        let sameOrigin = panels.filter { window in
-            guard let rect = axRect(of: window) else { return false }
-            return abs(rect.minX - frame.minX) <= 16 && abs(rect.minY - frame.minY) <= 16
+        if similarSize.count == 1 { return similarSize.first?.window }
+        let sameOrigin = panels.filter { _, rect in
+            abs(rect.minX - frame.minX) <= 16 && abs(rect.minY - frame.minY) <= 16
         }
-        return sameOrigin.count == 1 ? sameOrigin.first : nil
+        return sameOrigin.count == 1 ? sameOrigin.first?.window : nil
     }
 
     /// optionIncludingWindow asks WindowServer about this known popup even if it is not on-screen.
-    private static func isWindowOnScreen(_ windowID: CGWindowID, ownerPID: pid_t) -> Bool {
+    static func isWindowOnScreen(_ windowID: CGWindowID, ownerPID: pid_t) -> Bool {
         guard let win = (CGWindowListCopyWindowInfo(.optionIncludingWindow, windowID) as? [[String: Any]])?.first else {
             return false
         }
-        return (win[kCGWindowOwnerPID as String] as? Int32) == ownerPID
+        return (win[kCGWindowNumber as String] as? UInt32) == windowID
+            && (win[kCGWindowOwnerPID as String] as? Int32) == ownerPID
             && (win[kCGWindowIsOnscreen as String] as? Bool) == true
     }
 
@@ -227,7 +226,6 @@ extension MenuBarOverflowController {
             isOpen: { Self.isWindowOnScreen(windowID, ownerPID: ownerPID) },
             didClose: { [weak self] in
                 guard let self, self.forwardingReveal != nil else { return }
-                self.nativeInterfaceIsOpen = nil
                 self.restoreForwardingReveal()
                 let currentNormalWindows = Set(Self.normalAppWindowIDs(for: ownerPID))
                 let openedNormal = !currentNormalWindows.subtracting(baselineNormalWindows).isEmpty

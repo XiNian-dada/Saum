@@ -127,7 +127,7 @@ import SaumCore
             let bulb = CGRect(x: 2.65, y: 1.4, width: 7, height: 7)
             rounded(4.4, 5, 3.5, 10.85, radius: 1.75, stroke: true)
             ctx.fillEllipse(in: bulb)
-            rounded(5.3, 5, 1.7, 9.6 * fraction, radius: 0.85)
+            rounded(5.3, 8.3, 1.7, 6.3 * fraction, radius: 0.85)
             for i in 0..<3 {
                 let y = 7.4 + CGFloat(i) * 3.6
                 line(CGPoint(x: 10.65, y: y), CGPoint(x: i == 1 ? 12.65 : 14.65, y: y))
