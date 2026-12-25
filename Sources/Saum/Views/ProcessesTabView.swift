@@ -17,6 +17,7 @@ struct ProcessesTabView: View {
     @State private var keyboardPID: Int32?
     @State private var listHovered = false
     @State private var isMenuTracking = false
+    @State private var menuTrackingGeneration: UInt64 = 0
     @State private var pendingSearchFocus = false
     @State private var processPendingTermination: PendingProcessTermination?
 
@@ -48,6 +49,7 @@ struct ProcessesTabView: View {
             ProcessTabActivityBridge(
                 state: state,
                 isMenuTracking: $isMenuTracking,
+                menuTrackingGeneration: $menuTrackingGeneration,
                 pendingSearchFocus: $pendingSearchFocus,
                 onFocusSearch: focusSearch,
                 onConsumePendingFocus: consumePendingSearchFocusIfNeeded,
@@ -61,7 +63,16 @@ struct ProcessesTabView: View {
         }
         .onDisappear { endNavigation() }
         .onChange(of: listFocused) { _, focused in
-            if !focused { keyboardPID = nil }
+            if !focused {
+                keyboardPID = nil
+            } else if isActive, keyboardPID == nil {
+                // Tab enters the list directly, without the search field's down-arrow selection.
+                if let first = state.derivedProcessDisplay.rows.first {
+                    select(first.id)
+                    return
+                }
+                focusSearch()
+            }
             state.setProcessListHovered(shouldFreezeOrder)
         }
         .onChange(of: processPendingTermination != nil) { _, _ in
@@ -86,6 +97,7 @@ struct ProcessesTabView: View {
         searchFocused = false
         listFocused = false
         listHovered = false
+        menuTrackingGeneration &+= 1
         isMenuTracking = false
         pendingSearchFocus = false
         keyboardPID = nil
@@ -169,6 +181,7 @@ struct ProcessesTabView: View {
 private struct ProcessTabActivityBridge: View {
     let state: AppState
     @Binding var isMenuTracking: Bool
+    @Binding var menuTrackingGeneration: UInt64
     @Binding var pendingSearchFocus: Bool
     let onFocusSearch: () -> Void
     let onConsumePendingFocus: () -> Void
@@ -198,13 +211,17 @@ private struct ProcessTabActivityBridge: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
                 guard isActive else { return }
+                menuTrackingGeneration &+= 1
                 isMenuTracking = true
                 onUpdateHoverFreeze()
             }
             .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
-                guard isMenuTracking else { return }
+                guard isActive, isMenuTracking else { return }
+                menuTrackingGeneration &+= 1
+                let generation = menuTrackingGeneration
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(40))
+                    guard !Task.isCancelled, isActive, isMenuTracking, generation == menuTrackingGeneration else { return }
                     isMenuTracking = false
                     onUpdateHoverFreeze()
                 }
@@ -382,10 +399,25 @@ enum PendingProcessTermination: Identifiable {
     case graceful(SystemActions.ProcessTerminationTarget)
     case forceKill(SystemActions.ProcessTerminationTarget)
 
+    var pid: Int32 {
+        switch self {
+        case .graceful(let target), .forceKill(let target): return target.pid
+        }
+    }
+
     var id: String {
         switch self {
         case .graceful(let t): return "graceful-\(t.pid)"
         case .forceKill(let t): return "force-\(t.pid)"
+        }
+    }
+
+    @MainActor
+    func canConfirm(in state: AppState) -> Bool {
+        guard !state.terminatingPIDs.contains(pid) else { return false }
+        switch self {
+        case .graceful: return state.forceKillEligibleTargetsByPID[pid] == nil
+        case .forceKill(let target): return state.forceKillEligibleTargetsByPID[pid] == target
         }
     }
 
@@ -426,12 +458,14 @@ extension View {
             presenting: pending.wrappedValue
         ) { item in
             Button(item.actionLabel(state: state), role: .destructive) {
+                defer { pending.wrappedValue = nil }
+                guard item.canConfirm(in: state) else { return }
                 switch item {
                 case .graceful(let target): state.terminateProcess(target)
                 case .forceKill(let target): state.forceTerminateProcess(target)
                 }
-                pending.wrappedValue = nil
             }
+            .disabled(!item.canConfirm(in: state))
             Button(state.t("common.cancel"), role: .cancel) { pending.wrappedValue = nil }
         } message: { item in
             Text(item.message(state: state))

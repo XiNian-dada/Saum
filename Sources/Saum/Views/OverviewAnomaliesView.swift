@@ -1,6 +1,11 @@
 import SwiftUI
 import SaumCore
 
+private func uniqueSuppressedAnomalies(_ anomalies: [Anomaly]) -> [Anomaly] {
+    var seen = Set<String>()
+    return anomalies.filter { seen.insert($0.muteKey).inserted }
+}
+
 struct OverviewAnomaliesSection: View {
     let state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -44,9 +49,10 @@ struct OverviewAnomaliesSection: View {
             let currentUser = NSUserName()
             let additionalAnomalies = state.anomalies.filter { $0.id != primaryAnomaly.id }
             let hasAdditionalAnomalies = !additionalAnomalies.isEmpty
+            let suppressed = uniqueSuppressedAnomalies(state.suppressedAnomalies)
             SurfaceCard(padding: SaumSpace.list) {
                 VStack(alignment: .leading, spacing: 6) {
-                    if !state.suppressedAnomalies.isEmpty {
+                    if !suppressed.isEmpty {
                         HStack(spacing: 6) {
                             Text(state.t("overview.alerts"))
                                 .font(.subheadline.weight(.semibold))
@@ -66,7 +72,7 @@ struct OverviewAnomaliesSection: View {
                                     showSuppressed.toggle()
                                 }
                             } label: {
-                                Text(state.f("alerts.muted_badge_fmt", state.suppressedAnomalies.count))
+                                Text(state.f("alerts.muted_badge_fmt", suppressed.count))
                                     .font(.caption.weight(.medium))
                                     .monospacedDigit()
                                     .foregroundStyle(Color.readableSecondary)
@@ -110,11 +116,11 @@ struct OverviewAnomaliesSection: View {
                         }
                     }
 
-                    if showSuppressed && !state.suppressedAnomalies.isEmpty {
+                    if showSuppressed && !suppressed.isEmpty {
                         Divider()
                             .padding(.top, 2)
 
-                        SuppressedAnomaliesList(state: state)
+                        SuppressedAnomaliesList(state: state, listed: suppressed)
                     }
                 }
             }
@@ -354,12 +360,18 @@ struct OverviewAnomaliesSection: View {
 
     @ViewBuilder
     private func terminationButton(pid: Int32, name: String) -> some View {
-        if let forceTarget = state.forceKillEligibleTargetsByPID[pid] {
+        if state.terminatingPIDs.contains(pid) {
+            Button(state.t("processes.quitting")) {}
+                .disabled(true)
+        } else if let forceTarget = state.forceKillEligibleTargetsByPID[pid] {
             Button(state.t("alerts.action.force_quit"), role: .destructive) {
+                guard pendingTerminate == nil, !state.terminatingPIDs.contains(pid),
+                      state.forceKillEligibleTargetsByPID[pid] == forceTarget else { return }
                 pendingTerminate = .forceKill(forceTarget)
             }
         } else {
             Button(state.t("alerts.action.terminate"), role: .destructive) {
+                guard pendingTerminate == nil, !state.terminatingPIDs.contains(pid) else { return }
                 if let target = state.prepareProcessTermination(pid: pid, name: name) {
                     pendingTerminate = .graceful(target)
                 }
@@ -413,6 +425,7 @@ struct OverviewSuppressedFooter: View {
     @State private var isExpanded = false
 
     var body: some View {
+        let suppressed = uniqueSuppressedAnomalies(state.suppressedAnomalies)
         SurfaceCard(padding: SaumSpace.list) {
             VStack(alignment: .leading, spacing: 8) {
                 Button {
@@ -424,7 +437,7 @@ struct OverviewSuppressedFooter: View {
                         Image(systemName: "bell.slash")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(Color.readableSecondary)
-                        Text(state.f("alerts.suppressed_footer_fmt", state.suppressedAnomalies.count))
+                        Text(state.f("alerts.suppressed_footer_fmt", suppressed.count))
                             .font(.callout.weight(.medium))
                             .foregroundStyle(Color.readableSecondary)
                             .monospacedDigit()
@@ -443,7 +456,7 @@ struct OverviewSuppressedFooter: View {
                 .accessibilityValue(state.t(isExpanded ? "common.expanded" : "common.collapsed"))
 
                 if isExpanded {
-                    SuppressedAnomaliesList(state: state)
+                    SuppressedAnomaliesList(state: state, listed: suppressed)
                         .transition(reduceMotion ? .opacity : .appleReveal)
                 }
             }
@@ -451,16 +464,23 @@ struct OverviewSuppressedFooter: View {
     }
 }
 
-struct SuppressedAnomaliesList: View {
+private struct SuppressedAnomaliesList: View {
     let state: AppState
+    let listed: [Anomaly]
 
-    var deduplicatedSuppressed: [Anomaly] {
+    private var duplicateLogNames: Set<String> {
         var seen = Set<String>()
-        return state.suppressedAnomalies.filter { seen.insert($0.muteKey).inserted }
+        var duplicates = Set<String>()
+        for anomaly in listed {
+            if case .largeLog(_, let name) = anomaly.target, !seen.insert(name).inserted {
+                duplicates.insert(name)
+            }
+        }
+        return duplicates
     }
 
     var body: some View {
-        let listed = deduplicatedSuppressed
+        let duplicateNames = duplicateLogNames
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(state.t("alerts.suppressed_header"))
@@ -477,7 +497,7 @@ struct SuppressedAnomaliesList: View {
                 }
             }
 
-            ForEach(listed) { anomaly in
+            ForEach(listed, id: \.muteKey) { anomaly in
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(anomaly.title)
@@ -485,6 +505,14 @@ struct SuppressedAnomaliesList: View {
                             .foregroundStyle(Color.readableSecondary)
                             .monospacedDigit()
                             .lineLimit(1)
+                            .truncationMode(.middle)
+                        if case .largeLog(let path, let name) = anomaly.target, duplicateNames.contains(name) {
+                            let directory = (path as NSString).deletingLastPathComponent
+                            Text(verbatim: (directory as NSString).abbreviatingWithTildeInPath)
+                                .font(.caption)
+                                .foregroundStyle(Color.readableSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         let appKey = AnomalyEngine.portAppMuteKey(forPortMuteKey: anomaly.muteKey)
                         if let appKey, state.isMuteKeySuppressed(appKey) {
                             Text(state.t("alerts.restore_app_scope"))
@@ -518,6 +546,7 @@ struct SuppressedAnomaliesList: View {
                         state.restoreListedAlerts([anomaly.muteKey])
                     }
                     .compactPillButton(.neutral)
+                    .fixedSize()
                 }
                 .padding(.vertical, 3)
             }

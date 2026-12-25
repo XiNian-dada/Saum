@@ -69,6 +69,7 @@ struct ProcessRowLabels: Equatable, Sendable {
 /// Troubleshooting: Verify the equality fields and stable PID before diagnosing stale labels or badges.
 struct ProcessRowCell: View, Equatable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
     let row: DerivedProcessRow
     let isTreeMode: Bool
     let inspectedEntry: ProcessEntry?
@@ -111,7 +112,8 @@ struct ProcessRowCell: View, Equatable {
                     state: state,
                     processPendingTermination: $processPendingTermination
                 )
-                .padding(.leading, isTreeMode ? CGFloat(min(row.depth, 5) * 14 + 26) : 0)
+                // Keep the inspector readable even for deeply nested processes.
+                .padding(.leading, isTreeMode ? 26 : 0)
                 .padding(.vertical, 2)
                 .transition(reduceMotion ? .opacity : .appleReveal)
             }
@@ -163,7 +165,7 @@ struct ProcessRowCell: View, Equatable {
                                 Text(hotBadge)
                                     .font(.caption.weight(.semibold))
                                     .monospacedDigit()
-                                    .foregroundStyle(SaumPalette.warning)
+                                    .foregroundStyle(contrast == .increased ? Color.primary : SaumPalette.warning)
                                     .lineLimit(1)
                                     .fixedSize()
                             }
@@ -198,7 +200,7 @@ struct ProcessRowCell: View, Equatable {
                         Text(row.cpuText)
                             .font(.callout.weight(.semibold))
                             .monospacedDigit()
-                            .foregroundStyle(row.isHighCPU ? SaumPalette.warning : .primary)
+                            .foregroundStyle(row.isHighCPU && contrast != .increased ? SaumPalette.warning : .primary)
                             .frame(width: 54, alignment: .trailing)
 
                         Text(row.rssText)
@@ -215,8 +217,9 @@ struct ProcessRowCell: View, Equatable {
             .accessibilityValue("\(row.isInspected ? labels.expandedLabel : labels.collapsedLabel), \(row.cpuText), \(row.rssText)")
 
             if canForceKill {
-                Button(labels.forceKillShortLabel, role: .destructive, action: onRequestForceKill)
+                Button(labels.forceKillShortLabel, role: .destructive, action: requestForceKill)
                     .compactPillButton(.destructive)
+                    .disabled(isTerminating)
             }
         }
         .padding(.vertical, 5)
@@ -231,12 +234,18 @@ struct ProcessRowCell: View, Equatable {
         }
         .overlay {
             if highlightActive {
+                let focusStroke = isSelected && contrast == .increased ? Color.primary : Color.accentColor.opacity(isSpotlighted || isSelected ? 0.62 : 0)
                 RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
-                    .strokeBorder(Color.accentColor.opacity(isSpotlighted || isSelected ? 0.62 : 0.0), lineWidth: 1.2)
+                    .strokeBorder(focusStroke, lineWidth: isSelected && contrast == .increased ? 2 : 1.2)
                     .animation(reduceMotion ? nil : SaumMotion.swiftEase, value: isSpotlighted)
             }
         }
         .interactiveRow(cornerRadius: SaumRadius.row)
+    }
+
+    private func requestForceKill() {
+        guard processPendingTermination == nil, !state.terminatingPIDs.contains(row.id) else { return }
+        onRequestForceKill()
     }
 
     @ViewBuilder
@@ -283,14 +292,17 @@ struct ProcessRowCell: View, Equatable {
             }
             Divider()
             if canForceKill {
-                Button(labels.forceQuitLabel, role: .destructive, action: onRequestForceKill)
+                Button(labels.forceQuitLabel, role: .destructive, action: requestForceKill)
+                    .disabled(isTerminating)
             } else {
                 Button(labels.terminateLabel, role: .destructive) {
+                    guard processPendingTermination == nil, !state.terminatingPIDs.contains(row.id) else { return }
                     let name = state.ancestorChainByPID[row.id]?.last?.name ?? row.title
                     if let target = state.prepareProcessTermination(pid: row.id, name: name) {
                         processPendingTermination = .graceful(target)
                     }
                 }
+                .disabled(isTerminating)
             }
         }
     }
@@ -300,111 +312,148 @@ struct ProcessInspectorDrawer: View {
     let entry: ProcessEntry
     @Bindable var state: AppState
     @Binding var processPendingTermination: PendingProcessTermination?
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         let chain = state.ancestorChainByPID[entry.pid] ?? [entry]
+        let lineagePrefix = (chain.first?.ppid == 1) ? "launchd (1) › " : ""
+        let lineageText = lineagePrefix + chain.map { "\($0.name) (\($0.pid))" }.joined(separator: " › ")
+        let shape = RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous)
+        let increased = contrast == .increased
+        let captionColor: Color = increased ? .primary : .readableSecondary
         VStack(alignment: .leading, spacing: 10) {
-            let lineagePrefix = (chain.first?.ppid == 1) ? "launchd (1) › " : ""
-            let lineageText = lineagePrefix + chain.map { "\($0.name) (\($0.pid))" }.joined(separator: " › ")
-
             VStack(alignment: .leading, spacing: 2) {
                 Text(state.t("processes.inspector.lineage"))
-                    .readableSecondaryText(font: .caption.weight(.semibold))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(captionColor)
+                    .accessibilityAddTraits(.isHeader)
                 Text(lineageText)
                     .font(.subheadline)
                     .monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(state.t("processes.inspector.command"))
-                    .readableSecondaryText(font: .caption.weight(.semibold))
-                Text(entry.commandLine)
-                    .font(.caption.monospaced())
-                    .lineLimit(3)
-                    .textSelection(.enabled)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(captionColor)
+                    .accessibilityAddTraits(.isHeader)
+                // Keep unusually long argument lists selectable without pushing actions off the screen.
+                ViewThatFits(in: .vertical) {
+                    commandText
+                    ScrollView(.vertical) { commandText }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .frame(height: 112)
+                }
+                .frame(maxHeight: 112, alignment: .topLeading)
             }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text(state.f("processes.inspector.uptime_owner", entry.elapsedText.isEmpty ? "—" : entry.elapsedText, entry.uid))
-                    .readableSecondaryNumericText()
-                    .lineLimit(1)
+            Text(state.f("processes.inspector.uptime_owner", entry.elapsedText.isEmpty ? "—" : entry.elapsedText, entry.uid))
+                .font(.subheadline)
+                .monospacedDigit()
+                .foregroundStyle(captionColor)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
 
-                HStack(spacing: 6) {
-                    Button(state.t("processes.copy_cmd")) {
-                        SystemActions.copyToClipboard(entry.commandLine)
-                        state.setActionFeedback(state.t("feedback.cmd_copied"), isError: false)
-                    }
-                    .compactPillButton(.neutral)
-
-                    if !entry.executablePath.isEmpty && entry.executablePath.hasPrefix("/") {
-                        Button(state.t("processes.reveal_finder")) { SystemActions.revealInFinder(path: entry.executablePath) }
-                            .compactPillButton(.neutral)
-                    }
-
-                    Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: SaumSpace.sm) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: SaumSpace.sm) { fileActions }
+                        .fixedSize()
+                    VStack(alignment: .leading, spacing: SaumSpace.sm) { fileActions }
                 }
-
                 if entry.isOwnedByCurrentUser {
-                    HStack(spacing: 6) {
-                        let isWatching = state.isWatchingProcessExit(pid: entry.pid)
-                        Toggle(isOn: Binding(
-                            get: { isWatching },
-                            set: { enabled in
-                                if enabled != isWatching { state.toggleWatchProcessExit(pid: entry.pid, name: entry.name) }
-                            }
-                        )) {
-                            Image(systemName: isWatching ? "bell.fill" : "bell")
-                        }
-                        .labelsHidden()
-                        .toggleStyle(.button)
-                        .tint(isWatching ? Color.accentColor : Color.secondary)
-                        .frame(minWidth: 28, minHeight: 28)
-                        .contentShape(Rectangle())
-                        .help(state.t(isWatching ? "processes.unwatch_exit" : "processes.watch_exit"))
-                        .accessibilityLabel(state.t(isWatching ? "processes.unwatch_exit" : "processes.watch_exit"))
-
-                        let isAwake = state.isKeepingAwakeForProcess(pid: entry.pid)
-                        Toggle(isOn: Binding(
-                            get: { isAwake },
-                            set: { enabled in
-                                if enabled && !isAwake { state.startKeepAwakeUntilProcessExits(pid: entry.pid, name: entry.name) }
-                                else if !enabled && isAwake { state.stopKeepAwake() }
-                            }
-                        )) {
-                            Image(systemName: isAwake ? "cup.and.saucer.fill" : "cup.and.saucer")
-                        }
-                        .labelsHidden()
-                        .toggleStyle(.button)
-                        .tint(isAwake ? Color.accentColor : Color.secondary)
-                        .frame(minWidth: 28, minHeight: 28)
-                        .contentShape(Rectangle())
-                        .help(state.t(isAwake ? "keep_awake.stop_for_process" : "keep_awake.until_process_exits"))
-                        .accessibilityLabel(state.t(isAwake ? "keep_awake.stop_for_process" : "keep_awake.until_process_exits"))
-
+                    HStack(spacing: SaumSpace.sm) {
+                        processToggles
                         Spacer(minLength: 0)
-
-                        if let forceTarget = state.forceKillEligibleTargetsByPID[entry.pid] {
-                            Button(state.t("processes.force_quit"), role: .destructive) { processPendingTermination = .forceKill(forceTarget) }
-                                .compactPillButton(.destructive)
-                        } else {
-                            Button(state.t("processes.terminate"), role: .destructive) {
-                                if let target = state.prepareProcessTermination(pid: entry.pid, name: entry.name) {
-                                    processPendingTermination = .graceful(target)
-                                }
-                            }
-                            .compactPillButton(.destructive)
-                        }
+                        terminationButton
                     }
                 }
             }
         }
-        .padding(12)
-        .background(Color.primary.opacity(0.05))
-        .clipShape(RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6)
-        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(SaumSpace.section)
+        .background(shape.fill(reduceTransparency ? Color(nsColor: .windowBackgroundColor) : Color.primary.opacity(0.05)))
+        .overlay(shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: increased ? SaumStroke.increased : SaumStroke.hairline))
+    }
+
+    private var commandText: some View {
+        Text(verbatim: entry.commandLine.isEmpty ? "—" : entry.commandLine)
+            .font(.subheadline.monospaced())
+            .monospacedDigit()
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)
+    }
+
+    @ViewBuilder
+    private var fileActions: some View {
+        Button(state.t("processes.copy_cmd")) {
+            SystemActions.copyToClipboard(entry.commandLine)
+            state.setActionFeedback(state.t("feedback.cmd_copied"), isError: false)
+        }
+        .compactPillButton(.neutral)
+        .disabled(entry.commandLine.isEmpty)
+
+        if entry.executablePath.hasPrefix("/") {
+            Button(state.t("processes.reveal_finder")) { SystemActions.revealInFinder(path: entry.executablePath) }
+                .compactPillButton(.neutral)
+        }
+    }
+
+    @ViewBuilder
+    private var processToggles: some View {
+        let isWatching = state.isWatchingProcessExit(pid: entry.pid)
+        let watchLabel = state.t(isWatching ? "processes.unwatch_exit" : "processes.watch_exit")
+        Toggle(isOn: Binding(
+            get: { isWatching },
+            set: { enabled in
+                if enabled != isWatching { state.toggleWatchProcessExit(pid: entry.pid, name: entry.name) }
+            }
+        )) {
+            Image(systemName: isWatching ? "bell.fill" : "bell")
+        }
+        .toggleStyle(.button)
+        .tint(isWatching ? Color.accentColor : nil)
+        .frame(minWidth: 28, minHeight: 28)
+        .contentShape(Rectangle())
+        .help(watchLabel)
+        .accessibilityLabel(watchLabel)
+
+        let isAwake = state.isKeepingAwakeForProcess(pid: entry.pid)
+        let awakeLabel = state.t(isAwake ? "keep_awake.stop_for_process" : "keep_awake.until_process_exits")
+        Toggle(isOn: Binding(
+            get: { isAwake },
+            set: { enabled in
+                if enabled && !isAwake { state.startKeepAwakeUntilProcessExits(pid: entry.pid, name: entry.name) }
+                else if !enabled && isAwake { state.stopKeepAwake() }
+            }
+        )) {
+            Image(systemName: isAwake ? "cup.and.saucer.fill" : "cup.and.saucer")
+        }
+        .toggleStyle(.button)
+        .tint(isAwake ? Color.accentColor : nil)
+        .frame(minWidth: 28, minHeight: 28)
+        .contentShape(Rectangle())
+        .help(awakeLabel)
+        .accessibilityLabel(awakeLabel)
+    }
+
+    private var terminationButton: some View {
+        let isTerminating = state.terminatingPIDs.contains(entry.pid)
+        let forceTarget = state.forceKillEligibleTargetsByPID[entry.pid]
+        let actionKey = forceTarget == nil ? "processes.terminate" : "processes.force_quit"
+        return Button(state.t(isTerminating ? "processes.quitting" : actionKey), role: .destructive) {
+            guard processPendingTermination == nil, !state.terminatingPIDs.contains(entry.pid),
+                  forceTarget == state.forceKillEligibleTargetsByPID[entry.pid] else { return }
+            if let forceTarget {
+                processPendingTermination = .forceKill(forceTarget)
+            } else if let target = state.prepareProcessTermination(pid: entry.pid, name: entry.name) {
+                processPendingTermination = .graceful(target)
+            }
+        }
+        .compactPillButton(.destructive)
+        .disabled(isTerminating)
     }
 }

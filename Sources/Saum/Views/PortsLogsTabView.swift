@@ -15,8 +15,6 @@ private struct PortsSearchSnapshot {
     private(set) var ports: [ListeningPort] = []
     private(set) var logs: [LargeLogEntry] = []
     private(set) var caches: [CacheEntry] = []
-    private(set) var portCount = 0
-    private(set) var logCount = 0
 
     init(
         ports: [ListeningPort], logs: [LargeLogEntry], caches: [CacheEntry],
@@ -27,8 +25,6 @@ private struct PortsSearchSnapshot {
         self.rawCaches = caches
         self.language = language
         self.hideExpectedSystemPorts = hideExpectedSystemPorts
-        self.portCount = hideExpectedSystemPorts ? ports.reduce(0) { $0 + ($1.isExpectedSystemService ? 0 : 1) } : ports.count
-        self.logCount = logs.count
         applySearch(query)
     }
 
@@ -64,8 +60,6 @@ private struct PortsSearchSnapshot {
         foldedCacheTexts = nil
         self.language = language
         self.hideExpectedSystemPorts = hideExpectedSystemPorts
-        portCount = hideExpectedSystemPorts ? ports.reduce(0) { $0 + ($1.isExpectedSystemService ? 0 : 1) } : ports.count
-        logCount = logs.count
         applySearch(query)
     }
 
@@ -73,14 +67,15 @@ private struct PortsSearchSnapshot {
         if foldedPortTexts == nil {
             let lang = language
             foldedPortTexts = rawPorts.map { port in
-                Self.normalize("\(port.pid) \(port.displayName(language: lang)) \(port.address) \(port.port)")
+                let endpoint = SaumFormat.endpoint(address: port.address, port: port.port)
+                return Self.normalize("\(port.pid) \(port.displayName(language: lang)) \(endpoint) \(port.protocolVersion) \(port.address) \(port.port)")
             }
         }
         if foldedLogTexts == nil {
-            foldedLogTexts = rawLogs.map { Self.normalize($0.path) }
+            foldedLogTexts = rawLogs.map { Self.normalize("\($0.name) \($0.path)") }
         }
         if foldedCacheTexts == nil {
-            foldedCacheTexts = rawCaches.map { Self.normalize($0.path) }
+            foldedCacheTexts = rawCaches.map { Self.normalize("\($0.name) \($0.path)") }
         }
     }
 
@@ -92,12 +87,16 @@ private struct PortsSearchSnapshot {
 struct PortsLogsTabView: View {
     @Bindable var state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var portPendingTermination: PendingProcessTermination?
     @State private var search = ""
     @State private var searchSnapshot: PortsSearchSnapshot
     @FocusState private var searchFocused: Bool
 
     private var isActive: Bool { state.isPopoverOpen && state.selectedTab == .ports }
+
+    private var hasQuery: Bool { !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     init(state: AppState) {
         self.state = state
@@ -114,30 +113,22 @@ struct PortsLogsTabView: View {
     var body: some View {
         let activeSection = state.activePortsSection
 
-        VStack(spacing: 12) {
+        VStack(spacing: SaumSpace.section) {
             PopoverSearchField(
                 text: $search,
                 placeholder: state.t("common.filter"),
                 clearLabel: state.t("processes.clear_search"),
                 focused: $searchFocused
             )
-            Picker(state.t("tab.ports"), selection: Binding(
-                get: { activeSection },
-                set: { state.selectedPortsSection = $0 }
-            )) {
-                Text(verbatim: "\(state.t("ports.segment.ports")) (\(searchSnapshot.portCount))")
-                    .monospacedDigit()
-                    .tag(AppState.PortsSubSection.ports)
-                Text(verbatim: "\(state.t("ports.segment.logs")) (\(searchSnapshot.logCount))")
-                    .monospacedDigit()
-                    .tag(AppState.PortsSubSection.logs)
-                if state.prefs.showCacheScannerInPorts {
-                    Text(state.t("ports.segment.caches"))
-                        .tag(AppState.PortsSubSection.caches)
+            .background {
+                if reduceTransparency {
+                    Capsule().fill(Color(nsColor: .windowBackgroundColor))
                 }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            ViewThatFits(in: .horizontal) {
+                sectionPicker(showCounts: true)
+                sectionPicker(showCounts: false)
+            }
 
             VStack(spacing: 0) {
                 switch activeSection {
@@ -161,9 +152,20 @@ struct PortsLogsTabView: View {
         .onChange(of: state.hideExpectedSystemPorts) { _, _ in refreshSearchSnapshot() }
         .onChange(of: state.language) { _, _ in refreshSearchSnapshot() }
         .background {
-            if isActive {
+            if isActive && portPendingTermination == nil {
                 Button(state.t("common.filter")) { searchFocused = true }
                     .keyboardShortcut("f", modifiers: .command).hidden()
+            }
+        }
+        .onChange(of: isActive) { _, active in
+            if !active {
+                searchFocused = false
+                portPendingTermination = nil
+            }
+        }
+        .onChange(of: state.focusedPortID) { _, id in
+            if let id, hasQuery, !searchSnapshot.ports.contains(where: { $0.id == id }) {
+                search = ""
             }
         }
         .onExitCommand {
@@ -177,6 +179,31 @@ struct PortsLogsTabView: View {
         }
     }
 
+    private func sectionPicker(showCounts: Bool) -> some View {
+        let ports = state.t("ports.segment.ports")
+        let logs = state.t("ports.segment.logs")
+        let portCount = "\(ports) (\(searchSnapshot.ports.count))"
+        let logCount = "\(logs) (\(searchSnapshot.logs.count))"
+        return Picker(state.t("tab.ports"), selection: Binding(
+            get: { state.activePortsSection },
+            set: { state.selectedPortsSection = $0 }
+        )) {
+            Text(verbatim: showCounts ? portCount : ports)
+                .monospacedDigit()
+                .accessibilityLabel(portCount)
+                .tag(AppState.PortsSubSection.ports)
+            Text(verbatim: showCounts ? logCount : logs)
+                .monospacedDigit()
+                .accessibilityLabel(logCount)
+                .tag(AppState.PortsSubSection.logs)
+            if state.prefs.showCacheScannerInPorts {
+                Text(state.t("ports.segment.caches"))
+                    .tag(AppState.PortsSubSection.caches)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+    }
 
     private func refreshSearchSnapshot() {
         searchSnapshot.rebuild(
@@ -190,52 +217,76 @@ struct PortsLogsTabView: View {
     }
 
     private func auditBanner(incomplete: Bool) -> some View {
-        Text(state.t(incomplete ? "audit.incomplete" : "audit.pending"))
-            .font(.callout)
-            .foregroundStyle(incomplete ? SaumPalette.warning : Color.readableSecondary)
+        HStack(spacing: SaumSpace.md) {
+            if incomplete {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(contrast == .increased ? Color.primary : SaumPalette.warning)
+                    .accessibilityHidden(true)
+            }
+            Text(state.t(incomplete ? "audit.incomplete" : "audit.pending"))
+                .font(.callout)
+                .foregroundStyle(incomplete ? Color.primary : Color.readableSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if incomplete {
+                Spacer(minLength: 0)
+                Button { state.refreshCurrentPage() } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(state.t("header.refresh.help"))
+                .help(state.t("header.refresh.help"))
+            }
+        }
+        .padding(.horizontal, SaumSpace.sm)
     }
 
     private var portsSection: some View {
         let ports = searchSnapshot.ports
         let currentUser = NSUserName()
-        let suppressedMuteKeys = precomputeSuppressedPortMuteKeys(for: ports)
+        let suppression = portSuppression(for: ports)
         let lastPortID = ports.last?.id
 
-        return SurfaceCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 8) {
+        return SurfaceCard(padding: SaumSpace.list) {
+            VStack(alignment: .leading, spacing: SaumSpace.md) {
                 HStack {
                     Text(state.t("ports.title"))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.readableSecondary)
-                    Spacer()
+                    Spacer(minLength: SaumSpace.xs)
                     Toggle(
                         state.t("ports.hide_system"),
-                        isOn: reduceMotion
-                            ? $state.hideExpectedSystemPorts
-                            : $state.hideExpectedSystemPorts.animation(SaumMotion.smooth)
+                        isOn: $state.hideExpectedSystemPorts
                     )
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .font(.callout)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .font(.callout)
+                    .fixedSize()
                 }
+                .padding(.horizontal, SaumSpace.sm)
+                .padding(.top, SaumSpace.xs)
 
                 if state.lastPortsAuditAt == nil || state.portsAuditIncomplete {
                     auditBanner(incomplete: state.portsAuditIncomplete)
                 }
                 if ports.isEmpty, state.lastPortsAuditAt != nil, !state.portsAuditIncomplete {
-                    ContentUnavailableView(state.t("ports.empty"), systemImage: "network.slash")
+                    ContentUnavailableView(
+                        state.t(hasQuery ? "common.no_results" : "ports.empty"),
+                        systemImage: hasQuery ? "magnifyingglass" : "network.slash"
+                    )
                         .frame(maxWidth: .infinity, minHeight: 240)
                         .padding(.vertical, 4)
                 } else if !ports.isEmpty {
-                    LazyVStack(spacing: 2) {
+                    LazyVStack(spacing: SaumSpace.xxs) {
                         ForEach(ports) { port in
                             portRow(
                                 port,
                                 currentUser: currentUser,
-                                suppressedMuteKeys: suppressedMuteKeys
+                                suppression: suppression
                             )
                             if port.id != lastPortID {
-                                Divider().padding(.horizontal, 6)
+                                Divider().padding(.horizontal, SaumSpace.sm)
                             }
                         }
                     }
@@ -244,95 +295,104 @@ struct PortsLogsTabView: View {
         }
     }
 
-    private func precomputeSuppressedPortMuteKeys(for ports: [ListeningPort]) -> Set<String> {
-        var checked: [String: Bool] = [:]
-        var suppressed: Set<String> = []
+    private struct PortSuppression {
+        var trusted = Set<String>()
+        var snoozed: [String: String] = [:]
+    }
+
+    private func portSuppression(for ports: [ListeningPort]) -> PortSuppression {
+        var result = PortSuppression()
+        var checked = Set<String>()
+        let now = Date()
         for port in ports where port.needsNetworkWarning {
             let portKey = AnomalyEngine.portMuteKey(command: port.muteIdentifier, port: port.port)
             let appKey = AnomalyEngine.portAppMuteKey(command: port.muteIdentifier)
-            for key in [portKey, appKey] {
-                let isMuted: Bool
-                if let cached = checked[key] {
-                    isMuted = cached
-                } else {
-                    let evaluated = state.isMuteKeySuppressed(key)
-                    checked[key] = evaluated
-                    isMuted = evaluated
+            for key in [portKey, appKey] where checked.insert(key).inserted {
+                if state.isMuteKeyPermanentlyMuted(key) {
+                    result.trusted.insert(key)
+                    continue
                 }
-                if isMuted {
-                    suppressed.insert(key)
+                switch state.activeSnoozeStatus(for: key, now: now) {
+                case .timed(let remaining):
+                    result.snoozed[key] = state.f("alerts.snoozed_remaining_fmt", SaumFormat.duration(remaining, language: state.language))
+                case .untilReboot: result.snoozed[key] = state.t("alerts.snoozed_until_reboot")
+                case .untilPluggedIn: result.snoozed[key] = state.t("alerts.snoozed_until_ac")
+                case nil: break
                 }
             }
         }
-        return suppressed
+        return result
     }
 
     private func portRow(
         _ port: ListeningPort,
         currentUser: String,
-        suppressedMuteKeys: Set<String>
+        suppression: PortSuppression
     ) -> some View {
         let displayName = port.displayName(language: state.language)
-        let isTrustedPort: Bool
-        let isTrustedApp: Bool
-        if port.needsNetworkWarning {
-            isTrustedPort = suppressedMuteKeys.contains(AnomalyEngine.portMuteKey(command: port.muteIdentifier, port: port.port))
-            isTrustedApp = suppressedMuteKeys.contains(AnomalyEngine.portAppMuteKey(command: port.muteIdentifier))
-        } else {
-            isTrustedPort = false
-            isTrustedApp = false
-        }
-        let isTrustedExposed = isTrustedPort || isTrustedApp
+        let portKey = AnomalyEngine.portMuteKey(command: port.muteIdentifier, port: port.port)
+        let appKey = AnomalyEngine.portAppMuteKey(command: port.muteIdentifier)
+        let trusted = port.needsNetworkWarning && (suppression.trusted.contains(portKey) || suppression.trusted.contains(appKey))
+        let snooze = port.needsNetworkWarning ? (suppression.snoozed[portKey] ?? suppression.snoozed[appKey]) : nil
+        let status = trusted ? state.t("ports.badge.trusted") : (port.isExpectedSystemService ? state.t("ports.badge.system") : nil)
         let binding = port.bindingScope.localizedLabel(language: state.language)
         let isFocused = state.focusedPortID == port.id
         let endpoint = SaumFormat.endpoint(address: port.address, port: port.port)
 
-        return HStack(spacing: 8) {
+        let hasName = port.hasReliableName && !port.command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let identity = hasName ? displayName + ", " + state.f("processes.pid_label_fmt", SaumFormat.pid(port.pid)) : displayName
+        let details: [String?] = [endpoint, port.protocolVersion, binding, status, snooze]
+        let detail = details.compactMap { $0 }.joined(separator: " · ")
+        return HStack(spacing: SaumSpace.sm) {
             Button {
-                if isFocused {
-                    state.focusedPortID = nil
-                } else {
-                    state.inspectProcessTree(pid: port.pid)
-                }
+                state.focusedPortID = nil
+                state.inspectProcessTree(pid: port.pid)
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: SaumSpace.sm) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 4) {
                             Text(displayName)
                                 .font(.callout.weight(.medium))
                                 .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            Text(verbatim: "(\(SaumFormat.pid(port.pid)))")
-                                .font(.subheadline)
-                                .foregroundStyle(Color.readableSecondary)
                                 .monospacedDigit()
-                                .fixedSize()
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            if hasName {
+                                Text(verbatim: "(\(SaumFormat.pid(port.pid)))")
+                                    .readableSecondaryNumericText()
+                                    .fixedSize()
+                            }
                         }
                         Text(verbatim: "\(endpoint) · \(port.protocolVersion)")
-                            .font(.subheadline)
-                            .foregroundStyle(Color.readableSecondary)
-                            .monospacedDigit()
+                            .readableSecondaryNumericText()
                             .lineLimit(1)
+                            .truncationMode(.middle)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                    Spacer(minLength: 4)
-
-                    if port.needsNetworkWarning && !isTrustedExposed {
-                        StatusBadge(text: binding, color: SaumPalette.warning)
-                            .fixedSize()
+                    if port.needsNetworkWarning && !trusted && snooze == nil {
+                        StatusBadge(text: binding, color: contrast == .increased ? .primary : SaumPalette.warning)
                     } else {
-                        let status = isTrustedExposed ? state.t("ports.badge.trusted")
-                            : (port.isExpectedSystemService ? state.t("ports.badge.system") : nil)
-                        Text([binding, status].compactMap { $0 }.joined(separator: " · "))
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(Color.readableSecondary)
-                            .fixedSize()
+                        VStack(alignment: .trailing, spacing: SaumSpace.xxs) {
+                            Text(binding)
+                            if let status {
+                                Text(status)
+                            } else if snooze != nil {
+                                Image(systemName: "bell.slash")
+                            }
+                        }
+                        .readableSecondaryText(font: .caption.weight(.medium))
+                        .fixedSize()
                     }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(state.t("ports.inspect_process"))
+            .accessibilityLabel(identity)
+            .accessibilityValue(detail)
+            .accessibilityHint(state.t("ports.inspect_process"))
+            .accessibilityAddTraits(isFocused ? .isSelected : [])
+            .help("\(state.t("ports.inspect_process"))\n\(displayName)\n\(detail)")
 
             Menu {
                 portActionItems(
@@ -340,8 +400,7 @@ struct PortsLogsTabView: View {
                     displayName: displayName,
                     endpoint: endpoint,
                     currentUser: currentUser,
-                    isTrustedPort: isTrustedPort,
-                    isTrustedApp: isTrustedApp
+                    suppression: suppression
                 )
             } label: {
                 Image(systemName: "ellipsis")
@@ -355,19 +414,22 @@ struct PortsLogsTabView: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .accessibilityLabel(state.t("footer.more"))
+            .accessibilityValue("\(displayName), \(endpoint)")
+            .help(state.t("footer.more"))
         }
-        .padding(.vertical, 6)
-        .padding(.horizontal, 6)
+        .padding(.vertical, 5)
+        .padding(.horizontal, SaumSpace.sm)
         .background(
             isFocused
                 ? RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.10))
+                    .fill(reduceTransparency ? Color(nsColor: .controlBackgroundColor) : Color.accentColor.opacity(0.12))
                 : nil
         )
         .overlay(
             isFocused
                 ? RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
-                    .strokeBorder(Color.accentColor.opacity(0.32), lineWidth: 0.7)
+                    .strokeBorder(contrast == .increased ? Color.primary : Color.accentColor.opacity(0.62), lineWidth: SaumStroke.regular)
+                    .allowsHitTesting(false)
                 : nil
         )
         .interactiveRow(cornerRadius: SaumRadius.row)
@@ -377,8 +439,7 @@ struct PortsLogsTabView: View {
                 displayName: displayName,
                 endpoint: endpoint,
                 currentUser: currentUser,
-                isTrustedPort: isTrustedPort,
-                isTrustedApp: isTrustedApp
+                suppression: suppression
             )
         }
     }
@@ -389,43 +450,56 @@ struct PortsLogsTabView: View {
         displayName: String,
         endpoint: String,
         currentUser: String,
-        isTrustedPort: Bool,
-        isTrustedApp: Bool
+        suppression: PortSuppression
     ) -> some View {
         Button(state.t("ports.copy_tooltip")) {
             SystemActions.copyToClipboard(endpoint)
             state.setActionFeedback(state.f("ports.copied_fmt", endpoint), isError: false)
         }
         Button(state.t("ports.inspect_process")) {
+            state.focusedPortID = nil
             state.inspectProcessTree(pid: port.pid)
         }
         if port.needsNetworkWarning {
-            let portMuteKey = AnomalyEngine.portMuteKey(command: port.muteIdentifier, port: port.port)
-            let appMuteKey = AnomalyEngine.portAppMuteKey(command: port.muteIdentifier)
+            let portKey = AnomalyEngine.portMuteKey(command: port.muteIdentifier, port: port.port)
+            let appKey = AnomalyEngine.portAppMuteKey(command: port.muteIdentifier)
+            let isTrustedPort = suppression.trusted.contains(portKey)
+            let isTrustedApp = suppression.trusted.contains(appKey)
             Divider()
+            if let snooze = suppression.snoozed[portKey] {
+                Button(state.t("alerts.restore") + " · " + snooze) { state.unmuteAnomalyKey(portKey) }
+            }
+            if let snooze = suppression.snoozed[appKey] {
+                Button(state.t("alerts.restore") + " · " + displayName + " · " + snooze) { state.unmuteAnomalyKey(appKey) }
+            }
             Button(state.t(isTrustedPort ? "ports.untrust_tooltip" : "ports.trust_tooltip")) {
                 if isTrustedPort {
-                    state.unmuteAnomalyKey(portMuteKey)
+                    state.unmuteAnomalyKey(portKey)
                 } else {
-                    state.muteAnomalyKey(portMuteKey, displayName: "\(displayName) (:\(port.port))")
+                    state.muteAnomalyKey(portKey, displayName: "\(displayName) (:\(port.port))")
                 }
             }
             Button(state.t(isTrustedApp ? "ports.untrust_app_tooltip" : "ports.trust_app_tooltip")) {
                 if isTrustedApp {
-                    state.unmuteAnomalyKey(appMuteKey)
+                    state.unmuteAnomalyKey(appKey)
                 } else {
-                    state.muteAnomalyKey(appMuteKey, displayName: displayName)
+                    state.muteAnomalyKey(appKey, displayName: displayName)
                 }
             }
         }
-        if !port.isExpectedSystemService && port.user == currentUser {
+        if !port.isExpectedSystemService && port.user == currentUser && port.pid > 1 && port.pid != getpid() {
             Divider()
-            if let forceTarget = state.forceKillEligibleTargetsByPID[port.pid] {
+            if state.terminatingPIDs.contains(port.pid) {
+                Button(state.t("processes.quitting")) {}
+                    .disabled(true)
+            } else if let forceTarget = state.forceKillEligibleTargetsByPID[port.pid] {
                 Button(state.t("processes.force_quit"), role: .destructive) {
+                    guard canRequestTermination(of: port), state.forceKillEligibleTargetsByPID[port.pid] == forceTarget else { return }
                     portPendingTermination = .forceKill(forceTarget)
                 }
             } else {
                 Button(state.t("ports.terminate_process_with_ellipsis"), role: .destructive) {
+                    guard canRequestTermination(of: port) else { return }
                     if let target = state.prepareProcessTermination(pid: port.pid, name: displayName) {
                         portPendingTermination = .graceful(target)
                     }
@@ -434,10 +508,60 @@ struct PortsLogsTabView: View {
         }
     }
 
+    private func canRequestTermination(of port: ListeningPort) -> Bool {
+        guard !state.terminatingPIDs.contains(port.pid), portPendingTermination == nil else { return false }
+        guard state.listeningPorts.contains(port) else {
+            state.setActionFeedback(state.t("error.process.identity_changed"), isError: true)
+            return false
+        }
+        return true
+    }
+
+    private func fileRow(name: String, path: String, size: UInt64, reveal: String) -> some View {
+        HStack(spacing: SaumSpace.md) {
+            VStack(alignment: .leading, spacing: SaumSpace.xxs) {
+                Text(name)
+                    .font(.callout.weight(.medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(path)
+                    .readableSecondaryText()
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .help(path)
+
+            Text(SaumFormat.bytes(size))
+                .font(.subheadline)
+                .foregroundStyle(Color.readableSecondary)
+                .monospacedDigit()
+                .fixedSize()
+
+            Button(reveal) { SystemActions.revealInFinder(path: path) }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize()
+                .accessibilityValue(name)
+                .help(path)
+        }
+        .padding(.vertical, 5)
+        .padding(.horizontal, SaumSpace.sm)
+        .interactiveRow(cornerRadius: SaumRadius.row)
+        .contextMenu {
+            Button(state.t("common.copy_path")) {
+                SystemActions.copyToClipboard(path)
+                state.setActionFeedback(state.f("ports.copied_fmt", name), isError: false)
+            }
+            Button(reveal) { SystemActions.revealInFinder(path: path) }
+        }
+    }
+
     private var logsSection: some View {
         let logs = searchSnapshot.logs
-        return SurfaceCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 8) {
+        return SurfaceCard(padding: SaumSpace.list) {
+            VStack(alignment: .leading, spacing: SaumSpace.md) {
                 HStack {
                     Text(state.t("logs.title"))
                         .font(.subheadline.weight(.semibold))
@@ -447,62 +571,28 @@ struct PortsLogsTabView: View {
                         .font(.subheadline)
                         .foregroundStyle(Color.readableSecondary)
                         .monospacedDigit()
+                        .fixedSize()
                 }
+                .padding(.horizontal, SaumSpace.sm)
+                .padding(.top, SaumSpace.xs)
 
                 if state.lastLogsAuditAt == nil || state.logsAuditIncomplete {
                     auditBanner(incomplete: state.logsAuditIncomplete)
                 }
                 if logs.isEmpty, state.lastLogsAuditAt != nil, !state.logsAuditIncomplete {
                     ContentUnavailableView(
-                        state.t(search.isEmpty ? "logs.empty" : "common.no_results"),
-                        systemImage: search.isEmpty ? "doc.text.magnifyingglass" : "magnifyingglass"
+                        state.t(hasQuery ? "common.no_results" : "logs.empty"),
+                        systemImage: hasQuery ? "magnifyingglass" : "doc.text.magnifyingglass"
                     )
                         .frame(maxWidth: .infinity, minHeight: 240)
                         .padding(.vertical, 4)
                 } else if !logs.isEmpty {
                     let lastLogID = logs.last?.id
-                    LazyVStack(spacing: 2) {
+                    LazyVStack(spacing: SaumSpace.xxs) {
                         ForEach(logs) { log in
-                            HStack(spacing: 8) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(log.name)
-                                        .font(.callout.weight(.medium))
-                                        .lineLimit(1)
-                                    Text(log.path)
-                                        .font(.subheadline)
-                                        .foregroundStyle(Color.readableSecondary)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                }
-
-                                Spacer()
-
-                                StatusBadge(
-                                    text: SaumFormat.bytes(log.sizeBytes),
-                                    color: Color.readableSecondary
-                                )
-
-                                Button(state.t("logs.reveal")) {
-                                    SystemActions.revealInFinder(path: log.path)
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                            }
-                            .padding(.vertical, 6)
-                            .padding(.horizontal, 6)
-                            .interactiveRow(cornerRadius: SaumRadius.row)
-                            .contextMenu {
-                                Button(state.t("common.copy_path")) {
-                                    SystemActions.copyToClipboard(log.path)
-                                    state.setActionFeedback(state.f("ports.copied_fmt", log.name), isError: false)
-                                }
-                                Button(state.t("logs.reveal")) {
-                                    SystemActions.revealInFinder(path: log.path)
-                                }
-                            }
-
+                            fileRow(name: log.name, path: log.path, size: log.sizeBytes, reveal: state.t("logs.reveal"))
                             if log.id != lastLogID {
-                                Divider().padding(.horizontal, 6)
+                                Divider().padding(.horizontal, SaumSpace.sm)
                             }
                         }
                     }
@@ -513,43 +603,49 @@ struct PortsLogsTabView: View {
 
     private var cachesSection: some View {
         let caches = searchSnapshot.caches
-        return SurfaceCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text(state.t("caches.title"))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.readableSecondary)
-                    Spacer()
-                    HStack(spacing: 6) {
-                        if state.isScanningCaches {
-                            if let progress = state.cacheScanProgress {
-                                Text(progress)
-                                    .font(.caption)
-                                    .foregroundStyle(Color.readableSecondary)
-                                    .monospacedDigit()
+        return SurfaceCard(padding: SaumSpace.list) {
+            VStack(alignment: .leading, spacing: SaumSpace.md) {
+                if state.hasScannedCaches || state.isScanningCaches {
+                    HStack {
+                        Text(state.t("caches.title"))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.readableSecondary)
+                        Spacer()
+                        HStack(spacing: 6) {
+                            if state.isScanningCaches {
+                                if let progress = state.cacheScanProgress {
+                                    Text(progress)
+                                        .font(.caption)
+                                        .foregroundStyle(Color.readableSecondary)
+                                        .monospacedDigit()
+                                }
+                                Button(state.t("common.cancel")) {
+                                    state.cancelDevCacheScan()
+                                }
+                                .compactPillButton(.neutral)
+                            } else {
+                                Button(state.t("caches.scan")) {
+                                    state.scanDevCachesNow()
+                                }
+                                .compactPillButton(.neutral)
                             }
-                            Button(state.t("common.cancel")) {
-                                state.cancelDevCacheScan()
-                            }
-                            .compactPillButton(.neutral)
-                        } else if state.hasScannedCaches {
-                            Button(state.t("caches.scan")) {
-                                state.scanDevCachesNow()
-                            }
-                            .compactPillButton(.neutral)
                         }
+                        .fixedSize()
                     }
+                    .padding(.horizontal, SaumSpace.sm)
+                    .padding(.top, SaumSpace.xs)
                 }
 
-                if !state.hasScannedCaches {
+                if !state.hasScannedCaches || (state.isScanningCaches && caches.isEmpty) {
                     ContentUnavailableView {
-                        Label(state.t("caches.title"), systemImage: "internaldrive")
+                        Label(state.t(state.isScanningCaches ? "caches.scanning" : "caches.title"), systemImage: "internaldrive")
                     } description: {
                         Text(state.t("caches.hint"))
                     } actions: {
                         if state.isScanningCaches {
                             ProgressView()
                                 .controlSize(.small)
+                                .accessibilityHidden(true)
                         } else {
                             Button(state.t("caches.scan")) {
                                 state.scanDevCachesNow()
@@ -562,53 +658,19 @@ struct PortsLogsTabView: View {
                     .padding(.vertical, 4)
                 } else if caches.isEmpty {
                     ContentUnavailableView(
-                        state.t(search.isEmpty ? "caches.empty" : "common.no_results"),
-                        systemImage: search.isEmpty ? "internaldrive.fill" : "magnifyingglass"
+                        state.t(hasQuery ? "common.no_results" : "caches.empty"),
+                        systemImage: hasQuery ? "magnifyingglass" : "internaldrive.fill"
                     )
                         .frame(maxWidth: .infinity, minHeight: 240)
                         .padding(.vertical, 4)
                         .transition(reduceMotion ? .opacity : .appleReveal)
                 } else {
                     let lastCacheID = caches.last?.id
-                    LazyVStack(spacing: 2) {
+                    LazyVStack(spacing: SaumSpace.xxs) {
                         ForEach(caches) { item in
-                            HStack(spacing: 8) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.name)
-                                        .font(.callout.weight(.medium))
-                                        .lineLimit(1)
-                                    Text(item.path)
-                                        .font(.subheadline)
-                                        .foregroundStyle(Color.readableSecondary)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                }
-                                Spacer()
-                                StatusBadge(
-                                    text: SaumFormat.bytes(item.sizeBytes),
-                                    color: Color.readableSecondary
-                                )
-                                Button(state.t("caches.reveal")) {
-                                    SystemActions.revealInFinder(path: item.path)
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                            }
-                            .padding(.vertical, 6)
-                            .padding(.horizontal, 6)
-                            .interactiveRow(cornerRadius: SaumRadius.row)
-                            .contextMenu {
-                                Button(state.t("common.copy_path")) {
-                                    SystemActions.copyToClipboard(item.path)
-                                    state.setActionFeedback(state.f("ports.copied_fmt", item.name), isError: false)
-                                }
-                                Button(state.t("caches.reveal")) {
-                                    SystemActions.revealInFinder(path: item.path)
-                                }
-                            }
-
+                            fileRow(name: item.name, path: item.path, size: item.sizeBytes, reveal: state.t("caches.reveal"))
                             if item.id != lastCacheID {
-                                Divider().padding(.horizontal, 6)
+                                Divider().padding(.horizontal, SaumSpace.sm)
                             }
                         }
                     }

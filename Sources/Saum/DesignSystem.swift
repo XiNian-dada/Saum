@@ -21,6 +21,10 @@ enum SaumMotion {
     static let quickFade: Animation = .easeOut(duration: 0.16)
     static let swiftEase: Animation = .easeOut(duration: 0.20)
     static let calmEase: Animation = .easeInOut(duration: 0.24)
+
+    static func cardSwap(duration: Double) -> Animation {
+        .easeOut(duration: duration)
+    }
 }
 
 extension AnyTransition {
@@ -45,10 +49,10 @@ extension AnyTransition {
             AnyTransition.opacity.combined(with: .scale(scale: $0, anchor: .top))
                 .combined(with: .offset(y: removalY))
         } ?? .opacity
-        let animatedInsertion = insertionDuration.map { insertion.animation(.easeOut(duration: $0).delay(insertionDelay)) } ?? insertion
+        let animatedInsertion = insertionDuration.map { insertion.animation(SaumMotion.cardSwap(duration: $0).delay(insertionDelay)) } ?? insertion
         return .asymmetric(
             insertion: animatedInsertion,
-            removal: removal.animation(.easeOut(duration: exitDuration))
+            removal: removal.animation(SaumMotion.cardSwap(duration: exitDuration))
         )
     }
 }
@@ -116,16 +120,23 @@ struct SurfaceCard<Content: View>: View {
         let isHighContrast = (colorSchemeContrast == .increased)
         let shape = RoundedRectangle(cornerRadius: SaumRadius.card, style: .continuous)
 
-        let fillColor = if reduceTransparency {
-            Color(nsColor: .controlBackgroundColor)
+        let fillColor: Color = if reduceTransparency {
+            colorScheme == .dark
+                ? Color(nsColor: .underPageBackgroundColor)
+                : Color(nsColor: .controlBackgroundColor)
         } else if let tint {
-            tint.opacity(colorScheme == .dark ? (isHighContrast ? 0.16 : 0.11) : (isHighContrast ? 0.12 : 0.08))
+            tint.opacity(colorScheme == .dark ? (isHighContrast ? 0.18 : 0.12) : (isHighContrast ? 0.12 : 0.08))
+        } else if colorScheme == .dark {
+            // Lift dark-mode cards with translucent white so they harmonize with macOS Liquid Glass.
+            Color.white.opacity(isHighContrast ? 0.11 : 0.065)
         } else {
             Color(nsColor: .controlBackgroundColor).opacity(isHighContrast ? 1 : 0.78)
         }
 
-        let strokeColor = if let tint {
+        let strokeColor: Color = if let tint {
             tint.opacity(isHighContrast ? 0.72 : 0.42)
+        } else if colorScheme == .dark {
+            Color.white.opacity(isHighContrast ? 0.34 : 0.11)
         } else {
             Color(nsColor: .separatorColor)
         }
@@ -141,24 +152,39 @@ struct SurfaceCard<Content: View>: View {
 }
 
 struct StatusBadge: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let text: String
     let color: Color
 
     var body: some View {
         let isHighContrast = (colorSchemeContrast == .increased)
+        let tintOpacity = if colorScheme == .dark {
+            isHighContrast ? 0.26 : 0.18
+        } else {
+            isHighContrast ? 0.10 : 0.14
+        }
         let capsule = Capsule()
         Text(text)
-            .font(.subheadline.weight(.semibold))
+            .font(.caption.weight(.semibold))
             .lineLimit(1)
             .monospacedDigit()
-            .foregroundStyle(color)
-            .padding(.horizontal, SaumSpace.md)
-            .padding(.vertical, SaumSpace.xs)
+            .foregroundStyle(Color.primary)
+            .padding(.horizontal, SaumSpace.sm)
+            .padding(.vertical, SaumSpace.xxs)
             .background {
-                capsule.fill(color.opacity(isHighContrast ? 0.24 : 0.16))
-                    .overlay(capsule.strokeBorder(color.opacity(isHighContrast ? 0.68 : 0.30), lineWidth: isHighContrast ? SaumStroke.increased : SaumStroke.hairline))
+                if reduceTransparency || colorScheme == .light {
+                    // Keep light-mode and Reduce Transparency badges legible over any backdrop.
+                    capsule.fill(Color(nsColor: .controlBackgroundColor).opacity(reduceTransparency || isHighContrast ? 1 : 0.85))
+                        .overlay(capsule.fill(color.opacity(tintOpacity)))
+                } else {
+                    capsule.fill(color.opacity(tintOpacity))
+                }
             }
+            .overlay(
+                capsule.strokeBorder(color.opacity(isHighContrast ? 0.84 : 0.48), lineWidth: isHighContrast ? SaumStroke.increased : SaumStroke.hairline)
+            )
             .fixedSize(horizontal: true, vertical: false)
     }
 }
@@ -202,16 +228,18 @@ struct HealthPill: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .contentTransition(.opacity)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: summary.text)
+                .animation(reduceMotion ? nil : SaumMotion.quickFade, value: summary.text)
         }
 
         if summary.hasAlerts {
             if let onTap {
                 Button(action: onTap) {
                     content
+                        .frame(minHeight: 18)
                 }
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(.regular)
+                .accessibilityLabel(summary.text)
                 .help(state.t("header.alerts_pill.help"))
             } else {
                 content
@@ -311,7 +339,7 @@ final class HoverBackdropNSView: NSView {
     private var isCapsule = false
     private var hoverColor: NSColor = .labelColor
     private var hoverAlpha: CGFloat = 0.065
-    private var cachedHoverCGColor: CGColor = NSColor.clear.cgColor
+    private var cachedHoverCGColor: CGColor?
     private var isHovered = false
     private var trackingArea: NSTrackingArea?
 
@@ -333,8 +361,11 @@ final class HoverBackdropNSView: NSView {
     }
 
     func configure(cornerRadius: CGFloat, isCapsule: Bool, hoverColor: NSColor, hoverAlpha: CGFloat) {
-        let colorChanged = (self.hoverColor != hoverColor) || (self.hoverAlpha != hoverAlpha) || (self.cachedHoverCGColor === Self.clearCGColor)
+        let colorChanged = self.hoverColor != hoverColor || self.hoverAlpha != hoverAlpha || cachedHoverCGColor == nil
         self.cornerRadius = cornerRadius
+        if self.isCapsule != isCapsule {
+            layer?.cornerCurve = isCapsule ? .circular : .continuous
+        }
         self.isCapsule = isCapsule
         self.hoverColor = hoverColor
         self.hoverAlpha = hoverAlpha
@@ -412,12 +443,12 @@ final class HoverBackdropNSView: NSView {
     }
 
     private func updateCornerRadius() {
-        let radius = isCapsule ? (bounds.height * 0.5) : cornerRadius
+        let radius = isCapsule ? min(bounds.width, bounds.height) * 0.5 : cornerRadius
         if layer?.cornerRadius != radius { updateLayer(cornerRadius: radius, animated: false) }
     }
 
     private func applyHoverColor(animated: Bool) {
-        let targetCGColor = isHovered ? cachedHoverCGColor : Self.clearCGColor
+        let targetCGColor = isHovered ? (cachedHoverCGColor ?? Self.clearCGColor) : Self.clearCGColor
         updateLayer(backgroundColor: targetCGColor, animated: animated)
     }
 

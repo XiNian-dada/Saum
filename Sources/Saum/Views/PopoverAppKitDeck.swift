@@ -3,21 +3,49 @@ import QuartzCore
 import SwiftUI
 import SaumCore
 
+/// Shared by the first layout's selected button and its persistent Core Animation backdrop.
+struct TabPillStyle {
+    let isDark: Bool
+    let highContrast: Bool
+
+    var fillAlpha: CGFloat {
+        isDark ? (highContrast ? 0.26 : 0.18) : (highContrast ? 0.18 : 0.12)
+    }
+
+    var borderAlpha: CGFloat { highContrast ? 0.48 : (isDark ? 0.14 : 0.12) }
+    var borderWidth: CGFloat { highContrast ? SaumStroke.increased : 0.6 }
+}
+
 struct TabSlidingPillBackdrop: NSViewRepresentable {
     let tabCount: Int
     let selectedIndex: Int
     let isDark: Bool
     let highContrast: Bool
     let reduceMotion: Bool
+    var selectedSlotFrame: CGRect? = nil
 
     func makeNSView(context: Context) -> TabSlidingPillNSView {
         let view = TabSlidingPillNSView()
-        view.update(tabCount: tabCount, selectedIndex: selectedIndex, isDark: isDark, highContrast: highContrast, animated: false)
+        view.update(
+            tabCount: tabCount,
+            selectedIndex: selectedIndex,
+            isDark: isDark,
+            highContrast: highContrast,
+            animated: false,
+            selectedSlotFrame: selectedSlotFrame
+        )
         return view
     }
 
     func updateNSView(_ nsView: TabSlidingPillNSView, context: Context) {
-        nsView.update(tabCount: tabCount, selectedIndex: selectedIndex, isDark: isDark, highContrast: highContrast, animated: !reduceMotion)
+        nsView.update(
+            tabCount: tabCount,
+            selectedIndex: selectedIndex,
+            isDark: isDark,
+            highContrast: highContrast,
+            animated: !reduceMotion,
+            selectedSlotFrame: selectedSlotFrame
+        )
     }
 }
 
@@ -28,6 +56,7 @@ final class TabSlidingPillNSView: NSView {
     var selectedIndex: Int = 0
     var isDark: Bool = true
     var highContrast: Bool = false
+    private var selectedSlotFrame: CGRect?
     var hasLaidOutOnce = false
     private var lastLayoutSize: CGSize = .zero
 
@@ -45,93 +74,126 @@ final class TabSlidingPillNSView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    func update(tabCount: Int, selectedIndex: Int, isDark: Bool, highContrast: Bool, animated: Bool) {
-        let indexChanged = (self.selectedIndex != selectedIndex) || (self.tabCount != tabCount)
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateColors()
+    }
+
+    private func updateColors() {
+        let appearance = effectiveAppearance
+        let dark = appearance.bestMatch(from: [.darkAqua, .aqua]).map { $0 == .darkAqua } ?? isDark
+        let increased = highContrast || appearance.name == .accessibilityHighContrastAqua || appearance.name == .accessibilityHighContrastDarkAqua
+        let style = TabPillStyle(isDark: dark, highContrast: increased)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        appearance.performAsCurrentDrawingAppearance { [self] in
+            pillLayer.backgroundColor = NSColor.labelColor.withAlphaComponent(style.fillAlpha).cgColor
+            pillLayer.borderColor = NSColor.labelColor.withAlphaComponent(style.borderAlpha).cgColor
+            pillLayer.borderWidth = style.borderWidth
+        }
+        CATransaction.commit()
+    }
+
+    func update(
+        tabCount: Int,
+        selectedIndex: Int,
+        isDark: Bool,
+        highContrast: Bool,
+        animated: Bool,
+        selectedSlotFrame: CGRect? = nil
+    ) {
+        let count = max(1, tabCount)
+        let index = min(max(0, selectedIndex), count - 1)
+        let countChanged = self.tabCount != count
+        let indexChanged = self.selectedIndex != index
         let styleChanged = (self.isDark != isDark) || (self.highContrast != highContrast)
-        self.tabCount = max(1, tabCount)
-        self.selectedIndex = min(max(0, selectedIndex), self.tabCount - 1)
+        let measuredFrame = selectedSlotFrame.flatMap { $0.width > 1 && $0.width.isFinite && $0.midX.isFinite ? $0 : nil }
+        let frameChanged = self.selectedSlotFrame != measuredFrame
+        let measurementChanged = (self.selectedSlotFrame == nil) != (measuredFrame == nil)
+        self.tabCount = count
+        self.selectedIndex = index
         self.isDark = isDark
         self.highContrast = highContrast
+        self.selectedSlotFrame = measuredFrame
 
-        if styleChanged || !hasLaidOutOnce {
-            var resolvedFill = NSColor.clear.cgColor
-            var resolvedBorder = NSColor.clear.cgColor
-            effectiveAppearance.performAsCurrentDrawingAppearance {
-                let fillAlpha: CGFloat = isDark
-                    ? (highContrast ? 0.26 : 0.18)
-                    : (highContrast ? 0.18 : 0.12)
-                let borderAlpha: CGFloat = highContrast ? 0.48 : (isDark ? 0.14 : 0.12)
-                resolvedFill = NSColor.labelColor.withAlphaComponent(fillAlpha).cgColor
-                resolvedBorder = NSColor.labelColor.withAlphaComponent(borderAlpha).cgColor
-            }
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            pillLayer.backgroundColor = resolvedFill
-            pillLayer.borderColor = resolvedBorder
-            pillLayer.borderWidth = highContrast ? 1.0 : 0.6
-            CATransaction.commit()
-        }
+        if styleChanged || !hasLaidOutOnce { updateColors() }
 
-        if bounds.width > 1 && bounds.height > 1 {
-            let sizeChanged = lastLayoutSize != bounds.size
-            let shouldAnimate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            if indexChanged || sizeChanged || !hasLaidOutOnce || (!shouldAnimate && pillLayer.animation(forKey: "slidePill") != nil) {
-                applyGeometry(animated: shouldAnimate && indexChanged && hasLaidOutOnce && !sizeChanged)
-                hasLaidOutOnce = true
-                lastLayoutSize = bounds.size
-            }
+        guard bounds.width > 1, bounds.height > 1 else {
+            hasLaidOutOnce = false
+            return
         }
+        let sizeChanged = lastLayoutSize != bounds.size
+        let shouldAnimate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        guard indexChanged || countChanged || frameChanged || sizeChanged || !hasLaidOutOnce || (!shouldAnimate && isAnimating) else { return }
+
+        // Keep the pill aligned during badge, language and track reflows.
+        let selectionChanged = measuredFrame == nil ? indexChanged || countChanged : indexChanged && !countChanged
+        applyGeometry(animated: shouldAnimate && selectionChanged && hasLaidOutOnce && !sizeChanged && !measurementChanged)
+        hasLaidOutOnce = true
+        lastLayoutSize = bounds.size
     }
 
     override func layout() {
         super.layout()
-        guard bounds.width > 1 && bounds.height > 1, lastLayoutSize != bounds.size else { return }
+        guard bounds.width > 1, bounds.height > 1, !hasLaidOutOnce || lastLayoutSize != bounds.size else { return }
         applyGeometry(animated: false)
         hasLaidOutOnce = true
         lastLayoutSize = bounds.size
     }
 
-    func applyGeometry(animated: Bool) {
-        let spacing: CGFloat = 2.0
-        let totalSpacing = spacing * CGFloat(max(0, tabCount - 1))
-        let itemWidth = max(10.0, (bounds.width - totalSpacing) / CGFloat(tabCount))
-        let targetX = CGFloat(selectedIndex) * (itemWidth + spacing) + itemWidth * 0.5
-        let targetY = bounds.height * 0.5
-        let radius = bounds.height * 0.5
+    private var isAnimating: Bool {
+        pillLayer.animation(forKey: "slidePill") != nil || pillLayer.animation(forKey: "slidePillStretch") != nil
+    }
 
-        if !animated, pillLayer.position == CGPoint(x: targetX, y: targetY),
-           pillLayer.bounds.size == CGSize(width: itemWidth, height: bounds.height),
-           pillLayer.animation(forKey: "slidePill") == nil {
-            return
+    private func applyGeometry(animated: Bool) {
+        let itemWidth: CGFloat
+        let targetX: CGFloat
+        if let selectedSlotFrame {
+            itemWidth = selectedSlotFrame.width
+            targetX = selectedSlotFrame.midX
+        } else {
+            let spacing: CGFloat = 2.0
+            let totalSpacing = spacing * CGFloat(max(0, tabCount - 1))
+            itemWidth = max(10.0, (bounds.width - totalSpacing) / CGFloat(tabCount))
+            targetX = CGFloat(selectedIndex) * (itemWidth + spacing) + itemWidth * 0.5
         }
+        let target = CGPoint(x: targetX, y: bounds.height * 0.5)
+        let size = CGSize(width: itemWidth, height: bounds.height)
+        if pillLayer.position == target, pillLayer.bounds.size == size, animated || !isAnimating { return }
+
+        // Retarget both springs from the same visible frame during rapid switches.
+        let visible = animated ? pillLayer.presentation() ?? pillLayer : pillLayer
+        let fromX = visible.position.x
+        let fromWidth = visible.bounds.width
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        pillLayer.bounds = CGRect(origin: .zero, size: size)
+        pillLayer.cornerCurve = selectedSlotFrame == nil ? .continuous : .circular
+        pillLayer.cornerRadius = min(itemWidth, bounds.height) * 0.5
+        pillLayer.position = target
         if animated {
-            let fromPos = pillLayer.presentation()?.position ?? pillLayer.position
-
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            pillLayer.bounds = CGRect(x: 0, y: 0, width: itemWidth, height: bounds.height)
-            pillLayer.cornerRadius = radius
-            pillLayer.position = CGPoint(x: targetX, y: targetY)
-            CATransaction.commit()
-
-            let slide = CASpringAnimation(keyPath: "position.x")
-            slide.fromValue = fromPos.x
-            slide.toValue = targetX
-            slide.mass = 1
-            slide.stiffness = 1600
-            slide.damping = 72
-            slide.duration = 0.22
-            pillLayer.add(slide, forKey: "slidePill")
+            addSpring("position.x", key: "slidePill", from: fromX, to: targetX)
         } else {
             pillLayer.removeAnimation(forKey: "slidePill")
-            pillLayer.removeAnimation(forKey: "slidePillStretch")
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            pillLayer.bounds = CGRect(x: 0, y: 0, width: itemWidth, height: bounds.height)
-            pillLayer.cornerRadius = radius
-            pillLayer.position = CGPoint(x: targetX, y: targetY)
-            CATransaction.commit()
         }
+        if animated && selectedSlotFrame != nil {
+            addSpring("bounds.size.width", key: "slidePillStretch", from: fromWidth, to: itemWidth)
+        } else {
+            pillLayer.removeAnimation(forKey: "slidePillStretch")
+        }
+        CATransaction.commit()
+    }
+
+    private func addSpring(_ keyPath: String, key: String, from: CGFloat, to: CGFloat) {
+        let spring = CASpringAnimation(keyPath: keyPath)
+        spring.fromValue = from
+        spring.toValue = to
+        spring.mass = 1
+        spring.stiffness = 1600
+        spring.damping = 72
+        spring.duration = 0.22
+        pillLayer.add(spring, forKey: key)
     }
 }
 

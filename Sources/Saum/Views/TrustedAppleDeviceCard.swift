@@ -6,18 +6,30 @@ struct TrustedAppleDeviceCard: View {
     let monitor: TrustedAppleDeviceMonitor
     let device: TrustedAppleDeviceTelemetry
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
 
     private var isExpanded: Bool { monitor.expandedDeviceIDs.contains(device.id) }
+    private var secondary: Color { contrast == .increased ? .primary : .readableSecondary }
+
+    private var displayName: String {
+        let name = device.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? model : name
+    }
+
+    private var model: String {
+        let type = device.productType.trimmingCharacters(in: .whitespacesAndNewlines)
+        return type.isEmpty ? "—" : type
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             Button {
                 withAnimation(reduceMotion ? nil : SaumMotion.panel) { monitor.setExpanded(device.id, expanded: !isExpanded) }
             } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     Image(systemName: rowSymbol)
                         .font(.title3.weight(.medium))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(contrast == .increased ? Color.primary : Color.accentColor)
                         .frame(width: 34, height: 34)
                         .background(
                             Color.accentColor.opacity(0.12),
@@ -26,40 +38,40 @@ struct TrustedAppleDeviceCard: View {
                         .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(device.name)
+                        Text(displayName)
                             .font(.body.weight(.semibold))
-                            .lineLimit(1)
+                            .lineLimit(isExpanded ? nil : 2)
+                            .truncationMode(.middle)
                         Text(rowDetail)
                             .font(.subheadline)
-                            .monospacedDigit()
-                            .foregroundStyle(Color.readableSecondary)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .foregroundStyle(secondary)
                     }
-
-                    Spacer(minLength: 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
 
                     if device.chargePercent != nil || device.cycleCount != nil {
                         VStack(alignment: .trailing, spacing: 3) {
                             if device.chargePercent != nil { Text(chargeText).font(.body.weight(.semibold)) }
-                            if device.cycleCount != nil { Text(cycleText).font(.subheadline).foregroundStyle(Color.readableSecondary) }
+                            if device.cycleCount != nil { Text(cycleText).font(.subheadline).foregroundStyle(secondary) }
                         }
-                        .monospacedDigit()
                         .fixedSize()
                     }
 
                     Image(systemName: "chevron.down")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.readableSecondary)
+                        .foregroundStyle(secondary)
                         .rotationEffect(.degrees(isExpanded ? 180 : 0))
                         .accessibilityHidden(true)
                 }
+                .monospacedDigit()
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
                 .interactiveRow(cornerRadius: SaumRadius.subcard)
             }
             .buttonStyle(OverviewMetricButtonStyle())
             .accessibilityValue(Text(state.t(isExpanded ? "common.expanded" : "common.collapsed")))
+            .accessibilityHint(Text(state.t(isExpanded ? "trusted_device.collapse" : "trusted_device.expand")))
             .help(state.t(isExpanded ? "trusted_device.collapse" : "trusted_device.expand"))
 
             if isExpanded {
@@ -74,10 +86,10 @@ struct TrustedAppleDeviceCard: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: 8) {
             Divider()
-            detailRow("trusted_device.model", value: device.productType)
+            detailRow("trusted_device.model", value: model)
             if device.chargePercent == nil { detailRow("settings.overview.battery", value: chargeText) }
             if device.cycleCount == nil { detailRow("trusted_device.cycles", value: cycleText) }
-            if let version = device.operatingSystem {
+            if let version = device.operatingSystem?.trimmingCharacters(in: .whitespacesAndNewlines), !version.isEmpty {
                 detailRow("trusted_device.os", value: version)
             }
             if let temperature = device.temperatureC {
@@ -92,7 +104,7 @@ struct TrustedAppleDeviceCard: View {
             if device.healthEstimatePercent != nil {
                 Text(state.t("trusted_device.health_note"))
                     .font(.caption)
-                    .foregroundStyle(Color.readableSecondary)
+                    .foregroundStyle(secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 2)
             }
@@ -123,18 +135,26 @@ struct TrustedAppleDeviceCard: View {
     }
 
     private func detailRow(_ key: String, value: String) -> some View {
-        HStack(spacing: 12) {
-            Text(state.t(key)).foregroundStyle(Color.readableSecondary)
-            Spacer(minLength: 4)
-            Text(value).multilineTextAlignment(.trailing)
+        let label = Text(state.t(key)).foregroundStyle(secondary)
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                label.fixedSize()
+                Spacer(minLength: 12)
+                Text(value).fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                label
+                Text(value)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .font(.subheadline)
         .monospacedDigit()
-        .lineLimit(2)
         .fixedSize(horizontal: false, vertical: true)
     }
 
     private func storageText(total: UInt64, available: UInt64?) -> String {
+        guard total > 0 else { return "—" }
         guard let available else { return DiskVolume.capacity(total) }
         return state.f("trusted_device.storage_fmt", DiskVolume.capacity(total), DiskVolume.capacity(available))
     }

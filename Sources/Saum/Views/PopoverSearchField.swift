@@ -7,15 +7,25 @@ struct PopoverSearchField: View {
     var focused: FocusState<Bool>.Binding
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
+        let highContrast = contrast == .increased
+        let hasFocus = focused.wrappedValue
+        let secondary = highContrast ? Color.primary : Color.primary.opacity(0.8)
+        let fillOpacity = reduceTransparency || highContrast ? 1.0 : (colorScheme == .dark ? 0.35 : 0.72)
+        let outline = Color.primary.opacity(highContrast ? 0.70 : (colorScheme == .dark ? 0.22 : 0.18))
+        let focusRing = Color(nsColor: .keyboardFocusIndicatorColor.withAlphaComponent(1))
+        let ringWidth: CGFloat = hasFocus ? (highContrast ? 3 : SaumStroke.ring) : SaumStroke.regular
+
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.body)
-                .foregroundStyle(Color.readableSecondary)
-            TextField(placeholder, text: $text)
+                .foregroundStyle(secondary)
+                .accessibilityHidden(true)
+            TextField(placeholder, text: $text, prompt: Text(placeholder).foregroundColor(secondary))
                 .focused(focused)
                 .textFieldStyle(.plain)
                 .font(.body)
@@ -27,9 +37,10 @@ struct PopoverSearchField: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.body)
-                        .foregroundStyle(Color.readableSecondary)
+                        .foregroundStyle(secondary)
                         .frame(width: 24, height: 24)
-                        .contentShape(Circle())
+                        .background(HoverHighlightBackdrop(isCapsule: true, hoverAlpha: highContrast ? 0.18 : 0.09))
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(clearLabel)
@@ -39,19 +50,18 @@ struct PopoverSearchField: View {
         }
         .frame(minHeight: 24)
         .animation(reduceMotion ? nil : SaumMotion.quickFade, value: text.isEmpty)
-        .padding(.horizontal, 12)
+        .padding(.leading, 12)
+        .padding(.trailing, text.isEmpty ? 12 : 5)
         .padding(.vertical, 5)
-        .background(
+        .background {
             Capsule()
-                .fill(Color(nsColor: .windowBackgroundColor).opacity(colorScheme == .dark ? 0.35 : 0.72))
-        )
-        .overlay(
+                .fill(Color(nsColor: .textBackgroundColor).opacity(fillOpacity))
+                .onTapGesture { focused.wrappedValue = true }
+        }
+        .overlay {
             Capsule()
-                .strokeBorder(
-                    focused.wrappedValue ? Color(nsColor: .keyboardFocusIndicatorColor) : Color.primary.opacity(contrast == .increased ? 0.45 : (colorScheme == .dark ? 0.14 : 0.11)),
-                    lineWidth: focused.wrappedValue ? 2.5 : 0.7
-                )
+                .strokeBorder(hasFocus ? focusRing : outline, lineWidth: ringWidth)
                 .allowsHitTesting(false)
-        )
+        }
     }
 }

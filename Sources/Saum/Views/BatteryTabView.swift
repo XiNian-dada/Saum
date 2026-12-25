@@ -12,8 +12,8 @@ struct BatteryTabView: View {
 
     private enum BatteryChange {
         case limit(Bool)
-        case topUp
-        case discharge
+        case topUp(Bool)
+        case discharge(Bool)
     }
 
     var body: some View {
@@ -26,25 +26,41 @@ struct BatteryTabView: View {
 
                 if bat.supportsChargeControl {
                     chargeLimitCard(bat)
+                    if !state.isSMCHelperInstalled || state.helperNeedsUpgrade {
+                        HardwareHelperPrompt(state: state, missingHint: "battery.msg.limit_requires_helper")
+                            .transition(reduceMotion ? .opacity : .appleReveal)
+                    }
                 } else {
                     SurfaceCard(padding: 14) {
-                        Text(state.t("battery.unsupported"))
-                            .font(.callout)
-                            .foregroundStyle(Color.readableSecondary)
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(state.t("battery.unsupported"))
+                                .font(.callout)
+                                .foregroundStyle(Color.readableSecondary)
+                            dischargeToggle
+                            if state.helperIsReady || state.isManagingHelper {
+                                HardwareHelperReadyRow(state: state)
+                            }
+                            batteryActionFeedback
+                        }
                     }
                 }
-
-                BatteryHelperStatusSection(state: state, supportsChargeControl: bat.supportsChargeControl)
 
                 powerFlowCard(bat)
                 healthAndDetailsCard(bat)
             } else {
                 SurfaceCard(padding: 16) {
-                    ContentUnavailableView(
-                        state.t("battery.not_present"),
-                        systemImage: "battery.0percent"
-                    )
-                    .frame(maxWidth: .infinity)
+                    VStack(alignment: .leading, spacing: 10) {
+                        ContentUnavailableView(
+                            state.t("battery.not_present"),
+                            systemImage: "battery.0percent"
+                        )
+                        .frame(maxWidth: .infinity)
+                        dischargeToggle
+                        if state.isManagingHelper {
+                            HardwareHelperReadyRow(state: state)
+                        }
+                        batteryActionFeedback
+                    }
                 }
             }
         }
@@ -55,6 +71,7 @@ struct BatteryTabView: View {
         .confirmationDialog(
             state.t("battery.confirm.title"),
             isPresented: Binding(get: { pendingChange != nil }, set: { if !$0 { pendingChange = nil } }),
+            titleVisibility: .visible,
             presenting: pendingChange
         ) { change in
             Button(confirmActionTitle(for: change)) {
@@ -68,8 +85,11 @@ struct BatteryTabView: View {
                     ManualHardwareChange.chargeLimit(enabled: enabled).performIfConfirmed(true) { _ in
                         state.setChargeLimitEnabled(enabled)
                     }
-                case .topUp: state.toggleTopUp()
-                case .discharge: state.toggleDischargeMode()
+                case .topUp(let enabled):
+                    guard enabled != state.isTopUpActive else { return }
+                    state.toggleTopUp()
+                case .discharge(let enabled):
+                    confirmDischarge(enabled)
                 }
             }
             .disabled(state.systemProfileBusy)
@@ -78,10 +98,12 @@ struct BatteryTabView: View {
             switch change {
             case .limit(let enabled):
                 Text(state.t(ManualHardwareChange.chargeLimit(enabled: enabled).confirmationMessageKey))
-            case .topUp:
-                Text(state.t(state.isTopUpActive ? "battery.confirm.stop_topup" : "battery.confirm.topup"))
-            case .discharge:
+            case .topUp(let enabled):
+                Text(state.t(enabled ? "battery.confirm.topup" : "battery.confirm.stop_topup"))
+            case .discharge(true):
                 Text(state.t("battery.confirm.discharge"))
+            case .discharge(false):
+                EmptyView()
             }
         }
         .alert(state.t("battery.action_busy"), isPresented: $hardwareBusy) {}
@@ -207,27 +229,11 @@ struct BatteryTabView: View {
 
                     Spacer()
 
-                    if bat.supportsDischargeControl {
-                        let discharging = state.isDischargeActive || bat.isAdapterInhibitedSMC
-                        Toggle(isOn: Binding(
-                            get: { discharging },
-                            set: { enabled in
-                                if enabled != discharging {
-                                    if enabled { pendingChange = .discharge }
-                                    else { state.toggleDischargeMode() }
-                                }
-                            }
-                        )) {
-                            Text(state.t(discharging ? "battery.action.stop_discharge" : "battery.action.discharge"))
-                        }
-                        .toggleStyle(.button)
-                        .tint(discharging ? Color.accentColor : nil)
-                        .disabled(state.isApplyingBattery || state.isManagingHelper || state.isAlDenteRunning || (!discharging && !bat.isExternalConnected))
-                    }
+                    dischargeToggle
 
                     Toggle(isOn: Binding(
                         get: { state.isTopUpActive },
-                        set: { _ in pendingChange = .topUp }
+                        set: { pendingChange = .topUp($0) }
                     )) {
                         Text(state.t(state.isTopUpActive ? "battery.action.stop_topup" : "battery.action.topup"))
                     }
@@ -286,15 +292,69 @@ struct BatteryTabView: View {
                     .transition(reduceMotion ? .opacity : .appleReveal)
                 }
 
-                if let msg = state.batteryActionMessage {
-                    Text(msg)
-                        .font(.subheadline)
-                        .foregroundStyle(state.batteryActionIsError ? SaumPalette.critical : SaumPalette.normal)
-                        .transition(reduceMotion ? .opacity : .appleReveal)
-                }
+                batteryActionFeedback
             }
         }
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: editorExpanded)
+    }
+
+    private func dischargeStartRestriction(_ bat: BatteryTelemetry) -> String? {
+        guard bat.supportsChargeControl, bat.supportsDischargeControl else { return state.t("battery.unsupported") }
+        guard !state.isAlDenteRunning else { return state.t("battery.aldente_conflict") }
+        guard state.helperIsReady else { return state.t("error.helper.service_required") }
+        let cutoff = max(15, state.prefs.chargeLimitPercent)
+        guard bat.isExternalConnected, bat.chargePercent > cutoff else {
+            return state.f("battery.msg.discharge_requires_level_fmt", cutoff)
+        }
+        return nil
+    }
+
+    private func confirmDischarge(_ enabled: Bool) {
+        // Use the same snapshot as toggleDischargeMode so a late Stop can never start a new discharge.
+        let bat = state.latestSampledBattery ?? state.battery
+        guard enabled != (state.isDischargeActive || bat?.isAdapterInhibitedSMC == true) else { return }
+        guard let bat else {
+            guard !enabled else { return state.setBatteryError(state.t("battery.not_present")) }
+            guard state.helperIsReady else { return state.setBatteryError(state.t("error.helper.service_required")) }
+            guard !state.isAlDenteRunning else { return state.setBatteryError(state.t("battery.aldente_conflict")) }
+            Task { await state.stopForcedDischargeForInvalidTelemetryIfNeeded() }
+            return
+        }
+        if enabled, let reason = dischargeStartRestriction(bat) {
+            state.setBatteryError(reason)
+            return
+        }
+        state.toggleDischargeMode()
+    }
+
+    @ViewBuilder
+    private var dischargeToggle: some View {
+        let bat = state.battery
+        let active = state.isDischargeActive || bat?.isAdapterInhibitedSMC == true
+        if active || (bat?.supportsChargeControl == true && bat?.supportsDischargeControl == true) {
+            let restriction = active ? nil : bat.flatMap(dischargeStartRestriction)
+            let title = state.t(active ? "battery.action.stop_discharge" : "battery.action.discharge")
+            Toggle(title, isOn: Binding(
+                get: { active },
+                set: { pendingChange = .discharge($0) }
+            ))
+            .toggleStyle(.button)
+            .tint(active ? Color.accentColor : nil)
+            .disabled(state.systemProfileBusy || restriction != nil)
+            .help(restriction ?? title)
+        }
+    }
+
+    @ViewBuilder
+    private var batteryActionFeedback: some View {
+        if let message = state.batteryActionMessage {
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(state.batteryActionIsError ? SaumPalette.critical : SaumPalette.normal)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .transition(reduceMotion ? .opacity : .appleReveal)
+        }
     }
 
     private func powerFlowCard(_ bat: BatteryTelemetry) -> some View {
@@ -323,7 +383,10 @@ struct BatteryTabView: View {
     }
 
     private func healthAndDetailsCard(_ bat: BatteryTelemetry) -> some View {
-        SurfaceCard(padding: 14) {
+        let hasDesign = bat.designCapacityMah > 0
+        let hasRawHealth = hasDesign && bat.rawMaxCapacityMah > 0
+        let hasNominalHealth = hasDesign && bat.nominalMaxCapacityMah > 0
+        return SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
                 Text(state.t("battery.health.title"))
                     .font(.subheadline.weight(.semibold))
@@ -332,7 +395,7 @@ struct BatteryTabView: View {
                 HStack(spacing: 8) {
                     healthSummaryTile(
                         title: state.t("battery.health.short_health"),
-                        value: String(format: "%.0f%%", bat.rawHealthPercent)
+                        value: hasRawHealth ? String(format: "%.0f%%", bat.rawHealthPercent) : "—"
                     )
                     healthSummaryTile(
                         title: state.t("battery.health.cycles"),
@@ -373,9 +436,9 @@ struct BatteryTabView: View {
                         Divider()
                             .padding(.vertical, 2)
 
-                        detailRow(state.t("battery.health.design_cap"), state.f("unit.capacity_fmt", bat.designCapacityMah, "100%"))
-                        detailRow(state.t("battery.health.raw_max"), state.f("unit.capacity_health_fmt", bat.rawMaxCapacityMah, bat.rawHealthPercent))
-                        detailRow(state.t("battery.health.macos_nominal"), state.f("unit.capacity_health_fmt", bat.nominalMaxCapacityMah, bat.nominalHealthPercent))
+                        detailRow(state.t("battery.health.design_cap"), hasDesign ? state.f("unit.capacity_fmt", bat.designCapacityMah, "100%") : "—")
+                        detailRow(state.t("battery.health.raw_max"), hasRawHealth ? state.f("unit.capacity_health_fmt", bat.rawMaxCapacityMah, bat.rawHealthPercent) : "—")
+                        detailRow(state.t("battery.health.macos_nominal"), hasNominalHealth ? state.f("unit.capacity_health_fmt", bat.nominalMaxCapacityMah, bat.nominalHealthPercent) : "—")
                         if let mins = bat.timeRemainingMinutes {
                             detailRow(state.t("battery.health.time_remaining"), SaumFormat.duration(TimeInterval(mins * 60), language: state.language))
                         }
@@ -428,10 +491,10 @@ struct BatteryTabView: View {
         switch change {
         case .limit(let enabled):
             return state.t(enabled ? "battery.limit.enable" : "battery.limit.disable")
-        case .topUp:
-            return state.t(state.isTopUpActive ? "battery.action.stop_topup" : "battery.action.topup")
-        case .discharge:
-            return state.t(state.isDischargeActive ? "battery.action.stop_discharge" : "battery.action.discharge")
+        case .topUp(let enabled):
+            return state.t(enabled ? "battery.action.topup" : "battery.action.stop_topup")
+        case .discharge(let enabled):
+            return state.t(enabled ? "battery.action.discharge" : "battery.action.stop_discharge")
         }
     }
 
@@ -466,21 +529,6 @@ struct BatteryTabView: View {
                 .font(.subheadline.monospacedDigit())
                 .foregroundStyle(.primary)
                 .textSelection(.enabled)
-        }
-    }
-}
-
-private struct BatteryHelperStatusSection: View {
-    let state: AppState
-    let supportsChargeControl: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        if !state.isSMCHelperInstalled || state.helperNeedsUpgrade {
-            HardwareHelperPrompt(state: state, missingHint: "battery.msg.limit_requires_helper")
-                .transition(reduceMotion ? .opacity : .appleReveal)
-        } else if state.helperIsReady && !supportsChargeControl {
-            SurfaceCard(padding: 14) { HardwareHelperReadyRow(state: state) }
         }
     }
 }

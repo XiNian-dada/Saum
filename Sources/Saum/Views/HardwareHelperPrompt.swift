@@ -23,12 +23,10 @@ struct HardwareHelperPrompt: View {
                     }
                 }
                 HStack(spacing: 8) {
-                    Spacer(minLength: 0)
                     if state.isManagingHelper {
-                        ProgressView()
-                            .controlSize(.small)
-                            .accessibilityLabel(state.t("fans.helper.managing"))
+                        HardwareHelperProgress(state: state)
                     } else {
+                        Spacer(minLength: 0)
                         if upgrade { HardwareHelperMenu(state: state) }
                         Button(state.t(upgrade ? "fans.helper.upgrade" : "fans.helper.install")) {
                             state.installSMCHelper()
@@ -43,22 +41,39 @@ struct HardwareHelperPrompt: View {
     }
 }
 
+private struct HardwareHelperProgress: View {
+    let state: AppState
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ProgressView()
+                .controlSize(.small)
+                .accessibilityHidden(true)
+            Text(state.t("fans.helper.managing"))
+                .font(.subheadline)
+                .foregroundStyle(Color.readableSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 struct HardwareHelperReadyRow: View {
     let state: AppState
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "bolt.shield.fill")
-                .font(.caption)
-                .foregroundStyle(SaumPalette.normal)
-                .accessibilityHidden(true)
-            Text(state.t(state.isManagingHelper ? "fans.helper.managing" : "fans.helper.installed_title"))
-                .font(.subheadline)
-                .foregroundStyle(Color.readableSecondary)
-            Spacer()
-            if state.isManagingHelper {
-                ProgressView().controlSize(.mini)
-            } else {
+        if state.isManagingHelper {
+            HardwareHelperProgress(state: state)
+        } else {
+            HStack(spacing: 6) {
+                Image(systemName: "bolt.shield.fill")
+                    .font(.caption)
+                    .foregroundStyle(SaumPalette.normal)
+                    .accessibilityHidden(true)
+                Text(state.t("fans.helper.installed_title"))
+                    .font(.subheadline)
+                    .foregroundStyle(Color.readableSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
                 HardwareHelperMenu(state: state)
             }
         }

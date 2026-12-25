@@ -25,20 +25,8 @@ struct PopoverRootView: View {
     @State private var showingReport = false
     @State private var pendingHardwareChange: ManualHardwareChange?
 
-    private var isNonSearchTabSelected: Bool {
-        switch state.selectedTab {
-        case .overview, .battery, .fans: return true
-        case .processes, .startup, .ports: return false
-        }
-    }
-
     private var showsDisks: Bool {
         state.isPopoverOpen && state.prefs.showOverviewDisk
-    }
-
-    private var canClosePopoverOnEscape: Bool {
-        state.isPopoverOpen && isNonSearchTabSelected && !showingReport
-            && !state.memoryReclaim.isPresented && state.disks.selection == nil && !state.showQuitFanGuard
     }
 
     var body: some View {
@@ -57,18 +45,18 @@ struct PopoverRootView: View {
                 DiagnosticReportView(state: state) {
                     withAnimation(modalAnimation) { showingReport = false }
                 }
-                .background(Color(nsColor: .windowBackgroundColor))
+                .background(reduceTransparency ? Color(nsColor: .windowBackgroundColor) : Color.clear)
                 .zIndex(1)
                 .transition(overlayTransition)
             } else if state.memoryReclaim.isPresented {
                 MemoryReclaimView(state: state)
-                    .background(Color(nsColor: .windowBackgroundColor))
+                    .background(reduceTransparency ? Color(nsColor: .windowBackgroundColor) : Color.clear)
                     .zIndex(1)
                     .transition(overlayTransition)
             } else if let volume = state.disks.selection {
                 DiskDetailView(state: state, volume: volume)
                     .id(volume.id)
-                    .background(Color(nsColor: .windowBackgroundColor))
+                    .background(reduceTransparency ? Color(nsColor: .windowBackgroundColor) : Color.clear)
                     .zIndex(1)
                     .transition(overlayTransition)
             } else {
@@ -116,68 +104,62 @@ struct PopoverRootView: View {
                 withAnimation(reduceMotion ? nil : SaumMotion.panel) { showingReport = true }
             }
         }
-        .background {
-            PopoverGlobalShortcuts(
-                state: state,
-                showingReport: showingReport,
-                onFocusProcessSearch: focusProcessSearchFromGlobalShortcut,
-                onEscape: handleNonSearchEscape
-            )
-        }
-        .onExitCommand(perform: handleNonSearchEscape)
+        .modifier(PopoverGlobalShortcuts(state: state, presentingModal: showingReport || pendingHardwareChange != nil))
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.showQuitFanGuard)
-    }
-
-    private func focusProcessSearchFromGlobalShortcut() {
-        guard state.isPopoverOpen, isNonSearchTabSelected, !showingReport, !state.memoryReclaim.isPresented,
-              state.visibleTabs.contains(.processes) else { return }
-        ProcessSearchFocusRequest.pendingForState = ObjectIdentifier(state)
-        state.selectedTab = .processes
-        NotificationCenter.default.post(name: .saumFocusProcessSearch, object: state)
-    }
-
-    private func handleNonSearchEscape() {
-        guard canClosePopoverOnEscape else { return }
-        let window = AppDelegate.sharedDelegate.popover?.contentViewController?.view.window
-        guard window?.attachedSheet == nil, NSApp.modalWindow == nil else { return }
-        AppDelegate.sharedDelegate.popover?.performClose(nil)
     }
 }
 
-private struct PopoverGlobalShortcuts: View {
+private struct PopoverGlobalShortcuts: ViewModifier {
     let state: AppState
-    let showingReport: Bool
-    let onFocusProcessSearch: () -> Void
-    let onEscape: () -> Void
+    let presentingModal: Bool
 
-    private var isNonSearchTabSelected: Bool {
+    private var canHandleGlobalShortcuts: Bool {
+        guard state.isPopoverOpen, !presentingModal, !state.memoryReclaim.isPresented,
+              state.disks.selection == nil, !state.showQuitFanGuard else { return false }
+        // Search tabs own Command-F and Escape in their own hosting views.
         switch state.selectedTab {
         case .overview, .battery, .fans: return true
         case .processes, .startup, .ports: return false
         }
     }
 
-    private var canFocusProcessSearch: Bool {
-        state.isPopoverOpen && isNonSearchTabSelected && !showingReport
-            && !state.memoryReclaim.isPresented && state.visibleTabs.contains(.processes)
+    func body(content: Content) -> some View {
+        let enabled = canHandleGlobalShortcuts
+        let escapeAction: (() -> Void)? = enabled ? { handleNonSearchEscape() } : nil
+        return content
+            .background {
+                if enabled {
+                    ZStack {
+                        if state.visibleTabs.contains(.processes) {
+                            Button(state.t("processes.search_placeholder")) {
+                                focusProcessSearchFromGlobalShortcut()
+                            }
+                            .keyboardShortcut("f", modifiers: .command)
+                            .hidden()
+                        }
+                        Button(state.t("feedback.dismiss")) {
+                            handleNonSearchEscape()
+                        }
+                        .keyboardShortcut(.cancelAction)
+                        .hidden()
+                    }
+                }
+            }
+            .onExitCommand(perform: escapeAction)
     }
 
-    private var canCloseOnEscape: Bool {
-        state.isPopoverOpen && isNonSearchTabSelected && !showingReport
-            && !state.memoryReclaim.isPresented && state.disks.selection == nil && !state.showQuitFanGuard
+    private func focusProcessSearchFromGlobalShortcut() {
+        guard canHandleGlobalShortcuts, state.visibleTabs.contains(.processes) else { return }
+        ProcessSearchFocusRequest.pendingForState = ObjectIdentifier(state)
+        state.selectedTab = .processes
+        NotificationCenter.default.post(name: .saumFocusProcessSearch, object: state)
     }
 
-    var body: some View {
-        ZStack {
-            Button(state.t("processes.search_placeholder"), action: onFocusProcessSearch)
-                .keyboardShortcut("f", modifiers: .command)
-                .disabled(!canFocusProcessSearch)
-                .hidden()
-            Button(state.t("feedback.dismiss"), action: onEscape)
-                .keyboardShortcut(.cancelAction)
-                .disabled(!canCloseOnEscape)
-                .hidden()
-        }
+    private func handleNonSearchEscape() {
+        guard canHandleGlobalShortcuts else { return }
+        let window = AppDelegate.sharedDelegate.popover?.contentViewController?.view.window
+        guard window?.attachedSheet == nil, NSApp.modalWindow == nil else { return }
+        AppDelegate.sharedDelegate.popover?.performClose(nil)
     }
 }
 
@@ -206,6 +188,7 @@ struct PopoverHeaderBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let keepAwakeStatus = state.keepAwakeState?.formattedStatusSummary(at: Date(), language: state.language)
         HStack(spacing: 10) {
             HStack(spacing: 7) {
                 Image(nsImage: NSApp.applicationIconImage)
@@ -213,6 +196,7 @@ struct PopoverHeaderBar: View {
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
                     .frame(width: 20, height: 20)
+                    .accessibilityHidden(true)
                 Text(state.t("app.title"))
                     .font(.headline)
             }
@@ -227,7 +211,7 @@ struct PopoverHeaderBar: View {
                 }
             )
 
-            Spacer()
+            Spacer(minLength: 0)
             HStack(spacing: 4) {
                 PopoverPinButton(state: state)
                 Group {
@@ -257,18 +241,13 @@ struct PopoverHeaderBar: View {
                         ))
                     } label: {
                         Image(systemName: state.keepAwakeState != nil ? "cup.and.saucer.fill" : "cup.and.saucer")
-                            .font(.callout.weight(.medium))
-                            .foregroundStyle(
-                                state.keepAwakeState != nil
-                                    ? Color.accentColor
-                                    : Color.readableSecondary
-                            )
-                            .popoverTool()
+                            .popoverTool(active: state.keepAwakeState != nil)
                     }
                     .menuStyle(.button)
                     .menuIndicator(.hidden)
-                    .help(state.keepAwakeState?.formattedStatusSummary(at: Date(), language: state.language) ?? state.t("keep_awake.help"))
+                    .help(keepAwakeStatus ?? state.t("keep_awake.help"))
                     .accessibilityLabel(state.t("keep_awake.title"))
+                    .accessibilityValue(keepAwakeStatus ?? "")
 
                     Menu {
                         if let profile = state.activeSystemProfile, let status = state.systemProfileStatus {
@@ -289,8 +268,6 @@ struct PopoverHeaderBar: View {
                         }
                     } label: {
                         Image(systemName: state.activeSystemProfile?.symbolName ?? "slider.horizontal.3")
-                            .font(.callout.weight(.medium))
-                            .foregroundStyle(Color.readableSecondary)
                             .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                             .popoverTool()
                     }
@@ -298,19 +275,19 @@ struct PopoverHeaderBar: View {
                     .menuIndicator(.hidden)
                     .help(state.t("settings.section.profiles"))
                     .accessibilityLabel(state.t("settings.section.profiles"))
+                    .accessibilityValue(state.activeSystemProfile.map { state.t($0.titleKey) } ?? "")
 
                     Button {
                         state.openSettings(section: state.hasAvailableUnignoredUpdate ? .general : nil)
                     } label: {
                         Image(systemName: "gearshape")
-                            .font(.callout.weight(.medium))
-                            .foregroundStyle(Color.readableSecondary)
                             .overlay(alignment: .topTrailing) {
                                 if state.hasAvailableUnignoredUpdate {
                                     Circle()
                                         .fill(Color.accentColor)
                                         .frame(width: 6, height: 6)
                                         .offset(x: 3, y: -2)
+                                        .accessibilityHidden(true)
                                 }
                             }
                             .popoverTool()
@@ -322,6 +299,7 @@ struct PopoverHeaderBar: View {
                         } ?? state.t("settings.title")
                     )
                     .accessibilityLabel(state.t("settings.title"))
+                    .accessibilityValue(state.availableUnignoredUpdate?.displayVersion ?? "")
                 }
                 .buttonStyle(.plain)
             }
@@ -377,7 +355,7 @@ struct PopoverBannersView: View {
                         .foregroundStyle(Color.readableSecondary)
                         .frame(width: 24, height: 24)
                         .background(HoverHighlightBackdrop(isCapsule: true, hoverAlpha: 0.08))
-                        .contentShape(Circle())
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(state.t("feedback.dismiss"))
@@ -406,23 +384,24 @@ struct PopoverBannersView: View {
                         .foregroundStyle(.primary)
                 }
                 HStack(spacing: 8) {
-                    Button(state.t("quit_guard.restore_safe")) {
-                        state.restoreSafeOverridesAndQuit()
-                    }
-                    .compactPillButton(.prominent)
-                    .disabled(state.isApplyingFan || state.isApplyingBattery)
-
                     Button(state.t("quit_guard.keep_and_quit")) {
                         state.quitKeepingOverrides()
                     }
                     .compactPillButton(.neutral)
 
-                    Spacer()
+                    Spacer(minLength: 8)
 
                     Button(state.t("quit_guard.cancel")) {
                         state.showQuitFanGuard = false
                     }
                     .compactPillButton(.neutral)
+                    .keyboardShortcut(.cancelAction)
+
+                    Button(state.t("quit_guard.restore_safe")) {
+                        state.restoreSafeOverridesAndQuit()
+                    }
+                    .compactPillButton(.prominent)
+                    .disabled(state.isApplyingFan || state.isApplyingBattery)
                 }
             }
         }
@@ -437,15 +416,18 @@ struct PopoverTabBar: View {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var measuredSlot: (tabs: [AppState.Tab], index: Int, frame: CGRect)?
 
     var body: some View {
         let tabs = state.visibleTabs
         let selectedIndex = tabs.firstIndex(of: state.selectedTab) ?? 0
+        let slot = measuredSlot?.tabs == tabs ? measuredSlot : nil
         let isHighContrast = (colorSchemeContrast == .increased)
+        let style = TabPillStyle(isDark: colorScheme == .dark, highContrast: isHighContrast)
 
-        let track = HStack(spacing: 2) {
+        let track = PopoverTabLayout(spacing: 2) {
             ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
-                let isSelected = (state.selectedTab == tab)
+                let isSelected = selectedIndex == index
                 let alertLevel = tabAlertLevel(for: tab)
                 let title = tabTitle(for: tab)
 
@@ -454,11 +436,14 @@ struct PopoverTabBar: View {
                     state.selectedTab = tab
                 } label: {
                     HStack(spacing: 3) {
-                        Text(title)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .font(.callout)
-                            .foregroundStyle(isSelected ? Color.primary : Color.readableSecondary)
+                        // Reserve the selected weight so switching tabs doesn't shift adjacent slots.
+                        ZStack {
+                            Text(title).font(.subheadline.weight(.medium)).hidden().accessibilityHidden(true)
+                            Text(title)
+                                .font(.subheadline.weight(isSelected ? .medium : .regular))
+                                .foregroundStyle(isSelected || isHighContrast ? Color.primary : Color.primary.opacity(0.8))
+                        }
+                        .lineLimit(1)
                         if let alertLevel {
                             Circle()
                                 .frame(width: 5, height: 5)
@@ -469,8 +454,7 @@ struct PopoverTabBar: View {
                     }
                     .frame(minWidth: 0, maxWidth: .infinity)
                     .padding(.vertical, SaumSpace.md)
-                    .padding(.horizontal, 2)
-                    .contentShape(Capsule())
+                    .contentShape(Rectangle())
                     .background(HoverHighlightBackdrop(isCapsule: true, hoverAlpha: colorScheme == .dark ? 0.065 : 0.050))
                 }
                 .buttonStyle(.plain)
@@ -479,36 +463,71 @@ struct PopoverTabBar: View {
                 .accessibilityLabel(title)
                 .accessibilityValue(alertLevel.map { state.t($0 == .critical ? "health.label.critical" : "health.label.warning") } ?? "")
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .background {
+                    if isSelected {
+                        slotMeasurement(tabs: tabs, index: index, style: style, needsInitialPill: slot == nil)
+                    }
+                }
             }
         }
-        .background(
-            TabSlidingPillBackdrop(
-                tabCount: max(1, tabs.count),
-                selectedIndex: selectedIndex,
-                isDark: colorScheme == .dark,
-                highContrast: isHighContrast,
-                reduceMotion: reduceMotion
-            )
-            .allowsHitTesting(false)
-        )
+        .frame(maxWidth: .infinity)
+        .coordinateSpace(name: "popoverTabTrack")
+        .background {
+            if let slot {
+                TabSlidingPillBackdrop(
+                    tabCount: tabs.count,
+                    selectedIndex: slot.index,
+                    isDark: style.isDark,
+                    highContrast: style.highContrast,
+                    reduceMotion: reduceMotion,
+                    selectedSlotFrame: slot.frame
+                )
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
+        .transaction { $0.animation = nil }
         .padding(4)
 
-        if #available(macOS 26.0, *) {
-            if reduceTransparency {
-                track
-                    .background(Capsule().fill(Color(nsColor: .controlBackgroundColor)))
-                    .overlay(
-                        Capsule().strokeBorder(
-                            Color(nsColor: .separatorColor),
-                            lineWidth: isHighContrast ? SaumStroke.increased : SaumStroke.hairline
-                        )
+        if reduceTransparency || isHighContrast {
+            track
+                .background(Capsule().fill(Color(nsColor: .controlBackgroundColor)))
+                .overlay {
+                    Capsule().strokeBorder(
+                        isHighContrast ? Color.primary.opacity(0.65) : Color(nsColor: .separatorColor),
+                        lineWidth: isHighContrast ? SaumStroke.increased : SaumStroke.hairline
                     )
-            } else {
-                track.liquidGlassCapsule()
-            }
+                    .allowsHitTesting(false)
+                }
+        } else if #available(macOS 26.0, *) {
+            track.liquidGlassCapsule()
         } else {
             track
         }
+    }
+
+    // A synchronous hosted capture can draw before the first geometry callback. Paint in the
+    // button's own bounds until we have a valid frame for this exact set of visible tabs.
+    private func slotMeasurement(tabs: [AppState.Tab], index: Int, style: TabPillStyle, needsInitialPill: Bool) -> some View {
+        Color.clear
+            .background {
+                if needsInitialPill {
+                    Capsule()
+                        .fill(Color(nsColor: .labelColor.withAlphaComponent(style.fillAlpha)))
+                        .overlay(Capsule().strokeBorder(Color(nsColor: .labelColor.withAlphaComponent(style.borderAlpha)), lineWidth: style.borderWidth))
+                }
+            }
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .named("popoverTabTrack"))
+            } action: { frame in
+                guard frame.width > 1, frame.height > 1, frame.width.isFinite, frame.midX.isFinite,
+                      tabs == state.visibleTabs, index == (tabs.firstIndex(of: state.selectedTab) ?? 0) else { return }
+                if let measuredSlot, measuredSlot.tabs == tabs, measuredSlot.index == index, measuredSlot.frame == frame { return }
+                measuredSlot = (tabs, index, frame)
+            }
+            .id(tabs)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     func tabTitle(for tab: AppState.Tab) -> String {
@@ -539,6 +558,48 @@ struct PopoverTabBar: View {
     }
 }
 
+/// Each slot gets its label and alert width first, then an equal share of the remaining track.
+private struct PopoverTabLayout: Layout {
+    let spacing: CGFloat
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let idealWidth = sizes.reduce(CGFloat.zero) { $0 + $1.width + 16 }
+            + spacing * CGFloat(max(0, sizes.count - 1))
+        let height = sizes.map(\.height).max() ?? 0
+        let width = proposal.width ?? idealWidth
+        return CGSize(width: width.isFinite ? width : idealWidth, height: height)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard !subviews.isEmpty else { return }
+        let intrinsicWidths = subviews.map { $0.sizeThatFits(.unspecified).width.rounded(.up) }
+        let totalIntrinsicWidth = intrinsicWidths.reduce(0, +)
+        let totalSpacing = spacing * CGFloat(max(0, subviews.count - 1))
+        let availableWidth = max(0, bounds.width - totalSpacing)
+        let surplus = max(0, availableWidth - totalIntrinsicWidth) / CGFloat(subviews.count)
+        let scale = totalIntrinsicWidth > availableWidth ? availableWidth / totalIntrinsicWidth : 1
+        var originX = bounds.minX
+
+        for (index, subview) in subviews.enumerated() {
+            let width = intrinsicWidths[index] * scale + surplus
+            let proposal = ProposedViewSize(width: width, height: bounds.height)
+            let origin = CGPoint(x: originX, y: bounds.minY)
+            subview.place(at: origin, anchor: .topLeading, proposal: proposal)
+            originX += width + spacing
+        }
+    }
+}
+
 struct PopoverFooterBar: View {
     let state: AppState
     let showReport: () -> Void
@@ -546,19 +607,27 @@ struct PopoverFooterBar: View {
     var body: some View {
         HStack(spacing: 8) {
             PopoverRefreshButton(state: state)
+                .layoutPriority(1)
 
-            Spacer()
+            Spacer(minLength: 0)
 
             Button(action: showReport) {
-                HStack(spacing: 5) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "doc.text")
+                        Text(state.t("report.preview"))
+                    }
+                    .fixedSize()
                     Image(systemName: "doc.text")
-                    Text(state.t("report.preview"))
                 }
+                .frame(minWidth: 16, minHeight: 18)
                 .font(.callout.weight(.medium))
                 .foregroundStyle(.primary)
             }
             .buttonStyle(.bordered)
             .controlSize(.regular)
+            .accessibilityLabel(state.t("report.preview"))
+            .help(state.t("report.preview"))
             Menu {
                 Button(state.t("settings.title")) { state.openSettings() }
                 Button(state.t("menu.check_for_updates")) { state.openSettingsForUpdateCheck() }
@@ -567,53 +636,16 @@ struct PopoverFooterBar: View {
                 Divider()
                 Button(state.t("footer.quit"), role: .destructive) { state.requestQuit() }
             } label: {
-                Image(systemName: "ellipsis")
-                    .font(.callout.weight(.medium))
-                    .frame(width: 14, height: 14)
+                Image(systemName: "ellipsis").popoverTool()
             }
             .menuStyle(.button)
             .menuIndicator(.hidden)
-            .buttonStyle(.bordered)
-            .controlSize(.regular)
+            .buttonStyle(.plain)
             .fixedSize()
             .help(state.t("footer.more"))
             .accessibilityLabel(state.t("footer.more"))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-    }
-}
-
-struct FooterTimestampLabel: View {
-    let state: AppState
-
-    var timestamp: Date? {
-        switch state.selectedTab {
-        case .processes: return state.lastFullProcessSampleAt
-        case .startup: return state.lastStartupAuditAt
-        case .ports:
-            switch state.activePortsSection {
-            case .ports: return state.lastPortsAuditAt
-            case .logs: return state.lastLogsAuditAt
-            case .caches: return state.lastCacheAuditAt
-            }
-        default: return state.lastUpdated
-        }
-    }
-
-    var label: String {
-        if state.showingCaches && state.isScanningCaches { return state.t("caches.scanning") }
-        guard let updated = timestamp else {
-            return state.t(state.showingCaches ? "caches.not_scanned" : "footer.sampling")
-        }
-        let key = state.showingCaches ? "caches.last_scan_fmt" : "footer.updated"
-        return state.f(key, updated.formatted(date: .omitted, time: .standard))
-    }
-
-    var body: some View {
-        Text(label)
-            .font(.subheadline)
-            .foregroundStyle(Color.readableSecondary)
-            .monospacedDigit()
     }
 }

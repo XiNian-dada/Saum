@@ -1,6 +1,28 @@
 import SwiftUI
 import SaumCore
 
+extension AppKitTabDeckNSView {
+    // Specialize the deck's generic wrapper so the reader owns the tab's only scroll view.
+    static func scrollable(_ startup: StartupTabView) -> AnyView {
+        AnyView(ScrollViewReader { proxy in
+            let scroll = ScrollView {
+                startup.withScrollProxy(proxy)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+            }
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                scroll.scrollEdgeEffectStyle(.soft, for: .bottom)
+            } else {
+                scroll
+            }
+            #else
+            scroll
+            #endif
+        })
+    }
+}
+
 /// An indexed startup entry caches localized identity and defers normalized search text until needed.
 private struct StartupSearchEntry: Identifiable {
     let item: StartupItem
@@ -26,8 +48,15 @@ struct StartupTabView: View {
     @State private var visibleItems: [StartupSearchEntry]
     @State private var issueCount: Int
     @FocusState private var searchFocused: Bool
+    private var scrollProxy: ScrollViewProxy?
 
     private var isActive: Bool { state.isPopoverOpen && state.selectedTab == .startup }
+
+    fileprivate func withScrollProxy(_ proxy: ScrollViewProxy) -> Self {
+        var content = self
+        content.scrollProxy = proxy
+        return content
+    }
 
     init(state: AppState) {
         self.state = state
@@ -39,6 +68,10 @@ struct StartupTabView: View {
 
     var body: some View {
         let items = visibleItems
+        let target = focusedItem
+        let scrollID = target.flatMap { item in
+            expandedItemIDs.contains(item.id) && items.contains(where: { $0.item == item }) ? item.id : nil
+        }
 
         VStack(spacing: SaumSpace.section) {
             PopoverSearchField(
@@ -81,22 +114,34 @@ struct StartupTabView: View {
                 SurfaceCard(padding: SaumSpace.list) {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(items) { item in
-                            startupRow(item)
-                            if item.id != lastItemID {
-                                Divider().padding(.leading, 28)
+                            VStack(alignment: .leading, spacing: 2) {
+                                startupRow(item)
+                                if item.id != lastItemID {
+                                    Divider().padding(.leading, 28)
+                                }
                             }
+                            .id(item.id)
                         }
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: SaumRadius.card, style: .continuous))
             }
         }
-        .onAppear {
-            consumeFocusedItemIfNeeded()
-            state.motionBindings?.startup = (toggleStartupExpansion, $expandedItemIDs)
-        }
+        .onAppear { state.motionBindings?.startup = (toggleStartupExpansion, $expandedItemIDs) }
         .onDisappear { state.motionBindings?.startup = nil }
-        .onChange(of: state.focusedStartupItemID) { _, _ in consumeFocusedItemIfNeeded() }
+        .onChange(of: target, initial: true) { _, item in
+            if let item { revealFocusedItem(item) }
+        }
+        .task(id: scrollID) {
+            guard let scrollID else { return }
+            // Let the filtered lazy stack register the expanded row before scrolling.
+            await Task.yield()
+            guard !Task.isCancelled, isActive, state.focusedStartupItemID == scrollID else { return }
+            withAnimation(reduceMotion ? nil : SaumMotion.snappy) {
+                scrollProxy?.scrollTo(scrollID, anchor: .top)
+            }
+            state.focusedStartupItemID = nil
+        }
         .onChange(of: search) { _, query in updateVisibleItems(query: query) }
         .onChange(of: state.startupItems) { _, _ in refreshSearchIndex() }
         .onChange(of: state.showOnlyStartupIssues) { _, _ in refreshSearchIndex() }
@@ -203,9 +248,9 @@ struct StartupTabView: View {
             }
 
             if case .brokenPlist(let reason) = item.issue {
-                startupIssueDetail(reason, lineLimit: 2)
+                startupIssueDetail(reason, lineLimit: isExpanded ? nil : 2)
             } else if case .missingExecutable(let path) = item.issue {
-                startupIssueDetail(state.f("startup.missing_binary_fmt", path), lineLimit: 1)
+                startupIssueDetail(state.f("startup.missing_binary_fmt", path), lineLimit: isExpanded ? nil : 1)
             }
 
             if isExpanded {
@@ -213,16 +258,16 @@ struct StartupTabView: View {
                     if let fullIdentifier = titleInfo.identifier {
                         Text(fullIdentifier)
                             .readableSecondaryText(font: .caption.monospaced())
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                            .lineLimit(nil)
+                            .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                     }
 
                     if let exec = item.executablePath {
                         Text(exec)
                             .readableSecondaryText()
-                            .lineLimit(2)
-                            .truncationMode(.middle)
+                            .lineLimit(nil)
+                            .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                     }
 
@@ -299,11 +344,13 @@ struct StartupTabView: View {
         }
     }
 
-    private func startupIssueDetail(_ text: String, lineLimit: Int) -> some View {
+    private func startupIssueDetail(_ text: String, lineLimit: Int?) -> some View {
         Text(text)
             .font(.subheadline)
             .foregroundStyle(SaumPalette.warning)
             .lineLimit(lineLimit)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
             .padding(.leading, 26)
     }
 
@@ -406,9 +453,22 @@ struct StartupTabView: View {
         }
     }
 
-    private func consumeFocusedItemIfNeeded() {
-        guard let focused = state.focusedStartupItemID else { return }
-        expandedItemIDs.insert(focused)
-        state.focusedStartupItemID = nil
+    private var focusedItem: StartupItem? {
+        guard isActive, let id = state.focusedStartupItemID else { return nil }
+        return state.startupItems.first { $0.id == id }
+    }
+
+    private func revealFocusedItem(_ item: StartupItem) {
+        if state.showOnlyStartupIssues && !item.issue.hasProblem {
+            state.showOnlyStartupIssues = false
+        }
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !query.isEmpty {
+            let target = Self.makeSearchEntries(from: [item], language: state.language, includeNormalizedSearch: true)
+            if Self.filter(target.entries, trimmedQuery: query).items.isEmpty {
+                search = ""
+            }
+        }
+        expandedItemIDs.insert(item.id)
     }
 }

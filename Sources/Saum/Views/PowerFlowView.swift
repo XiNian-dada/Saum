@@ -182,14 +182,16 @@ struct PowerFlowView: View {
         nsPulseColor: NSColor,
         systemWatts: Double?
     ) -> some View {
-        HStack(spacing: 0) {
+        let tileHeight: CGFloat = 70
+        let destinationValue = systemWatts.map { L10n.format("overview.power_fmt", language: language, $0) } ?? "—"
+        return HStack(spacing: 0) {
             sourceTile(
                 icon: sourceIcon,
                 iconColor: sourceColor,
                 value: sourceValue,
                 hasValue: hasSourceValue,
                 caption: sourceCaption,
-                height: 66
+                height: tileHeight
             )
 
             PowerConduitView(
@@ -201,15 +203,16 @@ struct PowerFlowView: View {
                 isDark: colorScheme == .dark,
                 isAnimating: isPopoverOpen && !reduceMotion
             )
-            .frame(height: 66)
+            .frame(height: tileHeight)
 
-            singleDestinationTile(
+            sourceTile(
                 icon: "macbook",
-                accentColor: pulseColor,
-                title: systemTitle,
-                watts: systemWatts
+                iconColor: pulseColor,
+                value: destinationValue,
+                hasValue: systemWatts != nil,
+                caption: systemTitle,
+                height: tileHeight
             )
-            .frame(width: 148)
         }
     }
 
@@ -229,7 +232,7 @@ struct PowerFlowView: View {
                 .foregroundStyle(iconColor)
                 .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
             Text(value)
-                .font(.headline.weight(.semibold))
+                .font(.title3.weight(.semibold))
                 .monospacedDigit()
                 .foregroundStyle(hasValue ? Color.primary : Color.readableSecondary)
                 .lineLimit(1)
@@ -291,51 +294,6 @@ struct PowerFlowView: View {
         .padding(.horizontal, 9)
         .frame(height: 49)
         .frame(maxWidth: .infinity)
-        .background(shape.fill(.quinary))
-        .overlay(
-            shape.strokeBorder(
-                Color(nsColor: .separatorColor),
-                lineWidth: colorSchemeContrast == .increased ? SaumStroke.increased : SaumStroke.hairline
-            )
-        )
-    }
-
-    private func singleDestinationTile(
-        icon: String,
-        accentColor: Color,
-        title: String,
-        watts: Double?
-    ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
-        return VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.callout.weight(.semibold))
-                    .symbolRenderingMode(.monochrome)
-                    .foregroundStyle(accentColor)
-                Text(title)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Color.readableSecondary)
-                    .lineLimit(1)
-            }
-            if let watts {
-                Text(L10n.format("overview.power_fmt", language: language, watts))
-                    .font(.title3.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .fixedSize()
-            } else {
-                Text("—")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(Color.readableSecondary)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 66)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .background(shape.fill(.quinary))
         .overlay(
             shape.strokeBorder(

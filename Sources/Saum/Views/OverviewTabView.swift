@@ -38,6 +38,28 @@ struct OverviewTabView: View {
     }
 }
 
+private struct OverviewRecentActivity: View {
+    let state: AppState
+
+    // Reuse visible vitals updates only when the normal process loop has no consumer.
+    private var sampleTick: Date? {
+        guard state.activityExpanded, state.isPopoverOpen, !state.isDisplaySleeping, state.selectedTab == .overview,
+              !state.showSettings, !state.hasActiveFullProcessConsumer else { return nil }
+        return state.lastUpdated ?? .distantPast
+    }
+
+    var body: some View {
+        RecentActivityView(state: state)
+            .task(id: sampleTick) {
+                guard !Task.isCancelled, sampleTick != nil else { return }
+                if let last = state.lastFullProcessSampleAt, (0..<5).contains(Date().timeIntervalSince(last)), !state.topProcesses.isEmpty {
+                    return
+                }
+                await state.requestFullProcessRefresh(force: false)
+            }
+    }
+}
+
 private struct OverviewPrimaryVitalsSection: View {
     let state: AppState
 
@@ -64,7 +86,7 @@ private struct OverviewPrimaryVitalsSection: View {
                 }
                 .buttonStyle(OverviewMetricButtonStyle())
             }
-            RecentActivityView(state: state)
+            OverviewRecentActivity(state: state)
             let battery = state.prefs.showOverviewBattery ? state.battery : nil
             if state.prefs.showOverviewDisk || battery != nil || !state.trustedAppleDevices.devices.isEmpty {
                 SurfaceCard(padding: 4) {
@@ -408,27 +430,22 @@ private struct OverviewNetAndFansSection: View {
                     .frame(height: 30)
 
                 Button {
-                    if state.prefs.showFansTab {
-                        state.selectedTab = .fans
+                    if !state.prefs.showFansTab {
+                        state.temporarilyRevealedTabs.insert(.fans)
                     }
+                    state.selectedTab = .fans
                 } label: {
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 5) {
+                            HStack(alignment: .firstTextBaseline, spacing: 5) {
                                 Image(systemName: "fan")
                                     .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(Color.readableSecondary)
-                                if !state.fans.isEmpty {
-                                    let mode = (state.hasManualFans ? FanMode.manual : FanMode.auto).localizedLabel(language: state.language)
-                                    Text("\(state.t("tab.fans")) · \(mode)")
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(Color.readableSecondary)
-                                } else {
-                                    Text(state.t("tab.fans"))
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(Color.readableSecondary)
-                                }
+                                Text(fanTitle)
+                                    .font(.subheadline.weight(.semibold))
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
+                            .foregroundStyle(Color.readableSecondary)
                             Text(fanSummaryText)
                                 .font(.callout.weight(.medium))
                                 .foregroundStyle(.primary)
@@ -436,12 +453,10 @@ private struct OverviewNetAndFansSection: View {
                                 .lineLimit(1)
                         }
 
-                        if state.prefs.showFansTab {
-                            Spacer(minLength: 2)
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(Color.readableSecondary)
-                        }
+                        Spacer(minLength: 2)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.readableSecondary)
                     }
                     .padding(.vertical, 4)
                     .padding(.horizontal, 6)
@@ -451,6 +466,14 @@ private struct OverviewNetAndFansSection: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+    }
+
+    private var fanTitle: String {
+        let title = state.t("tab.fans")
+        guard !state.fans.isEmpty else { return title }
+        let mode = state.isFanCurveDrivingFans ? "fans.mode_status.saum_curve"
+            : (state.hasManualFans ? "fans.mode_status.manual" : "fans.mode_status.auto")
+        return "\(title) · \(state.t(mode))"
     }
 
     private var fanSummaryText: String {
@@ -490,6 +513,8 @@ private struct OverviewTopGroupsSection: View {
 
                     if state.prefs.showProcessesTab {
                         Button {
+                            state.focusedProcessPID = nil
+                            state.processSearchQuery = ""
                             state.selectedTab = .processes
                         } label: {
                             HStack(spacing: 3) {
