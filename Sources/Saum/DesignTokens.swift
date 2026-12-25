@@ -14,13 +14,24 @@ import SwiftUI
 //
 // Shape: radii come from `SaumRadius` and always use `style: .continuous`.
 
-/// Semantic colors. Red is for real problems only; warnings are orange.
+/// Semantic colors. Reserve red for real problems and orange for warnings.
 enum SaumPalette {
     static let critical = Color.red
     static let warning = Color.orange
     static let normal = Color.green
     static let neutral = Color.secondary
     static let info = Color.blue
+    /// Keep the system hue legible even where the selection pill and hover overlap.
+    static let keyboardFocus = Color(nsColor: NSColor(name: nil) { appearance in
+        var ink = NSColor.clear
+        appearance.performAsCurrentDrawingAppearance {
+            let focus = NSColor.keyboardFocusIndicatorColor.withAlphaComponent(1)
+            let label = NSColor.labelColor.withAlphaComponent(1)
+            ink = focus.blended(withFraction: 0.35, of: label) ?? focus
+        }
+        return ink
+    })
+
     /// Privacy indicators, matching the system camera / microphone / screen-recording dots.
     static let cameraInUse = Color.green
     static let microphoneInUse = Color.orange
@@ -63,7 +74,29 @@ enum SaumStroke {
     static let increased: CGFloat = 1
     static let regular: CGFloat = 1
     static let glyph: CGFloat = 1.5
+    static let focus: CGFloat = 2
     static let ring: CGFloat = 2.5
+}
+
+/// Static lighting shared by cards and gauges. Only the gauge's fill width moves.
+@MainActor
+enum SaumSurface {
+    static let darkRim = LinearGradient(
+        colors: [.clear, .white.opacity(0.22), .clear],
+        startPoint: .leading, endPoint: .trailing
+    )
+    static let increasedDarkRim = LinearGradient(
+        colors: [.white.opacity(0.50), .white.opacity(0.38), .white.opacity(0.32)],
+        startPoint: .top, endPoint: .bottom
+    )
+    static let lightCatchlight = LinearGradient(
+        colors: [.white.opacity(0.76), .white.opacity(0)],
+        startPoint: .top, endPoint: .center
+    )
+    static let gaugeSheen = LinearGradient(
+        colors: [.white.opacity(0.26), .white.opacity(0.06), .white.opacity(0)],
+        startPoint: .top, endPoint: .bottom
+    )
 }
 
 /// Shared Notch geometry insets after accounting for top concave earRadius.
@@ -125,8 +158,6 @@ enum NotchType {
     static let glyphNumeral = Font.system(size: 9, weight: .semibold, design: .rounded).monospacedDigit()
     /// Compact numerals: compact HUD readings, wing percentages, timer digits.
     static let numeralCompact = Font.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit()
-    /// Large numerals: timers, temperatures, hero percentages.
-    static let numeral = Font.system(size: 22, weight: .semibold, design: .rounded).monospacedDigit()
     /// Semantic SF Symbol sizes for pure-black Notch surfaces.
     static let iconCompact = Font.system(size: 11, weight: .semibold)
     static let iconRegular = Font.system(size: 13, weight: .medium)
@@ -207,7 +238,7 @@ extension SaumMotion {
     }
 
     /// Unified asymmetric motion ramp for the Notch Island (dampingRatio = 1 - bounce, all <= 0.30s):
-    /// - Expand breathes lightly (0.30s); Collapse is strictly critically damped (0.24s) with zero bezel rebound.
+    /// - Expansion breathes lightly (0.30s) and collapse is critically damped (0.24s) with zero bezel rebound.
     enum Notch {
         // Container geometry
         static let hoverPeek: Animation = .spring(duration: 0.26, bounce: 0.12)

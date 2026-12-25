@@ -22,6 +22,9 @@ enum SaumMotion {
     static let swiftEase: Animation = .easeOut(duration: 0.20)
     static let calmEase: Animation = .easeInOut(duration: 0.24)
 
+    @MainActor static let hoverCurve = CAMediaTimingFunction(name: .easeOut)
+    static func hoverDuration(entering: Bool) -> CFTimeInterval { entering ? 0.15 : 0.18 }
+
     static func cardSwap(duration: Double) -> Animation {
         .easeOut(duration: duration)
     }
@@ -89,7 +92,8 @@ extension View {
 }
 
 extension Color {
-    static var readableSecondary: Color { Color(nsColor: .secondaryLabelColor) }
+    // The system secondary label can fall below 4.5:1 on a white card.
+    static var readableSecondary: Color { Color(nsColor: .labelColor).opacity(0.88) }
 }
 
 extension View {
@@ -103,51 +107,89 @@ extension View {
 }
 
 struct SurfaceCard<Content: View>: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let padding: CGFloat
     let tint: Color?
+    let ambientTint: Color?
     let content: Content
 
-    init(padding: CGFloat = SaumSpace.content, tint: Color? = nil, @ViewBuilder content: () -> Content) {
+    // Keep references to the original initializer valid as function values.
+    init(padding: CGFloat, tint: Color?, @ViewBuilder content: () -> Content) {
+        self.init(padding: padding, tint: tint, ambientTint: nil, content: content)
+    }
+
+    init(padding: CGFloat = SaumSpace.content, tint: Color? = nil, ambientTint: Color? = nil, @ViewBuilder content: () -> Content) {
         self.padding = padding
         self.tint = tint
+        self.ambientTint = ambientTint
         self.content = content()
     }
 
     var body: some View {
-        let isHighContrast = (colorSchemeContrast == .increased)
-        let shape = RoundedRectangle(cornerRadius: SaumRadius.card, style: .continuous)
+        content
+            .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                SurfaceCardBackdrop(tint: tint, ambientTint: ambientTint)
+                    .allowsHitTesting(false)
+            }
+    }
+}
 
-        let fillColor: Color = if reduceTransparency {
-            colorScheme == .dark
-                ? Color(nsColor: .underPageBackgroundColor)
-                : Color(nsColor: .controlBackgroundColor)
-        } else if let tint {
-            tint.opacity(colorScheme == .dark ? (isHighContrast ? 0.18 : 0.12) : (isHighContrast ? 0.12 : 0.08))
-        } else if colorScheme == .dark {
-            // Lift dark-mode cards with translucent white so they harmonize with macOS Liquid Glass.
-            Color.white.opacity(isHighContrast ? 0.11 : 0.065)
+// Isolate the lighting from the changing readings inside the card.
+private struct SurfaceCardBackdrop: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    let tint: Color?
+    let ambientTint: Color?
+
+    var body: some View {
+        let dark = colorScheme == .dark
+        let increased = colorSchemeContrast == .increased
+        let shape = RoundedRectangle(cornerRadius: SaumRadius.card, style: .continuous)
+        let width = increased ? SaumStroke.increased : SaumStroke.hairline
+        let base: Color = if reduceTransparency {
+            Color(nsColor: dark ? .underPageBackgroundColor : .controlBackgroundColor)
+        } else if dark {
+            Color.white.opacity(increased ? 0.11 : 0.065)
         } else {
-            Color(nsColor: .controlBackgroundColor).opacity(isHighContrast ? 1 : 0.78)
+            Color(nsColor: .controlBackgroundColor).opacity(0.80)
         }
 
-        let strokeColor: Color = if let tint {
-            tint.opacity(isHighContrast ? 0.72 : 0.42)
-        } else if colorScheme == .dark {
-            Color.white.opacity(isHighContrast ? 0.34 : 0.11)
+        let border: Color = if let tint {
+            tint.opacity(increased ? 0.78 : 0.46)
+        } else if dark && !reduceTransparency {
+            Color.white.opacity(increased ? 0.34 : 0.11)
+        } else if increased {
+            Color.primary.opacity(0.48)
         } else {
             Color(nsColor: .separatorColor)
         }
 
-        content
-            .padding(padding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                shape.fill(fillColor)
-                    .overlay(shape.strokeBorder(strokeColor, lineWidth: isHighContrast ? SaumStroke.increased : SaumStroke.hairline))
-            )
+        ZStack(alignment: .top) {
+            shape.fill(base)
+
+            if !reduceTransparency, let wash = tint ?? ambientTint {
+                let semantic = dark ? (increased ? 0.06 : 0.10) : (increased ? 0.12 : 0.08)
+                let strength = tint == nil ? semantic * 0.55 : semantic
+                shape.fill(wash.opacity(strength))
+            }
+
+            // A 1pt top catchlight gives cards sculpted glass depth without full-card gradient bitmaps.
+            if !reduceTransparency && !increased {
+                Group {
+                    if dark {
+                        Rectangle().fill(SaumSurface.darkRim)
+                    } else {
+                        Rectangle().fill(Color.white.opacity(0.55))
+                    }
+                }
+                .frame(height: SaumStroke.regular)
+                .padding(.horizontal, SaumRadius.card)
+            }
+
+            shape.strokeBorder(border, lineWidth: width)
+        }
     }
 }
 
@@ -238,7 +280,9 @@ struct HealthPill: View {
                         .frame(minHeight: 18)
                 }
                 .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
                 .controlSize(.regular)
+                .insetCapsuleFocus()
                 .accessibilityLabel(summary.text)
                 .help(state.t("header.alerts_pill.help"))
             } else {
@@ -250,10 +294,12 @@ struct HealthPill: View {
 
 struct AnimatedGaugeBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     let progress: Double
     let tint: Color
     var height: CGFloat = 6
+    var showsSheen = true
 
     private var clampedProgress: Double {
         min(max(progress, 0), 1)
@@ -267,17 +313,27 @@ struct AnimatedGaugeBar: View {
             if clampedProgress > 0.001 {
                 Rectangle()
                     .fill(tint)
+                    .overlay {
+                        if showsSheen && !isHighContrast && !reduceTransparency {
+                            SaumSurface.gaugeSheen
+                        }
+                    }
                     .scaleEffect(x: clampedProgress, y: 1.0, anchor: .leading)
                     .animation(reduceMotion ? nil : SaumMotion.metric, value: clampedProgress)
-                    .clipShape(Capsule())
             }
         }
         .overlay(
             Capsule()
-                .strokeBorder(Color.primary.opacity(isHighContrast ? 0.36 : 0.08), lineWidth: isHighContrast ? 1.0 : 0.5)
+                .strokeBorder(Color.primary.opacity(isHighContrast ? 0.36 : 0.08), lineWidth: isHighContrast ? SaumStroke.increased : SaumStroke.hairline)
         )
         .frame(height: height)
         .clipShape(Capsule())
+    }
+}
+
+extension AnimatedGaugeBar {
+    init(progress: Double, tint: Color, height: CGFloat) {
+        self.init(progress: progress, tint: tint, height: height, showsSheen: true)
     }
 }
 
@@ -288,8 +344,7 @@ enum CompactPillTone {
     case positive
 }
 
-/// Pure CoreAnimation `CALayer` hover highlight using `NSTrackingArea` —
-/// smooth 120Hz GPU fade-in/out with ZERO SwiftUI `@State` / `ViewGraph` / `NSHostingView.layout()` invalidation.
+/// Tracking-area events retarget the backing layer without publishing SwiftUI hover state.
 struct HoverHighlightBackdrop: View {
     var cornerRadius: CGFloat = SaumRadius.row
     var isCapsule: Bool = false
@@ -328,26 +383,27 @@ private struct HoverHighlightRepresentable: NSViewRepresentable {
 final class HoverBackdropNSView: NSView {
     private struct HoverColorKey: Hashable {
         let appearanceName: NSAppearance.Name
-        let colorHash: Int
-        let alphaMilli: Int
+        let color: NSColor
+        let alpha: CGFloat
     }
 
-    private static let clearCGColor = NSColor.clear.cgColor
+    private static let clearFill = NSColor.clear.cgColor
     private static var resolvedColorCache: [HoverColorKey: CGColor] = [:]
 
     private var cornerRadius: CGFloat = 10
     private var isCapsule = false
     private var hoverColor: NSColor = .labelColor
     private var hoverAlpha: CGFloat = 0.065
-    private var cachedHoverCGColor: CGColor?
+    private var cachedFill: CGColor?
     private var isHovered = false
+    private var observesClose = false
     private var trackingArea: NSTrackingArea?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.cornerCurve = .continuous
-        layer?.backgroundColor = Self.clearCGColor
+        layer?.backgroundColor = Self.clearFill
     }
 
     @available(*, unavailable)
@@ -361,7 +417,7 @@ final class HoverBackdropNSView: NSView {
     }
 
     func configure(cornerRadius: CGFloat, isCapsule: Bool, hoverColor: NSColor, hoverAlpha: CGFloat) {
-        let colorChanged = self.hoverColor != hoverColor || self.hoverAlpha != hoverAlpha || cachedHoverCGColor == nil
+        let colorChanged = self.hoverColor != hoverColor || self.hoverAlpha != hoverAlpha || cachedFill == nil
         self.cornerRadius = cornerRadius
         if self.isCapsule != isCapsule {
             layer?.cornerCurve = isCapsule ? .circular : .continuous
@@ -373,30 +429,23 @@ final class HoverBackdropNSView: NSView {
             refreshResolvedHoverColor()
         }
         updateCornerRadius()
-        if isHovered && colorChanged {
-            applyHoverColor(animated: false)
-        }
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         refreshResolvedHoverColor()
-        if isHovered {
-            applyHoverColor(animated: false)
-        }
     }
 
     private func refreshResolvedHoverColor() {
-        let key = HoverColorKey(
-            appearanceName: effectiveAppearance.name,
-            colorHash: hoverColor.hash,
-            alphaMilli: Int((hoverAlpha * 1000).rounded())
-        )
+        // Also discard a previous appearance's in-flight exit, including on cache hits.
+        let repaint = isHovered || (cachedFill != nil && hasHoverAnimation)
+        defer { if repaint { applyHoverColor(animated: false) } }
+        let key = HoverColorKey(appearanceName: effectiveAppearance.name, color: hoverColor, alpha: hoverAlpha)
         if let cached = Self.resolvedColorCache[key] {
-            cachedHoverCGColor = cached
+            cachedFill = cached
             return
         }
-        var resolved = Self.clearCGColor
+        var resolved = Self.clearFill
         effectiveAppearance.performAsCurrentDrawingAppearance {
             resolved = hoverColor.withAlphaComponent(hoverAlpha).cgColor
         }
@@ -404,7 +453,7 @@ final class HoverBackdropNSView: NSView {
             Self.resolvedColorCache.removeAll(keepingCapacity: true)
         }
         Self.resolvedColorCache[key] = resolved
-        cachedHoverCGColor = resolved
+        cachedFill = resolved
     }
 
     override func layout() {
@@ -423,7 +472,12 @@ final class HoverBackdropNSView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
-        guard !isHovered else { return }
+        guard !isHovered, let window, window.isVisible else { return }
+        // A retained window can close without detaching its views. Observe only visited rows.
+        if !observesClose {
+            NotificationCenter.default.addObserver(self, selector: #selector(hoverWindowWillClose(_:)), name: NSWindow.willCloseNotification, object: window)
+            observesClose = true
+        }
         isHovered = true
         applyHoverColor(animated: true)
     }
@@ -434,35 +488,62 @@ final class HoverBackdropNSView: NSView {
         applyHoverColor(animated: true)
     }
 
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window == nil && isHovered {
-            isHovered = false
-            applyHoverColor(animated: false)
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if window !== newWindow, observesClose {
+            NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: window)
+            observesClose = false
+            resetHover()
         }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        resetHover()
+    }
+
+    @objc private func hoverWindowWillClose(_ notification: Notification) {
+        resetHover()
+    }
+
+    private var hasHoverAnimation: Bool {
+        layer?.animation(forKey: "hoverFill") != nil
+    }
+
+    private func resetHover() {
+        guard isHovered || hasHoverAnimation else { return }
+        isHovered = false
+        applyHoverColor(animated: false)
     }
 
     private func updateCornerRadius() {
         let radius = isCapsule ? min(bounds.width, bounds.height) * 0.5 : cornerRadius
-        if layer?.cornerRadius != radius { updateLayer(cornerRadius: radius, animated: false) }
+        guard let layer, layer.cornerRadius != radius else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.cornerRadius = radius
+        CATransaction.commit()
     }
 
     private func applyHoverColor(animated: Bool) {
-        let targetCGColor = isHovered ? (cachedHoverCGColor ?? Self.clearCGColor) : Self.clearCGColor
-        updateLayer(backgroundColor: targetCGColor, animated: animated)
-    }
-
-    private func updateLayer(backgroundColor: CGColor? = nil, cornerRadius: CGFloat? = nil, animated: Bool) {
         guard let layer else { return }
+        let target = isHovered ? cachedFill ?? Self.clearFill : Self.clearFill
+        let visible = animated ? layer.presentation() : nil
+        let fill = (visible ?? layer).backgroundColor
+        let shouldFade = animated && (visible != nil || !hasHoverAnimation) && fill != target
         CATransaction.begin()
-        if animated {
-            CATransaction.setAnimationDuration(isHovered ? 0.10 : 0.14)
-            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+        CATransaction.setDisableActions(true)
+        layer.backgroundColor = target
+        if shouldFade {
+            let fade = CABasicAnimation(keyPath: "backgroundColor")
+            fade.duration = SaumMotion.hoverDuration(entering: isHovered)
+            fade.timingFunction = SaumMotion.hoverCurve
+            fade.fromValue = fill
+            fade.toValue = target
+            layer.add(fade, forKey: "hoverFill")
         } else {
-            CATransaction.setDisableActions(true)
+            layer.removeAnimation(forKey: "hoverFill")
         }
-        if let backgroundColor { layer.backgroundColor = backgroundColor }
-        if let cornerRadius { layer.cornerRadius = cornerRadius }
         CATransaction.commit()
     }
 }
@@ -477,7 +558,31 @@ private struct InteractiveRowModifier: ViewModifier {
     }
 }
 
+/// Keep the native control as the only focus stop. The stroke stays inside clipped glass tracks.
+private struct InsetCapsuleFocus: ViewModifier {
+    @FocusState private var focused: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        content
+            .focused($focused)
+            .focusEffectDisabled()
+            .overlay {
+                if focused {
+                    Capsule()
+                        .strokeBorder(SaumPalette.keyboardFocus, lineWidth: contrast == .increased ? SaumStroke.ring : SaumStroke.focus)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+}
+
 extension View {
+    func insetCapsuleFocus() -> some View {
+        modifier(InsetCapsuleFocus())
+    }
+
     @ViewBuilder
     func liquidGlassSurface<S: Shape>(in shape: S, tint: Color? = nil, interactive: Bool = false) -> some View {
         #if compiler(>=6.2)

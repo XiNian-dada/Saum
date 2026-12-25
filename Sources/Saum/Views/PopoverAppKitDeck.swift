@@ -13,7 +13,7 @@ struct TabPillStyle {
     }
 
     var borderAlpha: CGFloat { highContrast ? 0.48 : (isDark ? 0.14 : 0.12) }
-    var borderWidth: CGFloat { highContrast ? SaumStroke.increased : 0.6 }
+    var borderWidth: CGFloat { highContrast ? SaumStroke.increased : SaumStroke.hairline }
 }
 
 struct TabSlidingPillBackdrop: NSViewRepresentable {
@@ -149,8 +149,10 @@ final class TabSlidingPillNSView: NSView {
         let itemWidth: CGFloat
         let targetX: CGFloat
         if let selectedSlotFrame {
-            itemWidth = selectedSlotFrame.width
-            targetX = selectedSlotFrame.midX
+            // The previous measurement can outlive a narrowing track by one layout pass.
+            itemWidth = min(bounds.width, selectedSlotFrame.width)
+            let halfWidth = itemWidth * 0.5
+            targetX = min(max(selectedSlotFrame.midX, halfWidth), bounds.width - halfWidth)
         } else {
             let spacing: CGFloat = 2.0
             let totalSpacing = spacing * CGFloat(max(0, tabCount - 1))
@@ -159,7 +161,10 @@ final class TabSlidingPillNSView: NSView {
         }
         let target = CGPoint(x: targetX, y: bounds.height * 0.5)
         let size = CGSize(width: itemWidth, height: bounds.height)
-        if pillLayer.position == target, pillLayer.bounds.size == size, animated || !isAnimating { return }
+        let curve: CALayerCornerCurve = selectedSlotFrame == nil ? .continuous : .circular
+        let radius = min(itemWidth, bounds.height) * 0.5
+        if pillLayer.position == target, pillLayer.bounds.size == size,
+           pillLayer.cornerCurve == curve, pillLayer.cornerRadius == radius, animated || !isAnimating { return }
 
         // Retarget both springs from the same visible frame during rapid switches.
         let visible = animated ? pillLayer.presentation() ?? pillLayer : pillLayer
@@ -169,8 +174,8 @@ final class TabSlidingPillNSView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         pillLayer.bounds = CGRect(origin: .zero, size: size)
-        pillLayer.cornerCurve = selectedSlotFrame == nil ? .continuous : .circular
-        pillLayer.cornerRadius = min(itemWidth, bounds.height) * 0.5
+        pillLayer.cornerCurve = curve
+        pillLayer.cornerRadius = radius
         pillLayer.position = target
         if animated {
             addSpring("position.x", key: "slidePill", from: fromX, to: targetX)
@@ -353,7 +358,7 @@ final class AppKitTabDeckNSView: NSView {
                         .padding(.horizontal, 16)
                         .padding(.vertical, 12)
                 }
-                .popoverBottomScrollEdgeEffect()
+                .modifier(PopoverScrollEdges())
             })
         case .battery:
             Self.scrollable(BatteryTabView(state: state))
@@ -376,22 +381,33 @@ final class AppKitTabDeckNSView: NSView {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
             }
-            .popoverBottomScrollEdgeEffect()
+            .modifier(PopoverScrollEdges())
         )
     }
 }
 
-private extension View {
-    @ViewBuilder
-    func popoverBottomScrollEdgeEffect() -> some View {
+// The popover chrome and each cached hosting view read the same policy in their own environment.
+extension EnvironmentValues {
+    var usesSoftPopoverEdges: Bool {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
-            scrollEdgeEffectStyle(.soft, for: .bottom)
+            return !accessibilityReduceTransparency && colorSchemeContrast != .increased
+        }
+        #endif
+        return false
+    }
+}
+
+private struct PopoverScrollEdges: ViewModifier {
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            content.scrollEdgeEffectStyle(.soft, for: .bottom)
         } else {
-            self
+            content
         }
         #else
-        self
+        content
         #endif
     }
 }
@@ -408,7 +424,7 @@ private struct OverviewScrollView: View {
                     .padding(.vertical, 12)
                     .id(AppState.Tab.overview)
             }
-            .popoverBottomScrollEdgeEffect()
+            .modifier(PopoverScrollEdges())
             .task(id: state.alertScrollRequested) {
                 guard state.alertScrollRequested, state.selectedTab == .overview else { return }
                 state.alertScrollRequested = false

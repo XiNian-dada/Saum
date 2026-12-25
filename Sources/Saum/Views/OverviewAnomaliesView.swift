@@ -6,6 +6,31 @@ private func uniqueSuppressedAnomalies(_ anomalies: [Anomaly]) -> [Anomaly] {
     return anomalies.filter { seen.insert($0.muteKey).inserted }
 }
 
+private struct AlertGlyph: View {
+    let symbol: String
+    let tint: Color
+    var accented = false
+
+    static let side: CGFloat = 22
+    static let textInset = SaumSpace.sm + side + SaumSpace.md
+
+    var body: some View {
+        OverviewSymbolTile(symbol: symbol, tint: tint, size: Self.side)
+            .font(.callout.weight(.semibold))
+            .padding(.leading, SaumSpace.sm)
+            .overlay(alignment: .leading) {
+                if accented {
+                    Capsule()
+                        .fill(OverviewGlyphInk(tint: tint))
+                        .frame(width: 2, height: 14)
+                        .padding(.leading, SaumSpace.xxs)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+}
+
 struct OverviewAnomaliesSection: View {
     let state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -15,6 +40,9 @@ struct OverviewAnomaliesSection: View {
     @State private var showSuppressed = false
     @State private var pendingTerminate: PendingProcessTermination?
     @State private var pendingDisableStartup: (id: String, label: String)?
+
+    @Environment(\.colorSchemeContrast) private var contrast
+    private var secondary: Color { .overviewSecondary(contrast) }
 
     var summaryBreakdown: String {
         severitySummary(criticalCount: state.criticalAnomalyCount, warningCount: state.warningAnomalyCount)
@@ -56,16 +84,17 @@ struct OverviewAnomaliesSection: View {
                         HStack(spacing: 6) {
                             Text(state.t("overview.alerts"))
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(Color.readableSecondary)
+                                .foregroundStyle(secondary)
 
                             if !summaryBreakdown.isEmpty {
                                 Text("· \(summaryBreakdown)")
                                     .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(Color.readableSecondary)
+                                    .foregroundStyle(secondary)
                                     .monospacedDigit()
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
 
-                            Spacer()
+                            Spacer(minLength: 0)
 
                             Button {
                                 withAnimation(reduceMotion ? nil : SaumMotion.snappy) {
@@ -75,7 +104,7 @@ struct OverviewAnomaliesSection: View {
                                 Text(state.f("alerts.muted_badge_fmt", suppressed.count))
                                     .font(.caption.weight(.medium))
                                     .monospacedDigit()
-                                    .foregroundStyle(Color.readableSecondary)
+                                    .foregroundStyle(secondary)
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 3)
                                     .background(
@@ -86,10 +115,12 @@ struct OverviewAnomaliesSection: View {
                                     )
                                     .overlay(
                                         Capsule()
-                                            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
+                                            .strokeBorder(Color.primary.opacity(0.10), lineWidth: SaumStroke.hairline)
                                     )
                             }
                             .buttonStyle(.plain)
+                            .modifier(OverviewButtonFocus(radius: SaumRadius.subcard))
+                            .fixedSize()
                             .accessibilityValue(state.t(showSuppressed ? "common.expanded" : "common.collapsed"))
                         }
                         .padding(.horizontal, 4)
@@ -158,9 +189,13 @@ struct OverviewAnomaliesSection: View {
     ) -> some View {
         let defaultsToExpanded = isPrimary && anomaly.severity == .critical
         let isExpanded = defaultsToExpanded ? collapsedPrimaryAnomalyID != anomaly.id : expandedAnomalyID == anomaly.id
-        let dotColor: Color = anomaly.severity == .critical ? SaumPalette.critical : SaumPalette.warning
+        let symbol = switch anomaly.severity {
+        case .critical: "exclamationmark.octagon.fill"
+        case .warning: "exclamationmark.triangle.fill"
+        case .healthy: "checkmark.circle.fill"
+        }
 
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: SaumSpace.xxs) {
             Button {
                 withAnimation(reduceMotion ? nil : SaumMotion.panel) {
                     if defaultsToExpanded {
@@ -170,40 +205,41 @@ struct OverviewAnomaliesSection: View {
                     }
                 }
             } label: {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: anomaly.severity == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(dotColor)
-                        .frame(width: 14)
-                        .padding(.top, 2)
-                    VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .top, spacing: SaumSpace.md) {
+                    AlertGlyph(symbol: symbol, tint: SaumPalette.color(for: anomaly.severity), accented: isPrimary)
+                    VStack(alignment: .leading, spacing: SaumSpace.xxs) {
                         Text(anomaly.title)
-                            .font(.body)
+                            .font(.body.weight(.medium))
                             .monospacedDigit()
                             .foregroundStyle(.primary)
                             .lineLimit(isExpanded ? nil : 1)
                             .truncationMode(.middle)
                             .fixedSize(horizontal: false, vertical: true)
+                            .frame(minHeight: AlertGlyph.side)
+                            .accessibilityLabel(Text(verbatim: "\(anomaly.severity.localizedLabel(language: state.language)), \(anomaly.title)"))
                         if isExpanded {
                             Text(anomaly.detail)
                                 .font(.subheadline)
                                 .monospacedDigit()
-                                .foregroundStyle(Color.readableSecondary)
+                                .foregroundStyle(secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    Spacer(minLength: 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .multilineTextAlignment(.leading)
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.readableSecondary)
+                        .foregroundStyle(secondary)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .padding(.top, 3)
+                        .frame(width: SaumSpace.section, height: AlertGlyph.side)
+                        .accessibilityHidden(true)
                 }
-                .padding(.vertical, 5)
-                .padding(.horizontal, 6)
+                .padding(.vertical, SaumSpace.xs)
+                .padding(.trailing, SaumSpace.sm)
                 .interactiveRow(cornerRadius: SaumRadius.row)
             }
             .buttonStyle(.plain)
+            .modifier(OverviewButtonFocus())
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityValue(state.t(isExpanded ? "common.expanded" : "common.collapsed"))
             .help(anomaly.detail)
@@ -213,16 +249,17 @@ struct OverviewAnomaliesSection: View {
                     if !anomaly.advice.isEmpty {
                         Text(anomaly.advice)
                             .font(.subheadline)
-                            .foregroundStyle(Color.readableSecondary)
+                            .foregroundStyle(secondary)
+                            .monospacedDigit()
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
                     actionButtons(for: anomaly, currentUser: currentUser)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, 28)
-                .padding(.trailing, 6)
-                .padding(.bottom, 6)
+                .padding(.leading, AlertGlyph.textInset)
+                .padding(.trailing, SaumSpace.sm)
+                .padding(.bottom, SaumSpace.sm)
                 .transition(reduceMotion ? .opacity : .appleReveal)
             }
         }
@@ -239,19 +276,23 @@ struct OverviewAnomaliesSection: View {
             HStack(spacing: 8) {
                 Text(label)
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(Color.readableSecondary)
+                    .foregroundStyle(secondary)
                     .monospacedDigit()
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.readableSecondary)
+                    .foregroundStyle(secondary)
                     .rotationEffect(.degrees(showAdditionalAnomalies ? 90 : 0))
+                    .frame(width: SaumSpace.section)
+                    .accessibilityHidden(true)
             }
-            .padding(.vertical, 5)
-            .padding(.horizontal, 6)
+            .padding(.vertical, SaumSpace.sm)
+            .padding(.leading, AlertGlyph.textInset)
+            .padding(.trailing, SaumSpace.sm)
             .interactiveRow(cornerRadius: SaumRadius.row)
         }
         .buttonStyle(.plain)
+        .modifier(OverviewButtonFocus())
         .accessibilityLabel("\(state.t("overview.alerts")), \(summary)")
         .accessibilityValue(state.t(showAdditionalAnomalies ? "common.expanded" : "common.collapsed"))
     }
@@ -265,7 +306,7 @@ struct OverviewAnomaliesSection: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.callout.weight(.medium))
-                    .foregroundStyle(Color.readableSecondary)
+                    .foregroundStyle(secondary)
                     .frame(width: 24, height: 24)
                     .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.control, hoverAlpha: 0.08))
                     .contentShape(Rectangle())
@@ -424,6 +465,9 @@ struct OverviewSuppressedFooter: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isExpanded = false
 
+    @Environment(\.colorSchemeContrast) private var contrast
+    private var secondary: Color { .overviewSecondary(contrast) }
+
     var body: some View {
         let suppressed = uniqueSuppressedAnomalies(state.suppressedAnomalies)
         SurfaceCard(padding: SaumSpace.list) {
@@ -433,26 +477,29 @@ struct OverviewSuppressedFooter: View {
                         isExpanded.toggle()
                     }
                 } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: "bell.slash")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(Color.readableSecondary)
+                    HStack(spacing: SaumSpace.md) {
+                        AlertGlyph(symbol: "bell.slash", tint: .readableSecondary)
                         Text(state.f("alerts.suppressed_footer_fmt", suppressed.count))
                             .font(.callout.weight(.medium))
-                            .foregroundStyle(Color.readableSecondary)
+                            .foregroundStyle(secondary)
                             .monospacedDigit()
-                        Spacer()
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
                         Image(systemName: "chevron.right")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.readableSecondary)
+                            .foregroundStyle(secondary)
                             .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                            .frame(width: SaumSpace.section)
+                            .accessibilityHidden(true)
                     }
-                    .padding(.vertical, 2)
-                    .padding(.horizontal, 4)
+                    .padding(.vertical, SaumSpace.xs)
+                    .padding(.trailing, SaumSpace.sm)
                     .interactiveRow(cornerRadius: SaumRadius.control)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .modifier(OverviewButtonFocus(radius: SaumRadius.control))
                 .accessibilityValue(state.t(isExpanded ? "common.expanded" : "common.collapsed"))
 
                 if isExpanded {
@@ -467,6 +514,9 @@ struct OverviewSuppressedFooter: View {
 private struct SuppressedAnomaliesList: View {
     let state: AppState
     let listed: [Anomaly]
+
+    @Environment(\.colorSchemeContrast) private var contrast
+    private var secondary: Color { .overviewSecondary(contrast) }
 
     private var duplicateLogNames: Set<String> {
         var seen = Set<String>()
@@ -485,24 +535,25 @@ private struct SuppressedAnomaliesList: View {
             HStack {
                 Text(state.t("alerts.suppressed_header"))
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.readableSecondary)
-                Spacer()
+                    .foregroundStyle(secondary)
+                Spacer(minLength: 0)
                 if listed.count > 1 {
                     Button(state.f("alerts.restore_listed_fmt", listed.count)) {
                         state.restoreListedAlerts(Set(listed.map(\.muteKey)))
                     }
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(contrast == .increased ? Color.primary : Color.accentColor)
+                    .monospacedDigit()
                     .buttonStyle(.plain)
                 }
             }
 
             ForEach(listed, id: \.muteKey) { anomaly in
                 HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .leading, spacing: SaumSpace.xxs) {
                         Text(anomaly.title)
                             .font(.callout.weight(.medium))
-                            .foregroundStyle(Color.readableSecondary)
+                            .foregroundStyle(.primary)
                             .monospacedDigit()
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -510,14 +561,14 @@ private struct SuppressedAnomaliesList: View {
                             let directory = (path as NSString).deletingLastPathComponent
                             Text(verbatim: (directory as NSString).abbreviatingWithTildeInPath)
                                 .font(.caption)
-                                .foregroundStyle(Color.readableSecondary)
+                                .foregroundStyle(secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         let appKey = AnomalyEngine.portAppMuteKey(forPortMuteKey: anomaly.muteKey)
                         if let appKey, state.isMuteKeySuppressed(appKey) {
                             Text(state.t("alerts.restore_app_scope"))
                                 .font(.caption)
-                                .foregroundStyle(Color.readableSecondary)
+                                .foregroundStyle(secondary)
                         }
                         let snoozeStatus = state.activeSnoozeStatus(for: anomaly.muteKey)
                             ?? appKey.flatMap { state.activeSnoozeStatus(for: $0) }
@@ -525,31 +576,29 @@ private struct SuppressedAnomaliesList: View {
                         case .timed(let remaining):
                             Text(state.f("alerts.snoozed_remaining_fmt", SaumFormat.duration(remaining, language: state.language)))
                                 .font(.caption)
-                                .foregroundStyle(Color.readableSecondary.opacity(0.8))
                                 .monospacedDigit()
                         case .untilReboot:
                             Text(state.t("alerts.snoozed_until_reboot"))
                                 .font(.caption)
-                                .foregroundStyle(Color.readableSecondary.opacity(0.8))
                         case .untilPluggedIn:
                             Text(state.t("alerts.snoozed_until_ac"))
                                 .font(.caption)
-                                .foregroundStyle(Color.readableSecondary.opacity(0.8))
                         case nil:
                             Text(state.t("alerts.muted_permanently"))
                                 .font(.caption)
-                                .foregroundStyle(Color.readableSecondary.opacity(0.8))
                         }
                     }
-                    Spacer()
+                    .foregroundStyle(secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     Button(state.t("alerts.restore")) {
                         state.restoreListedAlerts([anomaly.muteKey])
                     }
                     .compactPillButton(.neutral)
                     .fixedSize()
                 }
-                .padding(.vertical, 3)
+                .padding(.vertical, SaumSpace.xs)
             }
         }
+        .padding(.horizontal, SaumSpace.sm)
     }
 }

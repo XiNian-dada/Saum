@@ -1,12 +1,58 @@
 import SwiftUI
 import SaumCore
 
+extension Color {
+    /// Keep compact telemetry readable over both the card and its hover highlight.
+    static func overviewSecondary(_ contrast: ColorSchemeContrast) -> Color {
+        contrast == .increased ? .primary : .primary.opacity(0.76)
+    }
+}
+
+/// Keep small status symbols distinct from their pastel tiles in light appearances.
+struct OverviewGlyphInk: ShapeStyle {
+    let tint: Color
+
+    func resolve(in environment: EnvironmentValues) -> Color {
+        if environment.colorSchemeContrast == .increased { return .primary }
+        guard environment.colorScheme == .light else { return tint }
+        if #available(macOS 15.0, *) { return tint.mix(with: .black, by: 0.32) }
+        return .primary
+    }
+}
+
+struct OverviewSymbolTile: View {
+    let symbol: String
+    let tint: Color
+    var size: CGFloat = 22
+    var radius: CGFloat = SaumRadius.insetRow
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let increased = contrast == .increased
+        Image(systemName: symbol)
+            .foregroundStyle(OverviewGlyphInk(tint: tint))
+            .frame(width: size, height: size)
+            .background {
+                shape.fill(LinearGradient(
+                    colors: [tint.opacity(0.16), tint.opacity(0.07)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing
+                ))
+                shape.strokeBorder(
+                    increased ? Color.primary.opacity(0.36) : tint.opacity(0.16),
+                    lineWidth: increased ? SaumStroke.increased : SaumStroke.hairline
+                )
+            }
+            .accessibilityHidden(true)
+    }
+}
+
 struct RecentActivityView: View {
     let state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.colorSchemeContrast) private var contrast
 
-    private var secondary: Color { contrast == .increased ? .primary : .readableSecondary }
+    private var secondary: Color { .overviewSecondary(contrast) }
 
     var body: some View {
         SurfaceCard(padding: SaumSpace.list) {
@@ -16,7 +62,7 @@ struct RecentActivityView: View {
                     let _ = state.cpuHistory.last
                     let now = Date()
                     let episodes = state.recentActivity.episodes(at: now)
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: SaumSpace.md) {
                         if episodes.isEmpty {
                             Text(state.t("activity.empty"))
                                 .foregroundStyle(secondary)
@@ -24,7 +70,9 @@ struct RecentActivityView: View {
                         }
                         ForEach(episodes) { episode in
                             Divider()
-                            summary(episode, at: now)
+                            VStack(alignment: .leading, spacing: SaumSpace.sm) {
+                                summary(episode, at: now)
+                            }
                         }
                         Text(state.t("activity.storage"))
                             .font(.caption)
@@ -34,12 +82,17 @@ struct RecentActivityView: View {
                     .font(.callout)
                     .monospacedDigit()
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, SaumSpace.sm)
                 }
             } label: {
-                Label(state.t("activity.title"), systemImage: "clock.arrow.circlepath")
-                    .font(.callout.weight(.medium))
-                    .monospacedDigit()
+                HStack(spacing: SaumSpace.md) {
+                    OverviewSymbolTile(symbol: "clock.arrow.circlepath", tint: .accentColor)
+                        .font(.callout.weight(.medium))
+                    Text(state.t("activity.title"))
+                        .font(.callout.weight(.semibold))
+                        .monospacedDigit()
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .padding(.horizontal, SaumSpace.xs)
         }
@@ -48,9 +101,12 @@ struct RecentActivityView: View {
 
     @ViewBuilder
     private func summary(_ episode: RecentActivity.Episode, at now: Date) -> some View {
-        let timing = HStack(spacing: 6) {
-            Text(episode.start, format: .dateTime.hour().minute().second()).fontWeight(.medium)
+        let timing = HStack(alignment: .firstTextBaseline, spacing: SaumSpace.sm) {
+            Text(episode.start, format: .dateTime.hour().minute().second())
+                .font(.callout.weight(.semibold))
+                .fontDesign(.rounded)
             Text(SaumFormat.duration(episode.end.timeIntervalSince(episode.start), language: state.language))
+                .font(.subheadline)
                 .foregroundStyle(secondary)
         }
         let status = episodeStatus(episode, at: now)
@@ -67,67 +123,77 @@ struct RecentActivityView: View {
         }
         .accessibilityElement(children: .combine)
 
-        SettingsPreviewFlowLayout(horizontalSpacing: 10, verticalSpacing: 4) {
+        SettingsPreviewFlowLayout(horizontalSpacing: SaumSpace.md, verticalSpacing: SaumSpace.xs) {
             Text(state.f("activity.peak", episode.peak.cpu))
-            if let w = episode.maxPower, w.isFinite { Text(state.f("activity.watts", w)) }
-            if let t = episode.maxTemp, t.isFinite { Text(state.f("activity.temp", t)) }
+                .fontWeight(.medium)
+            if let w = episode.maxPower, w.isFinite { Text(state.f("activity.watts", w)).foregroundStyle(secondary) }
+            if let t = episode.maxTemp, t.isFinite { Text(state.f("activity.temp", t)).foregroundStyle(secondary) }
             if episode.memoryPressure {
-                Label {
-                    Text(state.t("overview.memory"))
-                } icon: {
+                HStack(spacing: SaumSpace.xs) {
                     Image(systemName: "exclamationmark.triangle")
-                        .foregroundStyle(contrast == .increased ? Color.primary : SaumPalette.warning)
+                        .foregroundStyle(OverviewGlyphInk(tint: SaumPalette.warning))
+                    Text(state.t("overview.memory"))
                 }
             }
         }
         .accessibilityElement(children: .combine)
         if let at = episode.peak.processDate, !episode.peak.leaders.isEmpty {
-            HStack {
-                Text(state.t("activity.ranking"))
-                Text(at, format: .dateTime.hour().minute().second())
-                    .fixedSize()
+            VStack(alignment: .leading, spacing: SaumSpace.xxs) {
+                HStack(alignment: .firstTextBaseline, spacing: SaumSpace.sm) {
+                    Text(state.t("activity.ranking"))
+                    Spacer(minLength: 0)
+                    Text(at, format: .dateTime.hour().minute().second())
+                        .fixedSize()
+                }
+                .font(.caption)
+                .foregroundStyle(secondary)
+                .accessibilityElement(children: .combine)
+                ForEach(episode.peak.leaders) { item in
+                    processRow(item)
+                }
             }
-            .font(.caption)
-            .foregroundStyle(secondary)
-            .accessibilityElement(children: .combine)
-            ForEach(episode.peak.leaders) { item in
-                processRow(item)
-            }
+            .padding(.top, SaumSpace.xxs)
         }
     }
 
-    @ViewBuilder
     private func episodeStatus(_ episode: RecentActivity.Episode, at now: Date) -> some View {
+        let status: (key: String, symbol: String, tint: Color)
         if episode.recovered {
-            Label {
-                Text(state.t("activity.recovered"))
-            } icon: {
-                Image(systemName: "checkmark.circle")
-                    .foregroundStyle(contrast == .increased ? Color.primary : SaumPalette.normal)
-            }
+            status = ("activity.recovered", "checkmark.circle.fill", SaumPalette.normal)
+        } else if now.timeIntervalSince(episode.end) > 15 {
+            status = ("activity.gap", "pause.circle", secondary)
         } else {
-            Text(state.t(now.timeIntervalSince(episode.end) > 15 ? "activity.gap" : "activity.active"))
-                .foregroundStyle(secondary)
+            status = ("activity.active", "waveform.path.ecg", SaumPalette.warning)
         }
+        return HStack(spacing: SaumSpace.xs) {
+            Image(systemName: status.symbol)
+                .foregroundStyle(OverviewGlyphInk(tint: status.tint))
+                .accessibilityHidden(true)
+            Text(state.t(status.key))
+        }
+        .font(.subheadline.weight(.medium))
     }
 
     @ViewBuilder
     private func processRow(_ item: RecentActivity.Leader) -> some View {
         let live = state.topProcesses.contains(where: item.matches)
         let name = item.name.isEmpty ? state.f("processes.pid_label_fmt", SaumFormat.pid(item.id)) : item.name
-        let row = HStack(spacing: 8) {
+        let row = HStack(spacing: SaumSpace.sm) {
             Text(name).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)
             Text(item.cpu / 100, format: .percent.precision(.fractionLength(1)))
+                .font(.callout.weight(.medium))
+                .fontDesign(.rounded)
                 .monospacedDigit()
                 .fixedSize()
             Image(systemName: "chevron.right")
-                .font(.caption2)
+                .font(.caption.weight(.semibold))
                 .foregroundStyle(secondary)
                 .opacity(live ? 1 : 0)
                 .accessibilityHidden(true)
         }
-        .frame(minHeight: 20)
+        .frame(minHeight: 24)
+        .padding(.horizontal, SaumSpace.sm)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
 
@@ -139,6 +205,7 @@ struct RecentActivityView: View {
                 row
             }
             .buttonStyle(.plain)
+            .modifier(OverviewButtonFocus(radius: SaumRadius.insetRow))
             .help(state.f("processes.a11y.inspect_detail_fmt", name))
         } else {
             row.foregroundStyle(secondary)

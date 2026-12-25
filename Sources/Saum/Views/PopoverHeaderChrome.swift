@@ -4,12 +4,17 @@ import SaumCore
 
 extension View {
     func popoverTool(active: Bool = false) -> some View {
-        modifier(PopoverToolChrome(active: active))
+        modifier(PopoverToolChrome(active: active, iconOnly: true))
+    }
+
+    func popoverFooterAction() -> some View {
+        modifier(PopoverToolChrome(active: false, iconOnly: false))
     }
 }
 
 private struct PopoverToolChrome: ViewModifier {
     let active: Bool
+    let iconOnly: Bool
     @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
@@ -18,7 +23,8 @@ private struct PopoverToolChrome: ViewModifier {
         content
             .font(.callout.weight(.medium))
             .foregroundStyle(ink)
-            .frame(width: 28, height: 28)
+            .padding(.horizontal, iconOnly ? 0 : SaumSpace.sm)
+            .frame(minWidth: 28, maxWidth: iconOnly ? 28 : nil, minHeight: 28, maxHeight: 28)
             .background(HoverHighlightBackdrop(isCapsule: true, hoverAlpha: increased ? 0.18 : 0.09))
             .contentShape(Rectangle())
     }
@@ -27,13 +33,11 @@ private struct PopoverToolChrome: ViewModifier {
 struct PopoverRefreshButton: View {
     let state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var contrast
     @State private var turns = 0
 
     var body: some View {
         let help = state.t(state.showingCaches ? "caches.scan" : "header.refresh.help")
         let timestamp = timestampLabel
-        let increased = contrast == .increased
         Button {
             if !reduceMotion { turns += 1 }
             state.refreshCurrentPage()
@@ -50,13 +54,10 @@ struct PopoverRefreshButton: View {
                     .monospacedDigit()
                     .lineLimit(1)
             }
-            .foregroundStyle(increased ? Color.primary : Color.primary.opacity(0.8))
-            .padding(.horizontal, 6)
-            .frame(height: 28)
-            .background(HoverHighlightBackdrop(isCapsule: true, hoverAlpha: increased ? 0.18 : 0.09))
-            .contentShape(Rectangle())
+            .popoverFooterAction()
         }
         .buttonStyle(.plain)
+        .insetCapsuleFocus()
         .disabled(state.showingCaches && state.isScanningCaches)
         .keyboardShortcut("r", modifiers: .command)
         .accessibilityLabel(help)
@@ -132,6 +133,7 @@ struct PopoverPinButton: View {
                 .popoverTool(active: pinned)
         }
         .buttonStyle(.plain)
+        .insetCapsuleFocus()
         .accessibilityAddTraits(pinned ? .isSelected : [])
         .accessibilityLabel(L10n.string(pinned ? "header.unpin" : "header.pin", language: state.language))
         .help(L10n.string(pinned ? "header.unpin" : "header.pin", language: state.language))

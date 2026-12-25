@@ -20,6 +20,7 @@ enum ProcessSearchFocusRequest {
 struct PopoverRootView: View {
     @Bindable var state: AppState
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.usesSoftPopoverEdges) private var useSoftEdges
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingReport = false
@@ -91,14 +92,14 @@ struct PopoverRootView: View {
             PopoverBannersView(state: state)
             PopoverTabBar(state: state)
                 .padding(.horizontal, 16)
-                .padding(.bottom, 10)
+                .padding(.bottom, SaumSpace.md)
 
-            Divider()
+            deckSeparator
 
             AppKitTabDeckView(state: state)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            Divider()
+            deckSeparator
 
             PopoverFooterBar(state: state) {
                 withAnimation(reduceMotion ? nil : SaumMotion.panel) { showingReport = true }
@@ -106,6 +107,20 @@ struct PopoverRootView: View {
         }
         .modifier(PopoverGlobalShortcuts(state: state, presentingModal: showingReport || pendingHardwareChange != nil))
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.showQuitFanGuard)
+    }
+
+    @ViewBuilder
+    private var deckSeparator: some View {
+        if useSoftEdges {
+            let ink = Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.08)
+            LinearGradient(colors: [.clear, ink, .clear], startPoint: .leading, endPoint: .trailing)
+                .frame(height: SaumStroke.hairline)
+                .padding(.horizontal, 16)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        } else {
+            Divider()
+        }
     }
 }
 
@@ -245,6 +260,7 @@ struct PopoverHeaderBar: View {
                     }
                     .menuStyle(.button)
                     .menuIndicator(.hidden)
+                    .insetCapsuleFocus()
                     .help(keepAwakeStatus ?? state.t("keep_awake.help"))
                     .accessibilityLabel(state.t("keep_awake.title"))
                     .accessibilityValue(keepAwakeStatus ?? "")
@@ -273,6 +289,7 @@ struct PopoverHeaderBar: View {
                     }
                     .menuStyle(.button)
                     .menuIndicator(.hidden)
+                    .insetCapsuleFocus()
                     .help(state.t("settings.section.profiles"))
                     .accessibilityLabel(state.t("settings.section.profiles"))
                     .accessibilityValue(state.activeSystemProfile.map { state.t($0.titleKey) } ?? "")
@@ -292,6 +309,7 @@ struct PopoverHeaderBar: View {
                             }
                             .popoverTool()
                     }
+                    .insetCapsuleFocus()
                     .keyboardShortcut(",", modifiers: .command)
                     .help(
                         state.availableUnignoredUpdate.map {
@@ -358,6 +376,7 @@ struct PopoverBannersView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .insetCapsuleFocus()
                 .accessibilityLabel(state.t("feedback.dismiss"))
                 .help(state.t("feedback.dismiss"))
             }
@@ -452,12 +471,14 @@ struct PopoverTabBar: View {
                                 .accessibilityHidden(true)
                         }
                     }
+                    .padding(.horizontal, PopoverTabLayout.focusInset)
                     .frame(minWidth: 0, maxWidth: .infinity)
                     .padding(.vertical, SaumSpace.md)
                     .contentShape(Rectangle())
                     .background(HoverHighlightBackdrop(isCapsule: true, hoverAlpha: colorScheme == .dark ? 0.065 : 0.050))
                 }
                 .buttonStyle(.plain)
+                .insetCapsuleFocus()
                 .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
                 .help(title)
                 .accessibilityLabel(title)
@@ -560,6 +581,8 @@ struct PopoverTabBar: View {
 
 /// Each slot gets its label and alert width first, then an equal share of the remaining track.
 private struct PopoverTabLayout: Layout {
+    // Protect glyphs and alert dots from the inset stroke when the track compresses.
+    static let focusInset: CGFloat = 3
     let spacing: CGFloat
 
     func sizeThatFits(
@@ -568,7 +591,7 @@ private struct PopoverTabLayout: Layout {
         cache: inout ()
     ) -> CGSize {
         let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
-        let idealWidth = sizes.reduce(CGFloat.zero) { $0 + $1.width + 16 }
+        let idealWidth = sizes.reduce(CGFloat.zero) { $0 + $1.width + 16 - 2 * Self.focusInset }
             + spacing * CGFloat(max(0, sizes.count - 1))
         let height = sizes.map(\.height).max() ?? 0
         let width = proposal.width ?? idealWidth
@@ -605,7 +628,7 @@ struct PopoverFooterBar: View {
     let showReport: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: SaumSpace.xs) {
             PopoverRefreshButton(state: state)
                 .layoutPriority(1)
 
@@ -620,12 +643,10 @@ struct PopoverFooterBar: View {
                     .fixedSize()
                     Image(systemName: "doc.text")
                 }
-                .frame(minWidth: 16, minHeight: 18)
-                .font(.callout.weight(.medium))
-                .foregroundStyle(.primary)
+                .popoverFooterAction()
             }
-            .buttonStyle(.bordered)
-            .controlSize(.regular)
+            .buttonStyle(.plain)
+            .insetCapsuleFocus()
             .accessibilityLabel(state.t("report.preview"))
             .help(state.t("report.preview"))
             Menu {
@@ -641,11 +662,12 @@ struct PopoverFooterBar: View {
             .menuStyle(.button)
             .menuIndicator(.hidden)
             .buttonStyle(.plain)
+            .insetCapsuleFocus()
             .fixedSize()
             .help(state.t("footer.more"))
             .accessibilityLabel(state.t("footer.more"))
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.vertical, SaumSpace.md)
     }
 }

@@ -9,7 +9,7 @@ struct TrustedAppleDeviceCard: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
     private var isExpanded: Bool { monitor.expandedDeviceIDs.contains(device.id) }
-    private var secondary: Color { contrast == .increased ? .primary : .readableSecondary }
+    private var secondary: Color { .overviewSecondary(contrast) }
 
     private var displayName: String {
         let name = device.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -26,23 +26,17 @@ struct TrustedAppleDeviceCard: View {
             Button {
                 withAnimation(reduceMotion ? nil : SaumMotion.panel) { monitor.setExpanded(device.id, expanded: !isExpanded) }
             } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: rowSymbol)
+                HStack(spacing: SaumSpace.md) {
+                    OverviewSymbolTile(symbol: rowSymbol, tint: .accentColor, size: 34, radius: SaumRadius.tile)
                         .font(.title3.weight(.medium))
-                        .foregroundStyle(contrast == .increased ? Color.primary : Color.accentColor)
-                        .frame(width: 34, height: 34)
-                        .background(
-                            Color.accentColor.opacity(0.12),
-                            in: RoundedRectangle(cornerRadius: SaumRadius.control, style: .continuous)
-                        )
-                        .accessibilityHidden(true)
+                        .padding(.trailing, SaumSpace.xs)
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(displayName)
                             .font(.body.weight(.semibold))
                             .lineLimit(isExpanded ? nil : 2)
                             .truncationMode(.middle)
-                        Text(rowDetail)
+                        rowDetail
                             .font(.subheadline)
                             .foregroundStyle(secondary)
                     }
@@ -50,13 +44,7 @@ struct TrustedAppleDeviceCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.leading)
 
-                    if device.chargePercent != nil || device.cycleCount != nil {
-                        VStack(alignment: .trailing, spacing: 3) {
-                            if device.chargePercent != nil { Text(chargeText).font(.body.weight(.semibold)) }
-                            if device.cycleCount != nil { Text(cycleText).font(.subheadline).foregroundStyle(secondary) }
-                        }
-                        .fixedSize()
-                    }
+                    batteryReadings
 
                     Image(systemName: "chevron.down")
                         .font(.caption.weight(.semibold))
@@ -65,26 +53,27 @@ struct TrustedAppleDeviceCard: View {
                         .accessibilityHidden(true)
                 }
                 .monospacedDigit()
-                .padding(.horizontal, 12)
+                .padding(.horizontal, SaumSpace.section)
                 .padding(.vertical, 9)
                 .interactiveRow(cornerRadius: SaumRadius.subcard)
             }
             .buttonStyle(OverviewMetricButtonStyle())
+            .modifier(OverviewButtonFocus(radius: SaumRadius.subcard))
             .accessibilityValue(Text(state.t(isExpanded ? "common.expanded" : "common.collapsed")))
             .accessibilityHint(Text(state.t(isExpanded ? "trusted_device.collapse" : "trusted_device.expand")))
             .help(state.t(isExpanded ? "trusted_device.collapse" : "trusted_device.expand"))
 
             if isExpanded {
                 details
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, SaumSpace.section)
                     .padding(.bottom, 10)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+                    .transition(reduceMotion ? .opacity : .appleReveal)
             }
         }
     }
 
     private var details: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: SaumSpace.sm) {
             Divider()
             detailRow("trusted_device.model", value: model)
             if device.chargePercent == nil { detailRow("settings.overview.battery", value: chargeText) }
@@ -106,18 +95,57 @@ struct TrustedAppleDeviceCard: View {
                     .font(.caption)
                     .foregroundStyle(secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 2)
+                    .padding(.top, SaumSpace.xxs)
             }
         }
     }
 
-    private var rowDetail: String {
+    @ViewBuilder
+    private var rowDetail: some View {
         let health = device.healthEstimatePercent.map { state.f("trusted_device.health_fmt", $0) }
             ?? state.t("trusted_device.health_unavailable")
         let powerKey = device.isCharging == true ? "trusted_device.charging"
             : device.isExternallyConnected == true ? "trusted_device.on_power"
             : device.isExternallyConnected == false ? "trusted_device.on_battery" : nil
-        return [health, powerKey.map { state.t($0) }].compactMap { $0 }.joined(separator: " · ")
+        if let powerKey {
+            let power = state.t(powerKey)
+            ViewThatFits(in: .horizontal) {
+                Text(verbatim: "\(health) · \(power)").fixedSize()
+                VStack(alignment: .leading, spacing: SaumSpace.xxs) {
+                    Text(health)
+                    Text(power)
+                }
+            }
+        } else {
+            Text(health)
+        }
+    }
+
+    @ViewBuilder
+    private var batteryReadings: some View {
+        if device.chargePercent != nil || device.cycleCount != nil {
+            VStack(alignment: .trailing, spacing: 3) {
+                if device.chargePercent != nil {
+                    HStack(spacing: SaumSpace.xxs) {
+                        if device.isCharging == true {
+                            Image(systemName: "bolt.fill")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(OverviewGlyphInk(tint: SaumPalette.normal))
+                                .accessibilityHidden(true)
+                        }
+                        Text(chargeText)
+                            .font(.body.weight(.semibold))
+                            .fontDesign(.rounded)
+                    }
+                }
+                if device.cycleCount != nil {
+                    Text(cycleText)
+                        .font(.subheadline)
+                        .foregroundStyle(secondary)
+                }
+            }
+            .fixedSize()
+        }
     }
 
     private var chargeText: String {
@@ -136,15 +164,16 @@ struct TrustedAppleDeviceCard: View {
 
     private func detailRow(_ key: String, value: String) -> some View {
         let label = Text(state.t(key)).foregroundStyle(secondary)
+        let reading = Text(value).fontWeight(.medium)
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .firstTextBaseline, spacing: 0) {
                 label.fixedSize()
-                Spacer(minLength: 12)
-                Text(value).fixedSize()
+                Spacer(minLength: SaumSpace.section)
+                reading.fixedSize()
             }
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: SaumSpace.xxs) {
                 label
-                Text(value)
+                reading
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

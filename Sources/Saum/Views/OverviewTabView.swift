@@ -62,6 +62,8 @@ private struct OverviewRecentActivity: View {
 
 private struct OverviewPrimaryVitalsSection: View {
     let state: AppState
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         VStack(spacing: SaumSpace.section) {
@@ -75,6 +77,7 @@ private struct OverviewPrimaryVitalsSection: View {
                         } label: {
                             cpuCard
                         }
+                        .modifier(OverviewButtonFocus(radius: SaumRadius.card))
                     }
                     if state.prefs.showOverviewMemory {
                         Button {
@@ -82,6 +85,7 @@ private struct OverviewPrimaryVitalsSection: View {
                         } label: {
                             memoryCard
                         }
+                        .modifier(OverviewButtonFocus(radius: SaumRadius.card))
                     }
                 }
                 .buttonStyle(OverviewMetricButtonStyle())
@@ -118,119 +122,152 @@ private struct OverviewPrimaryVitalsSection: View {
         }
     }
 
-    private func metricTile<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+    private func metricTile<Content: View>(alert: HealthLevel?, @ViewBuilder content: () -> Content) -> some View {
         SurfaceCard(padding: 0) {
             VStack(alignment: .leading, spacing: 3, content: content)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
+                .padding(SaumSpace.section)
+                .background {
+                    if let alert {
+                        let wash = SaumPalette.color(for: alert)
+                        RoundedRectangle(cornerRadius: SaumRadius.card, style: .continuous)
+                            .fill(RadialGradient(
+                                colors: [wash.opacity(scheme == .dark ? 0.10 : 0.06), wash.opacity(0)],
+                                center: .topTrailing, startRadius: 0, endRadius: 132
+                            ))
+                            .allowsHitTesting(false)
+                    }
+                }
                 .interactiveRow(cornerRadius: SaumRadius.card)
         }
     }
 
-    private func reading(_ value: String?, detail: String? = nil) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(value ?? "—")
-                .font(.largeTitle.weight(.semibold))
-                .layoutPriority(1)
-            if let detail {
-                Text(detail)
-                    .font(.callout)
-                    .foregroundStyle(Color.readableSecondary)
+    private func metricHeader(_ title: String, symbol: String, status: String?, alert: HealthLevel?, indicator: Color? = nil) -> some View {
+        let accent = alert.map { SaumPalette.color(for: $0) }
+        let strongText = contrast == .increased || (scheme == .light && alert != nil)
+        return HStack(spacing: SaumSpace.xs) {
+            Image(systemName: symbol)
+                .font(.subheadline.weight(.medium))
+                .accessibilityHidden(true)
+            Text(title).font(.body.weight(.semibold))
+            Spacer(minLength: 0)
+            if let status {
+                if let indicator {
+                    Circle().fill(OverviewGlyphInk(tint: indicator)).frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+                } else if let alert, let accent {
+                    Image(systemName: alert == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(OverviewGlyphInk(tint: accent))
+                        .accessibilityLabel(alert.localizedLabel(language: state.language))
+                }
+                Text(status)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(strongText ? Color.primary : accent ?? Color.overviewSecondary(contrast))
+                    .monospacedDigit()
+                    .fixedSize()
             }
         }
+        .frame(height: 18)
+    }
+
+    private func reading(_ value: String?, rollValue: Double, unit: String?, total: String? = nil) -> some View {
+        _ = rollValue
+        return HStack(alignment: .firstTextBaseline, spacing: SaumSpace.xxs) {
+            Text(value ?? "—")
+                .font(.largeTitle.weight(.semibold))
+                .fontDesign(.rounded)
+                .foregroundStyle(Color.primary)
+                .layoutPriority(1)
+            if let unit, let total {
+                ViewThatFits(in: .horizontal) {
+                    Text("\(unit) / \(total)").fixedSize()
+                    if total.hasSuffix(" \(unit)") {
+                        Text("/ \(total)").font(.caption.weight(.medium)).fixedSize()
+                    }
+                    Text(unit)
+                }
+                .accessibilityLabel(Text(verbatim: "\(unit) / \(total)"))
+            } else if let unit {
+                Text(unit)
+            }
+        }
+        .font(.callout.weight(.medium))
+        .foregroundStyle(Color.overviewSecondary(contrast))
         .monospacedDigit()
         .frame(minHeight: 32, alignment: .leading)
     }
 
     private var cpuCard: some View {
-        metricTile {
-            Group {
-                HStack(alignment: .firstTextBaseline) {
-                    Label(state.t("overview.cpu"), systemImage: "cpu")
-                        .font(.body.weight(.semibold))
-                    Spacer()
-                    if let temp = state.vitals?.socPeakTempC {
-                        let tier = ThermalSeverityTier.evaluate(celsius: temp)
-                        Text(state.f("overview.soc_temp_fmt", PopoverTemperatureFormatter.format(temp)))
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(tier == .critical ? SaumPalette.critical : (tier == .warning ? SaumPalette.warning : Color.readableSecondary))
-                            .monospacedDigit()
-                    }
-                }
-                .frame(height: 18)
-
-                reading(state.vitals.map { String(format: "%.1f", $0.cpuTotalPercent) }, detail: state.vitals == nil ? nil : "%")
-
-                Group {
-                    if state.prefs.showOverviewSparklines && state.cpuHistory.count >= 2 {
-                        SparklineView(
-                            samples: state.cpuHistory,
-                            maxValue: 100,
-                            color: (state.vitals?.cpuTotalPercent ?? 0) > 85 ? SaumPalette.warning : .accentColor,
-                            chartHeight: 34,
-                            leader: { state.recentActivity.point(at: $0)?.leaders.first?.name }
-                        )
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(state.t("overview.cpu"))
-                        .accessibilityValue(state.vitals.map { String(format: "%.1f%%", $0.cpuTotalPercent) } ?? "—")
-                    } else {
-                        AnimatedGaugeBar(
-                            progress: (state.vitals?.cpuTotalPercent ?? 0) / 100.0,
-                            tint: (state.vitals?.cpuTotalPercent ?? 0) > 85 ? SaumPalette.warning : .accentColor
-                        )
-                    }
-                }
-                .frame(height: state.prefs.showOverviewSparklines ? 34 : 14)
-
-                vitalFooterCaption(state.vitals.map { state.f("overview.load_fmt", $0.load1, $0.load5, $0.load15) })
-            }
+        let vitals = state.vitals
+        let temperature = (vitals?.socPeakTempC).flatMap { $0.isFinite ? $0 : nil }
+        let tier = temperature.map { ThermalSeverityTier.evaluate(celsius: $0) } ?? .normal
+        let alert: HealthLevel? = switch tier {
+        case .normal: nil
+        case .warning: .warning
+        case .critical: .critical
+        }
+        let percent = vitals.flatMap { $0.cpuTotalPercent.isFinite ? $0.cpuTotalPercent : nil }
+        let cpu = percent.map { String(format: "%.1f", $0) }
+        let status = temperature.map { state.f("overview.soc_temp_fmt", PopoverTemperatureFormatter.format($0)) }
+        let title = state.t("overview.cpu")
+        return metricTile(alert: alert) {
+            metricHeader(title, symbol: "cpu", status: status, alert: alert)
+            reading(cpu, rollValue: cpu.flatMap(Double.init) ?? 0, unit: cpu == nil ? nil : "%")
+            trend(
+                title, percent: percent ?? 0, accessibilityValue: cpu.map { "\($0)%" } ?? "—",
+                tint: (percent ?? 0) > 85 ? SaumPalette.warning : .accentColor, history: state.cpuHistory,
+                leader: { state.recentActivity.point(at: $0)?.leaders.first?.name }
+            )
+            vitalFooterCaption(vitals.map { state.f("overview.load_fmt", $0.load1, $0.load5, $0.load15) })
         }
     }
 
     private var memoryCard: some View {
-        metricTile {
-            Group {
-                HStack(alignment: .firstTextBaseline) {
-                    Label(state.t("overview.memory"), systemImage: "memorychip")
-                        .font(.body.weight(.semibold))
-                    Spacer()
-                    if let v = state.vitals {
-                        Text(v.memoryPressure.localizedLabel(language: state.language))
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(v.memoryPressure == .normal ? Color.readableSecondary : pressureColor(v.memoryPressure))
-                    }
-                }
-                .frame(height: 18)
+        let vitals = state.vitals
+        let pressure = vitals?.memoryPressure ?? .unknown
+        let alert: HealthLevel? = switch pressure {
+        case .normal, .unknown: nil
+        case .warning: .warning
+        case .critical: .critical
+        }
+        let tint = alert.map { SaumPalette.color(for: $0) } ?? (pressure == .normal ? SaumPalette.normal : Color.readableSecondary)
+        let used = vitals.map { SaumFormat.bytes($0.memoryUsedBytes).split(separator: " ") }
+        let title = state.t("overview.memory")
+        return metricTile(alert: alert) {
+            metricHeader(title, symbol: "memorychip", status: vitals?.memoryPressure.localizedLabel(language: state.language), alert: alert, indicator: tint)
+            reading(
+                used?.first.map(String.init), rollValue: SaumFormat.bytesDisplayValue(vitals?.memoryUsedBytes ?? 0),
+                unit: used?.last.map(String.init), total: vitals.map { SaumFormat.bytes($0.memoryTotalBytes) }
+            )
+            trend(
+                title, percent: vitals?.memoryUsedPercent ?? 0,
+                accessibilityValue: vitals.map { String(format: "%.0f%%", $0.memoryUsedPercent) } ?? "—",
+                tint: tint, history: state.memoryHistory, leader: { state.recentActivity.point(at: $0)?.memoryLeader?.name }
+            )
+            vitalFooterCaption(vitals.map { state.f("overview.comp_swap_fmt", SaumFormat.bytes($0.memoryCompressedBytes), SaumFormat.bytes($0.swapUsedBytes)) })
+        }
+    }
 
-                let used = state.vitals.map { SaumFormat.bytes($0.memoryUsedBytes).split(separator: " ") }
-                reading(used?.first.map(String.init), detail: state.vitals.map { "\(used?.last ?? "") / \(SaumFormat.bytes($0.memoryTotalBytes))" })
-
-                Group {
-                    if state.prefs.showOverviewSparklines && state.memoryHistory.count >= 2 {
-                        SparklineView(
-                            samples: state.memoryHistory,
-                            maxValue: 100,
-                            color: pressureColor(state.vitals?.memoryPressure ?? .normal),
-                            chartHeight: 34,
-                            leader: { state.recentActivity.point(at: $0)?.memoryLeader?.name }
-                        )
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(state.t("overview.memory"))
-                        .accessibilityValue(state.vitals.map { String(format: "%.0f%%", $0.memoryUsedPercent) } ?? "—")
-                    } else {
-                        AnimatedGaugeBar(
-                            progress: (state.vitals?.memoryUsedPercent ?? 0) / 100.0,
-                            tint: pressureColor(state.vitals?.memoryPressure ?? .normal)
-                        )
-                    }
-                }
-                .frame(height: state.prefs.showOverviewSparklines ? 34 : 14)
-
-                vitalFooterCaption(state.vitals.map { state.f("overview.comp_swap_fmt", SaumFormat.bytes($0.memoryCompressedBytes), SaumFormat.bytes($0.swapUsedBytes)) })
+    private func trend(
+        _ title: String, percent: Double, accessibilityValue: String, tint: Color,
+        history: @autoclosure () -> [TrendSample], leader: @escaping (Date) -> String?
+    ) -> some View {
+        let showHistory = state.prefs.showOverviewSparklines
+        let samples = showHistory ? history() : []
+        return Group {
+            if samples.count >= 2 {
+                SparklineView(samples: samples, color: tint, chartHeight: 34, leader: leader)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(title)
+                    .accessibilityValue(accessibilityValue)
+            } else {
+                AnimatedGaugeBar(progress: percent / 100, tint: tint)
             }
         }
+        .frame(height: showHistory ? 34 : 14)
     }
 
     private func diskCard(_ volume: DiskVolume?) -> some View {
@@ -255,18 +292,22 @@ private struct OverviewPrimaryVitalsSection: View {
                     ?? volume?.fileSystem
             )
         }
+        .modifier(OverviewButtonFocus(radius: SaumRadius.subcard))
         .disabled(volume == nil)
         .help(state.f("disk.open_fmt", volume?.name ?? title))
         .accessibilityHint(state.t("disk.title"))
     }
 
     private func vitalFooterCaption(_ text: String?) -> some View {
-        Text(text ?? "—")
-            .font(.subheadline)
-            .foregroundStyle(Color.readableSecondary)
-            .monospacedDigit()
-            .lineLimit(1)
-            .frame(height: 15, alignment: .leading)
+        ViewThatFits(in: .horizontal) {
+            Text(text ?? "—").font(.subheadline).fixedSize()
+            Text(text ?? "—").font(.caption).fixedSize()
+            Text(text ?? "—").font(.caption).fontWidth(.condensed).allowsTightening(true)
+        }
+        .foregroundStyle(Color.overviewSecondary(contrast))
+        .monospacedDigit()
+        .lineLimit(1)
+        .frame(height: 15, alignment: .leading)
     }
 
     private func batteryCard(_ bat: BatteryTelemetry) -> some View {
@@ -295,17 +336,32 @@ private struct OverviewPrimaryVitalsSection: View {
                 detailColor: tint
             )
         }
+        .modifier(OverviewButtonFocus(radius: SaumRadius.subcard))
     }
+}
 
-    private func pressureColor(_ level: MemoryPressureLevel) -> Color {
-        switch level {
-        case .normal: return SaumPalette.normal
-        case .warning: return SaumPalette.warning
-        case .critical: return SaumPalette.critical
-        case .unknown: return Color.readableSecondary
-        }
+/// Apply to the native button, so the label never becomes a second keyboard stop.
+struct OverviewButtonFocus: ViewModifier {
+    var radius: CGFloat = SaumRadius.row
+    @FocusState private var focused: Bool
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        content
+            .focused($focused)
+            .focusEffectDisabled()
+            .overlay {
+                if focused && enabled {
+                    let focus = Color(nsColor: .keyboardFocusIndicatorColor.withAlphaComponent(1))
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .strokeBorder(contrast == .increased ? Color.primary : focus, lineWidth: 2)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .transition(.identity)
+                }
+            }
     }
-
 }
 
 struct OverviewMetricButtonStyle: ButtonStyle {
@@ -321,6 +377,8 @@ struct OverviewMetricButtonStyle: ButtonStyle {
 
 struct OverviewCapacityRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     let symbol: String
     let percent: Double
@@ -331,33 +389,87 @@ struct OverviewCapacityRow: View {
     let caption: String?
     var detailColor: Color = .readableSecondary
 
-    var body: some View {
-        let clamped = min(max(percent / 100, 0), 1)
-        let quantizedStep = Int((clamped * 100).rounded())
-        let quantizedTrim = CGFloat(quantizedStep) / 100
-        HStack(spacing: 12) {
-            ZStack {
-                Circle().stroke(Color.primary.opacity(contrast == .increased ? 0.24 : 0.10), lineWidth: 3)
-                Circle()
-                    .trim(from: 0, to: quantizedTrim)
-                    .stroke(tint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+    private func sweep(closed: Bool) -> [Color] {
+        let strong = contrast == .increased
+        if #available(macOS 15.0, *) {
+            let base = tint.mix(with: .primary, by: strong ? 0.42 : (scheme == .light ? 0.16 : 0))
+            let tail = base.mix(with: .black, by: strong ? 0.08 : 0.20)
+            let head = base.mix(with: .white, by: scheme == .dark ? 0.24 : 0.06)
+            return [closed ? head : tail, tail, base, head]
+        }
+        return [tint, strong || reduceTransparency ? tint : tint.opacity(0.80), tint, tint]
+    }
+
+    private var ring: some View {
+        let step = percent.isFinite ? min(max(percent.rounded(), 0), 100) : 0
+        let fraction = CGFloat(step) / 100
+        let width: CGFloat = 3.5
+        // A round cap covers this fraction of the 15 pt radius. Preserve the gap through 99%.
+        let cap = asin(width / 30) / (2 * CGFloat.pi)
+        // A smaller segment cannot fit two round caps without overstating the reading.
+        let inset = fraction > 2 * cap ? cap : 0
+        let gradient = AngularGradient(
+            gradient: Gradient(colors: sweep(closed: step == 100)), center: .center,
+            startAngle: .zero, endAngle: .degrees(max(1, step) * 3.6)
+        )
+        let track = Color.primary.opacity(contrast == .increased ? 0.24 : 0.11)
+        return ZStack {
+            if reduceTransparency {
+                Circle().strokeBorder(Color(nsColor: .controlBackgroundColor), lineWidth: 4)
+            }
+            Circle().strokeBorder(
+                LinearGradient(colors: [track, track.opacity(0.6)], startPoint: .top, endPoint: .bottom),
+                lineWidth: 4
+            )
+            Circle().strokeBorder(Color.primary.opacity(0.06), lineWidth: SaumStroke.hairline)
+            if step == 100 {
+                Circle().inset(by: 2)
+                    .stroke(gradient, lineWidth: width)
                     .rotationEffect(.degrees(-90))
-                    .animation(reduceMotion ? nil : SaumMotion.gentle, value: quantizedStep)
-                Image(systemName: symbol).font(.body)
+                    .transition(.identity)
+            } else if step > 0 {
+                Circle().inset(by: 2)
+                    .trim(from: inset, to: fraction - inset)
+                    .stroke(gradient, style: StrokeStyle(lineWidth: width, lineCap: inset > 0 ? .round : .butt))
+                    .rotationEffect(.degrees(-90))
+                    .animation(reduceMotion ? nil : SaumMotion.metric, value: step)
+                    .transition(.identity)
             }
-            .frame(width: 34, height: 34)
-            .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.body)
-                Text(detail ?? "—").foregroundStyle(detailColor)
-            }
-            Spacer(minLength: 0)
-            VStack(alignment: .trailing, spacing: 3) {
-                Text(value ?? "—").font(.body.weight(.semibold))
-                Text(caption ?? "—").foregroundStyle(Color.readableSecondary)
+            Image(systemName: symbol)
+                .font(.body.weight(.medium))
+                .foregroundStyle(OverviewGlyphInk(tint: tint))
+        }
+        .frame(width: 34, height: 34)
+        .accessibilityHidden(true)
+    }
+
+    private var secondaryReadings: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Text(detail ?? "—")
+                .foregroundStyle(contrast == .increased || scheme == .light ? Color.primary : detailColor)
+                .layoutPriority(1)
+            Spacer(minLength: SaumSpace.sm)
+            Text(caption ?? "—")
+                .foregroundStyle(Color.overviewSecondary(contrast))
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: SaumSpace.section) {
+            ring
+            VStack(spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    Text(title).font(.body.weight(.medium)).truncationMode(.middle)
+                    Spacer(minLength: SaumSpace.sm)
+                    Text(value ?? "—").font(.body.weight(.semibold)).fontDesign(.rounded).fixedSize()
+                }
+                ViewThatFits(in: .horizontal) {
+                    secondaryReadings.font(.subheadline)
+                    secondaryReadings.font(.caption)
+                }
+                .frame(minHeight: 14)
             }
         }
-        .font(.subheadline)
         .lineLimit(1)
         .truncationMode(.tail)
         .monospacedDigit()
@@ -369,65 +481,24 @@ struct OverviewCapacityRow: View {
 
 private struct OverviewNetAndFansSection: View {
     let state: AppState
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var secondary: Color { .overviewSecondary(contrast) }
 
     var body: some View {
-        SurfaceCard(padding: 14) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "arrow.up.arrow.down")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(Color.readableSecondary)
-                        Text(state.t("settings.menubar.network"))
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color.readableSecondary)
-                    }
-
-                    if let v = state.vitals {
-                        HStack(spacing: 6) {
-                            HStack(spacing: 3) {
-                                Image(systemName: "arrow.down")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(Color.readableSecondary)
-                                Text(SaumFormat.rate(v.netRxBytesPerSec))
-                                    .monospacedDigit()
-                            }
-                            Text("·")
-                                .foregroundStyle(Color.readableSecondary)
-                            HStack(spacing: 3) {
-                                Image(systemName: "arrow.up")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(Color.readableSecondary)
-                                Text(SaumFormat.rate(v.netTxBytesPerSec))
-                                    .monospacedDigit()
-                            }
-                        }
-                        .font(.callout.weight(.medium))
-                        .lineLimit(1)
-                    } else {
-                        HStack(spacing: 6) {
-                            HStack(spacing: 3) {
-                                Image(systemName: "arrow.down")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(Color.readableSecondary)
-                                Text("—")
-                            }
-                            Text("·")
-                                .foregroundStyle(Color.readableSecondary)
-                            HStack(spacing: 3) {
-                                Image(systemName: "arrow.up")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(Color.readableSecondary)
-                                Text("—")
-                            }
-                        }
-                        .font(.callout.weight(.medium))
-                    }
+        SurfaceCard(padding: SaumSpace.list) {
+            HStack(alignment: .top, spacing: SaumSpace.md) {
+                VStack(alignment: .leading, spacing: SaumSpace.xs) {
+                    Text(state.t("settings.menubar.network"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(secondary)
+                    rate(state.vitals?.netRxBytesPerSec, symbol: "arrow.down", tint: .accentColor)
+                    rate(state.vitals?.netTxBytesPerSec, symbol: "arrow.up", tint: secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(SaumSpace.sm)
 
-                Divider()
-                    .frame(height: 30)
+                Divider().padding(.vertical, SaumSpace.sm)
 
                 Button {
                     if !state.prefs.showFansTab {
@@ -435,45 +506,58 @@ private struct OverviewNetAndFansSection: View {
                     }
                     state.selectedTab = .fans
                 } label: {
-                    HStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                                Image(systemName: "fan")
-                                    .font(.caption2.weight(.semibold))
-                                Text(fanTitle)
-                                    .font(.subheadline.weight(.semibold))
-                                    .multilineTextAlignment(.leading)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            .foregroundStyle(Color.readableSecondary)
-                            Text(fanSummaryText)
-                                .font(.callout.weight(.medium))
-                                .foregroundStyle(.primary)
-                                .monospacedDigit()
-                                .lineLimit(1)
+                    VStack(alignment: .leading, spacing: SaumSpace.xs) {
+                        HStack(spacing: SaumSpace.xs) {
+                            Image(systemName: "fan").accessibilityHidden(true)
+                            Text(state.t("tab.fans"))
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .accessibilityHidden(true)
                         }
-
-                        Spacer(minLength: 2)
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.readableSecondary)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(secondary)
+                        Text(fanSummaryText)
+                            .font(.callout.weight(.medium))
+                            .monospacedDigit()
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !state.fans.isEmpty {
+                            Text(fanMode)
+                                .font(.caption)
+                                .foregroundStyle(secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
-                    .padding(.vertical, 4)
-                    .padding(.horizontal, 6)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(SaumSpace.sm)
                     .interactiveRow(cornerRadius: SaumRadius.row)
                 }
                 .buttonStyle(.plain)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .modifier(OverviewButtonFocus())
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private var fanTitle: String {
-        let title = state.t("tab.fans")
-        guard !state.fans.isEmpty else { return title }
+    private func rate(_ bytes: Double?, symbol: String, tint: Color) -> some View {
+        HStack(spacing: SaumSpace.xs) {
+            Image(systemName: symbol)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(contrast == .increased ? Color.primary : tint)
+                .frame(width: SaumSpace.section)
+            Text(bytes.map { SaumFormat.rate($0) } ?? "—")
+                .font(.callout.weight(.medium))
+                .monospacedDigit()
+                .lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var fanMode: String {
         let mode = state.isFanCurveDrivingFans ? "fans.mode_status.saum_curve"
             : (state.hasManualFans ? "fans.mode_status.manual" : "fans.mode_status.auto")
-        return "\(title) · \(state.t(mode))"
+        return state.t(mode)
     }
 
     private var fanSummaryText: String {
@@ -490,18 +574,25 @@ private struct OverviewNetAndFansSection: View {
 private struct OverviewTopGroupsSection: View {
     @Bindable var state: AppState
     @State private var heldSlots: [OverviewProcessSlot]?
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var secondary: Color { .overviewSecondary(contrast) }
 
     var body: some View {
         let roots = state.processTreeRoots
         let slots = heldSlots ?? OverviewProcessSlot.top(in: roots)
 
-        SurfaceCard(padding: 14) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Text(state.t("overview.top_groups"))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.readableSecondary)
-                    Spacer()
+        SurfaceCard(padding: SaumSpace.list) {
+            VStack(alignment: .leading, spacing: SaumSpace.sm) {
+                HStack(spacing: SaumSpace.sm) {
+                    ViewThatFits(in: .horizontal) {
+                        Text(state.t("overview.top_groups")).fixedSize()
+                        Text(state.t("settings.overview.top_groups"))
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(secondary)
+                    .accessibilityLabel(state.t("overview.top_groups"))
+                    Spacer(minLength: 0)
                     Picker("", selection: $state.processSortMode) {
                         Text(state.t("processes.sort.cpu")).tag(AppState.ProcessSortMode.cpu)
                         Text(state.t("processes.sort.ram")).tag(AppState.ProcessSortMode.ram)
@@ -521,28 +612,35 @@ private struct OverviewTopGroupsSection: View {
                                 Text(state.t("overview.view_all"))
                                 Image(systemName: "chevron.right")
                                     .font(.caption.weight(.semibold))
+                                    .accessibilityHidden(true)
                             }
                             .font(.subheadline.weight(.medium))
-                            .foregroundStyle(Color.readableSecondary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
+                            .foregroundStyle(secondary)
+                            .padding(.horizontal, SaumSpace.sm)
+                            .padding(.vertical, SaumSpace.xs)
                             .interactiveRow(cornerRadius: SaumRadius.control)
                         }
                         .buttonStyle(.plain)
+                        .modifier(OverviewButtonFocus(radius: SaumRadius.control))
+                        .fixedSize()
                     }
                 }
+                .padding(.leading, SaumSpace.sm)
+                .padding(.top, SaumSpace.xxs)
 
                 if slots.isEmpty {
                     Text(state.t("overview.collecting_processes"))
                         .font(.callout)
-                        .foregroundStyle(Color.readableSecondary)
-                        .padding(.vertical, 6)
+                        .foregroundStyle(secondary)
+                        .padding(SaumSpace.sm)
                 } else {
-                    VStack(spacing: 2) {
+                    // The process tree is already sorted. Keep the scale live while hover holds row identities.
+                    let peak = roots.first.map { rankingValue($0) } ?? 0
+                    VStack(spacing: SaumSpace.xxs) {
                         ForEach(slots) { slot in
-                            groupRow(slot, node: slot.liveNode(in: roots))
+                            groupRow(slot, node: slot.liveNode(in: roots), peak: peak)
                             if slot.id != slots.last?.id {
-                                Divider().padding(.leading, 32)
+                                Divider().padding(.leading, 34).padding(.trailing, SaumSpace.sm)
                             }
                         }
                     }
@@ -558,7 +656,36 @@ private struct OverviewTopGroupsSection: View {
         .onDisappear { heldSlots = nil }
     }
 
-    private func groupRow(_ slot: OverviewProcessSlot, node: ProcessNode?) -> some View {
+    private func rankingValue(_ node: ProcessNode) -> Double {
+        switch state.processSortMode {
+        case .cpu: (node.totalCPUPercent * 10).rounded(.toNearestOrEven) / 10
+        case .ram: SaumFormat.bytesDisplayValue(node.totalRSSBytes)
+        }
+    }
+
+    private func metrics(_ node: ProcessNode, peak: Double) -> some View {
+        let cpuFirst = state.processSortMode == .cpu
+        let cpu = String(format: "%.1f%%", node.totalCPUPercent)
+        let memory = SaumFormat.bytes(node.totalRSSBytes)
+        let busy = node.totalCPUPercent >= 85
+        let progress = peak > 0 ? (rankingValue(node) / peak * 64).rounded() / 64 : 0
+        return VStack(alignment: .trailing, spacing: SaumSpace.xxs) {
+            Text(cpuFirst ? cpu : memory)
+                .font(.callout.weight(.semibold))
+                .fontDesign(.rounded)
+                .foregroundStyle(cpuFirst && busy && contrast != .increased ? SaumPalette.warning : Color.primary)
+            AnimatedGaugeBar(progress: progress, tint: cpuFirst && busy ? SaumPalette.warning : .accentColor, height: 2)
+                .accessibilityHidden(true)
+            Text(cpuFirst ? memory : cpu)
+                .font(.subheadline)
+                .foregroundStyle(!cpuFirst && busy && contrast != .increased ? SaumPalette.warning : secondary)
+        }
+        .lineLimit(1)
+        .monospacedDigit()
+        .frame(width: 64, alignment: .trailing)
+    }
+
+    private func groupRow(_ slot: OverviewProcessSlot, node: ProcessNode?, peak: Double) -> some View {
         let entry = node?.entry ?? slot.entry
         let title = entry.appGroupName ?? entry.name
         let child = node?.children.first?.entry
@@ -568,15 +695,17 @@ private struct OverviewTopGroupsSection: View {
             guard let live = slot.liveNode(in: state.processTreeRoots) else { return }
             state.inspectProcessTree(pid: live.id)
         } label: {
-            HStack(spacing: 8) {
-                ProcessIconView(executablePath: entry.executablePath, size: 18)
+            HStack(spacing: SaumSpace.md) {
+                ProcessIconView(executablePath: entry.executablePath, size: 20)
+                    .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: SaumSpace.xxs) {
                     HStack(spacing: 5) {
                         Text(title)
-                            .font(.callout.weight(.medium))
+                            .font(.callout.weight(.semibold))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
+                            .truncationMode(.middle)
                         if let node, node.totalProcessCount > 1 {
                             StatusBadge(
                                 text: state.f("overview.process_count_fmt", node.totalProcessCount),
@@ -586,37 +715,27 @@ private struct OverviewTopGroupsSection: View {
                     }
                     Text(node == nil ? state.t("overview.process_unavailable") : subtitle)
                         .font(.subheadline)
-                        .foregroundStyle(Color.readableSecondary)
+                        .foregroundStyle(secondary)
                         .monospacedDigit()
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-
-                Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 if let node {
-                    Text(String(format: "%.1f%%", node.totalCPUPercent))
-                        .font(.callout.weight(.semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(node.totalCPUPercent >= 85 ? SaumPalette.warning : .primary)
-                        .frame(width: 48, alignment: .trailing)
-
-                    Text(SaumFormat.bytes(node.totalRSSBytes))
-                        .font(.callout.weight(.medium))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.readableSecondary)
-                        .frame(width: 60, alignment: .trailing)
-
+                    metrics(node, peak: peak)
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.readableSecondary)
+                        .foregroundStyle(secondary)
+                        .accessibilityHidden(true)
                 }
             }
-            .padding(.vertical, 6)
-            .padding(.horizontal, 6)
+            .frame(minHeight: 36)
+            .padding(SaumSpace.sm)
             .interactiveRow(cornerRadius: SaumRadius.row)
         }
         .buttonStyle(.plain)
+        .modifier(OverviewButtonFocus())
         .disabled(node == nil)
     }
 }

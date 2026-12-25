@@ -1,124 +1,179 @@
 import SwiftUI
 import SaumCore
 
-/// Architecture: Draws a bounded telemetry history from values sampled by AppState.
-/// Performance: This view performs no sampling or timers. Closed panels stop publishing history upstream.
-/// Troubleshooting: Check sample ordering, empty history, and the supplied range before investigating a flat line.
+/// Draws the bounded telemetry history published by AppState. Only a new sample or
+/// a change in the selected sample needs to update the trace.
 struct SparklineView: View {
     let samples: [TrendSample]
     var maxValue: Double = 100
     let color: Color
     var chartHeight: CGFloat = 24
     var leader: ((Date) -> String?)?
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hoveredIndex: Int?
 
     var body: some View {
-        Canvas { context, size in
-            guard samples.count >= 2, maxValue > 0 else { return }
-
-            let width = max(0, size.width - 5)
-            let height = size.height
-            let stepX = width / CGFloat(samples.count - 1)
-
-            let points: [CGPoint] = samples.enumerated().map { idx, sample in
-                let x = 2.5 + CGFloat(idx) * stepX
-                let clamped = min(max(sample.value / maxValue, 0), 1)
-                let y = height - CGFloat(clamped) * (height - 6) - 3
-                return CGPoint(x: x, y: y)
-            }
-
-            guard let first = points.first, let last = points.last else { return }
-
-            var linePath = Path()
-            linePath.move(to: first)
-            if points.count == 2 {
-                linePath.addLine(to: last)
-            } else {
-                for idx in 1..<points.count {
-                    let prev = points[idx - 1]
-                    let curr = points[idx]
-                    let middle = (prev.x + curr.x) / 2
-                    linePath.addCurve(
-                        to: curr,
-                        control1: CGPoint(x: middle, y: prev.y),
-                        control2: CGPoint(x: middle, y: curr.y)
-                    )
-                }
-            }
-
-            var fillPath = linePath
-            fillPath.addLine(to: CGPoint(x: last.x, y: height))
-            fillPath.addLine(to: CGPoint(x: first.x, y: height))
-            fillPath.closeSubpath()
-
-            context.fill(
-                fillPath,
-                with: .linearGradient(
-                    Gradient(colors: [color.opacity(0.24), .clear]),
-                    startPoint: CGPoint(x: 0, y: linePath.boundingRect.minY),
-                    endPoint: CGPoint(x: 0, y: height)
-                )
-            )
-            context.stroke(
-                linePath,
-                with: .color(color),
-                style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
-            )
-
-            let dotRect = CGRect(x: last.x - 2.5, y: last.y - 2.5, width: 5, height: 5)
-            context.fill(Path(ellipseIn: dotRect), with: .color(color))
-        }
-        .frame(height: chartHeight)
-        .overlay {
-            GeometryReader { geometry in
-                ZStack(alignment: .topLeading) {
-                    if let hoveredIndex, samples.indices.contains(hoveredIndex) {
-                        let sample = samples[hoveredIndex]
-                        let fraction = samples.count > 1 ? CGFloat(hoveredIndex) / CGFloat(samples.count - 1) : 0
-                        let horizontalPosition = 2.5 + fraction * max(0, geometry.size.width - 5)
-                        let verticalPosition = chartHeight - CGFloat(min(max(sample.value / maxValue, 0), 1)) * (chartHeight - 6) - 3
-                        Path { path in
-                            path.move(to: CGPoint(x: horizontalPosition, y: 0))
-                            path.addLine(to: CGPoint(x: horizontalPosition, y: chartHeight))
-                        }
-                        .stroke(color.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
-                        Circle()
-                            .fill(color)
-                            .frame(width: 5, height: 5)
-                            .position(x: horizontalPosition, y: verticalPosition)
-                        VStack(spacing: 2) {
-                            if let name = leader?(sample.timestamp) {
-                                Text(name).lineLimit(1).truncationMode(.middle).frame(maxWidth: max(96, geometry.size.width - 16))
-                            }
-                            HStack(spacing: 6) {
-                            Text(sample.timestamp, format: .dateTime.hour().minute().second())
-                            Text(sample.value, format: .number.precision(.fractionLength(1))) + Text(verbatim: "%")
-                            }
-                        }
-                        .font(.caption2.weight(.medium))
-                        .monospacedDigit()
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .liquidGlassSurface(in: RoundedRectangle(cornerRadius: SaumRadius.chip, style: .continuous))
-                        .frame(maxWidth: .infinity, alignment: fraction < 0.5 ? .leading : .trailing)
-                        .offset(y: leader?(sample.timestamp) == nil ? -23 : -37)
+        GeometryReader { geometry in
+            let size = geometry.size
+            let inset: CGFloat = 6
+            if samples.count >= 2, maxValue.isFinite, maxValue > 0,
+               size.width > 2 * inset, size.height > 2 * inset, samples.allSatisfy(\.value.isFinite) {
+                let plot = CGRect(origin: .zero, size: size).insetBy(dx: inset, dy: inset)
+                let step = plot.width / CGFloat(samples.count - 1)
+                Canvas { context, _ in
+                    let points = samples.enumerated().map { index, sample in
+                        let fraction = min(max(sample.value / maxValue, 0), 1)
+                        return CGPoint(x: plot.minX + CGFloat(index) * step, y: plot.maxY - CGFloat(fraction) * plot.height)
                     }
+                    drawTrace(in: &context, points: points, plot: plot, size: size)
                 }
-                .frame(width: geometry.size.width, height: geometry.size.height)
                 .contentShape(Rectangle())
                 .onContinuousHover { phase in
                     let next: Int?
                     switch phase {
                     case .active(let location):
-                        next = TrendHoverSelection.index(at: location.x, width: geometry.size.width, sampleCount: samples.count)
+                        // TrendHoverSelection already reserves 2.5 pt at each end for its standard dot.
+                        let extra = inset - 2.5
+                        next = TrendHoverSelection.index(at: location.x - extra, width: size.width - 2 * extra, sampleCount: samples.count)
                     case .ended:
                         next = nil
                     }
                     if next != hoveredIndex { hoveredIndex = next }
                 }
+                .overlay(alignment: .topLeading) {
+                    if let hoveredIndex, samples.indices.contains(hoveredIndex) {
+                        let x = plot.minX + CGFloat(hoveredIndex) * step
+                        tooltip(for: samples[hoveredIndex])
+                            .padding(.horizontal, SaumSpace.xxs)
+                            .alignmentGuide(.leading) { dimensions in
+                                let available = max(0, size.width - dimensions.width)
+                                return -min(max(0, x - dimensions.width / 2), available)
+                            }
+                            .alignmentGuide(.top) { $0.height + SaumSpace.xs }
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .onChange(of: samples.count) { _, count in
+                    if let index = hoveredIndex, index >= count { hoveredIndex = nil }
+                }
+                .onDisappear { hoveredIndex = nil }
             }
         }
-        .onDisappear { hoveredIndex = nil }
+        .frame(height: chartHeight)
+        .transaction { transaction in
+            if reduceMotion {
+                transaction.animation = nil
+                transaction.disablesAnimations = true
+            }
+        }
+    }
+
+    private func drawTrace(in context: inout GraphicsContext, points: [CGPoint], plot: CGRect, size: CGSize) {
+        guard points.count >= 2, let first = points.first, let last = points.last else { return }
+        let scale = max(1, displayScale)
+        let pixel = 1 / scale
+        func aligned(_ coordinate: CGFloat) -> CGFloat {
+            (floor(coordinate * scale) + 0.5) * pixel
+        }
+
+        var guides = Path()
+        for quarter in 1...3 {
+            let y = aligned(plot.minY + CGFloat(quarter) * plot.height / 4)
+            guides.move(to: CGPoint(x: plot.minX, y: y))
+            guides.addLine(to: CGPoint(x: plot.maxX, y: y))
+        }
+        context.stroke(guides, with: .color(.primary.opacity(0.055)), lineWidth: pixel)
+
+        let line = curve(through: points)
+        var area = line
+        area.addLine(to: CGPoint(x: last.x, y: size.height))
+        area.addLine(to: CGPoint(x: first.x, y: size.height))
+        area.closeSubpath()
+        context.fill(
+            area,
+            with: .linearGradient(
+                Gradient(colors: [color.opacity(0.28), color.opacity(0.11), color.opacity(0)]),
+                startPoint: CGPoint(x: 0, y: line.boundingRect.minY),
+                endPoint: CGPoint(x: 0, y: size.height)
+            )
+        )
+        context.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: SaumStroke.glyph, lineCap: .round, lineJoin: .round))
+
+        if let hoveredIndex, points.indices.contains(hoveredIndex) {
+            let point = points[hoveredIndex]
+            var crosshair = Path()
+            crosshair.move(to: CGPoint(x: aligned(point.x), y: 0))
+            crosshair.addLine(to: CGPoint(x: aligned(point.x), y: size.height))
+            crosshair.move(to: CGPoint(x: plot.minX, y: aligned(point.y)))
+            crosshair.addLine(to: CGPoint(x: plot.maxX, y: aligned(point.y)))
+            context.stroke(crosshair, with: .color(.primary.opacity(0.26)), lineWidth: pixel)
+            if hoveredIndex != points.count - 1 { drawBeacon(in: &context, at: last) }
+            drawBeacon(in: &context, at: point, selected: true)
+        } else {
+            drawBeacon(in: &context, at: last)
+        }
+    }
+
+    /// Harmonic-mean tangents keep flat runs level and prevent overshoot at peaks and valleys.
+    private func curve(through points: [CGPoint]) -> Path {
+        func tangent(at index: Int) -> CGFloat {
+            if index == 0 { return points[1].y - points[0].y }
+            let incoming = points[index].y - points[index - 1].y
+            guard index + 1 < points.count else { return incoming }
+            let outgoing = points[index + 1].y - points[index].y
+            guard incoming * outgoing > 0 else { return 0 }
+            return 2 * incoming * outgoing / (incoming + outgoing)
+        }
+
+        var path = Path()
+        path.move(to: points[0])
+        var slope = tangent(at: 0)
+        for index in 1..<points.count {
+            let previous = points[index - 1]
+            let point = points[index]
+            let dx = (point.x - previous.x) / 3
+            let nextSlope = tangent(at: index)
+            path.addCurve(
+                to: point,
+                control1: CGPoint(x: previous.x + dx, y: previous.y + slope / 3),
+                control2: CGPoint(x: point.x - dx, y: point.y - nextSlope / 3)
+            )
+            slope = nextSlope
+        }
+        return path
+    }
+
+    private func drawBeacon(in context: inout GraphicsContext, at point: CGPoint, selected: Bool = false) {
+        func disc(_ radius: CGFloat) -> Path {
+            Path(ellipseIn: CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2))
+        }
+        context.fill(disc(selected ? 6 : 5), with: .color(color.opacity(selected ? 0.24 : 0.16)))
+        context.fill(disc(selected ? 4 : 3.5), with: .color(Color(nsColor: .windowBackgroundColor)))
+        context.fill(disc(selected ? 3 : 2.5), with: .color(color))
+    }
+
+    private func tooltip(for sample: TrendSample) -> some View {
+        VStack(spacing: SaumSpace.xxs) {
+            if let name = leader?(sample.timestamp) {
+                Text(name).lineLimit(1).truncationMode(.middle)
+            }
+            HStack(spacing: SaumSpace.xs) {
+                Text(sample.timestamp, format: .dateTime.hour().minute().second())
+                    .foregroundStyle(Color.overviewSecondary(contrast))
+                Text(sample.value / 100, format: .percent.precision(.fractionLength(1)))
+                    .fontWeight(.semibold)
+                    .layoutPriority(1)
+            }
+            .lineLimit(1)
+            .monospacedDigit()
+        }
+        .font(.caption2.weight(.medium))
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, SaumSpace.sm)
+        .padding(.vertical, 3)
+        .liquidGlassSurface(in: RoundedRectangle(cornerRadius: SaumRadius.chip, style: .continuous))
     }
 }
