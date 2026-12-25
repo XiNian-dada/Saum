@@ -10,10 +10,17 @@ import SaumCore
 extension MenuBarRenderer {
     static func makeTextLine(
         _ text: String,
-        attributes: [NSAttributedString.Key: Any]
+        font: NSFont,
+        colorKey: Int,
+        color: NSColor
     ) -> (line: CTLine, width: CGFloat) {
+        let key = TextLineKey(text: text, font: font, colorKey: colorKey)
+        if let hit = textLineCache[key] { return hit }
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
-        return (line, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)))
+        let measured = (line: line, width: CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)))
+        textLineCache.insert(measured, for: key)
+        return measured
     }
 
     static func drawText(_ line: CTLine, at position: CGPoint, in context: CGContext) {
@@ -53,7 +60,7 @@ extension MenuBarRenderer {
 
     static func specimen(_ item: MetricItem, scale: CGFloat) -> NSImage {
         let role = item.metric == .battery ? 3 : 0
-        let key = SymbolCacheKey(mark: item.mark, role: role, colorKey: 0, scale: max(1, Int(scale.rounded())))
+        let key = SymbolCacheKey(mark: item.mark, role: role, colorKey: 0, scale: Int((scale * 100).rounded()))
         if let hit = specimenCache[key] {
             return hit
         }
@@ -62,7 +69,7 @@ extension MenuBarRenderer {
         }
         let image = NSImage(cgImage: symbol.cgImage, size: symbol.size)
         image.isTemplate = true
-        specimenCache[key] = image
+        specimenCache.insert(image, for: key)
         return image
     }
 
@@ -107,7 +114,7 @@ extension MenuBarRenderer {
         color: NSColor,
         scale: CGFloat
     ) -> CachedSymbol? {
-        let key = SymbolCacheKey(mark: mark, role: role, colorKey: colorKey, scale: Int(scale.rounded()))
+        let key = SymbolCacheKey(mark: mark, role: role, colorKey: colorKey, scale: Int((scale * 100).rounded()))
         if let hit = symbolCache[key] {
             return hit
         }
@@ -184,7 +191,7 @@ extension MenuBarRenderer {
 
         guard let cg = ctx.makeImage() else { return nil }
         let entry = CachedSymbol(cgImage: cg, size: ptSize)
-        symbolCache[key] = entry
+        symbolCache.insert(entry, for: key)
         return entry
     }
 

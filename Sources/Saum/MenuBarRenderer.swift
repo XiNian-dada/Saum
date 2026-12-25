@@ -126,25 +126,57 @@ enum MenuBarRenderer {
     static let colorSpace = CGColorSpaceCreateDeviceRGB()
     static let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
 
-    static var symbolCache: [SymbolCacheKey: CachedSymbol] = [:]
-    static var specimenCache: [SymbolCacheKey: NSImage] = [:]
+    // FIFO eviction keeps cache hits read-only and avoids shifting keys on each miss.
+    struct BoundedCache<Key: Hashable, Value> {
+        private let capacity: Int
+        private var values: [Key: Value] = [:]
+        private var keys: [Key] = []
+        private var oldest = 0
+
+        init(capacity: Int) {
+            precondition(capacity > 0)
+            self.capacity = capacity
+        }
+
+        subscript(key: Key) -> Value? { values[key] }
+
+        mutating func insert(_ value: Value, for key: Key) {
+            if values[key] == nil {
+                if keys.count == capacity {
+                    values.removeValue(forKey: keys[oldest])
+                    keys[oldest] = key
+                    oldest = (oldest + 1) % capacity
+                } else {
+                    keys.append(key)
+                }
+            }
+            values[key] = value
+        }
+
+        mutating func removeAll() {
+            values.removeAll()
+            keys.removeAll()
+            oldest = 0
+        }
+    }
+
+    struct TextLineKey: Hashable {
+        let text: String
+        let font: NSFont
+        let colorKey: Int
+    }
+
+    static var symbolCache = BoundedCache<SymbolCacheKey, CachedSymbol>(capacity: 96)
+    static var specimenCache = BoundedCache<SymbolCacheKey, NSImage>(capacity: 64)
+    static var textLineCache = BoundedCache<TextLineKey, (line: CTLine, width: CGFloat)>(capacity: 128)
     private static var lastKey: RenderKey?
     private static var lastImage: NSImage?
 
     @MainActor
     static func releaseIdleCaches() {
-        specimenCache.removeAll(keepingCapacity: false)
-        guard let activeKey = lastKey else {
-            symbolCache.removeAll(keepingCapacity: false)
-            return
-        }
-        var activeMarks = Set(activeKey.items.map(\.mark))
-        for overlay in activeKey.items.compactMap(\.overlaySymbol) { activeMarks.insert(.symbol(overlay)) }
-        if let status = activeKey.statusSymbol { activeMarks.insert(.symbol(status)) }
-        if activeKey.alertSummary != nil {
-            activeMarks.formUnion([.symbol("exclamationmark.octagon.fill"), .symbol("exclamationmark.triangle.fill")])
-        }
-        symbolCache = symbolCache.filter { activeMarks.contains($0.key.mark) }
+        specimenCache.removeAll()
+        symbolCache.removeAll()
+        textLineCache.removeAll()
     }
 
     static func snap(_ value: CGFloat, scale: CGFloat) -> CGFloat {
@@ -220,14 +252,6 @@ enum MenuBarRenderer {
             primaryColor: primaryColor,
             appearance: effectiveAppearance
         )
-        let textAttrs: [NSAttributedString.Key: Any] = [
-            .font: textFont,
-            .foregroundColor: primaryColor
-        ]
-        let stackedAttrs: [NSAttributedString.Key: Any] = [
-            .font: stackedRateFont,
-            .foregroundColor: primaryColor
-        ]
 
         struct PreparedAlertSegment {
             let symbol: CachedSymbol?
@@ -251,8 +275,7 @@ enum MenuBarRenderer {
                 appearance: effectiveAppearance
             )
             let symbol = cachedSymbol(.symbol(symbolName), role: 4, colorKey: tint.key, color: tint.color, scale: scale)
-            let attributes: [NSAttributedString.Key: Any] = [.font: badgeFont, .foregroundColor: tint.color]
-            let measured = makeTextLine("\(count)", attributes: attributes)
+            let measured = makeTextLine("\(count)", font: badgeFont, colorKey: tint.key, color: tint.color)
             preparedAlertSegments.append(PreparedAlertSegment(symbol: symbol, line: measured.line, textWidth: measured.width))
         }
 
@@ -325,13 +348,13 @@ enum MenuBarRenderer {
                 let parts = item.text.split(separator: "\n", maxSplits: 1).map(String.init)
                 let topText = parts.first ?? item.text
                 let bottomText = parts.count > 1 ? parts[1] : ""
-                let top = makeTextLine(topText, attributes: stackedAttrs)
-                let bottom = makeTextLine(bottomText, attributes: stackedAttrs)
+                let top = makeTextLine(topText, font: stackedRateFont, colorKey: primaryColorKey, color: primaryColor)
+                let bottom = makeTextLine(bottomText, font: stackedRateFont, colorKey: primaryColorKey, color: primaryColor)
                 line = top.line
                 secondaryLine = bottom.line
                 valueWidth = max(valueWidths[.networkRate] ?? 0, max(top.width, bottom.width))
             } else {
-                let value = makeTextLine(item.text, attributes: textAttrs)
+                let value = makeTextLine(item.text, font: textFont, colorKey: primaryColorKey, color: primaryColor)
                 line = value.line
                 secondaryLine = nil
                 valueWidth = max(valueWidths[item.format] ?? 0, value.width)

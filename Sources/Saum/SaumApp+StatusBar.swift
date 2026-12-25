@@ -569,6 +569,7 @@ extension AppDelegate {
     // MARK: - NSPopoverDelegate
 
     func popoverWillShow(_ notification: Notification) {
+        statusItem?.button?.highlight(true)
         unmountPopoverTask?.cancel()
         unmountPopoverTask = nil
         overflowController?.refreshPermissionAndScreenInfo()
@@ -580,6 +581,7 @@ extension AppDelegate {
     }
 
     func popoverWillClose(_ notification: Notification) {
+        statusItem?.button?.highlight(false)
         // Suppress only the press that dismissed a transient popover, even for a long click.
         if let event = NSApp.currentEvent,
            event.type == .leftMouseDown,
