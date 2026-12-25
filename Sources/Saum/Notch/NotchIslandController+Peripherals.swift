@@ -459,8 +459,14 @@ extension NotchIslandController {
         guard isSurfaceActive, isPreviewSurface || enabled else { return }
         if !notice.kind.isDeparture {
             pendingUSB.discardDisconnect(on: notice.port)
-            if settingsPreview == nil, model.phase == .usbConnection, model.usbNotice?.kind.isDeparture == true {
-                showUSB(notice)
+            if settingsPreview == nil, model.phase == .usbConnection, let current = model.usbNotice, current.kind.isDeparture {
+                let samePort = current.port != nil && current.port == notice.port
+                if current.id == notice.id || samePort {
+                    pendingUSB.invalidate(id: notice.id)
+                    showUSB(notice)
+                } else {
+                    deferUSBArrival(notice, whileShowing: current)
+                }
                 return
             }
         }
@@ -494,6 +500,23 @@ extension NotchIslandController {
         }
     }
 
+    private func deferUSBArrival(_ notice: USBConnectionNotice, whileShowing departure: USBConnectionNotice) {
+        // Preserve the connection and its latest mount update in one queue entry.
+        pendingUSB.enqueue(notice)
+        let earliest = (usbShownAt ?? .now).advanced(by: .milliseconds(700))
+        usbUpdateTask?.cancel()
+        if ContinuousClock.now >= earliest {
+            showNextPendingUSB()
+        } else {
+            usbUpdateTask = Task { [weak self] in
+                try? await Task.sleep(until: earliest, clock: .continuous)
+                guard !Task.isCancelled, let self, isSurfaceActive, settingsPreview == nil, !presentationPolicy.quiet,
+                      model.phase == .usbConnection, model.usbNotice == departure else { return }
+                showNextPendingUSB()
+            }
+        }
+    }
+
     func showUSB(_ notice: USBConnectionNotice) {
         cancelHoverAndDismissTasks()
         usbUpdateTask?.cancel()
@@ -501,7 +524,7 @@ extension NotchIslandController {
         let reduceMotion = effectiveReduceMotion
         let updating = model.phase == .usbConnection && model.usbNotice?.id == notice.id
         let animation = SaumMotion.Notch.adaptive(updating ? SaumMotion.Notch.morph : SaumMotion.Notch.hud, reduceMotion: reduceMotion)
-        // One metadata query per presentation; keep the same geometry for all stages of the attachment.
+        // One metadata query per presentation keeps the same geometry for all stages of the attachment.
         let layout = updating ? model.usbLayout : peripheralMenuBarGeometry().map {
             NotchUSBLayout(cutout: $0.cutout, menuBar: $0.bar, statusFrames: $0.statusFrames)
         }

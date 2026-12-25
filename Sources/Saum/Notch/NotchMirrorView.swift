@@ -32,10 +32,10 @@ struct NotchMirrorView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: Self.previewHeight)
                 .background(NotchSurface.wellFill)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous))
                 .overlay {
                     NotchTopLitBorder(
-                        shape: RoundedRectangle(cornerRadius: 12, style: .continuous),
+                        shape: RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous),
                         topOpacity: NotchSurface.cardTopRimOpacity,
                         bottomOpacity: NotchSurface.cardBottomRimOpacity
                     )
@@ -59,7 +59,7 @@ struct NotchMirrorView: View {
                         value: controller.status == .running
                     )
                 Image(systemName: "person.crop.rectangle")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(NotchType.caption)
                     .foregroundStyle(NotchInk.secondary)
                 Text(verbatim: L10n.string("notch.mirror.title", language: language))
                     .font(NotchType.calloutTitle(for: language))
@@ -73,7 +73,7 @@ struct NotchMirrorView: View {
             HStack(spacing: 5) {
                 Button(action: controller.toggleMirrored) {
                     Image(systemName: "arrow.left.and.right.righttriangle.left.righttriangle.right")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(NotchType.caption)
                         .foregroundStyle(controller.isMirrored ? Color.accentColor : NotchInk.secondary)
                         .frame(width: 24, height: 24)
                         .contentShape(Circle())
@@ -124,7 +124,7 @@ struct NotchMirrorView: View {
         case .permissionDenied:
             VStack(spacing: 7) {
                 Image(systemName: "video.slash")
-                    .font(.system(size: 16, weight: .regular))
+                    .font(NotchType.iconLarge)
                     .foregroundStyle(NotchInk.tertiary)
                 Text(verbatim: L10n.string("notch.mirror.permission_denied", language: language))
                     .font(NotchType.caption)
@@ -134,7 +134,7 @@ struct NotchMirrorView: View {
         case .noCamera, .failed, .idle:
             VStack(spacing: 7) {
                 Image(systemName: "video.slash")
-                    .font(.system(size: 16, weight: .regular))
+                    .font(NotchType.iconLarge)
                     .foregroundStyle(NotchInk.tertiary)
                 statusMessage(
                     controller.status == .failed ? "notch.mirror.failed" : "notch.mirror.no_camera",

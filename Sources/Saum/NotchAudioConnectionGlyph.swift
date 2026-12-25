@@ -185,11 +185,10 @@ struct NotchAudioConnectionCard: View {
 
     private var nameLabel: some View {
         Text(verbatim: title)
-            .font(.system(size: 12, weight: NotchType.titleWeight(for: language)))
+            .font(NotchType.calloutTitle(for: language))
             .foregroundStyle(.white)
             .lineLimit(1)
-            .truncationMode(.middle)
-            .minimumScaleFactor(0.85)
+            .truncationMode(.tail)
     }
 
     private var resolvedModel: AirPodsModel? {
@@ -226,7 +225,7 @@ struct NotchAudioConnectionCard: View {
             .accessibilityHidden(true)
         } else {
             Image(systemName: "earbuds")
-                .font(.system(size: 19, weight: .medium))
+                .font(NotchType.iconHero)
                 .accessibilityHidden(true)
         }
     }
@@ -237,9 +236,9 @@ struct NotchAudioConnectionCard: View {
             HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text(verbatim: L10n.string(side, language: language))
                     .font(NotchType.micro.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.69))
+                    .foregroundStyle(NotchInk.secondary)
                 percentage(level)
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .font(NotchType.micro.monospacedDigit())
             }
             .fixedSize()
             .transition(
@@ -270,9 +269,9 @@ struct NotchAudioConnectionCard: View {
             } else {
                 VStack(spacing: 0) {
                     Image(systemName: caseSymbol)
-                        .font(.system(size: 13, weight: .medium))
+                        .font(NotchType.iconRegular)
                     percentage(caseLevel)
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .font(NotchType.micro.monospacedDigit())
                 }
             }
         } else if let main {
@@ -299,7 +298,7 @@ struct NotchAudioConnectionCard: View {
         } else if model?.hasChargingCase == false {
             Image(systemName: deviceSymbol)
                 .font(NotchType.title.weight(.medium))
-                .foregroundStyle(.white.opacity(0.92))
+                .foregroundStyle(NotchInk.primary)
                 .scaleEffect(settledGlyphScale)
         } else {
             NotchUSBConfirmationGlyph(ready: true, reduceMotionOverride: reduceMotion)
@@ -308,7 +307,7 @@ struct NotchAudioConnectionCard: View {
 
     private func compactLevel(_ level: Int, symbol: String) -> some View {
         HStack(spacing: 2) {
-            Image(systemName: symbol).font(.system(size: 10))
+            Image(systemName: symbol).font(NotchType.micro)
             percentage(level).font(NotchType.micro)
         }
     }

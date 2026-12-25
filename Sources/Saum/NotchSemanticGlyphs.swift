@@ -110,15 +110,15 @@ struct NotchRailIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbolName)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.white.opacity(isHovered ? 1.0 : 0.78))
+                .font(NotchType.caption)
+                .foregroundStyle(isHovered ? NotchInk.primary : NotchInk.secondary)
                 .frame(width: 24, height: 22)
                 .background(
                     HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12)
                 )
                 .clipShape(Capsule())
                 .contentShape(Capsule())
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
+                .animation(reduceMotion ? nil : SaumMotion.quickFade, value: isHovered)
         }
         .buttonStyle(NotchTactileButtonStyle())
         .onHover { hovering in
@@ -219,7 +219,7 @@ struct NotchHUDGlyph: View {
         }
         Image(systemName: symbolName)
             .symbolRenderingMode(.monochrome)
-            .font(.system(size: 12, weight: .semibold))
+            .font(NotchType.iconCompact)
             .foregroundStyle(tint)
             .rotationEffect(.degrees(kind == .focusOn && symbolName.contains("moon") && !active ? -26 : 0))
             .scaleEffect(motion.scale)
@@ -249,18 +249,18 @@ struct NotchBellGlyph: View {
     let color: Color
     let triggerID: String
     let shouldSwing: Bool
-    var pointSize: CGFloat = 11
+    var iconFont: Font = NotchType.iconCompact
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var swingCount: CGFloat = 0
 
     var body: some View {
         Image(systemName: symbolName)
             .symbolRenderingMode(.monochrome)
-            .font(.system(size: pointSize, weight: .semibold))
+            .font(iconFont)
             .foregroundStyle(color)
             .modifier(BellSwingEffect(count: reduceMotion ? 0 : swingCount))
             .onAppear {
-                triggerSwing(delay: 0.11)
+                triggerSwing(delay: SaumChoreography.wingDelay)
             }
             .onChange(of: triggerID) { _, _ in
                 triggerSwing(delay: 0.02)
@@ -269,8 +269,7 @@ struct NotchBellGlyph: View {
 
     private func triggerSwing(delay: Double) {
         guard shouldSwing && !reduceMotion else { return }
-        // Linear driver so the analytical exponential pendulum decay provides the exact physical damping curve.
-        withAnimation(.linear(duration: 0.24).delay(delay)) {
+        withAnimation(SaumMotion.calmEase.delay(delay)) {
             swingCount += 1
         }
     }
@@ -294,7 +293,7 @@ private struct BellSwingEffect: ViewModifier, Animatable {
     }
 }
 
-/// Vertical calendar color bar that unfurls smoothly downward after the schedule strip opens.
+/// Vertical calendar color bar that settles into place after the schedule strip opens.
 struct NotchScheduleAccentBar: View {
     let color: Color
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -304,7 +303,8 @@ struct NotchScheduleAccentBar: View {
         RoundedRectangle(cornerRadius: 1.5, style: .continuous)
             .fill(color)
             .frame(width: 3, height: 28)
-            .scaleEffect(y: (unfurled || reduceMotion) ? 1.0 : 0.22, anchor: .top)
+            .scaleEffect(y: (unfurled || reduceMotion) ? 1.0 : 0.96, anchor: .top)
+            .opacity((unfurled || reduceMotion) ? 1.0 : 0.0)
             .onAppear {
                 withNotchMotion(SaumMotion.Notch.content.delay(SaumChoreography.contentDelay), reduceMotion: reduceMotion) { unfurled = true }
             }

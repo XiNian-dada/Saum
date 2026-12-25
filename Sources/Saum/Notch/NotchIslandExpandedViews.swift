@@ -21,7 +21,7 @@ extension NotchIslandSurfaceView {
                 HStack(spacing: 5) {
                     let privacySnap = model.privacySensorSnapshot
                     if privacySnap.screenRecordingActive {
-                        HStack(spacing: 4.5) {
+                        HStack(spacing: 4) {
                             Circle()
                                 .fill(SaumPalette.screenRecordingInUse)
                                 .frame(width: 6, height: 6)
@@ -29,7 +29,6 @@ extension NotchIslandSurfaceView {
                                 .font(NotchType.micro)
                                 .foregroundStyle(SaumPalette.screenRecordingInUse)
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.88)
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
@@ -73,7 +72,6 @@ extension NotchIslandSurfaceView {
                                     .font(NotchType.caption)
                                     .monospacedDigit()
                                     .lineLimit(1)
-                                    .minimumScaleFactor(0.86)
                                     .foregroundStyle(NotchInk.secondary)
                                     .appleNumericRoll(value: Double(bat.chargePercent))
                             }
@@ -121,14 +119,14 @@ extension NotchIslandSurfaceView {
                     Button(action: actions.handler(.openNowPlaying)) {
                         HStack(spacing: 4) {
                             Image(systemName: track.source.symbolName)
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(NotchType.micro)
                                 .foregroundStyle(musicTint)
                             NotchMiniSpectrumView(
                                 tint: model.nowPlayingAccentColor,
                                 isPlaying: track.isPlaying,
                                 reduceMotion: reduceMotion,
                                 barWidth: 1.8,
-                                spacing: 1.5,
+                                spacing: 2,
                                 maxHeight: 10
                             )
                             .frame(width: 13, height: 11)
@@ -187,7 +185,7 @@ extension NotchIslandSurfaceView {
             if model.focusState.isActive {
                 Image(systemName: model.focusState.symbolName)
                     .symbolRenderingMode(.monochrome)
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(NotchType.micro)
                     .foregroundStyle(tint)
                     .frame(width: 20, height: 20)
                     .background(tint.opacity(0.18))
@@ -195,10 +193,10 @@ extension NotchIslandSurfaceView {
                     .help(model.focusState.displayName)
             }
         } else if model.focusState.isActive {
-            HStack(spacing: 4.5) {
+            HStack(spacing: 4) {
                 Image(systemName: model.focusState.symbolName)
                     .symbolRenderingMode(.monochrome)
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(NotchType.micro)
                 Text(model.focusState.displayName)
                     .font(NotchType.caption.weight(.semibold))
                     .lineLimit(1)
@@ -306,7 +304,7 @@ extension NotchIslandSurfaceView {
                     }
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(NotchType.captionSemibold)
                         .foregroundStyle(NotchInk.secondary)
                         .frame(width: 26, height: 22)
                         .background(HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.12))

@@ -87,7 +87,7 @@ extension NotchIslandController {
         let previous = model.downloadCardItem
         let finishing = model.phase == .downloadProgress && previous?.phase == .downloading && item.phase == .completed
             && previous?.id == item.id && previous?.startedAt == item.startedAt
-        let motion = finishing ? Animation.easeInOut(duration: 0.18).delay(0.07) : Self.morphSpring
+        let motion = finishing ? SaumMotion.Notch.morph : Self.morphSpring
         withAnimation(notchAnimation(motion)) {
             model.clearTransientPayloads(.allTransients, preserving: .download)
             model.downloadCardItem = item

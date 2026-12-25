@@ -16,7 +16,7 @@ struct NotchAudioOutputMenuButton: View {
 
     var body: some View {
         Image(systemName: activeSymbolName)
-            .font(.system(size: 11, weight: .medium))
+            .font(NotchType.caption)
             .foregroundStyle(NotchInk.secondary)
             .frame(width: 24, height: 24)
             .contentShape(Circle())
@@ -65,7 +65,7 @@ struct NotchMicMuteButton: View {
             onToggleMute()
         } label: {
             Image(systemName: symbolName)
-                .font(.system(size: 11, weight: .medium))
+                .font(NotchType.caption)
                 .foregroundStyle(tint)
                 .frame(width: 24, height: 24)
                 .contentShape(Circle())

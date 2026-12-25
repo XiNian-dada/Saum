@@ -26,8 +26,8 @@ extension NotchIslandSurfaceView {
                     )
                     if totalCount >= 2 {
                         Text("\(totalCount)")
-                            .font(.system(size: 10, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.86))
+                            .font(NotchType.micro)
+                            .foregroundStyle(NotchInk.secondary)
                             .appleNumericRoll(value: Double(totalCount))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
@@ -35,7 +35,7 @@ extension NotchIslandSurfaceView {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, earRadius + 14)
+                .padding(.leading, earRadius + NotchLayout.cardInset)
 
                 Spacer()
                     .frame(width: model.hasHardwareNotch ? model.notchWidth + 12 : 0)
@@ -47,13 +47,13 @@ extension NotchIslandSurfaceView {
                         fontSize: 10,
                         fontWeight: .semibold,
                         hitSize: 28,
-                        pressScale: 0.90,
+                        pressScale: 0.95,
                         helpText: appState.t(totalCount == 1 ? "notch.notif.dismiss_one" : "notch.notif.clear_all"),
                         action: actions.handler(.dismissAllNotifications)
                     )
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.trailing, earRadius + 11)
+                .padding(.trailing, earRadius + NotchLayout.cardInset)
             }
             .frame(height: topBarHeight)
 
@@ -119,7 +119,7 @@ extension NotchIslandSurfaceView {
                 }
             }
             .padding(.top, model.hasHardwareNotch ? 2 : 8)
-            .padding(.horizontal, earRadius + 6)
+            .padding(.horizontal, earRadius + NotchLayout.compactCardInset)
             .padding(.bottom, 10)
         }
     }
@@ -153,11 +153,11 @@ struct NotchNotificationRowView: View {
         }
         // Tasteful deterministic Apple palette tint per app name so fallback monograms feel distinct yet calm.
         let palette: [Color] = [
-            Color(red: 0.24, green: 0.58, blue: 0.96),
-            Color(red: 0.94, green: 0.44, blue: 0.56),
-            Color(red: 0.30, green: 0.76, blue: 0.54),
-            Color(red: 0.58, green: 0.44, blue: 0.94),
-            Color(red: 0.94, green: 0.62, blue: 0.24)
+            .blue,
+            .pink,
+            SaumPalette.normal,
+            .purple,
+            SaumPalette.warning
         ]
         let key = item.appName.isEmpty ? item.displayHeadline : item.appName
         let hash = key.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }
@@ -221,7 +221,7 @@ struct NotchNotificationRowView: View {
                         .font(NotchType.micro)
                         .frame(width: 24, height: 24)
                         .contentShape(Circle())
-                        .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.12))
+                        .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.control, hoverColor: .white, hoverAlpha: 0.12))
                 }
                 .buttonStyle(NotchTactileButtonStyle())
                 .opacity(isHovered ? 0.8 : 0)
@@ -243,7 +243,7 @@ struct NotchNotificationRowView: View {
         .accessibilityAction(named: Text(dismissLabel), onDismiss)
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(HoverHighlightBackdrop(cornerRadius: 11, hoverColor: .white, hoverAlpha: 0.085))
+        .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.row, hoverColor: .white, hoverAlpha: 0.085))
     }
 
     private var notificationContent: some View {
@@ -252,12 +252,12 @@ struct NotchNotificationRowView: View {
                 Group {
                     if privateTitle != nil {
                         Image(systemName: "bell.fill")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.85))
+                            .font(NotchType.iconMedium)
+                            .foregroundStyle(NotchInk.secondary)
                             .frame(width: 34, height: 34)
                     } else if item.source == .saum {
                         Image(systemName: item.severity == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(NotchType.iconLarge)
                             .foregroundStyle(item.severity == .critical ? SaumPalette.critical : SaumPalette.warning)
                             .frame(width: 34, height: 34)
                     } else if let icon {
@@ -268,10 +268,10 @@ struct NotchNotificationRowView: View {
                             .interpolation(.high)
                             .aspectRatio(contentMode: .fit)
                             .frame(width: 34, height: 34)
-                            .clipShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
                     } else {
                         ZStack {
-                            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                            RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
                                 .fill(
                                     LinearGradient(
                                         colors: [fallbackTint.opacity(0.92), fallbackTint.opacity(0.62)],
@@ -281,18 +281,18 @@ struct NotchNotificationRowView: View {
                                 )
                             if let monogram = fallbackMonogram {
                                 Text(monogram)
-                                    .font(.system(size: 15, weight: .bold, design: .rounded))
-                                    .foregroundStyle(.white.opacity(0.96))
+                                    .font(NotchType.numeralCompact)
+                                    .foregroundStyle(NotchInk.primary)
                             } else {
                                 Image(systemName: fallbackGlyph)
                                     .symbolRenderingMode(.monochrome)
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.95))
+                                    .font(NotchType.iconMedium)
+                                    .foregroundStyle(NotchInk.primary)
                             }
                         }
                         .frame(width: 32, height: 32)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                            RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
                                 .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5)
                         )
                     }
@@ -305,7 +305,7 @@ struct NotchNotificationRowView: View {
                             .frame(width: 14, height: 14)
                         Image(systemName: "iphone")
                             .font(NotchType.micro)
-                            .foregroundStyle(.white.opacity(0.92))
+                            .foregroundStyle(NotchInk.primary)
                     }
                     .overlay(
                         Circle()
@@ -318,7 +318,7 @@ struct NotchNotificationRowView: View {
             .symbolEffect(.bounce, value: alertSettled && !reduceMotion)
             .onAppear {
                 guard !reduceMotion, item.severity == .warning || item.severity == .critical else { return }
-                withAnimation(.linear(duration: 0.24).delay(0.05)) {
+                withAnimation(SaumMotion.Notch.micro) {
                     alertSettled = true
                 }
             }

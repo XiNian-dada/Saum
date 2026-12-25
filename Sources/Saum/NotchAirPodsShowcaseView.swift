@@ -191,7 +191,7 @@ struct NotchAirPodsShowcaseCard: View {
             HStack(spacing: 0) {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(Color(red: 0.28, green: 0.88, blue: 0.48))
+                        .fill(SaumPalette.normal)
                         .frame(width: 4, height: 4)
                         .accessibilityHidden(true)
                     let fullLabel = L10n.string(packet.model.hasChargingCase ? "notch.airpods.case_open_badge" : "notch.airpods.over_ear_badge", language: language)
@@ -203,10 +203,10 @@ struct NotchAirPodsShowcaseCard: View {
                             Image(systemName: packet.model.deviceSymbolName)
                         }
                     }
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.70))
+                    .font(NotchType.micro.weight(.medium))
+                    .foregroundStyle(NotchInk.secondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .truncationMode(.tail)
                     .accessibilityLabel(Text(verbatim: fullLabel))
                 }
                 .padding(.leading, max(16, earRadius + 10))
@@ -231,7 +231,7 @@ struct NotchAirPodsShowcaseCard: View {
             }
             .frame(height: topBarHeight)
             .opacity(isShrinkingToWing ? 0 : 1)
-            .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.16), value: isShrinkingToWing)
+            .animation(reduceMotion ? SaumMotion.Notch.reducedFade : SaumMotion.quickFade, value: isShrinkingToWing)
 
             // Central rotating Hero AirPods stage: Stage 1 turns front, Stage 2 lifts worn bud(s),
             // Stage 3 smoothly shrinks into left wing while cross-dissolving from 3D to 2D.
@@ -314,11 +314,10 @@ struct NotchAirPodsShowcaseCard: View {
     private var expandedReadout: some View {
         VStack(spacing: 6) {
             Text(verbatim: displayName)
-                .font(.system(size: 14, weight: NotchType.titleWeight(for: language)))
-                .foregroundStyle(.white.opacity(0.96))
+                .font(NotchType.headline(for: language))
+                .foregroundStyle(NotchInk.primary)
                 .lineLimit(1)
-                .truncationMode(.middle)
-                .minimumScaleFactor(0.85)
+                .truncationMode(.tail)
                 .airPodsReadout(.name, in: readout, isSource: !isShrinkingToWing)
 
             HStack(spacing: 14) {
@@ -366,12 +365,12 @@ struct NotchAirPodsShowcaseCard: View {
                 Button(action: onConnect) {
                     HStack(spacing: 5) {
                         Image(systemName: isConnecting ? "waveform" : packet.model.deviceSymbolName)
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(NotchType.micro)
                             .frame(width: 14)
                         Text(L10n.string(isConnecting ? "notch.airpods.connecting" : "notch.airpods.connect", language: language))
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(NotchType.iconCompact)
                     }
-                    .foregroundStyle(.white.opacity(isConnecting ? 0.62 : 0.90))
+                    .foregroundStyle(isConnecting ? NotchInk.tertiary : NotchInk.primary)
                     .padding(.horizontal, 16)
                     .frame(minWidth: 104, minHeight: 26)
                     .contentShape(Capsule())
@@ -443,7 +442,7 @@ struct NotchAirPodsShowcaseCard: View {
                 .scaleEffect(isLive3D ? Self.heroGlyphScale : Self.heroGlyphScale * (0.92 + 0.08 * blend))
                 .opacity(op.vector)
             }
-            .animation(reduceMotion ? .easeInOut(duration: 0.14) : nil, value: isShrinkingToWing)
+            .animation(reduceMotion ? SaumMotion.Notch.reducedFade : nil, value: isShrinkingToWing)
         }
     }
 
@@ -507,26 +506,26 @@ struct NotchAirPodsShowcaseCard: View {
                 if isHeadset {
                     Image(systemName: packet.model.deviceSymbolName)
                         .font(NotchType.glyphNumeral.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.72))
+                        .foregroundStyle(NotchInk.secondary)
                 } else if isCase {
                     Image(systemName: packet.model.caseSymbolName)
                         .font(NotchType.glyphNumeral.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.72))
+                        .foregroundStyle(NotchInk.secondary)
                 } else {
                     Text(verbatim: label)
                         .font(NotchType.glyphNumeral)
-                        .foregroundStyle(.white.opacity(0.78))
+                        .foregroundStyle(NotchInk.secondary)
                 }
             }
 
             HStack(alignment: .firstTextBaseline, spacing: 1) {
                 Text(verbatim: "\(clamped)")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(NotchType.calloutMedium)
                     .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.84))
+                    .foregroundStyle(NotchInk.secondary)
                 Text(verbatim: "%")
-                    .font(.system(size: 10, weight: .regular))
-                    .foregroundStyle(.white.opacity(0.46))
+                    .font(NotchType.micro.weight(.regular))
+                    .foregroundStyle(NotchInk.tertiary)
                 if charging {
                     Image(systemName: "bolt.fill")
                         .font(NotchType.micro)

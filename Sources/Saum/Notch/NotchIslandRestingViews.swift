@@ -281,7 +281,7 @@ extension NotchIslandSurfaceView {
                             language: appState.language,
                             onOpen: actions.handler(.openDownload)
                         )
-                        .minimumScaleFactor(0.75)
+                        .truncationMode(.tail)
                         .frame(maxWidth: maxValueWidth, alignment: .trailing)
                         .padding(.trailing, rightOuterInset)
                     } else if model.showsNowPlayingSpectrumOnRightEar {
@@ -297,7 +297,7 @@ extension NotchIslandSurfaceView {
                             isPlaying: playing,
                             reduceMotion: reduceMotion,
                             barWidth: 2.0,
-                            spacing: 1.8,
+                            spacing: SaumSpace.xxs,
                             maxHeight: 12,
                             track: track,
                             lyrics: activeLyrics
@@ -355,7 +355,6 @@ extension NotchIslandSurfaceView {
                 NotchCollapsedLyricStripView(
                     track: track,
                     lyrics: lyrics,
-                    accentNSColor: model.nowPlayingAccentColor,
                     reduceMotion: reduceMotion
                 )
                 .scaleEffect((isHovering && !reduceMotion) ? 1.02 : 1.0, anchor: .center)
@@ -405,7 +404,6 @@ extension NotchIslandSurfaceView {
                     .font(NotchType.calloutTitle(for: appState.language))
                     .foregroundStyle(.white)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.9)
                     .truncationMode(.tail)
             }
             .padding(.leading, outerInset)
@@ -418,10 +416,10 @@ extension NotchIslandSurfaceView {
 
             Text(hud.subtitle)
                 .font(NotchType.caption.weight(.medium))
-                .foregroundStyle(.white.opacity(0.76))
+                .foregroundStyle(NotchInk.secondary)
                 .monospacedDigit()
                 .lineLimit(1)
-                .minimumScaleFactor(0.9)
+                .truncationMode(.tail)
                 .padding(.leading, NotchFocusHUD.cutoutInset)
                 .padding(.trailing, outerInset)
                 .frame(width: wing, alignment: .trailing)
@@ -466,7 +464,7 @@ struct NotchCollapsedCountdownHintView: View {
 
     var body: some View {
         let remainingText = hint.formattedRemaining(language: language)
-        HStack(spacing: 5.5) {
+        HStack(spacing: SaumSpace.sm) {
             Circle()
                 .fill(accentColor.opacity(hint.isContinuous ? 0.95 : 0.80))
                 .frame(width: 5.0, height: 5.0)
@@ -474,7 +472,7 @@ struct NotchCollapsedCountdownHintView: View {
             if !titleText.isEmpty {
                 Text(verbatim: titleText)
                     .font(NotchType.caption)
-                    .foregroundStyle(.white.opacity(0.56))
+                    .foregroundStyle(NotchInk.tertiary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .layoutPriority(0)
@@ -493,9 +491,9 @@ struct NotchCollapsedCountdownHintView: View {
                     Text(verbatim: remainingText)
                 }
             }
-            .font(.system(size: 11, weight: .semibold, design: .rounded))
+            .font(NotchType.captionSemibold)
             .monospacedDigit()
-            .foregroundStyle(hint.isContinuous ? accentColor.opacity(0.96) : .white.opacity(0.86))
+            .foregroundStyle(hint.isContinuous ? accentColor.opacity(0.96) : NotchInk.secondary)
             .lineLimit(1)
             .fixedSize()
             .layoutPriority(1)

@@ -43,7 +43,7 @@ struct NotchPrivacySensorGlyph: View {
         ZStack {
             Image(systemName: symbol)
                 .symbolRenderingMode(.monochrome)
-                .font(.system(size: compact ? 13 : 15, weight: .semibold))
+                .font(compact ? NotchType.iconRegular : NotchType.iconMedium)
                 .foregroundStyle(notice.isActive ? activeTint : Color.white.opacity(0.46))
         }
         .frame(width: compact ? 24 : 42, height: 22)
@@ -81,7 +81,7 @@ struct PrivacyMicCadenceBars: View, Animatable {
     var body: some View {
         let p = Double(min(max(progress, 0), 1))
         let alpha = 0.35 + 0.45 * min(1.0, p * 3.0)
-        HStack(spacing: 2.2) {
+        HStack(spacing: SaumSpace.xxs) {
             Capsule(style: .continuous)
                 .fill(tint.opacity(alpha * 0.72))
                 .frame(width: 1.8, height: barHeight(offsetPhase: 0.15, resting: 4.5))

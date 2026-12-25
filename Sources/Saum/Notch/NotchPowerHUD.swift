@@ -115,7 +115,7 @@ struct NotchPowerHUD: View {
             .font(NotchType.calloutTitle(for: language))
             .foregroundStyle(NotchInk.primary)
             .lineLimit(1)
-            .minimumScaleFactor(0.85)
+            .truncationMode(.tail)
             .transaction { $0.animation = nil }
             .contentTransition(.identity)
     }

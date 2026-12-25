@@ -106,7 +106,7 @@ struct NotchSystemEventCard: View {
                 color: isBreak ? SaumPalette.normal : SaumPalette.warning,
                 triggerID: id.uuidString,
                 shouldSwing: true,
-                pointSize: compact ? 13 : 14
+                iconFont: compact ? NotchType.iconRegular : NotchType.iconMedium
             )
             .frame(width: compact ? 22 : 26, height: 22)
         case .processExited(let notice):
@@ -115,7 +115,7 @@ struct NotchSystemEventCard: View {
                 color: SaumPalette.normal,
                 triggerID: notice.id.uuidString,
                 shouldSwing: false,
-                pointSize: compact ? 13 : 14
+                iconFont: compact ? NotchType.iconRegular : NotchType.iconMedium
             )
             .frame(width: compact ? 22 : 26, height: 22)
         case .keepAwakeReleased(let notice):
@@ -137,7 +137,7 @@ struct NotchSystemEventCard: View {
                     color: SaumPalette.normal,
                     triggerID: notice.id.uuidString,
                     shouldSwing: false,
-                    pointSize: compact ? 13 : 14
+                    iconFont: compact ? NotchType.iconRegular : NotchType.iconMedium
                 )
                 .frame(width: compact ? 22 : 26, height: 22)
             case .timedCompleted, .manual:
@@ -146,7 +146,7 @@ struct NotchSystemEventCard: View {
                     color: SaumPalette.warning,
                     triggerID: notice.id.uuidString,
                     shouldSwing: false,
-                    pointSize: compact ? 13 : 14
+                    iconFont: compact ? NotchType.iconRegular : NotchType.iconMedium
                 )
                 .frame(width: compact ? 22 : 26, height: 22)
             }
@@ -169,7 +169,7 @@ struct NotchSystemEventCard: View {
                 .foregroundStyle(tint)
                 .appleNumericRoll(value: Double(notice.chargePercent))
                 .lineLimit(1)
-                .minimumScaleFactor(0.85)
+                .truncationMode(.tail)
 
         case .bluetooth(let notice):
             if let pct = notice.batteryPercent, notice.event != .disconnected {
@@ -188,17 +188,17 @@ struct NotchSystemEventCard: View {
                     if !compact {
                         HStack(spacing: 4) {
                             Image(systemName: symbol)
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(NotchType.iconCompact)
                                 .foregroundStyle(tint)
                             Text(verbatim: L10n.string(statusKey, language: language))
                                 .font(NotchType.caption)
                                 .foregroundStyle(isConn ? NotchInk.secondary : NotchInk.tertiary)
                         }
                         .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                        .truncationMode(.tail)
                     }
                     Image(systemName: symbol)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(NotchType.iconCompact)
                         .foregroundStyle(tint)
                 }
                 .accessibilityLabel(Text(verbatim: L10n.string(statusKey, language: language)))
@@ -221,7 +221,7 @@ struct NotchSystemEventCard: View {
                 .font(.system(size: compact ? 11 : 13, weight: .bold, design: .rounded).monospacedDigit())
                 .foregroundStyle(NotchInk.secondary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.85)
+                .truncationMode(.tail)
 
         case .keepAwakeReleased(let notice):
             switch notice.reason {
@@ -230,7 +230,7 @@ struct NotchSystemEventCard: View {
                     .font(.system(size: compact ? 11 : 13, weight: .bold, design: .rounded).monospacedDigit())
                     .foregroundStyle(SaumPalette.warning)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .truncationMode(.tail)
             case .timedCompleted:
                 Text(verbatim: L10n.string("notch.keep_awake.ended_badge", language: language))
                     .font(compact ? NotchType.micro : NotchType.caption.weight(.semibold))
@@ -246,7 +246,7 @@ struct NotchSystemEventCard: View {
                     .font(.system(size: compact ? 11 : 13, weight: .bold, design: .rounded).monospacedDigit())
                     .foregroundStyle(NotchInk.secondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .truncationMode(.tail)
             }
 
         case .listeningMode(let notice):
@@ -281,7 +281,7 @@ struct NotchSystemEventCard: View {
                 .font(compact ? NotchType.micro : NotchType.caption.weight(.semibold))
                 .foregroundStyle(style)
                 .lineLimit(1)
-                .minimumScaleFactor(0.85)
+                .truncationMode(.tail)
                 .accessibilityLabel(Text(verbatim: fullLabel))
                 .id(notice.mode)
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
@@ -328,7 +328,7 @@ struct NotchSystemEventCard: View {
                     .font(compact ? NotchType.caption.weight(NotchType.titleWeight(for: language)) : NotchType.calloutTitle(for: language))
                     .foregroundStyle(NotchInk.primary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .truncationMode(.tail)
 
                 if !compact {
                     Spacer(minLength: 4)
@@ -367,8 +367,7 @@ struct NotchSystemEventCard: View {
                     .font(compact ? NotchType.caption.weight(NotchType.titleWeight(for: language)) : NotchType.calloutTitle(for: language))
                     .foregroundStyle(NotchInk.primary)
                     .lineLimit(1)
-                    .truncationMode(.middle)
-                    .minimumScaleFactor(0.85)
+                    .truncationMode(.tail)
 
                 if !compact, let appPID = notice.appToActivatePID {
                     Spacer(minLength: 4)
@@ -400,7 +399,7 @@ struct NotchSystemEventCard: View {
                     .font(compact ? NotchType.caption.weight(NotchType.titleWeight(for: language)) : NotchType.calloutTitle(for: language))
                     .foregroundStyle(NotchInk.primary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .truncationMode(.tail)
 
                 if !compact,
                    case .processExited(_, _, let appPID, _) = notice.reason,
@@ -422,8 +421,7 @@ struct NotchSystemEventCard: View {
                 .font(compact ? NotchType.caption.weight(NotchType.titleWeight(for: language)) : NotchType.calloutTitle(for: language))
                 .foregroundStyle(NotchInk.primary)
                 .lineLimit(1)
-                .truncationMode(.middle)
-                    .minimumScaleFactor(0.85)
+                    .truncationMode(.tail)
         }
     }
 

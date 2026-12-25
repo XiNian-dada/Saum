@@ -26,7 +26,7 @@ extension NotchIslandSurfaceView {
                     Button(appState.t("notch.timer.cancel"), action: actions.handler(.cancelTimer))
                 } label: {
                     Text(verbatim: timer.formattedClock(at: model.clockTick))
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .font(NotchType.captionSemibold)
                         .monospacedDigit()
                         .foregroundStyle(tint)
                         .lineLimit(1)
@@ -59,10 +59,10 @@ extension NotchIslandSurfaceView {
     private func fullTimerControls(_ timer: NotchTimerState, tint: Color) -> some View {
         HStack(spacing: 5) {
             Image(systemName: timer.isBreak ? "cup.and.saucer.fill" : "timer")
-                .font(.system(size: 10, weight: .semibold))
+                .font(NotchType.micro)
                 .foregroundStyle(tint)
             Text(verbatim: timer.formattedClock(at: model.clockTick))
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .font(NotchType.captionSemibold)
                 .monospacedDigit()
                 .foregroundStyle(timer.isPaused ? NotchInk.tertiary : NotchInk.primary)
                 .appleNumericRoll(value: Double(Int(ceil(timer.remainingSeconds(at: model.clockTick)))))
@@ -72,7 +72,7 @@ extension NotchIslandSurfaceView {
                 actions.send(.extendTimer(5 * 60))
             } label: {
                 Text(verbatim: "+5")
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .font(NotchType.micro)
                     .monospacedDigit()
                     .foregroundStyle(NotchInk.secondary)
                     .padding(.horizontal, 5)
@@ -88,8 +88,8 @@ extension NotchIslandSurfaceView {
                 actions.send(.toggleTimerPause)
             } label: {
                 Image(systemName: timer.isPaused ? "play.fill" : "pause.fill")
-                    .font(.system(size: 10, weight: .semibold))
-                    .scaleEffect(0.84)
+                    .font(NotchType.micro)
+                    
                     .foregroundStyle(NotchInk.secondary)
                     .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                     .frame(width: 22, height: 22)
@@ -127,13 +127,13 @@ extension NotchIslandSurfaceView {
 
     @ViewBuilder
     var footerKeepAwakeControl: some View {
-        let warmGold = Color(red: 0.96, green: 0.78, blue: 0.44)
+        let warmGold = SaumPalette.warning
         if let awake = model.keepAwakeState {
             let statusTip = "\(appState.t("keep_awake.title")) · \(awake.formattedStatusSummary(at: model.clockTick, language: appState.language))"
             if model.activeTimer != nil {
                 Button(action: actions.handler(.stopKeepAwake)) {
                     Image(systemName: "cup.and.saucer.fill")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(NotchType.micro)
                         .foregroundStyle(warmGold)
                         .frame(width: 22, height: 22)
                         .background(warmGold.opacity(0.18), in: Capsule())
@@ -149,10 +149,10 @@ extension NotchIslandSurfaceView {
             } else {
                 HStack(spacing: 5) {
                     Image(systemName: "cup.and.saucer.fill")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(NotchType.micro)
                         .foregroundStyle(warmGold)
                     Text(verbatim: awake.formattedCompactLabel(at: model.clockTick, language: appState.language))
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .font(NotchType.captionSemibold)
                         .monospacedDigit()
                         .foregroundStyle(NotchInk.primary)
                         .lineLimit(1)
@@ -225,7 +225,7 @@ extension NotchIslandSurfaceView {
     ) -> some View {
         Button(action: action) {
             Image(systemName: "xmark")
-                .font(.system(size: 10, weight: .semibold))
+                .font(NotchType.micro)
                 .scaleEffect(scale)
                 .foregroundStyle(NotchInk.secondary)
                 .frame(width: 22, height: 22)
@@ -251,7 +251,7 @@ extension NotchIslandSurfaceView {
     ) -> some View {
         footerCircleButton(
             minHitWidth: minHitWidth, helpText: helpText,
-            fill: Color.white.opacity(0.10), scale: 0.82, action: action
+            fill: Color.white.opacity(0.10), scale: 0.95, action: action
         )
     }
 
@@ -265,7 +265,7 @@ extension NotchIslandSurfaceView {
     func footerPresetPill(_ title: String, tint: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .font(NotchType.captionSemibold)
                 .monospacedDigit()
                 .foregroundStyle(NotchInk.primary)
                 .lineLimit(1)
@@ -288,7 +288,7 @@ extension NotchIslandSurfaceView {
     func footerPresetCloseButton(action: @escaping () -> Void) -> some View {
         footerCircleButton(
             minHitWidth: 28, helpText: "",
-            fill: NotchSurface.controlFill, scale: 0.84, litBorder: true, action: action
+            fill: NotchSurface.controlFill, scale: 0.95, litBorder: true, action: action
         )
     }
 }

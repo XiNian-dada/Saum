@@ -75,7 +75,7 @@ struct NotchWeatherGreetingCard: View {
     }
 
     private func leadingWeatherReadout(compact: Bool) -> some View {
-        HStack(spacing: compact ? 3.5 : 4.5) {
+        HStack(spacing: compact ? SaumSpace.xxs : SaumSpace.xs) {
             NotchWeatherConditionGlyph(
                 condition: snapshot.condition,
                 isDay: snapshot.isDay,
@@ -83,7 +83,7 @@ struct NotchWeatherGreetingCard: View {
                 reduceMotion: reduceMotion
             )
             Text(verbatim: formattedTemperature(snapshot.temperatureC))
-                .font(.system(size: compact ? 12 : 13, weight: .semibold, design: .rounded))
+                .font(compact ? NotchType.calloutSemibold : NotchType.headline)
                 .foregroundStyle(NotchInk.primary)
                 .monospacedDigit()
                 .lineLimit(1)
@@ -94,19 +94,19 @@ struct NotchWeatherGreetingCard: View {
     @ViewBuilder
     private func trailingWeatherMetric(compact: Bool) -> some View {
         if showsRainProbability {
-            HStack(spacing: 2.5) {
+            HStack(spacing: SaumSpace.xxs) {
                 Image(systemName: "drop.fill")
                     .font(NotchType.micro)
                     .foregroundStyle(Color(red: 0.42, green: 0.78, blue: 1.0))
                 Text(verbatim: "\(snapshot.precipitationProbability)%")
-                    .font(.system(size: compact ? 11 : 12, weight: .semibold, design: .rounded))
+                    .font(compact ? NotchType.captionSemibold : NotchType.calloutSemibold)
                     .foregroundStyle(NotchInk.primary)
                     .monospacedDigit()
             }
             .lineLimit(1)
             .fixedSize()
         } else {
-            HStack(spacing: 1.5) {
+            HStack(spacing: SaumSpace.xxs) {
                 Text(verbatim: formattedTemperature(snapshot.dailyLowC))
                     .foregroundStyle(NotchInk.tertiary)
                 Text(verbatim: "–")
@@ -114,27 +114,26 @@ struct NotchWeatherGreetingCard: View {
                 Text(verbatim: formattedTemperature(snapshot.dailyHighC))
                     .foregroundStyle(NotchInk.primary)
             }
-            .font(.system(size: compact ? 10 : 11, weight: .medium, design: .rounded))
+            .font(compact ? NotchType.micro : NotchType.caption)
             .monospacedDigit()
             .lineLimit(1)
-            .minimumScaleFactor(0.85)
+            .truncationMode(.tail)
         }
     }
 
     private func greetingSummaryLine(compact: Bool) -> some View {
         let greeting = Text(verbatim: notice.greeting)
-            .font(.system(size: compact ? 11 : 12, weight: NotchType.titleWeight(for: language)))
+            .font(compact ? NotchType.caption.weight(NotchType.titleWeight(for: language)) : NotchType.calloutTitle(for: language))
             .foregroundStyle(NotchInk.primary)
         let separator = Text(verbatim: " · ")
             .foregroundStyle(NotchInk.quaternary)
         let advice = Text(verbatim: notice.advice)
             .foregroundStyle(NotchInk.secondary)
         return Text("\(greeting)\(separator)\(advice)")
-            .font(.system(size: compact ? 11 : 12, weight: .medium))
+            .font(compact ? NotchType.caption : NotchType.calloutMedium)
             .lineLimit(1)
-            .minimumScaleFactor(0.85)
-            .multilineTextAlignment(.center)
             .truncationMode(.tail)
+            .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity, alignment: .center)
     }
 
@@ -217,12 +216,12 @@ private struct NotchWeatherConditionGlyph: View {
 
     var body: some View {
         let active = settled || reduceMotion
-        let symbolSize: CGFloat = compact ? 13 : 15
+        let symbolFont = compact ? NotchType.iconRegular : NotchType.iconMedium
 
         ZStack {
             if condition == .clear {
                 Image(systemName: condition.symbolName(isDay: isDay))
-                    .font(.system(size: symbolSize, weight: .medium))
+                    .font(symbolFont)
                     .foregroundStyle(
                         isDay
                             ? LinearGradient(
@@ -241,7 +240,7 @@ private struct NotchWeatherConditionGlyph: View {
                 Image(systemName: condition.symbolName(isDay: isDay))
                     .symbolRenderingMode(.palette)
                     .foregroundStyle(primaryTint, secondaryTint, tertiaryTint)
-                    .font(.system(size: symbolSize, weight: .medium))
+                    .font(symbolFont)
                     .opacity(active ? 1.0 : 0.72)
             }
         }

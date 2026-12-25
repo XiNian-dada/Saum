@@ -5,44 +5,22 @@ import SaumCore
 /// Geometry invariant: Rail rows retain their slot identity while the stage moves through the notch center.
 /// Lifecycle invariant: Boundary synchronization sleeps only until the next lyric wake and cancels with the view.
 /// Troubleshooting: Verify stage IDs, slot offsets, and reduce-motion branches before changing transitions.
-/// Pure SwiftUI GPU 3-dot Apple Music instrumental interlude breathing wave (zero SwiftUI timers).
+/// Static interlude indicator with a one-shot fade when playback changes.
 struct NotchLyricInterludeDots: View {
-    let tint: NSColor
     let isPlaying: Bool
     let reduceMotion: Bool
-    var dotSize: CGFloat = 6
-    var spacing: CGFloat = 6
-    @State private var pulsing = false
+    var dotSize: CGFloat = SaumSpace.sm
+    var spacing: CGFloat = SaumSpace.sm
 
     var body: some View {
-        let shouldPulse = isPlaying && !reduceMotion && pulsing
         HStack(spacing: spacing) {
-            ForEach(0..<3, id: \.self) { idx in
+            ForEach(0..<3, id: \.self) { _ in
                 Circle()
-                    .fill(.white)
+                    .fill(isPlaying ? NotchInk.secondary : NotchInk.tertiary)
                     .frame(width: dotSize, height: dotSize)
-                    .scaleEffect(reduceMotion ? 1.0 : (shouldPulse ? 1.16 : 0.94))
-                    .opacity(reduceMotion ? (isPlaying ? 0.78 : 0.40) : (isPlaying ? (shouldPulse ? 0.92 : 0.36) : 0.40))
-                    .animation(
-                        shouldPulse
-                            ? .easeInOut(duration: 0.72).repeatForever(autoreverses: true).delay(Double(idx) * 0.20)
-                            : (reduceMotion ? nil : .easeOut(duration: 0.16)),
-                        value: shouldPulse
-                    )
             }
         }
-        .onAppear {
-            pulsing = isPlaying && !reduceMotion
-        }
-        .onChange(of: isPlaying) { _, playing in
-            pulsing = playing && !reduceMotion
-        }
-        .onChange(of: reduceMotion) { _, rm in
-            pulsing = isPlaying && !rm
-        }
-        .onDisappear {
-            pulsing = false
-        }
+        .animation(reduceMotion ? nil : SaumMotion.quickFade, value: isPlaying)
     }
 }
 /// Pure GPU compositor transition (scale + vertical glide + opacity, zero `.blur()` filter toggle)
@@ -113,16 +91,15 @@ private func lyricRailText(
     LyricRailItem(id: id, slot: slot, kind: .text(text, words: words, seekTime: seekTime))
 }
 private func lyricInterludeDots(
-    tint: NSColor,
     isPlaying: Bool,
     reduceMotion: Bool,
-    dotSize: CGFloat = 6,
-    spacing: CGFloat = 6,
+    dotSize: CGFloat = SaumSpace.sm,
+    spacing: CGFloat = SaumSpace.sm,
     frame: CGSize = CGSize(width: 34, height: 14),
     bottomPadding: CGFloat = 0
 ) -> some View {
     NotchLyricInterludeDots(
-        tint: tint, isPlaying: isPlaying, reduceMotion: reduceMotion,
+        isPlaying: isPlaying, reduceMotion: reduceMotion,
         dotSize: dotSize, spacing: spacing
     )
     .frame(width: frame.width, height: frame.height)
@@ -139,7 +116,6 @@ struct NotchAppleMusicLyricsStage: View {
     let track: NowPlayingTrack
     let lyrics: SongLyrics?
     let externalScrubElapsed: TimeInterval?
-    let accentNSColor: NSColor
     let language: AppLanguage
     let canSeek: Bool
     let reduceMotion: Bool
@@ -155,12 +131,9 @@ struct NotchAppleMusicLyricsStage: View {
     }
     private static let railMotionDuration: TimeInterval = 0.30
 
-    private var lyricHighlightColor: Color { .white }
     private var railAnimation: Animation {
-        if externalScrubElapsed != nil {
-            return .easeOut(duration: 0.14)
-        }
-        return reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: Self.railMotionDuration, bounce: 0.0)
+        if externalScrubElapsed != nil { return SaumMotion.quickFade }
+        return SaumMotion.Notch.adaptive(SaumMotion.Notch.collapse, reduceMotion: reduceMotion)
     }
 
     private var currentElapsed: TimeInterval {
@@ -183,7 +156,7 @@ struct NotchAppleMusicLyricsStage: View {
                         .font(NotchType.body.weight(.medium))
                         .multilineTextAlignment(.center)
                         .lineSpacing(3.0)
-                        .foregroundStyle(.white.opacity(0.86))
+                        .foregroundStyle(NotchInk.secondary)
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.vertical, 4)
                         .contextMenu {
@@ -194,7 +167,7 @@ struct NotchAppleMusicLyricsStage: View {
                 }
                 .id(track.trackID)
             } else if lyrics != nil {
-                lyricInterludeDots(tint: accentNSColor, isPlaying: track.isPlaying, reduceMotion: reduceMotion)
+                lyricInterludeDots(isPlaying: track.isPlaying, reduceMotion: reduceMotion)
             }
         }
         .frame(maxWidth: .infinity, alignment: .center)
@@ -208,7 +181,7 @@ struct NotchAppleMusicLyricsStage: View {
             }
         }
         .clipped()
-.mask(lyricVerticalMask(top: 0.06, bottom: 0.93))
+        .mask(lyricVerticalMask(top: 0.06, bottom: 0.93))
         .task(id: LyricSyncTaskKey(
             trackID: track.trackID,
             snapshot: track.snapshotDate, elapsed: track.elapsedAtSnapshot, isPlaying: track.isPlaying,
@@ -298,8 +271,6 @@ struct NotchAppleMusicLyricsStage: View {
                     slotStride: slotStride,
                     track: track,
                     scrub: externalScrubElapsed,
-                    accentNSColor: accentNSColor,
-                    highlightColor: lyricHighlightColor,
                     language: language,
                     canSeek: canSeek,
                     reduceMotion: reduceMotion,
@@ -313,7 +284,7 @@ struct NotchAppleMusicLyricsStage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .animation(railAnimation, value: stateKey)
         .transaction(value: stateKey) { transaction in
-            guard !isForwardStep else { return }
+            guard !reduceMotion, !isForwardStep else { return }
             transaction.animation = nil
             transaction.disablesAnimations = true
         }
@@ -331,8 +302,6 @@ private struct NotchRailLyricRow: View {
     let slotStride: CGFloat
     let track: NowPlayingTrack
     let scrub: TimeInterval?
-    let accentNSColor: NSColor
-    let highlightColor: Color
     let language: AppLanguage
     let canSeek: Bool
     let reduceMotion: Bool
@@ -349,13 +318,6 @@ private struct NotchRailLyricRow: View {
         let interactive = (seekTime != nil)
         let isPaused = !track.isPlaying && scrub == nil
 
-        let targetScale: CGFloat = {
-            if isActive {
-                return (isPaused && !reduceMotion) ? 0.965 : 1.0
-            }
-            return (isHovered && interactive && !reduceMotion) ? 0.80 : 0.76
-        }()
-
         let targetOpacity: Double = {
             if isActive {
                 return isPaused ? 0.76 : 1.0
@@ -367,10 +329,9 @@ private struct NotchRailLyricRow: View {
         }()
 
         rowBody(isActive: isActive, interactive: interactive, seekTime: seekTime)
-            .scaleEffect(targetScale, anchor: .center)
             .opacity(targetOpacity)
-            .animation(reduceMotion ? .easeOut(duration: 0.14) : .easeOut(duration: 0.16), value: isHovered)
-            .animation(reduceMotion ? .easeOut(duration: 0.16) : SaumMotion.Notch.morph, value: isPaused)
+            .animation(SaumMotion.quickFade, value: isHovered)
+            .animation(SaumMotion.quickFade, value: isPaused)
             .offset(y: CGFloat(item.slot) * slotStride)
             .allowsHitTesting(true)
             .onChange(of: interactive) { _, canClick in
@@ -384,7 +345,7 @@ private struct NotchRailLyricRow: View {
         switch item.kind {
         case .interlude(let showIntroLabel):
             HStack(spacing: 7) {
-                lyricInterludeDots(tint: accentNSColor, isPlaying: track.isPlaying, reduceMotion: reduceMotion)
+                lyricInterludeDots(isPlaying: track.isPlaying, reduceMotion: reduceMotion)
 
                 if showIntroLabel {
                     Text(verbatim: L10n.string("notch.lyrics.intro", language: language))
@@ -396,17 +357,17 @@ private struct NotchRailLyricRow: View {
             .frame(maxWidth: .infinity, minHeight: 24, alignment: .center)
 
         case .text(let text, let words, _):
+            // Reduce Motion lights the whole current line. The boundary task still advances it.
             let showTimedCanvas = isActive && !reduceMotion && !words.isEmpty
             // Keep the text and timed Canvas geometrically aligned, then switch visibility in one
             // update so their glyphs never crossfade over each other.
             let content = Text(verbatim: text)
-                .font(NotchType.title.bold())
+                .font(isActive ? NotchType.title.bold() : NotchType.headline)
                 .multilineTextAlignment(.center)
                 .lineSpacing(1.5)
                 .lineLimit(isActive ? 2 : 1)
-                .minimumScaleFactor(0.85)
                 .truncationMode(.tail)
-                .foregroundStyle((isActive && !showTimedCanvas) ? highlightColor : .white)
+                .foregroundStyle(isActive ? NotchInk.primary : .white)
                 .padding(.horizontal, 4)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .opacity(showTimedCanvas ? 0 : 1)
@@ -416,7 +377,6 @@ private struct NotchRailLyricRow: View {
                             words: words,
                             track: track,
                             scrub: scrub,
-                            accentNSColor: .white,
                             reduceMotion: reduceMotion,
                             availableWidth: availableWidth
                         )
@@ -471,14 +431,12 @@ private struct NotchRailLyricRow: View {
 struct NotchCollapsedLyricStripView: View {
     let track: NowPlayingTrack
     let lyrics: SongLyrics?
-    let accentNSColor: NSColor
     let reduceMotion: Bool
 
     @State private var syncNow = Date()
 
-    private var lyricHighlightColor: Color { .white }
     private var lineAnimation: Animation {
-        reduceMotion ? .easeOut(duration: 0.14) : SaumMotion.Notch.content
+        SaumMotion.Notch.adaptive(SaumMotion.Notch.content, reduceMotion: reduceMotion)
     }
 
     private var currentElapsed: TimeInterval { track.estimatedElapsed(at: syncNow) }
@@ -511,7 +469,7 @@ struct NotchCollapsedLyricStripView: View {
                     compactLineContent(stageID: stageID, text: activeText, words: words)
                 }
             } else {
-                // Held chin during a track skip while the next song's lyrics load: keep calm breathing dots
+                // Held chin during a track skip while the next song's lyrics load: keep static dots
                 // instead of collapsing the chin or flashing an empty bar.
                 compactInterlude
                 .id("\(track.trackID):chin:loading")
@@ -522,7 +480,7 @@ struct NotchCollapsedLyricStripView: View {
         .frame(maxWidth: .infinity)
         .frame(height: 24, alignment: .center)
         .clipped()
-.mask(lyricVerticalMask(top: 0.12, bottom: 0.86))
+        .mask(lyricVerticalMask(top: 0.12, bottom: 0.86))
         .task(id: LyricSyncTaskKey(
             trackID: track.trackID,
             snapshot: track.snapshotDate,
@@ -538,8 +496,8 @@ struct NotchCollapsedLyricStripView: View {
 
     private var compactInterlude: some View {
         lyricInterludeDots(
-            tint: .white, isPlaying: track.isPlaying, reduceMotion: reduceMotion,
-            dotSize: 4.2, spacing: 4.5, frame: CGSize(width: 24, height: 12), bottomPadding: 3
+            isPlaying: track.isPlaying, reduceMotion: reduceMotion,
+            dotSize: SaumSpace.xs, spacing: SaumSpace.xs, frame: CGSize(width: 24, height: 12), bottomPadding: 3
         )
     }
 
@@ -554,15 +512,13 @@ struct NotchCollapsedLyricStripView: View {
                 NotchCompactTimedLyricLine(
                     words: words,
                     track: track,
-                    accentNSColor: .white,
                     reduceMotion: reduceMotion
                 )
             } else {
                 Text(verbatim: text)
                     .font(NotchType.callout.weight(.semibold))
-                    .foregroundStyle(lyricHighlightColor.opacity(track.isPlaying ? 0.94 : 0.56))
+                    .foregroundStyle(track.isPlaying ? NotchInk.primary : NotchInk.tertiary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
                     .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .center)
             }

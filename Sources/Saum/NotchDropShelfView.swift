@@ -70,7 +70,7 @@ struct NotchDropShelfContentView: View {
             HStack(spacing: 0) {
                 HStack(spacing: 6) {
                     Image(systemName: isDropTargeted ? "tray.and.arrow.down.fill" : "tray.full.fill")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(NotchType.captionSemibold)
                         .foregroundStyle(isDropTargeted ? Color.accentColor : NotchInk.secondary)
                         .contentTransition(.symbolEffect(.replace))
                     Text(verbatim: L10n.string("notch.drop.title", language: language))
@@ -79,7 +79,7 @@ struct NotchDropShelfContentView: View {
                         .lineLimit(1)
                     if !items.isEmpty {
                         Text(verbatim: "\(items.count)")
-                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .font(NotchType.micro)
                             .monospacedDigit()
                             .foregroundStyle(NotchInk.secondary)
                             .appleNumericRoll(value: Double(items.count))
@@ -132,7 +132,7 @@ struct NotchDropShelfContentView: View {
                 // Clean Apple magnetic dashed drop well
                 VStack(spacing: 6) {
                     Image(systemName: isDropTargeted ? "arrow.down.doc.fill" : "tray.and.arrow.down")
-                        .font(.system(size: 20, weight: .medium))
+                        .font(NotchType.iconHero)
                         .foregroundStyle(isDropTargeted ? Color.accentColor : NotchInk.tertiary)
                         .contentTransition(.symbolEffect(.replace))
                         .scaleEffect(isDropTargeted && !reduceMotion ? 1.09 : 1.0)
@@ -268,7 +268,7 @@ struct NotchDropShelfContentView: View {
                     Button(action: onAirDropAll) {
                         HStack(spacing: 4) {
                             Image(systemName: "dot.radiowaves.left.and.right")
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(NotchType.micro)
                             Text(verbatim: "AirDrop")
                                 .font(NotchType.caption.weight(.semibold))
                         }
@@ -292,9 +292,9 @@ struct NotchDropShelfContentView: View {
 
                     if items.count >= 2 {
                         ZStack {
-                            HStack(spacing: 4.5) {
+                            HStack(spacing: 4) {
                                 Image(systemName: "doc.on.doc.fill")
-                                    .font(.system(size: 10, weight: .semibold))
+                                    .font(NotchType.micro)
                                 Text(verbatim: L10n.format("notch.drop.drag_all_fmt", language: language, items.count))
                                     .font(NotchType.caption.weight(.semibold))
                                     .monospacedDigit()
@@ -417,8 +417,7 @@ private struct DropShelfItemTile: View {
 
             Button(action: onRemove) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .scaleEffect(0.78)
+                    .font(NotchType.micro)
                     .foregroundStyle(NotchInk.secondary)
                     .frame(width: 22, height: 22)
                     .background(Color.black.opacity(0.78), in: Circle())

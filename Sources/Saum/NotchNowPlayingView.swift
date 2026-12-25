@@ -53,9 +53,9 @@ struct NotchMiniSpectrumView: View {
                 tint: foreground, fractions: fractions, restingFractions: Self.restingFractions,
                 barWidth: barWidth, spacing: spacing, maxHeight: maxHeight, playback: isPlaying ? 1 : 0
             )
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: isPlaying)
+            .animation(reduceMotion ? nil : SaumMotion.calmEase, value: isPlaying)
             .opacity(isPlaying ? 1 : 0.78)
-            .animation(.easeOut(duration: 0.15), value: isPlaying)
+            .animation(SaumMotion.quickFade, value: isPlaying)
         }
     }
 
@@ -133,7 +133,7 @@ struct NotchRestingArtworkBadge: View {
                 )
                 Image(systemName: sourceSymbol)
                     .font(.system(size: size * 0.48, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.68))
+                    .foregroundStyle(NotchInk.secondary)
             }
         }
         .frame(width: size, height: size)
@@ -191,7 +191,7 @@ struct NotchNowPlayingCardView: View {
         let title = (source?.name(in: language) ?? "Apple Music") as NSString
         let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
         let titleWidth = title.size(withAttributes: [.font: font]).width
-        let earContent = max(80, ceil(14 + 5.5 + titleWidth + 10))
+        let earContent = max(80, ceil(14 + SaumSpace.sm + titleWidth + 10))
         let centerSpacer = hasHardwareNotch ? notchWidth + 16 : 8
         return min(maxWidth, centerSpacer + 2 * (earRadius + 12 + earContent))
     }
@@ -209,15 +209,15 @@ struct NotchNowPlayingCardView: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 0) {
                 Button(action: onOpenPlayer) {
-                    HStack(spacing: 5.5) {
+                    HStack(spacing: SaumSpace.sm) {
                         Image(systemName: track.source.symbolName)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(accentColor)
+                            .font(NotchType.iconCompact)
+                            .foregroundStyle(NotchInk.secondary)
                         Text(verbatim: track.source.name(in: language))
                             .font(NotchType.callout.weight(.semibold))
                             .foregroundStyle(NotchInk.secondary)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.88)
+                            .truncationMode(.tail)
                     }
                     .padding(.horizontal, 5)
                     .frame(height: 22)
@@ -236,7 +236,7 @@ struct NotchNowPlayingCardView: View {
 
                     Button(action: onToggleLyrics) {
                         Image(systemName: showLyrics ? "quote.bubble.fill" : "quote.bubble")
-                            .font(.system(size: 11, weight: .medium))
+                            .font(NotchType.iconCompact)
                             .foregroundStyle(showLyrics ? accentColor : NotchInk.secondary)
                             .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
                             .frame(width: 22, height: 22)
@@ -273,7 +273,7 @@ struct NotchNowPlayingCardView: View {
                     Color.clear.frame(width: 48, height: 48).contentShape(Rectangle())
                 }
                 .buttonStyle(NotchTactileButtonStyle(pressScale: 0.95))
-                .overlay(HoverHighlightBackdrop(cornerRadius: 12, hoverColor: .white, hoverAlpha: 0.12).allowsHitTesting(false))
+                .overlay(HoverHighlightBackdrop(cornerRadius: SaumRadius.subcard, hoverColor: .white, hoverAlpha: 0.12).allowsHitTesting(false))
                 .help(L10n.string("notch.music.open_player", language: language))
 
                 let subtitleText: String? = if !track.subtitle.isEmpty {
@@ -285,7 +285,7 @@ struct NotchNowPlayingCardView: View {
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: track.title)
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(NotchType.title)
                         .foregroundStyle(NotchInk.primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -312,7 +312,7 @@ struct NotchNowPlayingCardView: View {
 
                 NotchMiniSpectrumView(
                     tint: accentNSColor, isPlaying: track.isPlaying, reduceMotion: reduceMotion,
-                    barWidth: 2.5, spacing: 2.4, maxHeight: 16,
+                    barWidth: 2.5, spacing: SaumSpace.xxs, maxHeight: 16,
                     track: track, lyrics: activeLyrics
                 )
                 .frame(width: 22, height: 18)
@@ -337,7 +337,7 @@ struct NotchNowPlayingCardView: View {
                             NotchAppleMusicLyricsStage(
                                 track: track, lyrics: activeLyrics,
                                 externalScrubElapsed: dragScrubFraction.map { $0 * track.duration },
-                                accentNSColor: accentNSColor, language: language, canSeek: canSeek, reduceMotion: reduceMotion,
+                                language: language, canSeek: canSeek, reduceMotion: reduceMotion,
                                 onSeekToTime: { seconds in
                                     guard track.duration > 1 else { return }
                                     onSeek(min(max(seconds / track.duration, 0), 1))
@@ -352,7 +352,6 @@ struct NotchNowPlayingCardView: View {
                         } else {
                             HStack(spacing: 8) {
                                 NotchLyricInterludeDots(
-                                    tint: accentNSColor,
                                     isPlaying: track.isPlaying,
                                     reduceMotion: reduceMotion
                                 )
@@ -452,7 +451,7 @@ private struct NotchTransportButton: View {
         case .next: 1
         }
         let primary = direction == 0
-        let shape = RoundedRectangle(cornerRadius: primary ? 17 : 10, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: primary ? SaumRadius.card : SaumRadius.tile, style: .continuous)
         Button {
             taps &+= 1
             action()
@@ -468,7 +467,7 @@ private struct NotchTransportButton: View {
             }
                 .font(NotchType.title)
                 .foregroundStyle(primary ? Color.black.opacity(0.92) : NotchInk.secondary)
-                .animation(.easeInOut(duration: reduceMotion ? 0.15 : 0.22), value: kind)
+                .animation(SaumMotion.Notch.adaptive(SaumMotion.calmEase, reduceMotion: reduceMotion), value: kind)
                 .frame(width: primary ? 34 : 36, height: 34)
                 .keyframeAnimator(initialValue: CGFloat.zero, trigger: taps) { glyph, pulse in
                     glyph
@@ -479,8 +478,8 @@ private struct NotchTransportButton: View {
                     CubicKeyframe(1, duration: 0.08)
                     CubicKeyframe(0, duration: 0.18)
                 }
-                .background(shape.fill(primary ? Color.white.opacity(0.94) : Color.clear))
-                .background(HoverHighlightBackdrop(cornerRadius: 10, hoverColor: .white, hoverAlpha: 0.11))
+                .background(shape.fill(primary ? NotchInk.primary : Color.clear))
+                .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.tile, hoverColor: .white, hoverAlpha: 0.11))
                 .clipShape(shape)
                 .contentShape(shape)
         }
@@ -535,7 +534,7 @@ private struct NotchNowPlayingScrubberRow: View {
                     }
                 }
                 .animation(
-                    (reduceMotion || dragScrubFraction != nil) ? nil : .linear(duration: 0.25),
+                    (reduceMotion || dragScrubFraction != nil) ? nil : SaumMotion.calmEase,
                     value: liveFraction
                 )
                 .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: isEngaged)

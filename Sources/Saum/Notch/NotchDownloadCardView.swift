@@ -15,7 +15,6 @@ struct NotchDownloadCardView: View {
     let fileURL: () -> URL?
     let onInteractionChanged: (Bool) -> Void
     let onCollapse: () -> Void
-    @State private var shimmer = false
 
     var body: some View {
         VStack(spacing: isCompleted ? 0 : 12) {
@@ -25,7 +24,7 @@ struct NotchDownloadCardView: View {
                         Image(systemName: isCompleted ? "checkmark.circle.fill" : "arrow.down.circle.fill")
                             .id(isCompleted)
                             .foregroundStyle(isCompleted ? SaumPalette.normal : NotchInk.primary)
-                            .font(.system(size: 24, weight: .medium))
+                            .font(NotchType.iconHero)
                             .transition(.opacity)
                     }
                     .frame(width: 30, height: 30)
@@ -60,7 +59,7 @@ struct NotchDownloadCardView: View {
                         .frame(width: 30, height: 30)
                 }
                 Button(action: onOpenFolder) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .medium))
+                    Image(systemName: "magnifyingglass").font(NotchType.iconMedium)
                         .foregroundStyle(NotchInk.secondary).frame(width: 30, height: 30, alignment: .trailing)
                         .contentShape(Rectangle())
                 }
@@ -95,29 +94,24 @@ struct NotchDownloadCardView: View {
             let opacity = min(max(0, 1 - inset / 36), max(0, min(1, room / 16)))
             return content.opacity(reduceMotion ? 1 : opacity)
         }
-        .task(id: animatesIndeterminateProgress) {
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) { shimmer = false }
-            guard animatesIndeterminateProgress else { return }
-            withAnimation(.easeInOut(duration: 1.5).repeatForever(autoreverses: true)) { shimmer = true }
-        }
     }
 
     // Keep the bar in place while the enclosing island shortens. Independent animations let
     // the same fill reach the right edge before it fades, even for an unknown total size.
     private var progressBar: some View {
         let fraction = isCompleted ? 1 : item.fraction
-        let fade = Animation.easeOut(duration: 0.09).delay(isCompleted && !reduceMotion ? 0.12 : 0)
+        let fade = SaumMotion.quickFade.delay(isCompleted && !reduceMotion ? 0.12 : 0)
         return GeometryReader { geometry in
             let width = geometry.size.width
-            let offset = reduceMotion ? 0.33 : (shimmer ? 0.66 : 0)
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.white.opacity(0.12))
-                Capsule().fill(Color.white.opacity(fraction == nil ? 0.45 : 0.88))
-                    .frame(width: width * (fraction ?? 0.34))
-                    .offset(x: fraction == nil ? width * offset : 0)
-                    .animation(reduceMotion ? nil : .easeOut(duration: isCompleted ? 0.105 : 0.2), value: fraction)
+                if let fraction {
+                    Capsule().fill(Color.white.opacity(0.88))
+                        .frame(width: width * max(0, min(1, fraction)))
+                        .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: fraction)
+                } else {
+                    Capsule().fill(Color.white.opacity(0.28))
+                }
             }
             .clipShape(Capsule())
         }
@@ -126,10 +120,6 @@ struct NotchDownloadCardView: View {
         .animation(reduceMotion ? nil : fade, value: isCompleted)
         .frame(height: isCompleted ? 0 : 3)
         .accessibilityHidden(true)
-    }
-
-    private var animatesIndeterminateProgress: Bool {
-        item.phase == .downloading && item.fraction == nil && !reduceMotion
     }
 
     private var isCompleted: Bool { item.phase == .completed }
@@ -155,7 +145,11 @@ struct NotchDownloadWingView: View {
     let language: AppLanguage
     let onOpen: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pulse = false
+    @State private var indeterminateOrbit = false
+
+    private var isIndeterminateActive: Bool {
+        item.phase == .downloading && item.fraction == nil
+    }
 
     var body: some View {
         Button(action: onOpen) {
@@ -165,24 +159,33 @@ struct NotchDownloadWingView: View {
                     .contentShape(Rectangle())
             } else {
                 ZStack {
-                    Circle().stroke(NotchInk.quaternary.opacity(!reduceMotion && pulse ? 0.75 : 1), lineWidth: 1.5)
+                    Circle().stroke(NotchInk.quaternary, lineWidth: 1.5)
                     if let fraction = item.fraction {
                         Circle().trim(from: 0, to: fraction).stroke(NotchInk.secondary, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                             .rotationEffect(.degrees(-90))
+                    } else if isIndeterminateActive {
+                        Circle().trim(from: 0, to: reduceMotion ? 0.55 : 0.38)
+                            .stroke(NotchInk.secondary, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                            .rotationEffect(.degrees(indeterminateOrbit ? 270 : -90))
+                            .onAppear {
+                                guard !reduceMotion else { return }
+                                withAnimation(SaumMotion.Notch.pendingOrbit) { indeterminateOrbit = true }
+                            }
+                            .onChange(of: reduceMotion) { _, reduced in
+                                if reduced {
+                                    var t = Transaction()
+                                    t.disablesAnimations = true
+                                    withTransaction(t) { indeterminateOrbit = false }
+                                } else {
+                                    withAnimation(SaumMotion.Notch.pendingOrbit) { indeterminateOrbit = true }
+                                }
+                            }
                     }
-                    Image(systemName: "arrow.down.to.line").font(.system(size: 10, weight: .medium))
+                    Image(systemName: "arrow.down.to.line").font(NotchType.micro)
                         .frame(width: 18, height: 18)
-                        .scaleEffect(item.fraction == nil && !reduceMotion && pulse ? 0.94 : 1)
                 }
                 .frame(width: 18, height: 18)
                 .contentShape(Circle())
-                .task(id: shouldPulse) {
-                    var transaction = Transaction()
-                    transaction.disablesAnimations = true
-                    withTransaction(transaction) { pulse = false }
-                    guard shouldPulse else { return }
-                    withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { pulse = true }
-                }
             }
         }
         .buttonStyle(.plain)
@@ -193,7 +196,5 @@ struct NotchDownloadWingView: View {
         .accessibilityHint(Text(verbatim: L10n.string("notch.download.wing_hint", language: language)))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { onOpen() }
-    }
-
-    private var shouldPulse: Bool { item.phase == .downloading && item.fraction == nil && !reduceMotion && !showsValue }
+            }
 }

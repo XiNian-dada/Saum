@@ -85,18 +85,18 @@ extension NotchIslandSurfaceView {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(event.title)
                         .font(NotchType.calloutTitle(for: appState.language))
-                        .foregroundStyle(.white.opacity(0.96))
+                        .foregroundStyle(NotchInk.primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     HStack(spacing: 4) {
                         if displayLoc != nil && !event.isAllDay {
                             Image(systemName: "mappin")
                                 .font(.caption2)
-                                .foregroundStyle(.white.opacity(0.62))
+                                .foregroundStyle(NotchInk.tertiary)
                         }
                         Text(compactSubtitle)
                             .font(NotchType.caption)
-                            .foregroundStyle(.white.opacity(0.62))
+                            .foregroundStyle(NotchInk.tertiary)
                             .monospacedDigit()
                             .lineLimit(1)
                             .truncationMode(.tail)

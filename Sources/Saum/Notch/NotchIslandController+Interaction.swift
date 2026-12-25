@@ -641,7 +641,7 @@ extension NotchIslandController {
             // A second key press can arrive around 100 ms into dismissal. Keep
             // enough wing width for the outgoing HUD through that first beat.
             let closingHUD = previousPhase == .volumeHUD || model.powerLayout != nil
-            let collapseMotion = closingHUD ? Animation.easeInOut(duration: 0.26) : SaumMotion.Notch.collapse
+            let collapseMotion = closingHUD ? SaumMotion.calmEase : SaumMotion.Notch.collapse
             let motion = download == nil ? collapseMotion : SaumMotion.Notch.morph
             withAnimation(rm ? SaumMotion.Notch.reducedFade : motion) {
                 model.clearTransientPayloads([.allTransients, .expandedControls], resetDayOffset: true)

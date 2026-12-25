@@ -117,9 +117,9 @@ struct NotchVolumeHUDStrip: View {
                 .font(NotchType.calloutTitle(for: language))
                 .foregroundStyle(isMuted ? NotchInk.tertiary : NotchInk.primary)
                 .lineLimit(1)
+                .truncationMode(.tail)
                 .contentTransition(.identity)
                 .animation(nil, value: state.kind)
-                .minimumScaleFactor(0.85)
         }
 
         let trailingCluster = HStack(spacing: 7) {
@@ -132,7 +132,7 @@ struct NotchVolumeHUDStrip: View {
             )
             .frame(height: 8)
             .animation(reduceMotion ? nil : SaumMotion.Notch.hud, value: state.effectiveLevel)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isMuted)
+            .animation(reduceMotion ? nil : SaumMotion.quickFade, value: isMuted)
             .scaleEffect(
                 x: reduceMotion ? 1.0 : rubberStretch,
                 y: reduceMotion ? 1.0 : (1.0 - (rubberStretch - 1.0) * 0.48),
@@ -140,7 +140,7 @@ struct NotchVolumeHUDStrip: View {
             )
 
             Text(verbatim: "\(state.percent)%")
-                .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
+                .font(NotchType.caption.monospacedDigit())
                 .foregroundStyle(isMuted ? NotchInk.tertiary : NotchInk.secondary)
                 .contentTransition(.identity)
                 .animation(nil, value: state.percent)
@@ -330,7 +330,6 @@ struct BrightnessSunCanvas: View, Animatable {
 
     var body: some View {
         let t = min(max(progress, 0.0), 1.0)
-        let warmGold = Color(red: 1.0, green: 0.87 + 0.06 * Double(t), blue: 0.44 + 0.18 * Double(t))
         let rotationRad = reduceMotion ? 0.0 : Double(t) * .pi
 
         Canvas { ctx, size in
@@ -346,7 +345,7 @@ struct BrightnessSunCanvas: View, Animatable {
                 width: coreRadius * 2,
                 height: coreRadius * 2
             )
-            ctx.fill(Path(ellipseIn: coreRect), with: .color(warmGold))
+            ctx.fill(Path(ellipseIn: coreRect), with: .color(NotchInk.primary))
 
             var rays = Path()
             for i in 0..<8 {
@@ -358,7 +357,7 @@ struct BrightnessSunCanvas: View, Animatable {
             }
             ctx.stroke(
                 rays,
-                with: .color(warmGold.opacity(rayOpacity)),
+                with: .color(NotchInk.primary.opacity(rayOpacity)),
                 style: StrokeStyle(lineWidth: 1.45, lineCap: .round)
             )
         }
@@ -464,7 +463,7 @@ struct VolumeSpeakerCanvas: View, Animatable {
                 slash.move(to: p0)
                 slash.addLine(to: cur)
                 ctx.stroke(slash, with: .color(.black), style: StrokeStyle(lineWidth: 3.0, lineCap: .round))
-                ctx.stroke(slash, with: .color(Color.white.opacity(0.84)), style: StrokeStyle(lineWidth: 1.45, lineCap: .round))
+                ctx.stroke(slash, with: .color(NotchInk.secondary), style: StrokeStyle(lineWidth: 1.45, lineCap: .round))
             }
         }
     }
@@ -502,7 +501,7 @@ struct KeyboardBacklightCanvas: View, Animatable {
             let barY: CGFloat = 14.8
             let barRect = CGRect(x: cx - barW * 0.5, y: barY - barH * 0.5, width: barW, height: barH)
             let barPath = Path(roundedRect: barRect, cornerRadius: barH * 0.5, style: .continuous)
-            ctx.fill(barPath, with: .color(Color.white.opacity(0.70 + 0.26 * Double(t))))
+            ctx.fill(barPath, with: .color(NotchInk.primary.opacity(0.74 + 0.26 * Double(t))))
 
             let rayLen: CGFloat = 2.2 + 2.6 * t
             let rayAlpha = 0.30 + 0.66 * Double(t)

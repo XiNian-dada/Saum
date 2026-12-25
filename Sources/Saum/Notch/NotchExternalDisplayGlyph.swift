@@ -80,7 +80,7 @@ private struct ExternalDisplayCanvas: View, Animatable {
                         )
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 1.5, style: .continuous))
-                    .padding(1.6)
+                    .padding(SaumSpace.xxs)
 
                 RoundedRectangle(cornerRadius: 2.4, style: .continuous)
                     .strokeBorder(
@@ -123,7 +123,7 @@ struct NotchUSBConfirmationGlyph: View {
         let entering = !appeared && !reduceMotion
         let confirmed = ready && !entering
         let sealSpring: Animation? = reduceMotion ? nil : SaumMotion.Notch.glyphEmphasis
-        let gatherMotion: Animation? = reduceMotion ? nil : .easeInOut(duration: 0.30)
+        let gatherMotion: Animation? = reduceMotion ? nil : SaumMotion.calmEase
         let checkSpring: Animation? = reduceMotion ? nil : SaumMotion.Notch.glyphSettle.delay(confirmed ? SaumChoreography.wingDelay : 0)
 
         ZStack {
@@ -139,7 +139,7 @@ struct NotchUSBConfirmationGlyph: View {
             Circle()
                 .inset(by: 0.9)
                 .stroke(Color.white.opacity(confirmed ? 0.0 : 0.18), lineWidth: 1.75)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: confirmed)
+                .animation(reduceMotion ? nil : SaumMotion.quickFade, value: confirmed)
 
             // Live GPU orbital sweep strictly while mounting; torn down immediately upon confirmation.
             if !confirmed {
@@ -207,7 +207,7 @@ private struct PendingOrbitalArc: View {
             .rotationEffect(.degrees(orbiting ? 270 : -90))
             .onAppear {
                 guard !reduceMotion else { return }
-                withAnimation(.linear(duration: 0.85).repeatForever(autoreverses: false)) { orbiting = true }
+                withAnimation(SaumMotion.Notch.pendingOrbit) { orbiting = true }
             }
             .onChange(of: reduceMotion) { _, reduced in
                 if reduced {
@@ -215,7 +215,7 @@ private struct PendingOrbitalArc: View {
                     t.disablesAnimations = true
                     withTransaction(t) { orbiting = false }
                 } else {
-                    withAnimation(.linear(duration: 0.85).repeatForever(autoreverses: false)) { orbiting = true }
+                    withAnimation(SaumMotion.Notch.pendingOrbit) { orbiting = true }
                 }
             }
     }
@@ -233,20 +233,20 @@ struct NotchUSBUsageMeter: View {
     }
 
     private var leadingTint: Color {
-        clampedFraction >= 0.88 ? SaumPalette.warning.opacity(0.92) : Color.white.opacity(0.76)
+        clampedFraction >= 0.88 ? SaumPalette.warning.opacity(0.92) : NotchInk.secondary
     }
 
     private var trailingTint: Color {
-        clampedFraction >= 0.88 ? Color(red: 1.0, green: 0.72, blue: 0.28) : Color.white.opacity(0.94)
+        clampedFraction >= 0.88 ? Color(red: 1.0, green: 0.72, blue: 0.28) : NotchInk.primary
     }
 
     var body: some View {
         Text(text)
-            .font(.system(size: 11))
+            .font(NotchType.captionRegular)
             .monospacedDigit()
             .foregroundStyle(.secondary)
             .lineLimit(1)
-            .minimumScaleFactor(0.85)
+            .truncationMode(.tail)
             .padding(.bottom, 7)
             .overlay(alignment: .bottom) {
                 SaumSeamBar(

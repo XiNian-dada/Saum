@@ -47,7 +47,7 @@ struct NotchIslandSurfaceView: View {
             if model.restingLayout(isHovering: false).hidesEarBadges { return 11 }
             // True Apple concentric outer radius: matches inner circular ring (r=9 + inset=7 => 16)
             // or rounded album cover squircle (r=7 + inset=6 => 13).
-            if model.hasScheduleBadge || model.hasTimerBadge || model.hasKeepAwakeBadge { return min(15.5, model.notchHeight * 0.5) }
+            if model.hasScheduleBadge || model.hasTimerBadge || model.hasKeepAwakeBadge { return min(SaumRadius.card, model.notchHeight * 0.5) }
             if model.showsNowPlayingArtworkOnLeftEar { return 13 }
             return 11
         }
@@ -311,7 +311,9 @@ struct NotchIslandSurfaceView: View {
                                 guard model.phase == .downloadProgress,
                                       model.downloadSelection.activeItems.contains(where: { $0.id == picked.id && $0.startedAt == picked.startedAt }),
                                       let selected = model.downloadSelection.select(id: picked.id) else { return }
-                                withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.2)) { model.downloadCardItem = selected }
+                                withAnimation(SaumMotion.Notch.adaptive(SaumMotion.quickFade, reduceMotion: reduceMotion)) {
+                                    model.downloadCardItem = selected
+                                }
                             },
                             fileURL: {
                                 guard model.phase == .downloadProgress, model.downloadCardItem == item else { return nil }

@@ -106,7 +106,6 @@ struct NotchTimedLyricLine: View {
     let words: [SongLyrics.Word]
     let track: NowPlayingTrack
     let scrub: TimeInterval?
-    let accentNSColor: NSColor
     let reduceMotion: Bool
     var availableWidth: CGFloat? = nil
     @Environment(\.displayScale) private var displayScale
@@ -160,7 +159,6 @@ struct NotchTimedLyricLine: View {
 struct NotchCompactTimedLyricLine: View {
     let words: [SongLyrics.Word]
     let track: NowPlayingTrack
-    let accentNSColor: NSColor
     let reduceMotion: Bool
     @Environment(\.displayScale) private var displayScale
 
@@ -169,7 +167,7 @@ struct NotchCompactTimedLyricLine: View {
     }
     var body: some View {
         let highlightColor = NSColor.white
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !shouldRunDisplayLink)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !shouldRunDisplayLink)) { timeline in
             let elapsed = track.estimatedElapsed(at: timeline.date)
             Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: false) { ctx, size in
                 drawCompactLine(ctx: ctx, size: size, elapsed: elapsed, highlightColor: highlightColor)
@@ -178,7 +176,7 @@ struct NotchCompactTimedLyricLine: View {
             .frame(height: 24)
         }
         .opacity(track.isPlaying ? 1.0 : 0.58)
-        .animation(reduceMotion ? .easeOut(duration: 0.16) : .easeOut(duration: 0.24), value: track.isPlaying)
+        .animation(SaumMotion.Notch.adaptive(SaumMotion.calmEase, reduceMotion: reduceMotion), value: track.isPlaying)
     }
 
     private func drawCompactLine(ctx: GraphicsContext, size: CGSize, elapsed: TimeInterval, highlightColor: NSColor) {

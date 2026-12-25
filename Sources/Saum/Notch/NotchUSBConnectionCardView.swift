@@ -79,7 +79,7 @@ struct NotchUSBConnectionCardView: View {
         .font(NotchType.caption)
         .foregroundStyle(captionTint)
         .lineLimit(1)
-        .minimumScaleFactor(0.85)
+        .truncationMode(.tail)
         let nameTransition: AnyTransition = reduceMotion ? .opacity : .asymmetric(
             insertion: .opacity.combined(with: .offset(y: 3)).animation(SaumMotion.Notch.content.delay(SaumChoreography.wingDelay)),
             removal: .opacity.animation(SaumMotion.Notch.exit)

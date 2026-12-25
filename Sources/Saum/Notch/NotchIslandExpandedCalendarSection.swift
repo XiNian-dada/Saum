@@ -15,7 +15,7 @@ extension NotchIslandSurfaceView {
             if model.calendarAccess != .authorized {
                 HStack(spacing: 8) {
                     Image(systemName: "calendar")
-                        .font(.system(size: 13))
+                        .font(NotchType.body)
                         .foregroundStyle(NotchInk.tertiary)
                     Text(appState.t(model.calendarAccess == .denied ? "notch.calendar.denied_hint" : "notch.calendar.connect_hint"))
                         .font(NotchType.callout)
@@ -29,7 +29,7 @@ extension NotchIslandSurfaceView {
                     .foregroundStyle(.black)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
-                    .background(Color.white.opacity(0.92))
+                    .background(NotchInk.primary)
                     .clipShape(Capsule())
                     .buttonStyle(NotchTactileButtonStyle())
                 }
@@ -77,7 +77,7 @@ extension NotchIslandSurfaceView {
                             } label: {
                                 VStack(spacing: 2) {
                                     Text(verbatim: "\(dayNum)")
-                                        .font(.system(size: 10, weight: isSelected ? .bold : (isToday ? .semibold : .medium), design: .rounded))
+                                        .font(NotchType.micro)
                                         .monospacedDigit()
                                         .foregroundStyle(
                                             isSelected
@@ -88,7 +88,7 @@ extension NotchIslandSurfaceView {
                                         .fill(
                                             item.isEmpty
                                                 ? Color.clear
-                                                : (isSelected ? Color.black.opacity(0.65) : (isToday ? SaumPalette.critical : Color.white.opacity(0.55)))
+                                                : (isSelected ? Color.black.opacity(0.65) : (isToday ? SaumPalette.critical : NotchInk.tertiary))
                                         )
                                         .frame(width: 3, height: 3)
                                 }
@@ -105,10 +105,10 @@ extension NotchIslandSurfaceView {
                                         if isSelected {
                                             if reduceMotion {
                                                 RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous)
-                                                    .fill(Color.white.opacity(0.92))
+                                                    .fill(NotchInk.primary)
                                             } else {
                                                 RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous)
-                                                    .fill(Color.white.opacity(0.92))
+                                                    .fill(NotchInk.primary)
                                                     .matchedGeometryEffect(id: "notchDayPill", in: dayPillNamespace)
                                             }
                                         }
@@ -150,7 +150,7 @@ extension NotchIslandSurfaceView {
                         } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: "calendar")
-                                    .font(.system(size: 12))
+                                    .font(NotchType.callout)
                                     .foregroundStyle(NotchInk.tertiary)
                                 Text(appState.t(agenda.dayOffset == 0 ? "notch.calendar.empty" : "notch.calendar.day_empty"))
                                     .font(NotchType.caption)
@@ -232,7 +232,7 @@ extension NotchIslandSurfaceView {
             actions.send(.selectDayOffset(model.selectedDayOffset + direction))
         } label: {
             Image(systemName: isPrevious ? "chevron.left" : "chevron.right")
-                .font(.system(size: 10, weight: .medium))
+                .font(NotchType.micro)
                 .foregroundStyle(isEnabled ? NotchInk.secondary : NotchInk.quaternary)
                 .frame(width: 20, height: 20)
                 .background(
@@ -268,11 +268,11 @@ extension NotchIslandSurfaceView {
                 actions.send(.collapse)
             } label: {
                 HStack(spacing: 9) {
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    RoundedRectangle(cornerRadius: SaumRadius.chip, style: .continuous)
                         .fill(color.opacity(isDimmed ? 0.50 : 1.0))
                         .frame(width: isHero ? 3.5 : 3.0, height: isHero ? 32 : 26)
 
-                    VStack(alignment: .leading, spacing: 2.5) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(event.title)
                             .font(isHero ? NotchType.headline(for: appState.language) : NotchType.callout.weight(.medium))
                             .foregroundStyle(isDimmed ? NotchInk.tertiary : NotchInk.primary)
@@ -323,17 +323,17 @@ extension NotchIslandSurfaceView {
                         lineWidth: isHero ? 2.5 : 2.2
                     )
                     Text(verbatim: event.compactRemainingLabel(at: now, language: appState.language))
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .font(NotchType.micro)
                         .foregroundStyle(NotchInk.primary)
                         .monospacedDigit()
                         .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                        
                         .frame(width: isHero ? 28 : 24)
                 }
             } else if isSoonToday {
                 let mins = max(1, minsUntil)
                 Text(verbatim: SaumFormat.compactCountdown(minutes: mins, language: appState.language))
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .font(NotchType.captionSemibold)
                     .foregroundStyle(color)
                     .monospacedDigit()
                     .padding(.horizontal, 8)

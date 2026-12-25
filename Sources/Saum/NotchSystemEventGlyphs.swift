@@ -30,20 +30,20 @@ struct NotchBatteryGlyph: View {
         let currentFill = active ? targetFraction : startFraction
 
         ZStack {
-            HStack(spacing: 1.5) {
+            HStack(spacing: SaumSpace.xxs) {
                 ZStack(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 3.4, style: .continuous)
                         .stroke(Color.white.opacity(0.80), lineWidth: 1.3)
 
                     RoundedRectangle(cornerRadius: 1.9, style: .continuous)
                         .fill(Color.white.opacity(0.16))
-                        .padding(2.3)
+                        .padding(SaumSpace.xxs)
 
                     RoundedRectangle(cornerRadius: 1.9, style: .continuous)
                         .fill(fillColor)
                         .clipShape(RoundedRectangle(cornerRadius: 1.9, style: .continuous))
                         .scaleEffect(x: currentFill, y: 1.0, anchor: .leading)
-                        .padding(2.3)
+                        .padding(SaumSpace.xxs)
                         .animation(reduceMotion ? nil : SaumMotion.Notch.content, value: clamped)
                 }
                 .frame(width: 24.0, height: 13.0)
@@ -176,7 +176,7 @@ struct NotchBluetoothPeripheralGlyph: View {
             }
 
             Image(systemName: symbolName)
-                .font(.system(size: 15, weight: .medium))
+                .font(NotchType.iconMedium)
                 .foregroundStyle(
                     isLowBattery
                         ? LinearGradient(colors: [Color(red: 1.0, green: 0.74, blue: 0.30), Color(red: 1.0, green: 0.56, blue: 0.14)], startPoint: .top, endPoint: .bottom)
@@ -191,7 +191,7 @@ struct NotchBluetoothPeripheralGlyph: View {
                 settled = true
             }
             if connected && !isLowBattery && !reduceMotion {
-                withAnimation(.linear(duration: 0.24).delay(SaumChoreography.wingDelay)) {
+                withAnimation(SaumMotion.calmEase.delay(SaumChoreography.wingDelay)) {
                     rippleProgress = 1.0
                 }
             }
@@ -217,7 +217,7 @@ struct NotchMiniBatteryRing: View {
         ) {
             Text(verbatim: "\(percent)")
                 .font(NotchType.glyphNumeral)
-                .minimumScaleFactor(1)
+                .truncationMode(.tail)
                 .lineLimit(1)
                 .foregroundStyle(ringColor == SaumPalette.normal ? .white : ringColor)
                 .appleNumericRoll(value: Double(percent))
@@ -258,7 +258,7 @@ struct NotchNetworkGlyph: View {
             case .restoredOnline(.wiredEthernet):
                 Image(systemName: "cable.connector.horizontal")
                     .symbolRenderingMode(.monochrome)
-                    .font(.system(size: compact ? 13 : 14, weight: .semibold))
+                    .font(compact ? NotchType.iconRegular : NotchType.iconMedium)
                     .foregroundStyle(SaumPalette.normal)
                     .offset(x: (1.0 - activePhase) * -4.0)
                     .opacity(0.45 + 0.55 * Double(activePhase))
@@ -281,7 +281,7 @@ struct NotchNetworkGlyph: View {
                     phase = 1.0
                 }
             case .wentOffline:
-                withAnimation(.easeOut(duration: 0.24).delay(SaumChoreography.wingDelay)) {
+                withAnimation(SaumMotion.Notch.emphasis.delay(SaumChoreography.wingDelay)) {
                     phase = 1.0
                 }
             case .restoredOnline(.wiredEthernet):

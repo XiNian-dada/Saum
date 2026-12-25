@@ -174,7 +174,7 @@ private struct USBFlashDriveCanvas: View, Animatable {
         // as it seats, while keeping the entire disconnected plug visible.
         let opticalOffset = -5.5 * max(0, (unit - 0.28) / 0.72)
         // Drive body + metal USB connector glide smoothly along the horizontal port axis.
-        // At insertion == 1: the metal plug seats fully inside the port slot; drive shoulder sits flush at the bezel.
+        // At insertion == 1: the metal plug seats fully inside the port slot and the drive shoulder sits flush at the bezel.
         // At insertion == 0.28 (.ejected): drive detaches cleanly leftward, exposing the full silver USB connector.
         let driveCenterX: CGFloat = 14.5 + 13.65 * insertion
         let alignTilt: Double = kind == .storageConnected ? -7.0 * (1 - min(1, unit / 0.62)) : 0.0
@@ -192,7 +192,7 @@ private struct USBFlashDriveCanvas: View, Animatable {
             // into the port cavity rather than poking out the far right side.
             ZStack {
                 // Sleek horizontal USB flash drive (body + metallic USB-A/C plug).
-                HStack(spacing: -0.5) {
+                HStack(spacing: 0) {
                     // Anodized white-silver drive housing
                     ZStack {
                         RoundedRectangle(cornerRadius: 3.1, style: .continuous)
@@ -212,10 +212,6 @@ private struct USBFlashDriveCanvas: View, Animatable {
                         Circle()
                             .fill(ledColor)
                             .frame(width: 2.3, height: 2.3)
-                            .shadow(
-                                color: (ledGreen ? Self.appleGreen : (kind == .unsafeRemoval ? Self.appleOrange : .clear)).opacity(0.85),
-                                radius: ledGreen || kind == .unsafeRemoval ? 2.2 : 0
-                            )
                             .offset(x: 5.5)
                     }
                     .frame(width: 19.0, height: 11.0)
@@ -241,7 +237,7 @@ private struct USBFlashDriveCanvas: View, Animatable {
                             .strokeBorder(Color.white.opacity(0.38), lineWidth: 0.5)
                         }
 
-                        VStack(spacing: 1.4) {
+                        VStack(spacing: 1) {
                             RoundedRectangle(cornerRadius: 0.35, style: .continuous)
                                 .fill(Color.black.opacity(0.62))
                                 .frame(width: 2.1, height: 1.4)
@@ -348,7 +344,7 @@ private struct USBCablePlugCanvas: View, Animatable {
                 )
 
                 // Apple USB-C connector assembly: strain-relief collar + housing + silver USB-C tip
-                HStack(spacing: -0.4) {
+                HStack(spacing: 0) {
                     RoundedRectangle(cornerRadius: 1.1, style: .continuous)
                         .fill(Color(white: 0.76))
                         .frame(width: 2.8, height: 4.4)

@@ -502,12 +502,12 @@ extension NotchIslandController {
 
     static func color(for token: FocusTintToken) -> Color {
         switch token {
-        case .indigo: return Color(red: 0.48, green: 0.52, blue: 1.0)
-        case .blue: return Color(red: 0.34, green: 0.68, blue: 1.0)
-        case .purple: return Color(red: 0.74, green: 0.50, blue: 1.0)
-        case .teal: return Color(red: 0.30, green: 0.84, blue: 0.86)
-        case .green: return Color(red: 0.30, green: 0.88, blue: 0.50)
-        case .orange: return Color(red: 1.0, green: 0.66, blue: 0.24)
+        case .indigo: return .indigo
+        case .blue: return .blue
+        case .purple: return .purple
+        case .teal: return .teal
+        case .green: return SaumPalette.normal
+        case .orange: return SaumPalette.warning
         }
     }
 }
