@@ -66,12 +66,13 @@ struct OnboardingNavigationChrome<Content: View>: View {
                     let idx = steps.firstIndex(of: step) ?? 0
                     let active = (step == model.currentStep)
                     let passed = idx < currentStepIndex
+                    let currentColor = isHighContrast ? Color.primary : Color.accentColor
                     let inactive = passed
-                        ? Color.accentColor.opacity(isHighContrast ? 0.65 : 0.45)
-                        : Color.primary.opacity(isHighContrast ? 0.30 : 0.16)
+                        ? Color.accentColor.opacity(isHighContrast ? 1 : 0.75)
+                        : Color.primary.opacity(isHighContrast ? 0.70 : 0.52)
                     Capsule(style: .continuous)
-                        .fill(active ? Color.accentColor : inactive)
-                        .frame(width: active ? 26 : 7, height: 6)
+                        .fill(active ? currentColor : inactive)
+                        .frame(width: active ? 26 : 6, height: 6)
                         .padding(.vertical, 6)
                         .padding(.horizontal, SaumSpace.xxs)
                 }
@@ -82,16 +83,18 @@ struct OnboardingNavigationChrome<Content: View>: View {
 
             HStack {
                 Spacer()
-                if !isLastStep {
-                    Button(state.t("onboarding.action.skip")) { onSkip() }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .transition(.opacity)
-                }
+                // Reserve the same title bar height on Ready without leaving a focusable action.
+                Button(state.t("onboarding.action.skip")) { onSkip() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isLastStep)
+                    .allowsHitTesting(!isLastStep)
+                    .accessibilityHidden(isLastStep)
+                    .opacity(isLastStep ? 0 : 1)
             }
-            .animation(SaumMotion.adaptive(SaumMotion.panel, reduceMotion: reduceMotion), value: isLastStep)
+            .animation(SaumMotion.adaptive(SaumMotion.quickFade, reduceMotion: reduceMotion), value: isLastStep)
         }
-        .padding(.horizontal, 28)
+        .padding(.horizontal, 32)
         .padding(.top, 14)
         .padding(.bottom, 8)
     }
@@ -105,6 +108,7 @@ struct OnboardingNavigationChrome<Content: View>: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.large)
+                    .keyboardShortcut("[", modifiers: .command)
                     .transition(.opacity)
                 } else {
                     Picker(state.t("settings.language"), selection: $state.language) {
@@ -123,7 +127,7 @@ struct OnboardingNavigationChrome<Content: View>: View {
             Spacer()
 
             let next = OnboardingStepPlanner.nextStep(after: model.currentStep, in: steps)
-            let advanceKey = "onboarding.action.next"
+            let actionTitle = state.t(next == nil ? "onboarding.action.finish" : "onboarding.action.next")
             Button {
                 if let next {
                     go(to: next)
@@ -132,11 +136,12 @@ struct OnboardingNavigationChrome<Content: View>: View {
                 }
             } label: {
                 HStack(spacing: 5) {
-                    Text(state.t(next == nil ? "onboarding.action.finish" : advanceKey))
-                        .lineLimit(1)
+                    Text(actionTitle)
                     Image(systemName: next == nil ? "checkmark" : "chevron.right")
                         .font(.caption.weight(.semibold))
+                        .accessibilityHidden(true)
                 }
+                .fixedSize()
                 .padding(.horizontal, SaumSpace.sm)
                 .id(model.currentStep == .ready)
                 .transition(.identity)
@@ -148,7 +153,7 @@ struct OnboardingNavigationChrome<Content: View>: View {
             .keyboardShortcut(.defaultAction)
         }
         .animation(reduceMotion ? nil : SaumMotion.panel, value: model.currentStep)
-        .padding(.horizontal, 30)
+        .padding(.horizontal, 32)
         .padding(.vertical, 16)
     }
 

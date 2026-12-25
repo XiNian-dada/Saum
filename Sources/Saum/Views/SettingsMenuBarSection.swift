@@ -49,44 +49,42 @@ extension SettingsView {
 
             if state.prefs.menuBarShelfMode != .off {
                 let isOverflowBar = state.prefs.menuBarShelfMode == .bartenderBar
-                let timerLabel = state.t(isOverflowBar ? "settings.shelf.auto_hide" : "settings.shelf.auto_restore")
-                Picker(timerLabel, selection: isOverflowBar ? $state.prefs.menuBarOverflowIdleSeconds : $state.prefs.menuBarYieldAutoRestoreSeconds) {
+                let timerKey = isOverflowBar ? "settings.shelf.auto_hide" : "settings.shelf.auto_restore"
+                Picker(state.t(timerKey), selection: isOverflowBar ? $state.prefs.menuBarOverflowIdleSeconds : $state.prefs.menuBarYieldAutoRestoreSeconds) {
                     Text(state.t("settings.shelf.restore.5s")).tag(5.0)
                     Text(state.t("settings.shelf.restore.8s")).tag(8.0)
                     Text(state.t("settings.shelf.restore.15s")).tag(15.0)
                     Text(state.t("settings.shelf.restore.manual")).tag(0.0)
                 }
                 .pickerStyle(.menu)
+                .monospacedDigit()
+                .settingsAnchor(timerKey)
 
-                VStack(alignment: .leading, spacing: 6) {
-                    LabeledContent(state.t("settings.shelf.layout_style")) {
-                        Picker(state.t("settings.shelf.layout_style"), selection: $state.prefs.menuBarLayoutStyle) {
-                            Text(state.t("settings.shelf.style.append")).tag(MenuBarLayoutStyle.append)
-                            Text(state.t("settings.shelf.style.clean")).tag(MenuBarLayoutStyle.cleanMinimal)
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .fixedSize()
+                LabeledContent {
+                    Picker(state.t("settings.shelf.layout_style"), selection: $state.prefs.menuBarLayoutStyle) {
+                        Text(state.t("settings.shelf.style.append")).tag(MenuBarLayoutStyle.append)
+                        Text(state.t("settings.shelf.style.clean")).tag(MenuBarLayoutStyle.cleanMinimal)
                     }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                } label: {
+                    Text(state.t("settings.shelf.layout_style"))
                     Text(state.t(state.prefs.menuBarLayoutStyle == .cleanMinimal
                         ? "settings.shelf.style.desc.clean"
                         : "settings.shelf.style.desc.append"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .settingsAnchor("settings.shelf.layout_style")
 
                 if state.prefs.menuBarLayoutStyle == .cleanMinimal {
                     HStack(spacing: 8) {
-                        Image(systemName: state.hideBarrierPlacedSafely ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                            .foregroundStyle(state.hideBarrierPlacedSafely ? SaumPalette.normal : SaumPalette.warning)
-                        Text(state.t(state.hideBarrierPlacedSafely ? "settings.shelf.clean_ready" : "settings.shelf.clean_needs_align"))
-                            .font(.subheadline)
-                            .foregroundStyle(state.hideBarrierPlacedSafely ? AnyShapeStyle(.secondary) : AnyShapeStyle(SaumPalette.warning))
-                        Spacer(minLength: 4)
+                        shelfStatus(state.hideBarrierPlacedSafely ? "settings.shelf.clean_ready" : "settings.shelf.clean_needs_align")
+                        Spacer(minLength: 8)
                         Button(state.t("settings.shelf.realign")) {
                             state.onRealignCleanMenuBar?()
                         }
+                        .controlSize(.small)
+                        .fixedSize()
                     }
                 } else {
                     alignedSwitchRow(
@@ -95,17 +93,12 @@ extension SettingsView {
                         isOn: $state.prefs.menuBarUseHideBarrier
                     )
                     .help(state.t("settings.shelf.hide_barrier.help"))
+                    .settingsAnchor("settings.shelf.hide_barrier")
 
                     if state.prefs.menuBarUseHideBarrier {
-                        Label(
-                            state.t(state.hideBarrierPlacedSafely ? "settings.shelf.barrier_ready" : "settings.shelf.barrier_place_hint"),
-                            systemImage: state.hideBarrierPlacedSafely ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
-                        )
-                        .font(.subheadline)
-                        .foregroundStyle(state.hideBarrierPlacedSafely ? AnyShapeStyle(.secondary) : AnyShapeStyle(SaumPalette.warning))
+                        shelfStatus(state.hideBarrierPlacedSafely ? "settings.shelf.barrier_ready" : "settings.shelf.barrier_place_hint")
                     }
                 }
-
             }
         } footer: {
             Text(shelfModeDescription)
@@ -115,25 +108,33 @@ extension SettingsView {
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.menuBarUseHideBarrier)
 
         if state.prefs.menuBarShelfMode == .bartenderBar {
-            Section(state.t("settings.shelf.subsection.permissions")) {
+            Section {
                 capabilityPermissionRow(
                     title: state.t("settings.shelf.perm.screen"),
                     subtitle: state.t("settings.shelf.perm.screen.subtitle"),
                     granted: state.hasScreenRecordingPermission,
                     action: { state.onRequestScreenRecordingPermission?() }
                 )
+                .settingsAnchor("settings.shelf.perm.screen")
                 capabilityPermissionRow(
                     title: state.t("settings.shelf.perm.accessibility"),
                     subtitle: state.t("settings.shelf.perm.accessibility.subtitle"),
                     granted: state.hasAccessibilityPermission,
                     action: { state.onRequestAccessibilityPermission?() }
                 )
-
-                Button {
-                    state.onRefreshOverflowPermissions?()
-                } label: {
-                    Label(state.t("settings.shelf.refresh_perms"), systemImage: "arrow.clockwise")
+                .settingsAnchor("settings.shelf.perm.accessibility")
+            } header: {
+                HStack {
+                    Text(state.t("settings.shelf.subsection.permissions"))
+                    Spacer()
+                    Button(state.t("settings.shelf.refresh_perms")) {
+                        state.onRefreshOverflowPermissions?()
+                    }
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
+                    .textCase(nil)
                 }
+                .settingsAnchor("settings.shelf.subsection.permissions")
             }
         }
 
@@ -142,30 +143,31 @@ extension SettingsView {
                 DisclosureGroup(state.t("settings.shelf.advanced")) {
                     if state.prefs.menuBarShelfMode == .bartenderBar, state.prefs.menuBarLayoutStyle == .append {
                         VStack(alignment: .leading, spacing: 6) {
-                            HStack {
+                            LabeledContent {
+                                Button(state.t("settings.shelf.auto_fit")) {
+                                    state.onAutoFitRightZone?()
+                                }
+                                .controlSize(.small)
+                            } label: {
                                 Text(state.f("settings.shelf.right_zone_fmt", Int(state.prefs.menuBarOverflowRightZonePt.rounded())))
                                     .monospacedDigit()
-                                Spacer()
                                 if let detected = state.detectedRightSafeZonePt {
                                     Text(state.f("settings.shelf.notch_ref_fmt", Int(detected.rounded())))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                         .monospacedDigit()
                                 }
-                                Button(state.t("settings.shelf.auto_fit")) {
-                                    state.onAutoFitRightZone?()
-                                }
-                                .controlSize(.small)
                             }
                             Slider(value: $state.prefs.menuBarOverflowRightZonePt, in: 360...1100, step: 10)
                                 .accessibilityLabel(state.f("settings.shelf.right_zone_fmt", Int(state.prefs.menuBarOverflowRightZonePt.rounded())))
                             Text(state.t("settings.shelf.right_zone.subtitle"))
-                                .font(.caption)
+                                .font(.subheadline)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     HStack(spacing: 8) {
+                        Spacer()
                         if state.prefs.menuBarShelfMode == .bartenderBar {
                             Button(state.t("settings.shelf.preview_bar")) {
                                 state.onPreviewOverflowBar?()
@@ -175,9 +177,24 @@ extension SettingsView {
                             state.onToggleYieldSpace?()
                         }
                     }
+                    .buttonStyle(.bordered)
                 }
+                .settingsAnchor("settings.shelf.advanced")
             }
         }
+    }
+
+    private func shelfStatus(_ key: String) -> some View {
+        let ready = state.hideBarrierPlacedSafely
+        return Label {
+            Text(state.t(key))
+                .foregroundStyle(ready && contrast != .increased ? Color.secondary : Color.primary)
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: ready ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .foregroundStyle(ready ? SaumPalette.normal : SaumPalette.warning)
+        }
+        .font(.subheadline)
     }
 
     private var shelfModeDescription: String {

@@ -22,7 +22,7 @@
 "settings.runaway_threshold.3m" = "3 min";
 "settings.runaway_threshold.10m" = "10 min";
 "settings.launch_at_login" = "Launch at Login";
-"settings.haptic_feedback" = "Trackpad haptic feedback";
+"settings.haptic_feedback" = "Trackpad Haptic Feedback";
 
 "tab.overview" = "Overview";
 "tab.processes" = "Processes";
@@ -784,13 +784,13 @@
 "settings.notch.preview.usbDisconnect" = "Disconnect";
 "notch.usb.state.disconnected" = "Disconnected";
 "settings.notch.preview.usbEject" = "Eject";
-"settings.notch.preview.usbUnsafeRemoval" = "Unsafe removal";
+"settings.notch.preview.usbUnsafeRemoval" = "Unsafe Removal";
 "settings.notch.preview.usbUnsafeRemoval.help" = "Unplug without ejecting";
 "notch.usb.state.ejected" = "Ejected";
 "notch.usb.state.unsafe" = "Not ejected";
 "notch.usb.eject_first" = "Eject before unplugging";
 "notch.usb.usage" = "%@ of %@ used";
-"settings.notch.displays" = "External displays";
+"settings.notch.displays" = "External Displays";
 "settings.notch.preview.displayConnect" = "Connect";
 "settings.notch.preview.displayDisconnect" = "Disconnect";
 "settings.notch.audio" = "Headphone Connections";
@@ -934,7 +934,7 @@
 "report.unknown_summary_fmt" = "Unknown startup states: %d · Unknown TCP bindings: %d";
 "report.preview" = "Diagnostic Report";
 "report.hide_identifiers" = "Hide identifying details";
-"settings.notch.notif.privacy_mode" = "Hide notification details";
+"settings.notch.notif.privacy_mode" = "Hide Notification Details";
 "settings.notch.notif.privacy_mode.subtitle" = "Show a generic notification with no app name or message, even when expanded.";
 "notch.notif.private_title" = "New notification";
 "settings.notch.perm.notif_ax_unavailable" = "Notification Center is unavailable. Mirroring will resume when Saum can connect.";
@@ -1029,10 +1029,10 @@
 "notch.music.netease" = "NetEase Cloud Music";
 "settings.notch.desktop_music" = "QQ Music and NetEase Cloud Music";
 "settings.notch.desktop_music.help" = "Allow Accessibility to read the desktop player and use its playback menu. Keep the player window open.";
-"settings.notch.lyrics" = "Show lyrics";
-"settings.notch.collapsed_lyrics" = "Show single-line lyrics below collapsed notch";
+"settings.notch.lyrics" = "Show Lyrics";
+"settings.notch.collapsed_lyrics" = "Show Single-Line Lyrics Below Collapsed Notch";
 "settings.notch.collapsed_lyrics.help" = "Extends the collapsed notch slightly downward during playback to show the current lyric line without a floating lyrics window.";
-"settings.notch.artwork" = "Online album artwork";
+"settings.notch.artwork" = "Online Album Artwork";
 "settings.notch.artwork.help" = "Look up covers by song and artist in the QQ Music or NetEase catalog.";
 "settings.notch.lyrics.help" = "QQ Music uses the player’s highlighted line and cached word timings when available. Missing lyrics are looked up in the player’s catalog, LRCLIB, or the AMLL database on GitHub.";
 "notch.lyrics.intro" = "Instrumental intro";
@@ -1379,7 +1379,7 @@
 "settings.clipboard.section.storage" = "Storage";
 "settings.clipboard.open_panel" = "Open Clipboard History";
 "settings.clipboard.shortcut.unavailable" = "Global shortcut unavailable";
-"settings.clipboard.shortcut.configure" = "Configure shortcuts";
+"settings.clipboard.shortcut.configure" = "Configure Shortcuts";
 "settings.clipboard.clear_unpinned" = "Clear Unpinned Items";
 "settings.clipboard.clear_unpinned_confirm.title" = "Clear Unpinned Items?";
 "settings.clipboard.clear_unpinned_confirm.message" = "Unpinned clipboard records will be deleted. Pinned records will remain.";
@@ -1648,9 +1648,9 @@
 "settings.search.empty" = "No Matching Settings";
 "settings.search.enable_notch" = "Enable Notch Island first";
 "settings.search.require_fmt" = "To show “%@”, adjust “%@” first.";
-"settings.notch.pinned_tools" = "Pinned tools";
+"settings.notch.pinned_tools" = "Pinned Tools";
 "settings.notch.unpin_tool" = "Unpin";
-"settings.notch.add_tool" = "Pin a fourth tool";
+"settings.notch.add_tool" = "Pin a Fourth Tool";
 "notch.drop.space_preview" = "Space to Quick Look";
 "anomaly.swap.growing" = "Swap usage is rising quickly";
 "activity.title" = "Activity in the last 15 minutes";
@@ -1671,7 +1671,7 @@
 "welcome.subtitle" = "Changes take effect immediately. You can adjust them later in Settings.";
 "welcome.preview" = "Samples appear at the top of your screen. Previewing leaves your settings unchanged.";
 "welcome.tools.note" = "Clipboard history is enabled separately. Your first capture may require Screen Recording access.";
-"scene.title" = "Automatic quiet mode and privacy";
+"scene.title" = "Automatic Quiet Mode & Privacy";
 "scene.fullscreen" = "Reduce alerts in full screen";
 "scene.focus" = "Reduce alerts during Focus";
 "scene.capture" = "Hide notification details, lyrics and downloads during calls or recording";

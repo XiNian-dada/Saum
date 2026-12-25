@@ -13,6 +13,22 @@ private extension EnvironmentValues {
     }
 }
 
+private struct SettingsSelectionBackground: View {
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
+        shape.fill(Color.accentColor.opacity(0.13))
+            .overlay {
+                if contrast == .increased {
+                    shape.strokeBorder(.primary, lineWidth: 1)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
 private struct SettingsTarget: ViewModifier {
     @Environment(\.settingsHighlight) private var highlight
     let key: String
@@ -20,10 +36,7 @@ private struct SettingsTarget: ViewModifier {
     func body(content: Content) -> some View {
         content.background {
             if highlight == key {
-                RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.13))
-                    .padding(-4)
-                    .allowsHitTesting(false)
+                SettingsSelectionBackground().padding(-4)
             }
         }
     }
@@ -53,6 +66,7 @@ private struct SettingsMatch: Identifiable {
         .init(.general, "settings.language", "中文 english"),
         .init(.general, "settings.launch_at_login", "自启 开机启动 startup"),
         .init(.general, "settings.haptic_feedback", "触控板 震动 trackpad"),
+        .init(.general, "settings.general.onboarding", labels: ["settings.general.replay_onboarding"]),
         .init(.general, "settings.section.updates", "版本 version"),
         .init(.general, "settings.updates.check_now"),
         .init(.general, "settings.updates.channel", "测试版 beta"),
@@ -69,7 +83,7 @@ private struct SettingsMatch: Identifiable {
         .init(.notch, "scene.title", "静默 全屏 专注 隐私 共享 会议 外接 quiet fullscreen focus privacy meeting sharing external"),
         .init(.notch, "settings.notch.drop_shelf", "暂存 drop shelf"),
         .init(.notch, "settings.notch.system_pulse"),
-        .init(.notch, "settings.notch.pinned_tools", "工具栏 toolbar"),
+        .init(.notch, "settings.notch.pinned_tools", "工具栏 toolbar", labels: ["settings.notch.add_tool", "settings.notch.unpin_tool"]),
         .init(.notch, "settings.notch.calendar", "日程 calendar"),
         .init(.notch, "settings.notch.countdown_hints"),
         .init(.notch, "settings.notch.group.peripherals", "外设 peripherals"),
@@ -97,12 +111,18 @@ private struct SettingsMatch: Identifiable {
         .init(.notch, "settings.notch.section.weather", labels: ["settings.notch.weather"]),
         .init(.notch, "settings.notch.weather.cadence", "天气频率 weather"),
         .init(.notch, "settings.notch.weather.location_mode", "城市 定位 location city"),
+        .init(.notch, "settings.notch.weather.mode.manual", labels: ["settings.notch.weather.city_placeholder"]),
+        .init(.notch, "settings.notch.weather.perm.title", labels: ["settings.notch.weather.mode.automatic"]),
         .init(.notch, "settings.notch.weather.change_alerts"),
         .init(.notch, "settings.notch.section.notifications", "权限 辅助功能 permissions accessibility", labels: ["settings.notch.notifications"]),
         .init(.notch, "settings.notch.notif.other_devices", "iPhone"),
         .init(.notch, "settings.notch.notif.mute_focus"),
         .init(.notch, "settings.notch.notif.hide_preview"),
         .init(.notch, "settings.notch.notif.privacy_mode", "隐私 privacy"),
+        .init(.notch, "settings.notch.perm.calendar", labels: ["settings.notch.section.permissions"]),
+        .init(.notch, "settings.notch.perm.focus_detail", labels: ["settings.notch.section.permissions"]),
+        .init(.notch, "settings.notch.perm.notif_ax", labels: ["settings.notch.section.permissions"]),
+        .init(.notch, "settings.notch.perm.notif_db", labels: ["settings.notch.section.permissions"]),
         .init(.notch, "settings.notch.preview_menu", "动效 animation"),
         .init(.monitoring, "settings.section.alerts", "阈值 threshold"),
         .init(.monitoring, "settings.section.suppressed_alerts", "忽略 暂缓 mute"),
@@ -130,8 +150,17 @@ private struct SettingsMatch: Identifiable {
         .init(.monitoring, "settings.overview.sparklines", "折线 趋势 sparkline"),
         .init(.menuBar, "settings.section.menubar", "顶栏"),
         .init(.menuBar, "settings.menubar.dot_only"),
-        .init(.menuBar, "settings.section.shelf", "顶栏 让位 扩展 隐藏 权限 shelf bartender overflow permissions"),
-        .init(.appearance, "settings.appearance.preview", "顶栏", labels: ["settings.appearance.icons"]),
+        .init(.menuBar, "settings.section.shelf", "顶栏 让位 扩展 隐藏 shelf bartender overflow", labels: ["settings.shelf.mode.yield", "settings.shelf.mode.bartender"]),
+        .init(.menuBar, "settings.shelf.auto_hide"),
+        .init(.menuBar, "settings.shelf.auto_restore"),
+        .init(.menuBar, "settings.shelf.layout_style", labels: ["settings.shelf.style.append", "settings.shelf.style.clean"]),
+        .init(.menuBar, "settings.shelf.hide_barrier"),
+        .init(.menuBar, "settings.shelf.subsection.permissions", labels: ["settings.shelf.refresh_perms"]),
+        .init(.menuBar, "settings.shelf.perm.screen"),
+        .init(.menuBar, "settings.shelf.perm.accessibility"),
+        .init(.menuBar, "settings.shelf.advanced", labels: ["settings.shelf.auto_fit", "settings.shelf.preview_bar", "settings.shelf.test_yield"]),
+        .init(.appearance, "settings.appearance.preview", "顶栏"),
+        .init(.appearance, "settings.appearance.icons", "顶栏"),
         .init(.appearance, "settings.appearance.reset"),
         .init(.clipboard, "settings.clipboard.enable", "粘贴板"),
         .init(.clipboard, "settings.clipboard.max_items"),
@@ -139,13 +168,23 @@ private struct SettingsMatch: Identifiable {
         .init(.clipboard, "settings.clipboard.auto_paste"),
         .init(.clipboard, "settings.clipboard.section.privacy"),
         .init(.clipboard, "settings.clipboard.ignore_concealed"),
-        .init(.clipboard, "settings.clipboard.excluded_apps"),
+        .init(.clipboard, "settings.clipboard.excluded_apps", labels: ["settings.clipboard.choose_app"]),
         .init(.clipboard, "settings.clipboard.section.storage"),
+        .init(.clipboard, "settings.clipboard.open_panel"),
         .init(.clipboard, "settings.clipboard.clear_all"),
         .init(.clipboard, "settings.clipboard.clear_unpinned")
     ] + SystemProfile.allCases.map { SettingsMatch(.general, $0.titleKey) }
         + GlobalHotkeyAction.allCases.map { SettingsMatch(.general, $0.titleKey, "快捷键 hotkey") }
         + MenuBarMetric.allCases.map { SettingsMatch(.menuBar, $0.titleKey, "顶栏") }
+
+    // The grouped Form scrolls to a row. Highlight the individual action inside it.
+    static func rowID(for destination: String) -> String {
+        switch destination {
+        case "settings.appearance.reset": "settings.appearance.icons"
+        case "settings.clipboard.clear_all", "settings.clipboard.clear_unpinned": SettingsClipboardSection.clearActionsID
+        default: destination
+        }
+    }
 
     func prerequisite(_ state: AppState) -> String? {
         let prefs = state.prefs
@@ -155,9 +194,28 @@ private struct SettingsMatch: Identifiable {
         }
         if id.hasPrefix("settings.hotkeys."), id != "settings.hotkeys.enable", !prefs.globalHotkeysEnabled { return "settings.hotkeys.enable" }
         if id.hasPrefix("settings.menubar."), id != "settings.menubar.dot_only", prefs.menuBarDotOnly { return "settings.menubar.dot_only" }
+        if id.hasPrefix("settings.shelf."), prefs.menuBarShelfMode == .off { return "settings.section.shelf" }
         if id.hasPrefix("settings.notch.weather."), !prefs.notchShowWeatherGreeting { return "settings.notch.section.weather" }
         if id.hasPrefix("settings.notch.notif."), prefs.notchNotificationMode == .off { return "settings.notch.section.notifications" }
         switch id {
+        case "settings.shelf.auto_hide", "settings.shelf.subsection.permissions", "settings.shelf.perm.screen", "settings.shelf.perm.accessibility":
+            return prefs.menuBarShelfMode == .bartenderBar ? nil : "settings.section.shelf"
+        case "settings.shelf.auto_restore" where prefs.menuBarShelfMode != .yieldSpace:
+            return "settings.section.shelf"
+        case "settings.shelf.hide_barrier" where prefs.menuBarLayoutStyle == .cleanMinimal:
+            return "settings.shelf.layout_style"
+        case "settings.notch.weather.mode.manual" where prefs.weatherLocationMode != .manual:
+            return "settings.notch.weather.location_mode"
+        case "settings.notch.weather.perm.title" where prefs.weatherLocationMode != .automatic:
+            return "settings.notch.weather.location_mode"
+        case "settings.notch.perm.calendar" where !prefs.notchShowCalendar:
+            return "settings.notch.calendar"
+        case "settings.notch.perm.focus_detail" where !prefs.notchShowFocusPrompts:
+            return "settings.notch.focus_prompts"
+        case "settings.notch.perm.notif_ax" where prefs.notchNotificationMode != .accessibilityBanner:
+            return "settings.notch.section.notifications"
+        case "settings.notch.perm.notif_db" where prefs.notchNotificationMode != .notificationDatabase:
+            return "settings.notch.section.notifications"
         case "settings.notch.artwork", "settings.notch.lyrics", "settings.notch.collapsed_lyrics", "settings.notch.desktop_music":
             return prefs.notchShowNowPlaying ? nil : "settings.notch.section.music"
         case "settings.notch.airpods_custom_assets", "settings.notch.airpods_assets_folder":
@@ -239,7 +297,7 @@ struct SearchableSettings<Content: View>: View {
                         guard let destination else { return }
                         await Task.yield()
                         guard !Task.isCancelled else { return }
-                        proxy.scrollTo(destination, anchor: .center)
+                        proxy.scrollTo(SettingsMatch.rowID(for: destination), anchor: .center)
                         guard prerequisite == nil else { return }
                         try? await Task.sleep(for: .milliseconds(1450))
                         guard !Task.isCancelled else { return }
@@ -301,10 +359,9 @@ struct SearchableSettings<Content: View>: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 8)
                             .frame(minHeight: 34)
-                            .background(
-                                Color.accentColor.opacity(index == selected ? 0.12 : 0),
-                                in: RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
-                            )
+                            .background {
+                                if index == selected { SettingsSelectionBackground() }
+                            }
                             .interactiveRow()
                         }
                         .buttonStyle(.plain)

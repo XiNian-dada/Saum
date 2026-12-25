@@ -8,6 +8,7 @@ struct SettingsView: View {
     let restoreScroll: () -> Void
     @Environment(\.displayScale) var displayScale
     @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.colorSchemeContrast) var contrast
     @State var weatherCityQuery = ""
     @State var weatherCityResults: [SavedWeatherCity] = []
     @State var isSearchingWeatherCity = false
@@ -86,26 +87,31 @@ struct SettingsView: View {
                     state.onShowOnboarding?()
                 }
             }
+            .settingsAnchor("settings.general.onboarding")
         }
 
         updatesSection
 
         Section {
             LabeledContent {
-                HStack(spacing: 8) {
+                VStack(alignment: .trailing, spacing: 6) {
+                    Button(state.t("cleaning.start")) { AppDelegate.sharedDelegate.toggleCleaningMode() }
+                        .disabled(state.suppressPreferencesPersistence)
                     if !cleaningAccessibilityGranted {
                         Button(state.t("cleaning.authorize")) {
                             CleaningModeController.requestAccessibilityPermission()
                         }
+                        .controlSize(.small)
                     }
-                    Button(state.t("cleaning.start")) { AppDelegate.sharedDelegate.toggleCleaningMode() }
-                        .disabled(state.suppressPreferencesPersistence)
                 }
+                .fixedSize()
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
+                    Text(state.t("cleaning.title"))
                     Text(state.t(cleaningAccessibilityGranted ? "cleaning.full_detail" : "cleaning.settings.local_detail"))
-                        .font(.callout)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     if state.suppressPreferencesPersistence {
                         Text(state.t("cleaning.settings.benchmark"))
                             .font(.footnote)
@@ -113,9 +119,7 @@ struct SettingsView: View {
                     }
                 }
             }
-        } header: {
-            Text(state.t("cleaning.title"))
-                .settingsAnchor("cleaning.title")
+            .settingsAnchor("cleaning.title")
         } footer: {
             Text(state.t("cleaning.emergency_hint"))
         }
@@ -145,14 +149,25 @@ struct SettingsView: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 8)
-                        if isSelected, let status = state.systemProfileStatus {
-                            Text(state.t(status.titleKey))
-                                .font(.subheadline)
-                                .multilineTextAlignment(.trailing)
-                                .foregroundStyle(status.needsRetry ? SaumPalette.warning : Color.secondary)
-                            Image(systemName: status.needsRetry ? "arrow.clockwise" : "circle.inset.filled")
+                        if isSelected {
+                            let status = state.systemProfileStatus
+                            let needsRetry = status?.needsRetry == true
+                            if let status {
+                                Text(state.t(status.titleKey))
+                                    .font(.subheadline)
+                                    .multilineTextAlignment(.trailing)
+                                    .foregroundStyle(contrast == .increased ? Color.primary : (needsRetry ? SaumPalette.warning : Color.secondary))
+                            }
+                            Image(systemName: needsRetry ? "arrow.clockwise" : "circle.inset.filled")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(needsRetry ? SaumPalette.warning : Color.accentColor)
+                                .frame(width: 16)
+                                .accessibilityHidden(true)
+                        } else {
+                            Image(systemName: "circle")
+                                .font(.subheadline)
+                                .foregroundStyle(contrast == .increased ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
+                                .frame(width: 16)
                                 .accessibilityHidden(true)
                         }
                     }
@@ -461,7 +476,9 @@ struct SettingsView: View {
                     Button(state.t("alerts.restore_all")) {
                         state.restoreAllSuppressedAnomalies()
                     }
-                    .buttonStyle(.link)
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
+                    .textCase(nil)
                 }
             }
         }
@@ -611,18 +628,24 @@ struct SettingsView: View {
         title: String,
         subtitle: String,
         granted: Bool,
-        optional: Bool = false,
         actionTitle: String? = nil,
         action: @escaping () -> Void
     ) -> some View {
         LabeledContent {
             if granted {
-                Label(state.t("settings.shelf.perm.granted"), systemImage: "checkmark.circle.fill")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(SaumPalette.normal)
+                Label {
+                    Text(state.t("settings.shelf.perm.granted"))
+                        .foregroundStyle(contrast == .increased ? Color.primary : Color.secondary)
+                } icon: {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(SaumPalette.normal)
+                }
+                .font(.subheadline.weight(.medium))
+                .fixedSize()
             } else {
                 Button(actionTitle ?? state.t("settings.shelf.perm.authorize"), action: action)
                     .controlSize(.small)
+                    .fixedSize()
             }
         } label: {
             Text(title)

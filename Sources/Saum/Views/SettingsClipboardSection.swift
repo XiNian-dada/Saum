@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 import SaumCore
 
 struct SettingsClipboardSection: View {
+    static let clearActionsID = "clipboardClearActions"
+
     @Bindable var state: AppState
     @State private var confirmsClearAll = false
     @State private var confirmsClearUnpinned = false
@@ -111,7 +113,6 @@ struct SettingsClipboardSection: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(state.t("settings.clipboard.excluded_apps"))
-                        .font(.subheadline.weight(.medium))
                     Spacer()
                     Button(state.t("settings.clipboard.choose_app"), action: chooseApp)
                 }
@@ -143,9 +144,11 @@ struct SettingsClipboardSection: View {
                         } label: {
                             Image(systemName: "minus.circle")
                                 .foregroundStyle(.secondary)
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                        .help(state.t("clipboard.action.delete"))
+                        .buttonStyle(.borderless)
+                        .help(state.f("settings.clipboard.excluded_apps.remove_fmt", displayLabel))
                         .accessibilityLabel(state.f("settings.clipboard.excluded_apps.remove_fmt", displayLabel))
                     }
                 }
@@ -168,8 +171,9 @@ struct SettingsClipboardSection: View {
                 } label: {
                     Text(state.t("settings.clipboard.open_panel"))
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.link)
 
                 if state.prefs.globalHotkeysEnabled && state.prefs.hotkeyToggleClipboard {
                     Text(state.prefs.effectiveHotkeyBinding(for: .toggleClipboardHistory).shortcutBadge)
@@ -187,16 +191,28 @@ struct SettingsClipboardSection: View {
                     .font(.caption)
                 }
             }
+            .settingsAnchor("settings.clipboard.open_panel")
 
-            Button(state.t("settings.clipboard.clear_unpinned"), role: .destructive) {
-                confirmsClearUnpinned = true
-            }
-            .settingsAnchor("settings.clipboard.clear_unpinned")
+            HStack(spacing: 8) {
+                Spacer()
+                Button(role: .destructive) {
+                    confirmsClearUnpinned = true
+                } label: {
+                    Text(state.t("settings.clipboard.clear_unpinned"))
+                        .foregroundStyle(SaumPalette.critical)
+                }
+                .settingsAnchor("settings.clipboard.clear_unpinned")
 
-            Button(state.t("settings.clipboard.clear_all"), role: .destructive) {
-                confirmsClearAll = true
+                Button(role: .destructive) {
+                    confirmsClearAll = true
+                } label: {
+                    Text(state.t("settings.clipboard.clear_all"))
+                        .foregroundStyle(SaumPalette.critical)
+                }
+                .settingsAnchor("settings.clipboard.clear_all")
             }
-            .settingsAnchor("settings.clipboard.clear_all")
+            .buttonStyle(.bordered)
+            .id(Self.clearActionsID)
         } header: {
             Text(state.t("settings.clipboard.section.storage"))
                 .settingsAnchor("settings.clipboard.section.storage")

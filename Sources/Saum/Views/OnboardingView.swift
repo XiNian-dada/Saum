@@ -58,8 +58,20 @@ struct OnboardingView: View {
 
     var onboardingWindowSurface: some View {
         Color(nsColor: .windowBackgroundColor)
-            .opacity(reduceTransparency ? 1.0 : (colorScheme == .dark ? 0.88 : 0.92))
+            .opacity(reduceTransparency || colorSchemeContrast == .increased ? 1 : (colorScheme == .dark ? 0.88 : 0.92))
             .ignoresSafeArea()
+    }
+
+    private func pageHeading(title: String, subtitle: String) -> some View {
+        VStack(spacing: 6) {
+            Text(title)
+                .font(.largeTitle.bold())
+                .accessibilityAddTraits(.isHeader)
+            secondaryText(subtitle, font: .body)
+                .frame(maxWidth: 460)
+        }
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     // MARK: - Step 1: Welcome
@@ -68,10 +80,7 @@ struct OnboardingView: View {
         VStack(spacing: 18) {
             Spacer(minLength: 0)
             appIcon(size: 82)
-            VStack(spacing: 6) {
-                Text(state.t("welcome.title")).font(.largeTitle.bold())
-                Text(state.t("welcome.subtitle")).foregroundStyle(.secondary)
-            }
+            pageHeading(title: state.t("welcome.title"), subtitle: state.t("welcome.subtitle"))
             WelcomeExperienceView(state: state, model: model)
                 .padding(.top, 6)
             Spacer(minLength: 0)
@@ -81,13 +90,31 @@ struct OnboardingView: View {
     // MARK: - Step 2: Optional Permissions
 
     var permissionsStep: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Spacer(minLength: 10)
+        // The fixed window can show four rows, including up to three reasons for Accessibility.
+        ViewThatFits(in: .vertical) {
+            permissionsPage(spacing: 16)
+            permissionsPage(spacing: 8)
+            ScrollView { permissionsPage(spacing: 8) }
+        }
+    }
 
-            stepHeader(
-                title: state.t("onboarding.permissions.title"),
-                subtitle: state.t("onboarding.permissions.subtitle")
-            )
+    private func permissionsPage(spacing: CGFloat) -> some View {
+        VStack(spacing: spacing) {
+            Spacer(minLength: 8)
+
+            let emblem = RoundedRectangle(cornerRadius: SaumRadius.card, style: .continuous)
+            let highContrast = colorSchemeContrast == .increased
+            Image(systemName: "hand.raised.fill")
+                .font(.largeTitle.weight(.semibold))
+                .foregroundStyle(highContrast ? Color.primary : Color.accentColor)
+                .frame(width: 64, height: 64)
+                .background(emblem.fill(Color.accentColor.opacity(0.14)))
+                .overlay {
+                    emblem.strokeBorder(Color.accentColor.opacity(highContrast ? 0.65 : 0.22), lineWidth: 1)
+                }
+                .accessibilityHidden(true)
+
+            pageHeading(title: state.t("onboarding.permissions.title"), subtitle: state.t("onboarding.permissions.subtitle"))
 
             SurfaceCard(padding: 16) {
                 let rows: [(permission: OnboardingPermission, symbol: String, titleKey: String, reason: String,
@@ -106,8 +133,12 @@ struct OnboardingView: View {
                      state.t(state.weatherLocationAccessStatus == .denied ? "settings.shelf.perm.authorize" : "onboarding.permissions.location.use"),
                      { state.onRequestWeatherLocationAccess?() })
                 ]
-                VStack(spacing: 13) {
-                    ForEach(rows.indices.filter { model.permissions.contains(rows[$0].permission) }, id: \.self) { index in
+                let visibleIndices = rows.indices.filter { model.permissions.contains(rows[$0].permission) }
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(visibleIndices, id: \.self) { index in
+                        if index != visibleIndices.first {
+                            Divider()
+                        }
                         let row = rows[index]
                         onboardingPermissionRow(symbol: row.symbol, title: state.t(row.titleKey), reason: row.reason,
                                                 granted: row.granted, actionTitle: row.actionTitle, action: row.action)
@@ -119,12 +150,14 @@ struct OnboardingView: View {
                 Image(systemName: "checkmark.shield.fill")
                     .font(.callout)
                     .foregroundStyle(SaumPalette.normal)
+                    .accessibilityHidden(true)
                 secondaryText(state.t("onboarding.permissions.reassurance"))
+                    .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 2)
 
-            Spacer(minLength: 10)
+            Spacer(minLength: 8)
         }
         .padding(.horizontal, 32)
     }
@@ -133,7 +166,7 @@ struct OnboardingView: View {
         var reasons: [String] = []
         if state.prefs.menuBarShelfMode == .bartenderBar { reasons.append(state.t("settings.shelf.perm.accessibility.subtitle")) }
         if state.prefs.clipboardHistoryEnabled && state.prefs.clipboardAutoPaste { reasons.append(state.t("settings.clipboard.auto_paste.subtitle")) }
-        if state.prefs.notchIslandEnabled && state.prefs.notchNotificationMode == .accessibilityBanner {
+        if state.hasHardwareNotchScreen && state.prefs.notchIslandEnabled && state.prefs.notchNotificationMode == .accessibilityBanner {
             reasons.append(state.t("settings.notch.perm.notif_ax.missing"))
         }
         return reasons.joined(separator: " ")
@@ -151,59 +184,69 @@ struct OnboardingView: View {
             Image(systemName: symbol)
                 .font(.body.weight(.semibold))
                 .foregroundStyle(granted ? SaumPalette.normal : Color.accentColor)
-                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                 .frame(width: 30, height: 30)
                 .background(
                     RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
                         .fill((granted ? SaumPalette.normal : Color.accentColor).opacity(0.12))
                 )
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(.headline)
                 secondaryText(reason)
-                    .fixedSize(horizontal: false, vertical: true)
             }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
 
-            Spacer(minLength: 8)
-
-            Group {
+            // Keep the action's width on grant so the explanation and the following rows stay put.
+            ZStack(alignment: .trailing) {
+                Button(actionTitle, action: action)
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("\(title), \(actionTitle)")
+                    .disabled(granted)
+                    .allowsHitTesting(!granted)
+                    .accessibilityHidden(granted)
+                    .opacity(granted ? 0 : 1)
                 if granted {
-                    Label(state.t("settings.shelf.perm.granted"), systemImage: "checkmark.circle.fill")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(SaumPalette.normal)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(SaumPalette.normal.opacity(0.12), in: Capsule())
-                } else {
-                    Button(actionTitle, action: action)
-                        .buttonStyle(.bordered)
-                        .fixedSize()
-                        .accessibilityLabel("\(title), \(actionTitle)")
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(SaumPalette.normal)
+                            .accessibilityHidden(true)
+                        Text(state.t("settings.shelf.perm.granted"))
+                            .foregroundStyle(.primary)
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(SaumPalette.normal.opacity(0.12), in: Capsule())
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
                 }
             }
-            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
-            .animation(reduceMotion ? nil : SaumMotion.snappy, value: granted)
+            .fixedSize()
+            .animation(SaumMotion.adaptive(SaumMotion.snappy, reduceMotion: reduceMotion), value: granted)
         }
     }
 
     // MARK: - Step 3: Ready
 
     var readyStep: some View {
+        // Login errors can contain an arbitrarily long system-provided description.
+        ViewThatFits(in: .vertical) {
+            readyPage
+            ScrollView { readyPage }
+        }
+    }
+
+    private var readyPage: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 14)
 
             appIcon(size: 84, ready: model.readyBadgePopped)
 
-            VStack(spacing: 6) {
-                Text(state.t("onboarding.ready.title"))
-                    .font(.largeTitle.bold())
-                secondaryText(state.t("onboarding.ready.subtitle"), font: .body)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 460)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.top, 8)
+            pageHeading(title: state.t("onboarding.ready.title"), subtitle: state.t("onboarding.ready.subtitle"))
+                .padding(.top, 12)
 
             Spacer(minLength: 20)
 
@@ -213,16 +256,21 @@ struct OnboardingView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(state.t("settings.launch_at_login"))
                                 .font(.headline)
+                                .accessibilityHidden(true)
                             if let message = state.launchAtLoginMessage {
-                                Text(message)
-                                    .font(.subheadline)
-                                    .foregroundStyle(SaumPalette.warning)
-                                    .fixedSize(horizontal: false, vertical: true)
+                                Label {
+                                    Text(message)
+                                } icon: {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .foregroundStyle(SaumPalette.warning)
+                                }
+                                .font(.subheadline)
+                                .fixedSize(horizontal: false, vertical: true)
                             } else {
                                 secondaryText(state.t("onboarding.ready.login_hint"))
                             }
                         }
-                        Spacer(minLength: 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         Toggle(state.t("settings.launch_at_login"), isOn: Binding(
                             get: { state.launchAtLogin },
                             set: { state.setLaunchAtLogin($0) }
@@ -230,6 +278,7 @@ struct OnboardingView: View {
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .controlSize(.small)
+                        .fixedSize()
                     }
 
                     Divider()
@@ -254,30 +303,25 @@ struct OnboardingView: View {
         }
     }
 
-    func readyGestureRow(symbol: String, title: String, detail: String) -> some View {
-        LabeledContent {
-            Text(detail)
-                .foregroundStyle(.secondary)
+    private func readyGestureRow(symbol: String, title: String, detail: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: symbol)
+                .frame(width: 20)
+                .accessibilityHidden(true)
+            Text(title)
+                .fixedSize()
+            secondaryText(detail, font: .body)
                 .multilineTextAlignment(.trailing)
                 .fixedSize(horizontal: false, vertical: true)
-        } label: {
-            Label(title, systemImage: symbol)
-                .font(.body)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
+        .accessibilityElement(children: .combine)
     }
 
     private func secondaryText(_ text: String, font: Font = .subheadline) -> some View {
         Text(text)
-            .readableSecondaryText(font: font)
-    }
-
-    func stepHeader(title: String, subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title)
-                .font(.largeTitle.bold())
-            secondaryText(subtitle, font: .body)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+            .font(font)
+            .foregroundStyle(Color.primary.opacity(colorSchemeContrast == .increased ? 1 : 0.76))
     }
 
     private static let downsampledAppIcon: NSImage = {
@@ -313,9 +357,11 @@ struct OnboardingView: View {
             .overlay(alignment: .bottomTrailing) {
                 if ready {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.title2.weight(.semibold))
-                        .foregroundStyle(.white, SaumPalette.normal)
-                        .offset(x: 5, y: 3)
+                        .symbolRenderingMode(.palette)
+                        .font(.title.weight(.semibold))
+                        .foregroundStyle(.black, SaumPalette.normal)
+                        .frame(width: 26, height: 26)
+                        .background(Color(nsColor: .windowBackgroundColor), in: Circle())
                 }
             }
             .accessibilityHidden(true)

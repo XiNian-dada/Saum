@@ -8,12 +8,16 @@ struct SettingsHotkeyRow: View {
     @Binding var isOn: Bool
 
     var body: some View {
-        LabeledContent(state.t(action.titleKey)) {
+        LabeledContent {
             HStack(spacing: 8) {
                 SettingsHotkeyRecorderView(state: state, action: action)
                 Toggle(state.t(action.titleKey), isOn: $isOn)
                     .labelsHidden()
             }
+            .fixedSize(horizontal: true, vertical: false)
+        } label: {
+            Text(state.t(action.titleKey))
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -33,7 +37,7 @@ struct SettingsHotkeyRecorderView: View {
 
     var body: some View {
         let language = state.language
-        HStack(spacing: 5) {
+        HStack(spacing: 6) {
             if conflict {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(SaumPalette.warning)
@@ -57,20 +61,26 @@ struct SettingsHotkeyRecorderView: View {
                 state.prefs.customHotkeys?[action] = binding
                 sync()
             }
-            .frame(minWidth: 108, minHeight: 24)
-            if state.prefs.customHotkeys?[action] != nil {
-                Button {
-                    state.prefs.customHotkeys?.removeValue(forKey: action)
-                    invalid = false
-                    sync()
-                } label: {
-                    Image(systemName: "arrow.counterclockwise")
-                        .font(.caption.weight(.semibold))
+            // Keep the recorder and switch columns aligned when a shortcut is customized.
+            ZStack {
+                if state.prefs.customHotkeys?[action] != nil {
+                    Button {
+                        state.prefs.customHotkeys?.removeValue(forKey: action)
+                        invalid = false
+                        sync()
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.body.weight(.medium))
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .help(state.t("settings.hotkeys.reset"))
+                    .accessibilityLabel(state.t("settings.hotkeys.reset"))
+                    .accessibilityHint(state.t(action.titleKey))
                 }
-                .buttonStyle(.plain)
-                .help(L10n.string("settings.hotkeys.reset", language: language))
-                .accessibilityLabel(L10n.string("settings.hotkeys.reset", language: language))
             }
+            .frame(width: 24, height: 24)
         }
         .onChange(of: state.prefs.customHotkeys) { _, _ in sync() }
     }
@@ -83,6 +93,7 @@ struct SettingsHotkeyRecorderView: View {
 
 private struct ShortcutRecorderControl: NSViewRepresentable {
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorSchemeContrast) private var contrast
     let badge: String
     let prompt: String
     let accessibilityTitle: String
@@ -91,9 +102,9 @@ private struct ShortcutRecorderControl: NSViewRepresentable {
 
     func makeNSView(context: Context) -> ShortcutRecorderButton {
         let button = ShortcutRecorderButton()
+        button.setButtonType(.pushOnPushOff)
         button.bezelStyle = .rounded
         button.controlSize = .small
-        button.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
         button.setContentHuggingPriority(.required, for: .vertical)
         button.setContentCompressionResistancePriority(.required, for: .vertical)
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -103,17 +114,20 @@ private struct ShortcutRecorderControl: NSViewRepresentable {
     func updateNSView(_ button: ShortcutRecorderButton, context: Context) {
         button.isEnabled = isEnabled
         if !isEnabled { button.recording = false }
+        button.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: contrast == .increased ? .semibold : .medium)
         button.badge = badge
         button.prompt = prompt
         button.onBinding = onBinding
         button.onRecordingChanged = onRecordingChanged
         button.setAccessibilityLabel(accessibilityTitle)
-        if !button.recording { button.title = badge }
+        button.refreshPresentation()
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: ShortcutRecorderButton, context: Context) -> CGSize? {
-        let fitting = nsView.fittingSize
-        return CGSize(width: max(108, ceil(fitting.width) + 8), height: max(24, ceil(fitting.height)))
+        let font = nsView.font ?? NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        let promptWidth = (prompt as NSString).size(withAttributes: [.font: font]).width
+        let badgeWidth = (badge as NSString).size(withAttributes: [.font: font]).width
+        return CGSize(width: max(108, ceil(max(promptWidth, badgeWidth)) + 32), height: max(24, ceil(nsView.fittingSize.height)))
     }
 }
 
@@ -122,13 +136,21 @@ final class ShortcutRecorderButton: NSButton {
     var prompt = ""
     var recording = false {
         didSet {
-            if recording != oldValue { onRecordingChanged?(recording) }
+            guard recording != oldValue else { return }
+            refreshPresentation()
+            onRecordingChanged?(recording)
         }
     }
     var onBinding: ((CustomHotkeyBinding?) -> Void)?
     var onRecordingChanged: ((Bool) -> Void)?
 
-    override var acceptsFirstResponder: Bool { true }
+    override var acceptsFirstResponder: Bool { isEnabled }
+
+    func refreshPresentation() {
+        state = recording ? .on : .off
+        title = recording ? prompt : badge
+        setAccessibilityValue(title)
+    }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow == nil { recording = false }
@@ -143,16 +165,20 @@ final class ShortcutRecorderButton: NSButton {
         beginRecording()
     }
 
+    override func accessibilityPerformPress() -> Bool {
+        beginRecording()
+        return recording
+    }
+
     private func beginRecording() {
         guard isEnabled, window?.makeFirstResponder(self) == true else { return }
         recording = true
-        title = prompt
     }
 
     override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
         recording = false
-        title = badge
-        return super.resignFirstResponder()
+        return true
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -162,14 +188,30 @@ final class ShortcutRecorderButton: NSButton {
     }
 
     override func keyDown(with event: NSEvent) {
-        guard recording, !event.isARepeat else { return }
-        defer {
+        guard !event.isARepeat else { return }
+        let modifiersHeld = event.modifierFlags.intersection([.command, .option, .control])
+        if event.keyCode == 48, modifiersHeld.isEmpty {
             recording = false
-            title = badge
-            window?.makeFirstResponder(nil)
+            if event.modifierFlags.contains(.shift) {
+                window?.selectPreviousKeyView(self)
+            } else {
+                window?.selectNextKeyView(self)
+            }
+            return
         }
+        guard recording else {
+            if modifiersHeld.isEmpty, [36, 49, 76].contains(event.keyCode) {
+                beginRecording()
+            } else {
+                super.keyDown(with: event)
+            }
+            return
+        }
+        defer { recording = false }
         if event.keyCode == 53 { return }
-        if event.keyCode == 51 || event.keyCode == 117 {
+        if (event.keyCode == 51 || event.keyCode == 117),
+           modifiersHeld.isEmpty,
+           !event.modifierFlags.contains(.shift) {
             onBinding?(nil)
             return
         }

@@ -34,6 +34,7 @@ struct SettingsNotchToolsView: View {
             HStack(spacing: 6) {
                 ForEach(0..<4, id: \.self) { slot in
                     let selected = tools.indices.contains(slot) ? tools[slot] : nil
+                    let title = state.t(selected?.titleKey ?? "settings.notch.add_tool")
                     Menu {
                         ForEach(NotchRailTool.allCases, id: \.self) { tool in
                             Button {
@@ -50,6 +51,7 @@ struct SettingsNotchToolsView: View {
                             } label: {
                                 Label(state.t(tool.titleKey), systemImage: tool == selected ? "checkmark" : tool.symbol)
                             }
+                            .accessibilityAddTraits(tool == selected ? .isSelected : [])
                             .disabled(selected == nil && tools.contains(tool))
                         }
                         if tools.count == 4 {
@@ -57,12 +59,19 @@ struct SettingsNotchToolsView: View {
                             Button(state.t("settings.notch.unpin_tool")) { state.prefs.notchPinnedTools.remove(at: slot) }
                         }
                     } label: {
-                        Image(systemName: selected?.symbol ?? "plus").frame(width: 24, height: 20)
+                        Image(systemName: selected?.symbol ?? "plus")
+                            .font(.body.weight(selected == nil ? .semibold : .medium))
+                            .foregroundStyle(selected == nil ? Color.accentColor : Color.primary)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
                     }
+                    .menuStyle(.button)
                     .menuIndicator(.hidden)
+                    .buttonStyle(.bordered)
+                    .controlSize(.regular)
                     .fixedSize()
-                    .accessibilityLabel(state.t(selected?.titleKey ?? "settings.notch.add_tool"))
-                    .help(state.t(selected?.titleKey ?? "settings.notch.add_tool"))
+                    .accessibilityLabel(title)
+                    .help(title)
                 }
             }
         }

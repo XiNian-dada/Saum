@@ -24,61 +24,91 @@ struct CleaningModeOverlayView: View {
         colorSchemeContrast == .increased
     }
 
-    private var secondaryHintColor: Color {
-        isHighContrast ? NotchInk.secondary : NotchInk.tertiary
-    }
-
     var body: some View {
+        let card = RoundedRectangle(cornerRadius: SaumRadius.card, style: .continuous)
+        let title = text("cleaning.title")
+        let hint = text("cleaning.unlock_hint")
+        let emergency = text("cleaning.emergency_hint")
         ZStack {
+            // Keep both exit paths available to VoiceOver after the visual prompt fades.
             Color.black
-            VStack(spacing: 12) {
-                ZStack {
-                    Circle()
-                        .stroke(.white.opacity(isHighContrast ? 0.24 : 0.14), lineWidth: 2)
-                    Circle()
-                        .trim(from: 0, to: state.progress)
-                        .stroke(NotchInk.primary, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                    Image(systemName: state.isHolding ? "lock.open.fill" : "sparkles")
-                        .font(.title3)
-                        .foregroundStyle(NotchInk.primary)
-                }
-                .frame(width: 44, height: 44)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(text("cleaning.unlock_hint"))
-                .accessibilityValue("\(Int((state.progress * 100).rounded()))%")
-                Text(text("cleaning.title"))
-                    .font(.title3.weight(.semibold))
+                .accessibilityLabel(Text(verbatim: [title, hint, emergency].joined(separator: "\n")))
+                .accessibilityHidden(state.isVisible)
+            VStack(spacing: 16) {
+                UnlockPrompt(state: state, title: title, hint: hint)
+                Text(emergency)
+                    .font(.body.weight(.medium))
                     .foregroundStyle(NotchInk.primary)
-                Text(text("cleaning.unlock_hint"))
-                    .font(.callout)
-                    .foregroundStyle(NotchInk.secondary)
-                Text(text("cleaning.emergency_hint"))
-                    .font(.subheadline)
-                    .foregroundStyle(secondaryHintColor)
                 if state.lockLevel == .screenAndLocalLock {
                     Text(text("cleaning.local_detail"))
-                        .font(.subheadline)
-                        .foregroundStyle(secondaryHintColor)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .font(.callout)
+                        .foregroundStyle(isHighContrast ? NotchInk.primary : NotchInk.secondary)
                 }
             }
             .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(24)
-            .frame(maxWidth: 380)
-            .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: SaumRadius.card, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: SaumRadius.card, style: .continuous)
-                    .strokeBorder(
-                        Color.white.opacity(isHighContrast ? 0.36 : 0.10),
-                        lineWidth: isHighContrast ? 1.1 : 0.75
-                    )
-            )
+            .frame(maxWidth: 420)
+            .background(Color(white: 0.05), in: card)
+            .overlay {
+                card.strokeBorder(Color.white.opacity(isHighContrast ? 0.48 : 0.16), lineWidth: SaumStroke.regular)
+            }
+            .padding(.horizontal, 16)
+            .accessibilityHidden(!state.isVisible)
             .opacity(state.isVisible ? 1 : 0)
             .animation(SaumMotion.adaptive(SaumMotion.swiftEase, reduceMotion: reduceMotion), value: state.isVisible)
         }
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
+    }
+
+    // Keep timer-driven progress observations out of the card and its emergency instructions.
+    private struct UnlockPrompt: View {
+        let state: CleaningModeOverlayState
+        let title: String
+        let hint: String
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.colorSchemeContrast) private var contrast
+
+        var body: some View {
+            let progress = state.isHolding ? min(1, max(0, state.progress)) : 0
+            let percentage = (progress * 100).rounded(.down) / 100
+            let progressText = Text(percentage, format: .percent.precision(.fractionLength(0)))
+            let highContrast = contrast == .increased
+            let stroke = highContrast ? SaumStroke.ring : SaumStroke.glyph
+            VStack(spacing: 8) {
+                ZStack {
+                    Circle().stroke(Color.white.opacity(highContrast ? 0.44 : 0.36), lineWidth: stroke)
+                    if reduceMotion && state.isHolding {
+                        progressText
+                            .font(.callout.weight(.semibold))
+                            .monospacedDigit()
+                    } else {
+                        if progress > 0 {
+                            Circle()
+                                .trim(from: 0, to: progress)
+                                .stroke(style: StrokeStyle(lineWidth: stroke, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                        }
+                        // A hold can still be cancelled. Only the controller confirms unlock by dismissing the overlay.
+                        Image(systemName: "lock.fill")
+                            .font(.title3.weight(.medium))
+                    }
+                }
+                .frame(width: 48, height: 48)
+                .accessibilityHidden(true)
+                Text(title)
+                    .font(.title2.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Text(hint)
+                    .font(.body)
+                    .foregroundStyle(highContrast ? NotchInk.primary : NotchInk.secondary)
+                    .accessibilityLabel(Text(hint))
+                    .accessibilityValue(state.isHolding ? progressText : Text(verbatim: ""))
+            }
+            .foregroundStyle(NotchInk.primary)
+        }
     }
 
     private func text(_ key: String) -> String { L10n.string(key, language: state.language) }

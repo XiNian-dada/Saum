@@ -23,6 +23,7 @@ extension SettingsView {
                 }
                 .buttonStyle(.borderless)
                 .controlSize(.small)
+                .textCase(nil)
                 .help(state.t("settings.notch.preview_hint"))
                 .accessibilityLabel(state.f("settings.notch.preview_section_fmt", state.t(key)))
             } else if state.hasHardwareNotchScreen {
@@ -38,6 +39,7 @@ extension SettingsView {
                 .menuStyle(.borderlessButton)
                 .fixedSize()
                 .controlSize(.small)
+                .textCase(nil)
                 .help(state.t("settings.notch.preview_hint"))
                 .accessibilityLabel(state.f("settings.notch.preview_section_fmt", state.t(key)))
             }
@@ -54,7 +56,7 @@ extension SettingsView {
                         .foregroundStyle(.secondary)
                 } icon: {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(SaumPalette.warning)
+                        .foregroundStyle(contrast == .increased ? Color.primary : SaumPalette.warning)
                 }
             }
             if !state.hasHardwareNotchScreen {
@@ -94,9 +96,8 @@ extension SettingsView {
                 DisclosureGroup(state.t("scene.title"), isExpanded: $state.scenePreferencesExpanded) {
                     Toggle(state.t("scene.fullscreen"), isOn: $state.prefs.notchQuietFullScreen)
                     Toggle(state.t("scene.focus"), isOn: $state.prefs.notchQuietFocus)
-                    Toggle(state.t("scene.capture"), isOn: $state.prefs.notchPrivateDuringCapture)
+                    alignedSwitchRow(state.t("scene.capture"), subtitle: state.t("scene.hint"), isOn: $state.prefs.notchPrivateDuringCapture)
                         .disabled(!state.prefs.notchShowPrivacyIndicators)
-                    Text(state.t("scene.hint")).font(.caption).foregroundStyle(.secondary)
                     Toggle(state.t("scene.external"), isOn: $state.prefs.notchExternalFeedback)
                 }
                 .settingsAnchor("scene.title")
@@ -149,8 +150,9 @@ extension SettingsView {
                             Button {
                                 AirPodsShowcaseAssetResolver.openUserAssetsFolder()
                             } label: {
-                                Label(state.t("settings.notch.airpods_assets_folder"), systemImage: "folder")
+                                Label(state.t("notch.process_exit.open"), systemImage: "folder")
                             }
+                            .accessibilityLabel(state.t("settings.notch.airpods_assets_folder"))
                         }
                         .settingsAnchor("settings.notch.airpods_assets_folder")
                     }
@@ -206,7 +208,6 @@ extension SettingsView {
                         title: state.t("settings.notch.desktop_music"),
                         subtitle: state.t("settings.notch.desktop_music.help"),
                         granted: state.hasAccessibilityPermission,
-                        optional: true,
                         action: { state.onRequestAccessibilityPermission?() }
                     )
                     .settingsAnchor("settings.notch.desktop_music")
@@ -230,6 +231,7 @@ extension SettingsView {
                 }
             }
             .onDisappear { cancelWeatherCitySearch() }
+            .onChange(of: state.prefs.weatherLocationMode) { _, _ in cancelWeatherCitySearch() }
             .onChange(of: state.prefs.notchShowWeatherGreeting) { _, enabled in
                 if !enabled { cancelWeatherCitySearch() }
             }
@@ -304,6 +306,7 @@ extension SettingsView {
                             actionTitle: state.t(state.calendarAccessStatus == .denied ? "settings.shelf.perm.authorize" : "onboarding.permissions.calendar.connect"),
                             action: { state.onRequestCalendarAccess?() }
                         )
+                        .settingsAnchor("settings.notch.perm.calendar")
                     }
                     if state.prefs.notchShowFocusPrompts {
                         capabilityPermissionRow(
@@ -312,9 +315,9 @@ extension SettingsView {
                                 ? "settings.notch.perm.focus_granted"
                                 : "settings.notch.perm.focus_basic"),
                             granted: state.hasDetailedFocusAccess,
-                            optional: true,
                             action: { SystemActions.openFullDiskAccessSettings() }
                         )
+                        .settingsAnchor("settings.notch.perm.focus_detail")
                     }
                     if needsNotifAX {
                         capabilityPermissionRow(
@@ -325,10 +328,15 @@ extension SettingsView {
                             granted: state.hasAccessibilityPermission,
                             action: { state.onRequestAccessibilityPermission?() }
                         )
+                        .settingsAnchor("settings.notch.perm.notif_ax")
                         if state.hasAccessibilityPermission && !state.hasNotchNotificationAXSubscription {
-                            Text(state.t("settings.notch.perm.notif_ax_unavailable"))
-                                .font(.caption)
-                                .foregroundStyle(SaumPalette.warning)
+                            Label {
+                                Text(state.t("settings.notch.perm.notif_ax_unavailable"))
+                                    .font(.subheadline)
+                            } icon: {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(contrast == .increased ? Color.primary : SaumPalette.warning)
+                            }
                         }
                     }
                     if needsNotifDB {
@@ -340,6 +348,7 @@ extension SettingsView {
                             granted: state.hasNotchNotificationDBAccess,
                             action: { SystemActions.openFullDiskAccessSettings() }
                         )
+                        .settingsAnchor("settings.notch.perm.notif_db")
                     }
                 } header: {
                     HStack {
@@ -348,7 +357,9 @@ extension SettingsView {
                         Button(state.t("settings.notch.refresh_status")) {
                             state.onRefreshNotchStatus?()
                         }
-                        .buttonStyle(.link)
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
+                        .textCase(nil)
                         .help(state.t("settings.notch.refresh_status.help"))
                     }
                 }
@@ -425,27 +436,25 @@ extension SettingsView {
 
     @ViewBuilder
     private var weatherGreetingSettingsBlock: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            LabeledContent(state.t("settings.notch.weather.cadence")) {
-                Picker(
-                    state.t("settings.notch.weather.cadence"),
-                    selection: reduceMotion
-                        ? $state.prefs.weatherGreetingCadence
-                        : $state.prefs.weatherGreetingCadence.animation(SaumMotion.smooth)
-                ) {
-                    Text(state.t("settings.notch.weather.cadence.three_times")).tag(WeatherGreetingCadence.threeTimesDaily)
-                    Text(state.t("settings.notch.weather.cadence.hourly")).tag(WeatherGreetingCadence.hourly)
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .fixedSize()
+        LabeledContent {
+            Picker(
+                state.t("settings.notch.weather.cadence"),
+                selection: reduceMotion
+                    ? $state.prefs.weatherGreetingCadence
+                    : $state.prefs.weatherGreetingCadence.animation(SaumMotion.smooth)
+            ) {
+                Text(state.t("settings.notch.weather.cadence.three_times")).tag(WeatherGreetingCadence.threeTimesDaily)
+                Text(state.t("settings.notch.weather.cadence.hourly")).tag(WeatherGreetingCadence.hourly)
             }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .fixedSize()
+        } label: {
+            Text(state.t("settings.notch.weather.cadence"))
             Text(state.t(state.prefs.weatherGreetingCadence == .hourly
                 ? "settings.notch.weather.cadence.hint.hourly"
                 : "settings.notch.weather.cadence.hint.three_times"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+                .monospacedDigit()
         }
         .settingsAnchor("settings.notch.weather.cadence")
 
@@ -474,68 +483,69 @@ extension SettingsView {
 
         if state.prefs.weatherLocationMode == .manual {
             HStack(spacing: 8) {
-                Image(systemName: state.prefs.weatherManualCity == nil ? "mappin.slash" : "mappin.and.ellipse")
-                    .foregroundStyle(state.prefs.weatherManualCity == nil ? SaumPalette.warning : Color.accentColor)
-                Text(
-                    state.prefs.weatherManualCity.map { state.f("settings.notch.weather.current_city_fmt", $0.displayLabel) }
-                        ?? state.t("settings.notch.weather.city_unset")
-                )
-                .font(.subheadline)
-                .foregroundStyle(state.prefs.weatherManualCity == nil ? AnyShapeStyle(SaumPalette.warning) : AnyShapeStyle(.secondary))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                Spacer(minLength: 4)
-                if state.prefs.weatherManualCity != nil {
-                    Button(state.t("settings.notch.weather.test_now")) {
-                        state.onRefreshWeatherGreetingNow?()
-                    }
-                    .controlSize(.small)
-                    .disabled(!state.hasHardwareNotchScreen)
+                if let city = state.prefs.weatherManualCity {
+                    Label(state.f("settings.notch.weather.current_city_fmt", city.displayLabel), systemImage: "mappin.and.ellipse")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    refreshWeatherButton
+                } else {
+                    Label(state.t("settings.notch.weather.city_unset"), systemImage: "mappin.slash")
+                        .foregroundStyle(contrast == .increased ? Color.primary : Color.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
-            HStack(spacing: 6) {
-                TextField(state.t("settings.notch.weather.city_placeholder"), text: $weatherCityQuery)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { triggerWeatherCitySearch() }
+            HStack(spacing: 8) {
+                TextField(state.t("settings.notch.weather.city_placeholder"), text: Binding(
+                    get: { weatherCityQuery },
+                    set: { query in
+                        guard query != weatherCityQuery else { return }
+                        cancelWeatherCitySearch()
+                        weatherCityQuery = query
+                    }
+                ))
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { triggerWeatherCitySearch() }
 
                 Button(state.t("settings.notch.weather.search")) {
                     triggerWeatherCitySearch()
                 }
                 .disabled(weatherCityQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSearchingWeatherCity)
             }
+            .settingsAnchor("settings.notch.weather.mode.manual")
 
             if isSearchingWeatherCity {
                 HStack(spacing: 6) {
-                    ProgressView()
-                        .controlSize(.mini)
+                    if !reduceMotion { ProgressView().controlSize(.small).accessibilityHidden(true) }
                     Text(state.t("settings.notch.weather.searching"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.subheadline)
+                        .foregroundStyle(contrast == .increased ? Color.primary : Color.secondary)
                 }
             } else if !weatherCityResults.isEmpty {
-                VStack(spacing: 4) {
+                VStack(spacing: 2) {
                     ForEach(weatherCityResults) { city in
-                        let selected = state.prefs.weatherManualCity == city
+                        let selected = state.prefs.weatherManualCity?.id == city.id
                         Button {
                             state.prefs.weatherManualCity = city
                             weatherCityResults = []
                             weatherCityQuery = ""
                             weatherSearchNoResults = false
                         } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: selected ? "checkmark.circle.fill" : "mappin.circle")
-                                    .foregroundStyle(selected ? Color.accentColor : .secondary)
-                                    .accessibilityHidden(true)
+                            HStack(spacing: 8) {
                                 Text(city.displayLabel)
-                                    .font(.subheadline.weight(selected ? .semibold : .regular))
                                     .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 4)
+                                if selected {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(contrast == .increased ? Color.primary : Color.accentColor)
+                                        .accessibilityHidden(true)
+                                }
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
+                            .frame(minHeight: 28)
                             .interactiveRow()
                         }
                         .buttonStyle(.plain)
@@ -545,8 +555,8 @@ extension SettingsView {
                 }
             } else if weatherSearchNoResults {
                 Text(state.t("settings.notch.weather.no_results"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.subheadline)
+                    .foregroundStyle(contrast == .increased ? Color.primary : Color.secondary)
             }
         } else {
             capabilityPermissionRow(
@@ -562,41 +572,46 @@ extension SettingsView {
                 actionTitle: state.t(state.weatherLocationAccessStatus == .denied ? "settings.shelf.perm.authorize" : "onboarding.permissions.location.use"),
                 action: { state.onRequestWeatherLocationAccess?() }
             )
+            .settingsAnchor("settings.notch.weather.perm.title")
 
             if state.weatherLocationAccessStatus == .authorized {
                 HStack(spacing: 6) {
                     if let city = state.weatherDetectedCityName, !city.isEmpty {
                         Label(state.f("settings.notch.weather.auto_city_fmt", city), systemImage: "location.fill")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 4)
-                    Button(state.t("settings.notch.weather.test_now")) {
-                        state.onRefreshWeatherGreetingNow?()
-                    }
-                    .controlSize(.small)
-                    .disabled(!state.hasHardwareNotchScreen)
+                    refreshWeatherButton
                 }
             }
         }
+    }
+
+    private var refreshWeatherButton: some View {
+        Button(state.t("settings.notch.weather.test_now")) { state.onRefreshWeatherGreetingNow?() }
+            .controlSize(.small)
+            .fixedSize()
+            .disabled(!state.hasHardwareNotchScreen)
+            .help(state.t(state.hasHardwareNotchScreen ? "settings.notch.weather.test_now" : "settings.notch.no_hardware_notch"))
     }
 
     private func cancelWeatherCitySearch() {
         weatherSearchTask?.cancel()
         weatherSearchTask = nil
         isSearchingWeatherCity = false
+        weatherCityResults = []
+        weatherSearchNoResults = false
     }
 
     private func triggerWeatherCitySearch() {
         let query = weatherCityQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return }
-        weatherSearchTask?.cancel()
+        guard !query.isEmpty, !isSearchingWeatherCity else { return }
         isSearchingWeatherCity = true
         weatherSearchNoResults = false
         weatherSearchTask = Task {
             let results = await state.onSearchWeatherCities?(query) ?? []
             guard !Task.isCancelled else { return }
+            weatherSearchTask = nil
             isSearchingWeatherCity = false
             weatherCityResults = results
             weatherSearchNoResults = results.isEmpty
@@ -611,7 +626,7 @@ extension SettingsView {
                 ForEach(0..<3, id: \.self) { index in
                     let current = presets[index]
                     let options = Array(Set(baseOptions + [current])).sorted()
-                    Picker("", selection: Binding(
+                    Picker(state.f("settings.notch.timer_preset_fmt", index + 1), selection: Binding(
                         get: { presets[index] },
                         set: { newValue in
                             var updated = UserPreferences.sanitizedFocusTimerPresets(state.prefs.focusTimerPresetsMinutes)
@@ -625,22 +640,23 @@ extension SettingsView {
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
-                    .accessibilityLabel(state.f("settings.notch.timer_preset_fmt", index + 1))
+                    .monospacedDigit()
                     .controlSize(.small)
                     .fixedSize()
                 }
 
-                if presets != UserPreferences.defaultFocusTimerPresetsMinutes {
-                    Button {
-                        state.prefs.focusTimerPresetsMinutes = UserPreferences.defaultFocusTimerPresetsMinutes
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.caption.weight(.semibold))
-                    }
-                    .buttonStyle(.borderless)
-                    .help(state.t("settings.notch.timer_presets.reset"))
-                    .accessibilityLabel(state.t("settings.notch.timer_presets.reset"))
+                Button {
+                    state.prefs.focusTimerPresetsMinutes = UserPreferences.defaultFocusTimerPresetsMinutes
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.subheadline.weight(.medium))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.borderless)
+                .disabled(presets == UserPreferences.defaultFocusTimerPresetsMinutes)
+                .help(state.t("settings.notch.timer_presets.reset"))
+                .accessibilityLabel(state.t("settings.notch.timer_presets.reset"))
             }
         } label: {
             Text(state.t("settings.notch.timer_presets"))
@@ -695,9 +711,8 @@ private struct SettingsNotchPreviewRowView: View, @MainActor Equatable {
             Text(categoryTitle)
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(minWidth: 108, maxWidth: 132, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: 116, alignment: .leading)
                 .help(categoryTitle)
                 .padding(.top, 3)
 
@@ -723,7 +738,7 @@ private struct SettingsNotchPreviewRowView: View, @MainActor Equatable {
         .accessibilityIdentifier("notchPreview.\(item.effect.rawValue)")
 
         if let helpText = item.helpText {
-            button.help(helpText).accessibilityLabel(helpText)
+            button.help(helpText).accessibilityHint(helpText)
         } else {
             button
         }

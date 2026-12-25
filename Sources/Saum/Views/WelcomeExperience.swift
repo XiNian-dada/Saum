@@ -17,6 +17,14 @@ struct WelcomeExperienceView: View {
     @Bindable var state: AppState
     @Bindable var model: OnboardingModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private static let panelWidth: CGFloat = 544
+    private static let previewHeight: CGFloat = 48
+
+    private var detailColor: Color {
+        Color.primary.opacity(contrast == .increased ? 1 : 0.76)
+    }
 
     var body: some View {
         VStack(spacing: 18) {
@@ -30,69 +38,89 @@ struct WelcomeExperienceView: View {
             .controlSize(.large)
             .frame(width: 412)
 
-            Group {
-                switch model.experience {
-                case .monitor: monitor
-                case .island: island
-                case .tools: shortcuts
-                }
+            ZStack {
+                selectedExperience
+                    .id(model.experience)
+                    .transition(.opacity)
             }
-            .frame(width: 544, height: 228)
-            .transition(.opacity)
-            .animation(reduceMotion ? nil : SaumMotion.smooth, value: model.experience)
+            .frame(width: Self.panelWidth, height: 228)
+            .animation(SaumMotion.adaptive(SaumMotion.quickFade, reduceMotion: reduceMotion), value: model.experience)
         }
         .toggleStyle(.switch)
         .controlSize(.small)
         .onChange(of: state.prefs.notchIslandEnabled) { _, _ in model.refreshStatus(state) }
+        .onChange(of: state.hasHardwareNotchScreen) { _, _ in model.refreshStatus(state) }
+    }
+
+    @ViewBuilder private var selectedExperience: some View {
+        switch model.experience {
+        case .monitor: monitor
+        case .island: island
+        case .tools: shortcuts
+        }
     }
 
     private var monitor: some View {
-        VStack(spacing: 19) {
-            VStack(spacing: 12) {
+        VStack(spacing: 20) {
+            VStack(spacing: 10) {
                 Text(state.t("welcome.current")).font(.headline)
                 if let image = model.statusImage {
-                    ScrollView(.horizontal) {
-                        WelcomeStatusButton(image: image, label: state.t("welcome.open")) { model.openPanel?() }
-                            .frame(width: max(44, image.size.width + 24), height: max(36, image.size.height + 12))
-                            .background(.background, in: RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous).strokeBorder(.primary.opacity(0.14), lineWidth: 1))
-                            .environment(\.colorScheme, model.statusIsDark ? .dark : .light)
-                            .frame(minWidth: 544)
-                    }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .fixedSize(horizontal: false, vertical: true)
+                    menuBarPreview(image)
                     note("welcome.open")
                 } else {
-                    Text(state.t("welcome.wait")).foregroundStyle(.secondary)
+                    Image(systemName: "menubar.rectangle")
+                        .font(.title)
+                        .foregroundStyle(detailColor)
+                        .frame(height: Self.previewHeight)
+                        .accessibilityHidden(true)
+                    note("welcome.wait")
                 }
             }
             SurfaceCard(padding: 16) {
-                HStack {
-                    if state.prefs.menuBarDotOnly {
-                        switchRow("settings.menubar.dot_only", isOn: $state.prefs.menuBarDotOnly)
-                    } else {
+                if state.prefs.menuBarDotOnly {
+                    switchRow("settings.menubar.dot_only", isOn: $state.prefs.menuBarDotOnly)
+                } else {
+                    HStack(spacing: 16) {
                         Toggle(state.t("settings.menubar.cpu"), isOn: $state.prefs.showMenuBarCPU)
-                        Spacer()
+                            .frame(maxWidth: .infinity)
                         Toggle(state.t("settings.menubar.memory"), isOn: $state.prefs.showMenuBarMemory)
-                        Spacer()
+                            .frame(maxWidth: .infinity)
                         Toggle(state.t("settings.menubar.network"), isOn: $state.prefs.showMenuBarNetwork)
+                            .frame(maxWidth: .infinity)
                     }
                 }
             }
         }
     }
 
+    private func menuBarPreview(_ image: NSImage) -> some View {
+        let tile = RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
+        let highContrast = contrast == .increased
+        return ScrollView(.horizontal) {
+            WelcomeStatusButton(image: image, label: state.t("notch.action.open_saum")) { model.openPanel?() }
+                .frame(width: max(44, image.size.width + 24), height: max(36, image.size.height + 12))
+                .background(Color(nsColor: .controlBackgroundColor), in: tile)
+                .overlay {
+                    tile.strokeBorder(Color.primary.opacity(highContrast ? 0.55 : 0.18), lineWidth: 1)
+                }
+                .environment(\.colorScheme, model.statusIsDark ? .dark : .light)
+                .padding(.horizontal, 4)
+                .frame(minWidth: Self.panelWidth, minHeight: Self.previewHeight)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
     @ViewBuilder private var island: some View {
         if state.hasHardwareNotchScreen {
-            VStack(spacing: 19) {
-                VStack(spacing: 12) {
+            VStack(spacing: 20) {
+                VStack(spacing: 10) {
                     Text(state.t("welcome.island.try")).font(.headline)
-                    HStack(spacing: 10) {
-                        sample(.nowPlaying, icon: "music.note")
-                        sample(.airPodsConnect, icon: "airpodspro")
-                        sample(.downloadComplete, icon: "arrow.down.circle")
+                    ViewThatFits(in: .horizontal) {
+                        previewButtons.controlSize(.large)
+                        previewButtons.controlSize(.regular)
                     }
-                    .controlSize(.large)
+                    .frame(minHeight: Self.previewHeight)
                     note("welcome.preview")
                 }
                 SurfaceCard(padding: 16) {
@@ -101,7 +129,17 @@ struct WelcomeExperienceView: View {
             }
         } else {
             note("settings.notch.no_hardware_notch")
+                .frame(maxWidth: 460)
         }
+    }
+
+    private var previewButtons: some View {
+        HStack(spacing: 10) {
+            sample(.nowPlaying, icon: "music.note")
+            sample(.airPodsConnect, icon: "airpodspro")
+            sample(.downloadComplete, icon: "arrow.down.circle")
+        }
+        .fixedSize()
     }
 
     private func sample(_ effect: NotchPreviewEffect, icon: String) -> some View {
@@ -113,7 +151,7 @@ struct WelcomeExperienceView: View {
     private var shortcuts: some View {
         VStack(spacing: 10) {
             SurfaceCard(padding: 16) {
-                VStack(spacing: 10) {
+                VStack(spacing: 8) {
                     switchRow("settings.hotkeys.enable", isOn: $state.prefs.globalHotkeysEnabled)
                         .font(.headline)
                     Divider()
@@ -123,11 +161,12 @@ struct WelcomeExperienceView: View {
                         SettingsHotkeyRow(state: state, action: .toggleClipboardHistory, isOn: $state.prefs.hotkeyToggleClipboard)
                     }
                     .labeledContentStyle(WelcomeRowStyle())
-                    .foregroundStyle(state.prefs.globalHotkeysEnabled ? .primary : .secondary)
+                    .foregroundStyle(state.prefs.globalHotkeysEnabled ? Color.primary : detailColor)
                     .disabled(!state.prefs.globalHotkeysEnabled)
                 }
             }
             note("welcome.tools.note")
+                .frame(maxWidth: 352, minHeight: 30)
         }
     }
 
@@ -140,10 +179,12 @@ struct WelcomeExperienceView: View {
 
     private struct WelcomeRowStyle: LabeledContentStyle {
         func makeBody(configuration: Configuration) -> some View {
-            HStack {
+            HStack(spacing: 0) {
                 configuration.label
-                Spacer()
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 12)
                 configuration.content
+                    .fixedSize(horizontal: true, vertical: false)
             }
         }
     }
@@ -151,7 +192,7 @@ struct WelcomeExperienceView: View {
     private func note(_ key: String) -> some View {
         Text(state.t(key))
             .font(.callout)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(detailColor)
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -167,6 +208,7 @@ private struct WelcomeStatusButton: NSViewRepresentable {
         let button = NSButton(image: image, target: context.coordinator, action: #selector(Coordinator.openPanel))
         button.identifier = NSUserInterfaceItemIdentifier("SaumWelcomeStatus")
         button.isBordered = false
+        button.imagePosition = .imageOnly
         button.imageScaling = .scaleNone
         return button
     }
