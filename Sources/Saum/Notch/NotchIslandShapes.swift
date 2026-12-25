@@ -14,7 +14,7 @@ final class NotchGesturePanel: NSPanel {
     var canRubberBandProvider: (() -> Bool)?
     var onRubberBandChange: ((CGFloat, Bool) -> Void)?
     var onDirectNotchClick: (() -> Void)?
-    var onRightClickDismiss: (() -> Void)?
+    var onRightClickDismiss: (() -> Bool)?
     var onLocalEscape: (() -> Void)?
 
     var onKeyboardFocusLost: (() -> Void)?
@@ -25,6 +25,11 @@ final class NotchGesturePanel: NSPanel {
     private var rubberBandAccumulatedPull: CGFloat = 0
 
     override var canBecomeKey: Bool { allowsKeyboardFocus }
+
+    override func becomeKey() {
+        super.becomeKey()
+        escapeHotkey.resumeIfSuspended()
+    }
 
     override func resignKey() {
         super.resignKey()
@@ -55,12 +60,13 @@ final class NotchGesturePanel: NSPanel {
     }
 
     override func mouseDown(with event: NSEvent) {
+        escapeHotkey.resumeIfSuspended()
         onDirectNotchClick?()
         super.mouseDown(with: event)
     }
 
     override func rightMouseDown(with event: NSEvent) {
-        onRightClickDismiss?()
+        if onRightClickDismiss?() == true { return }
         super.rightMouseDown(with: event)
     }
 
@@ -386,51 +392,6 @@ struct SaumSeamBar: View, Animatable {
     }
 }
 
-// MARK: - Unified Diagonal Specular Sheen
-
-/// Strictly container-clipped single-shot diagonal specular sheen aligned with Saum's signature edge angle.
-struct SaumSpecularSheen: View, Animatable {
-    var progress: CGFloat
-    var peakOpacity: Double = SaumEdgeLight.cardSheenOpacity
-    var bandWidthFraction: CGFloat = 0.36
-    var minBandWidth: CGFloat = 12
-    var maxBandWidth: CGFloat = 140
-
-    nonisolated var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    var body: some View {
-        let p = min(max(progress, 0), 1)
-        if p <= 0.001 || p >= 0.999 {
-            Color.clear
-                .allowsHitTesting(false)
-        } else {
-            let alpha = sin(Double(p) * .pi) * peakOpacity
-            GeometryReader { geo in
-                let w = geo.size.width
-                let bandW = min(maxBandWidth, max(minBandWidth, w * bandWidthFraction))
-                LinearGradient(
-                    colors: [
-                        .clear,
-                        Color.white.opacity(alpha * 0.45),
-                        Color.white.opacity(alpha),
-                        Color.white.opacity(alpha * 0.45),
-                        .clear
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                .frame(width: bandW)
-                .rotationEffect(.degrees(SaumEdgeLight.sheenAngleDegrees))
-                .offset(x: -bandW + (w + bandW * 2) * p)
-            }
-            .allowsHitTesting(false)
-        }
-    }
-}
-
 // MARK: - Shared Notch Control Surfaces
 
 extension View {
@@ -454,10 +415,10 @@ extension View {
 
 struct NotchCircleIconButton: View {
     let systemName: String
-    var fontSize: CGFloat = 10.5
+    var fontSize: CGFloat = 11
     var fontWeight: Font.Weight = .medium
     var hitSize: CGFloat? = nil
-    var pressScale: CGFloat = 0.93
+    var pressScale: CGFloat = 0.94
     var helpText: String
     var accessibilityText: String?
     let action: () -> Void

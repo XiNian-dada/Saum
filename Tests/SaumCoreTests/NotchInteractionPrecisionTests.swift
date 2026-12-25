@@ -78,4 +78,120 @@ final class NotchInteractionPrecisionTests: XCTestCase {
         approach.record(CGPoint(x: 175, y: 315), toward: card, at: 0.28)
         XCTAssertFalse(approach.shouldWait(at: 0.29))
     }
+
+    func testEscapeHotkeySuspendsWithWorkspaceObserverAliveAndResumesOnOwnAppOrClick() {
+        var state = NotchEscapeHotkeyState()
+        XCTAssertFalse(state.shouldRegisterHotkey)
+        XCTAssertFalse(state.shouldObserveWorkspace)
+
+        // Activating another app while inactive must not poison a subsequent session.
+        state.applicationDidActivate(isOwnApplication: false)
+        XCTAssertFalse(state.isSuspended)
+
+        state.sync(active: true, pointerInside: true)
+        XCTAssertTrue(state.shouldRegisterHotkey)
+        XCTAssertTrue(state.shouldObserveWorkspace)
+        XCTAssertFalse(state.isSuspended)
+
+        // Another app becomes frontmost -> hotkey unregisters, workspace observer stays alive.
+        state.applicationDidActivate(isOwnApplication: false)
+        XCTAssertTrue(state.isSuspended)
+        XCTAssertFalse(state.shouldRegisterHotkey)
+        XCTAssertTrue(state.shouldObserveWorkspace)
+
+        // Re-syncing while pointer stays inside preserves suspension.
+        state.sync(active: true, pointerInside: true)
+        XCTAssertTrue(state.isSuspended)
+        XCTAssertFalse(state.shouldRegisterHotkey)
+        XCTAssertTrue(state.shouldObserveWorkspace)
+
+        // Reactivating Saum resumes Esc immediately.
+        state.applicationDidActivate(isOwnApplication: true)
+        XCTAssertFalse(state.isSuspended)
+        XCTAssertTrue(state.shouldRegisterHotkey)
+        XCTAssertTrue(state.shouldObserveWorkspace)
+
+        // Direct panel click / key focus also resumes from suspension.
+        state.applicationDidActivate(isOwnApplication: false)
+        XCTAssertFalse(state.shouldRegisterHotkey)
+        state.resumeIfSuspended()
+        XCTAssertFalse(state.isSuspended)
+        XCTAssertTrue(state.shouldRegisterHotkey)
+
+        // Pointer exit clears suspension and stops observing workspace.
+        state.applicationDidActivate(isOwnApplication: false)
+        state.sync(active: true, pointerInside: false)
+        XCTAssertFalse(state.isSuspended)
+        XCTAssertFalse(state.shouldRegisterHotkey)
+        XCTAssertFalse(state.shouldObserveWorkspace)
+
+        // Re-entering registers cleanly again.
+        state.sync(active: true, pointerInside: true)
+        XCTAssertTrue(state.shouldRegisterHotkey)
+
+        // Deactivating eligibility or calling reset clears everything.
+        state.applicationDidActivate(isOwnApplication: false)
+        state.sync(active: false, pointerInside: true)
+        XCTAssertFalse(state.isSuspended)
+        XCTAssertFalse(state.shouldRegisterHotkey)
+        XCTAssertFalse(state.shouldObserveWorkspace)
+
+        state.sync(active: true, pointerInside: true)
+        state.applicationDidActivate(isOwnApplication: false)
+        state.reset()
+        XCTAssertEqual(state, NotchEscapeHotkeyState())
+    }
+
+    func testRightClickDismissPolicyCoversAllSixteenPhasesAndGuards() {
+        XCTAssertEqual(NotchRightClickPhase.allCases.count, 16)
+
+        XCTAssertEqual(NotchRightClickDismissAction.resolve(phase: .collapsed), .ignore)
+        for simplePhase in [
+            NotchRightClickPhase.hoverPeek, .focusHUD, .volumeHUD,
+            .usbConnection, .audioConnection, .weatherGreeting, .systemEvent
+        ] {
+            XCTAssertEqual(NotchRightClickDismissAction.resolve(phase: simplePhase), .collapse)
+        }
+        XCTAssertEqual(NotchRightClickDismissAction.resolve(phase: .schedulePeek), .dismissSchedulePeek)
+        XCTAssertEqual(NotchRightClickDismissAction.resolve(phase: .notificationStack), .dismissAllNotifications)
+        XCTAssertEqual(NotchRightClickDismissAction.resolve(phase: .airPodsShowcase), .dismissAirPodsShowcase)
+
+        XCTAssertEqual(NotchRightClickDismissAction.resolve(phase: .downloadProgress), .collapse)
+        XCTAssertEqual(
+            NotchRightClickDismissAction.resolve(
+                phase: .downloadProgress,
+                context: NotchRightClickDismissContext(isDownloadInteractionActive: true)
+            ),
+            .ignore
+        )
+
+        for audioGuardedPhase in [NotchRightClickPhase.expanded, .nowPlaying] {
+            XCTAssertEqual(NotchRightClickDismissAction.resolve(phase: audioGuardedPhase), .collapse)
+            XCTAssertEqual(
+                NotchRightClickDismissAction.resolve(
+                    phase: audioGuardedPhase,
+                    context: NotchRightClickDismissContext(isAudioOutputMenuPresented: true)
+                ),
+                .ignore
+            )
+        }
+
+        XCTAssertEqual(NotchRightClickDismissAction.resolve(phase: .dropShelf), .collapse)
+        XCTAssertEqual(
+            NotchRightClickDismissAction.resolve(
+                phase: .dropShelf,
+                context: NotchRightClickDismissContext(isDropShelfPreviewing: true)
+            ),
+            .dismissDropShelfPreview
+        )
+
+        XCTAssertEqual(NotchRightClickDismissAction.resolve(phase: .mirror), .collapse)
+        XCTAssertEqual(
+            NotchRightClickDismissAction.resolve(
+                phase: .mirror,
+                context: NotchRightClickDismissContext(isMirrorRequestingPermission: true)
+            ),
+            .ignore
+        )
+    }
 }

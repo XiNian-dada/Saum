@@ -365,11 +365,14 @@ extension NotchIslandController {
         )
     }
 
-    func dismissAirPodsShowcase() {
+    func dismissAirPodsShowcase(userInitiated: Bool = false) {
         guard model.phase == .airPodsShowcase else { return }
         pendingAirPodsHandoffNotice = nil
         airPodsMorphStartedAt = nil
-        collapse()
+        collapse(userInitiated: userInitiated)
+        if userInitiated {
+            airPodsProximityMonitor.dismissManually()
+        }
     }
 
     func connectAirPodsFromShowcase() {

@@ -4,7 +4,7 @@ import SaumCore
 // MARK: - Refined Vector Over-Ear Headsets (AirPods Max & Beats Over-Ear)
 
 /// Architecture: selects a model-specific Canvas drawing while animating a shared front-facing 54 × 28 point glyph.
-/// Invariant: local normalized paths keep their physical scale. Sweep sheen is source-atop clipped to the glyph.
+/// Invariant: local normalized paths keep their physical scale.
 /// Troubleshooting: if the band or cups jump, check fixed frame order and model selection before changing path coordinates.
 /// Pure SwiftUI vector over-ear headphones in Saum's crisp luminous peripheral language (no charging case).
 /// - AirPods Max: open knit-mesh canopy headband + brushed aluminum earcups + Digital Crown nub.
@@ -19,42 +19,23 @@ struct OverEarHeadphoneGlyph: View, Animatable {
 
     var body: some View {
         let unit = min(max(progress, 0), 1)
-        let sweepPulse = sin(unit * .pi)
         let isMax = model == .airPodsMax
         let yawDegrees: Double = (isMax ? -22.0 : 20.0) * (1.0 - unit)
         let settleY: CGFloat = -2.2 * (1.0 - unit)
         let scale: CGFloat = 0.94 + 0.06 * unit
 
-        ZStack {
-            // Subtle studio halo pulse on magnetic arrival.
-            if sweepPulse > 0.03 {
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [Color.white.opacity(0.18 * sweepPulse), .clear],
-                            center: .center,
-                            startRadius: 2,
-                            endRadius: 15
-                        )
-                    )
-                    .frame(width: 30, height: 26)
-            }
-
-            OverEarHeadphoneCanvas(model: model, sweepPulse: sweepPulse, progress: unit)
-                .frame(width: 28, height: 26)
-                .rotation3DEffect(.degrees(yawDegrees), axis: (x: 0, y: 1, z: 0), perspective: 0.45)
-                .offset(y: settleY)
-        }
-        .frame(width: 54, height: 28)
-        .scaleEffect(scale)
-        .opacity(0.76 + 0.24 * unit)
+        OverEarHeadphoneCanvas(model: model)
+            .frame(width: 28, height: 26)
+            .rotation3DEffect(.degrees(yawDegrees), axis: (x: 0, y: 1, z: 0), perspective: 0.45)
+            .offset(y: settleY)
+            .frame(width: 54, height: 28)
+            .scaleEffect(scale)
+            .opacity(0.76 + 0.24 * unit)
     }
 }
 
 private struct OverEarHeadphoneCanvas: View {
     let model: AirPodsModel
-    let sweepPulse: CGFloat
-    let progress: CGFloat
 
     var body: some View {
         Canvas { ctx, size in
@@ -68,24 +49,6 @@ private struct OverEarHeadphoneCanvas: View {
             default:
                 drawBeatsOverEar(in: ctx, size: size)
             }
-
-            guard sweepPulse > 0.03 else { return }
-            var sheenContext = ctx
-            sheenContext.blendMode = .sourceAtop
-            sheenContext.translateBy(
-                x: size.width * 0.5 - 16 + 32 * progress,
-                y: size.height * 0.5
-            )
-            sheenContext.rotate(by: .degrees(20))
-            let sheenRect = CGRect(x: -4, y: -15, width: 8, height: 30)
-            sheenContext.fill(
-                Path(sheenRect),
-                with: .linearGradient(
-                    Gradient(colors: [.clear, Color.white.opacity(0.45 * sweepPulse), .clear]),
-                    startPoint: CGPoint(x: sheenRect.minX, y: 0),
-                    endPoint: CGPoint(x: sheenRect.maxX, y: 0)
-                )
-            )
         }
     }
 

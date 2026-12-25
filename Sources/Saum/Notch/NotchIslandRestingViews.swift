@@ -177,9 +177,13 @@ extension NotchIslandSurfaceView {
                         .accessibilityLabel(statusTip)
                         .transition(restingBadgeTransition(reduceMotion: reduceMotion))
                     } else if model.showsDownloadWings, let item = model.activeDownload {
-                        NotchDownloadWingView(item: item, showsValue: false)
-                            .padding(.leading, leftOuterInset)
-                            .onTapGesture { actions.send(.openDownload) }
+                        NotchDownloadWingView(
+                            item: item,
+                            showsValue: false,
+                            language: appState.language,
+                            onOpen: actions.handler(.openDownload)
+                        )
+                        .padding(.leading, leftOuterInset)
                     } else if model.showsNowPlayingArtworkOnLeftEar, let track = model.nowPlayingTrack {
                         Color.clear
                             .frame(width: artSize, height: artSize)
@@ -233,7 +237,6 @@ extension NotchIslandSurfaceView {
                                 Circle()
                                     .fill(color)
                                     .frame(width: dotDiameter, height: dotDiameter)
-                                    .shadow(color: color.opacity(0.65), radius: 3, x: 0, y: 0)
                             }
                         }
                         .scaleEffect(badgeHoverScale)
@@ -272,11 +275,15 @@ extension NotchIslandSurfaceView {
                         )
                     } else if model.showsDownloadWings, let item = model.activeDownload {
                         let maxValueWidth = max(16, renderedWingWidth - rightOuterInset - 2)
-                        NotchDownloadWingView(item: item, showsValue: true)
-                            .minimumScaleFactor(0.75)
-                            .frame(maxWidth: maxValueWidth, alignment: .trailing)
-                            .padding(.trailing, rightOuterInset)
-                            .onTapGesture { actions.send(.openDownload) }
+                        NotchDownloadWingView(
+                            item: item,
+                            showsValue: true,
+                            language: appState.language,
+                            onOpen: actions.handler(.openDownload)
+                        )
+                        .minimumScaleFactor(0.75)
+                        .frame(maxWidth: maxValueWidth, alignment: .trailing)
+                        .padding(.trailing, rightOuterInset)
                     } else if model.showsNowPlayingSpectrumOnRightEar {
                         let track = model.nowPlayingTrack
                         let playing = track?.isPlaying == true
@@ -367,7 +374,7 @@ extension NotchIslandSurfaceView {
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
                     NotchHoverHandlePill(reduceMotion: reduceMotion)
-                        .padding(.bottom, 4.5)
+                        .padding(.bottom, 4)
                 }
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)).combined(with: .offset(y: -3)))
             }
@@ -463,7 +470,6 @@ struct NotchCollapsedCountdownHintView: View {
             Circle()
                 .fill(accentColor.opacity(hint.isContinuous ? 0.95 : 0.80))
                 .frame(width: 5.0, height: 5.0)
-                .shadow(color: hint.isContinuous ? accentColor.opacity(0.55) : .clear, radius: 2.5)
 
             if !titleText.isEmpty {
                 Text(verbatim: titleText)

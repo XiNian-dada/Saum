@@ -35,8 +35,10 @@ extension NotchIslandController {
         if presented {
             hoverLeaveTask?.cancel()
             hoverLeaveTask = nil
+            syncPanelMousePassThrough()
         } else {
             evaluatePointerLocation()
+            syncPanelMousePassThrough()
         }
     }
 

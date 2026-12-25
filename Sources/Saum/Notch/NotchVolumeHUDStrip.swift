@@ -84,7 +84,6 @@ struct NotchVolumeHUDStrip: View {
 
     var body: some View {
         let isMuted = state.kind == .volume && state.boundary == .minimum
-        let isWarmSun = state.kind == .displayBrightness
         let topBandHeight: CGFloat = hasHardwareNotch
             ? (totalHeight == 38 ? 32 : max(32, totalHeight - 4))
             : totalHeight
@@ -116,7 +115,7 @@ struct NotchVolumeHUDStrip: View {
 
             Text(verbatim: titleText)
                 .font(NotchType.calloutTitle(for: language))
-                .foregroundStyle(isMuted ? .white.opacity(0.66) : .white.opacity(0.94))
+                .foregroundStyle(isMuted ? NotchInk.tertiary : NotchInk.primary)
                 .lineLimit(1)
                 .contentTransition(.identity)
                 .animation(nil, value: state.kind)
@@ -129,13 +128,11 @@ struct NotchVolumeHUDStrip: View {
             LiquidHUDProgressBar(
                 progress: CGFloat(state.effectiveLevel),
                 thicknessBoost: reduceMotion ? 0 : barThicknessBoost,
-                muteFactor: isMuted ? 1 : 0,
-                warmFactor: isWarmSun ? 1 : 0
+                muteFactor: isMuted ? 1 : 0
             )
             .frame(height: 8)
-            .animation(reduceMotion ? nil : .spring(duration: 0.20, bounce: 0.06), value: state.effectiveLevel)
+            .animation(reduceMotion ? nil : SaumMotion.Notch.hud, value: state.effectiveLevel)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isMuted)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isWarmSun)
             .scaleEffect(
                 x: reduceMotion ? 1.0 : rubberStretch,
                 y: reduceMotion ? 1.0 : (1.0 - (rubberStretch - 1.0) * 0.48),
@@ -144,7 +141,7 @@ struct NotchVolumeHUDStrip: View {
 
             Text(verbatim: "\(state.percent)%")
                 .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
-                .foregroundStyle(isMuted ? .white.opacity(0.56) : .white.opacity(0.84))
+                .foregroundStyle(isMuted ? NotchInk.tertiary : NotchInk.secondary)
                 .contentTransition(.identity)
                 .animation(nil, value: state.percent)
                 .lineLimit(1)
@@ -200,14 +197,14 @@ struct NotchVolumeHUDStrip: View {
         }
         .onChange(of: state.effectiveLevel) { _, _ in
             guard !reduceMotion, state.boundary == nil else { return }
-            withAnimation(.spring(duration: 0.16, bounce: 0.18)) {
+            withAnimation(SaumMotion.Notch.micro) {
                 barThicknessBoost = 0.85
             }
             thicknessTask?.cancel()
             thicknessTask = Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(140))
                 guard !Task.isCancelled else { return }
-                withAnimation(.spring(duration: 0.28, bounce: 0.10)) {
+                withAnimation(SaumMotion.Notch.hud) {
                     barThicknessBoost = 0.0
                 }
             }
@@ -216,14 +213,14 @@ struct NotchVolumeHUDStrip: View {
             guard impulse != 0, !reduceMotion else { return }
             thicknessTask?.cancel()
             boundaryTask?.cancel()
-            withAnimation(.spring(duration: 0.15, bounce: 0.24)) {
+            withAnimation(SaumMotion.Notch.micro) {
                 rubberStretch = 1.065
                 barThicknessBoost = 0.9
             }
             boundaryTask = Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(115))
                 guard !Task.isCancelled else { return }
-                withAnimation(.spring(duration: 0.28, bounce: 0.18)) {
+                withAnimation(SaumMotion.Notch.hud) {
                     rubberStretch = 1.0
                     barThicknessBoost = 0.0
                 }
@@ -242,26 +239,21 @@ struct NotchVolumeHUDStrip: View {
 }
 
 /// Single-pass Animatable liquid progress capsule for Volume / Brightness / Backlight HUDs.
-/// Interpolates width, thickness swell, mute attenuation, and warm sunlight tint continuously
+/// Interpolates width, thickness swell, and mute attenuation continuously
 /// without `AnyShapeStyle` shader resets or layout-height thrashing.
 struct LiquidHUDProgressBar: View, Animatable {
     var progress: CGFloat
     var thicknessBoost: CGFloat
     var muteFactor: CGFloat
-    var warmFactor: CGFloat
 
-    nonisolated var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, CGFloat>> {
+    nonisolated var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
         get {
-            AnimatablePair(
-                AnimatablePair(progress, thicknessBoost),
-                AnimatablePair(muteFactor, warmFactor)
-            )
+            AnimatablePair(progress, AnimatablePair(thicknessBoost, muteFactor))
         }
         set {
-            progress = newValue.first.first
-            thicknessBoost = newValue.first.second
-            muteFactor = newValue.second.first
-            warmFactor = newValue.second.second
+            progress = newValue.first
+            thicknessBoost = newValue.second.first
+            muteFactor = newValue.second.second
         }
     }
 
@@ -269,7 +261,6 @@ struct LiquidHUDProgressBar: View, Animatable {
         let p = min(max(progress, 0), 1)
         let boost = min(max(thicknessBoost, 0), 1.5)
         let mute = min(max(muteFactor, 0), 1)
-        let warm = min(max(warmFactor, 0), 1) * (1 - mute)
 
         Canvas { ctx, size in
             guard size.width > 1, size.height > 1 else { return }
@@ -286,37 +277,19 @@ struct LiquidHUDProgressBar: View, Animatable {
             let activeWidth = p > 0.005 ? max(min(4.5, size.width), fillWidth) : 0
             guard activeWidth > 0.5 else { return }
 
-            let fillAlpha = 0.95 * (1 - mute) + 0.32 * mute
-            let startColor = Color(
-                red: 1.0,
-                green: 1.0 - 0.15 * Double(warm),
-                blue: 1.0 - 0.58 * Double(warm)
-            ).opacity(Double(fillAlpha))
-            let endColor = Color(
-                red: 1.0,
-                green: 1.0 - 0.04 * Double(warm),
-                blue: 1.0 - 0.18 * Double(warm)
-            ).opacity(Double(fillAlpha))
-
+            let fillColor = NotchInk.primary.opacity(1.0 - 0.66 * Double(mute))
             let fillRect = CGRect(x: 0, y: barY, width: activeWidth, height: barH)
             let fillPath = Path(roundedRect: fillRect, cornerRadius: corner, style: .continuous)
 
             ctx.drawLayer { layerCtx in
                 layerCtx.clip(to: trackPath)
-                layerCtx.fill(
-                    fillPath,
-                    with: .linearGradient(
-                        Gradient(colors: [startColor, endColor]),
-                        startPoint: CGPoint(x: 0, y: barY),
-                        endPoint: CGPoint(x: activeWidth, y: barY)
-                    )
-                )
+                layerCtx.fill(fillPath, with: .color(fillColor))
 
                 let sheenVis = min(1, max(0, (p - 0.04) / 0.08)) * (1 - mute)
                 if sheenVis > 0.01 {
                     let sheenW = min(SaumSeam.headGleamMaxWidth, activeWidth * 0.45)
                     let sheenRect = CGRect(x: activeWidth - sheenW, y: barY, width: sheenW, height: barH)
-                    let sheenPeak = (SaumSeam.headGleamOpacity + 0.14 * Double(warm)) * Double(sheenVis)
+                    let sheenPeak = SaumSeam.headGleamOpacity * Double(sheenVis)
                     layerCtx.clip(to: fillPath)
                     layerCtx.fill(
                         Path(sheenRect),
@@ -332,7 +305,7 @@ struct LiquidHUDProgressBar: View, Animatable {
     }
 }
 
-/// Apple Control Center inspired brightness sun: core radius, ray reach, warm ambient halo,
+/// Apple Control Center inspired brightness sun: core radius, ray reach,
 /// and 180-degree rotation track the live display brightness with zero timers.
 struct NotchBrightnessSunGlyph: View {
     let level: Double
@@ -342,7 +315,7 @@ struct NotchBrightnessSunGlyph: View {
         let clamped = min(max(level, 0.0), 1.0)
         BrightnessSunCanvas(progress: CGFloat(clamped), reduceMotion: reduceMotion)
             .frame(width: 21, height: 21)
-            .animation(reduceMotion ? nil : .spring(duration: 0.30, bounce: 0.14), value: clamped)
+            .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: clamped)
     }
 }
 
@@ -360,43 +333,36 @@ struct BrightnessSunCanvas: View, Animatable {
         let warmGold = Color(red: 1.0, green: 0.87 + 0.06 * Double(t), blue: 0.44 + 0.18 * Double(t))
         let rotationRad = reduceMotion ? 0.0 : Double(t) * .pi
 
-        ZStack {
-            Circle()
-                .fill(Color(red: 1.0, green: 0.84, blue: 0.36).opacity(0.08 + 0.24 * Double(t)))
-                .frame(width: 11 + 4.5 * t, height: 11 + 4.5 * t)
-                .blur(radius: 3.0)
+        Canvas { ctx, size in
+            let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+            let coreRadius = 3.0 + 0.95 * t
+            let innerRayR = coreRadius + 1.55
+            let rayLen = 1.55 + 1.45 * t
+            let rayOpacity = 0.46 + 0.54 * Double(t)
 
-            Canvas { ctx, size in
-                let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
-                let coreRadius = 3.0 + 0.95 * t
-                let innerRayR = coreRadius + 1.55
-                let rayLen = 1.55 + 1.45 * t
-                let rayOpacity = 0.46 + 0.54 * Double(t)
+            let coreRect = CGRect(
+                x: center.x - coreRadius,
+                y: center.y - coreRadius,
+                width: coreRadius * 2,
+                height: coreRadius * 2
+            )
+            ctx.fill(Path(ellipseIn: coreRect), with: .color(warmGold))
 
-                let coreRect = CGRect(
-                    x: center.x - coreRadius,
-                    y: center.y - coreRadius,
-                    width: coreRadius * 2,
-                    height: coreRadius * 2
-                )
-                ctx.fill(Path(ellipseIn: coreRect), with: .color(warmGold))
-
-                var rays = Path()
-                for i in 0..<8 {
-                    let angle = (Double(i) * .pi / 4.0) + rotationRad
-                    let c = CGFloat(cos(angle))
-                    let s = CGFloat(sin(angle))
-                    rays.move(to: CGPoint(x: center.x + c * innerRayR, y: center.y + s * innerRayR))
-                    rays.addLine(to: CGPoint(x: center.x + c * (innerRayR + rayLen), y: center.y + s * (innerRayR + rayLen)))
-                }
-                ctx.stroke(
-                    rays,
-                    with: .color(warmGold.opacity(rayOpacity)),
-                    style: StrokeStyle(lineWidth: 1.45, lineCap: .round)
-                )
+            var rays = Path()
+            for i in 0..<8 {
+                let angle = (Double(i) * .pi / 4.0) + rotationRad
+                let c = CGFloat(cos(angle))
+                let s = CGFloat(sin(angle))
+                rays.move(to: CGPoint(x: center.x + c * innerRayR, y: center.y + s * innerRayR))
+                rays.addLine(to: CGPoint(x: center.x + c * (innerRayR + rayLen), y: center.y + s * (innerRayR + rayLen)))
             }
-            .frame(width: 21, height: 21)
+            ctx.stroke(
+                rays,
+                with: .color(warmGold.opacity(rayOpacity)),
+                style: StrokeStyle(lineWidth: 1.45, lineCap: .round)
+            )
         }
+        .frame(width: 21, height: 21)
     }
 }
 
@@ -412,8 +378,8 @@ struct NotchVolumeSpeakerGlyph: View {
         let muteValue: CGFloat = isMuted ? 1.0 : 0.0
         VolumeSpeakerCanvas(level: CGFloat(effectiveLevel), muteProgress: muteValue)
             .frame(width: 21, height: 21)
-            .animation(reduceMotion ? nil : .spring(duration: 0.26, bounce: 0.14), value: effectiveLevel)
-            .animation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.08), value: muteValue)
+            .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: effectiveLevel)
+            .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: muteValue)
     }
 }
 
@@ -514,7 +480,7 @@ struct NotchKeyboardBacklightGlyph: View {
         let clamped = min(max(level, 0.0), 1.0)
         KeyboardBacklightCanvas(progress: CGFloat(clamped))
             .frame(width: 21, height: 21)
-            .animation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.12), value: clamped)
+            .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: clamped)
     }
 }
 

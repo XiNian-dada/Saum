@@ -366,8 +366,11 @@ extension NotchIslandController {
                 && !appState.suppressPreferencesPersistence && settingsPreview == nil
             gesturePanel.allowsKeyboardFocus = eligible
             let pointerInside = isPointInsideIsland(NSEvent.mouseLocation, currentlyInside: isPointerInsideIsland)
-            gesturePanel.escapeHotkey.sync(active: eligible, pointerInside: pointerInside) { [weak self] in
-                if DropShelfTileActions.dismissPreview(in: self?.panel) { return }
+            gesturePanel.escapeHotkey.sync(active: eligible && !isAudioOutputMenuPresented, pointerInside: pointerInside) { [weak self] in
+                if DropShelfTileActions.dismissPreview(in: self?.panel) {
+                    self?.syncPanelMousePassThrough()
+                    return
+                }
                 self?.collapse(userInitiated: true)
             }
         }

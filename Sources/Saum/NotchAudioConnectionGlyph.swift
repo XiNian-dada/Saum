@@ -134,7 +134,7 @@ struct NotchAudioConnectionCard: View {
         .onAppear {
             guard !showcaseHandoffInFlight else { return }
             if !reduceMotion && !seamlessFromShowcase {
-                withAnimation(NotchMotionTokens.glyphSequence.delay(0.10)) {
+                withAnimation(SaumMotion.Notch.glyphSequence.delay(0.10)) {
                     batteryRingAppeared = true
                 }
             } else {
@@ -151,7 +151,7 @@ struct NotchAudioConnectionCard: View {
                     )
                 }
             } else {
-                let motion = NotchMotionTokens.glyphSequence.delay(0.08)
+                let motion = SaumMotion.Notch.glyphSequence.delay(0.08)
                 withAnimation(reduceMotion ? nil : motion) { wiredLinked = true }
             }
         }
@@ -287,19 +287,18 @@ struct NotchAudioConnectionCard: View {
                 progressOverride: trimProgress
             ) {
                 Text(verbatim: String(main))
-                    .font(.system(size: main >= 100 ? 9 : 10, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
+                    .font(NotchType.glyphNumeral)
                     .foregroundStyle(ringColor == SaumPalette.normal ? .white : ringColor)
             }
-            .animation(reduceMotion ? nil : NotchMotionTokens.glyphSettle, value: trimProgress)
+            .animation(reduceMotion ? nil : SaumMotion.Notch.glyphSettle, value: trimProgress)
         } else if hasCase && (notice.showsCaseReturn || notice.placement.bothInCase) {
             Image(systemName: caseSymbol)
-                .font(.system(size: 17, weight: .medium))
+                .font(NotchType.title.weight(.medium))
                 .foregroundStyle(.white)
                 .scaleEffect(settledGlyphScale)
         } else if model?.hasChargingCase == false {
             Image(systemName: deviceSymbol)
-                .font(.system(size: 17, weight: .medium))
+                .font(NotchType.title.weight(.medium))
                 .foregroundStyle(.white.opacity(0.92))
                 .scaleEffect(settledGlyphScale)
         } else {
@@ -381,7 +380,7 @@ private struct WiredHeadphoneGlyph: View, Animatable {
             }
 
             Image(systemName: "headphones")
-                .font(.system(size: 17, weight: .medium))
+                .font(NotchType.title.weight(.medium))
                 .foregroundStyle(
                     LinearGradient(
                         colors: [Color(white: 0.99), Color(white: 0.84)],
@@ -513,10 +512,10 @@ private final class AirPodsMotionSequencer {
 
         // Weighted, unhurried magnetic AirPods case springs: deliberate lid flip, smooth arc lift-out,
         // tactile return descent, and gentle magnetic snap shut — sequenced without interrupting in-flight ears.
-        let earLiftMotion = NotchMotionTokens.glyphSequence
-        let earSeatMotion = NotchMotionTokens.glyphSettle
-        let lidOpenMotion = NotchMotionTokens.glyphEmphasis
-        let lidCloseMotion = NotchMotionTokens.glyphEmphasis
+        let earLiftMotion = SaumMotion.Notch.glyphSequence
+        let earSeatMotion = SaumMotion.Notch.glyphSettle
+        let lidOpenMotion = SaumMotion.Notch.glyphEmphasis
+        let lidCloseMotion = SaumMotion.Notch.glyphEmphasis
 
         while !Task.isCancelled {
             guard !queuedSteps.isEmpty else {

@@ -22,9 +22,8 @@ enum NotchHUDMotionKind: Equatable {
     var isPower: Bool { self == .powerConnected || self == .powerDisconnected }
 }
 
-/// GPU-composited Apple Dynamic Island blur-crystallize transition (zero blur under Reduce Motion).
+/// GPU-composited Apple Dynamic Island morph transition (scale, offset, and opacity only).
 struct NotchBlurMorphModifier: ViewModifier {
-    let blurRadius: CGFloat
     let scale: CGFloat
     let offsetY: CGFloat
     let opacity: Double
@@ -38,29 +37,29 @@ struct NotchBlurMorphModifier: ViewModifier {
 }
 
 extension AnyTransition {
-    /// Asymmetric Apple Dynamic Island blur-crystallize transition:
-    /// - Insertion waits briefly for the black liquid silhouette to open space, then crystallizes smoothly.
+    /// Asymmetric Apple Dynamic Island morph transition:
+    /// - Insertion waits briefly for the black liquid silhouette to open space, then settles smoothly.
     /// - Removal evaporates rapidly (105ms) BEFORE the shrinking notch mask can clip or squish text.
-    static func notchMorph(offsetY: CGFloat = 6, scale: CGFloat = 0.94, blurRadius: CGFloat = 5.5) -> AnyTransition {
+    static func notchMorph(offsetY: CGFloat = 6, scale: CGFloat = 0.94) -> AnyTransition {
         .asymmetric(
             insertion: .modifier(
-                active: NotchBlurMorphModifier(blurRadius: blurRadius, scale: scale, offsetY: -offsetY, opacity: 0),
-                identity: NotchBlurMorphModifier(blurRadius: 0, scale: 1, offsetY: 0, opacity: 1)
+                active: NotchBlurMorphModifier(scale: scale, offsetY: -offsetY, opacity: 0),
+                identity: NotchBlurMorphModifier(scale: 1, offsetY: 0, opacity: 1)
             )
             .animation(SaumMotion.Notch.content.delay(SaumChoreography.wingDelay)),
             removal: .modifier(
-                active: NotchBlurMorphModifier(blurRadius: blurRadius * 0.5, scale: max(0.98, scale), offsetY: -offsetY * 0.3, opacity: 0),
-                identity: NotchBlurMorphModifier(blurRadius: 0, scale: 1, offsetY: 0, opacity: 1)
+                active: NotchBlurMorphModifier(scale: max(0.98, scale), offsetY: -offsetY * 0.3, opacity: 0),
+                identity: NotchBlurMorphModifier(scale: 1, offsetY: 0, opacity: 1)
             )
             .animation(SaumMotion.Notch.exit)
         )
     }
 
-    /// Horizontal directional blur-glide transition for switching days inside the expanded calendar card.
+    /// Horizontal directional glide transition for switching days inside the expanded calendar card.
     static func notchDayGlide(direction: CGFloat) -> AnyTransition {
         let fade = AnyTransition.modifier(
-            active: NotchBlurMorphModifier(blurRadius: 3.0, scale: 0.97, offsetY: 0, opacity: 0),
-            identity: NotchBlurMorphModifier(blurRadius: 0, scale: 1, offsetY: 0, opacity: 1)
+            active: NotchBlurMorphModifier(scale: 0.97, offsetY: 0, opacity: 0),
+            identity: NotchBlurMorphModifier(scale: 1, offsetY: 0, opacity: 1)
         )
         return .asymmetric(
             insertion: fade
@@ -134,7 +133,7 @@ struct NotchRailIconButton: View {
 /// Keeps foreground luminance crisp (no muddy press dimming) and snaps back with a high-stiffness micro-switch spring.
 struct NotchTactileButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var pressScale: CGFloat = 0.93
+    var pressScale: CGFloat = 0.94
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label

@@ -16,10 +16,10 @@ extension NotchIslandSurfaceView {
                 HStack(spacing: 8) {
                     Image(systemName: "calendar")
                         .font(.system(size: 13))
-                        .foregroundStyle(.white.opacity(0.62))
+                        .foregroundStyle(NotchInk.tertiary)
                     Text(appState.t(model.calendarAccess == .denied ? "notch.calendar.denied_hint" : "notch.calendar.connect_hint"))
                         .font(NotchType.callout)
-                        .foregroundStyle(.white.opacity(0.72))
+                        .foregroundStyle(NotchInk.secondary)
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     Button(appState.t(model.calendarAccess == .denied ? "notch.calendar.open_settings" : "notch.calendar.connect")) {
@@ -28,7 +28,7 @@ extension NotchIslandSurfaceView {
                     .font(NotchType.caption.weight(.semibold))
                     .foregroundStyle(.black)
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 4.5)
+                    .padding(.vertical, 4)
                     .background(Color.white.opacity(0.92))
                     .clipShape(Capsule())
                     .buttonStyle(NotchTactileButtonStyle())
@@ -96,18 +96,18 @@ extension NotchIslandSurfaceView {
                                 .background {
                                     ZStack {
                                         if isToday && !isSelected {
-                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous)
                                                 .fill(Color.white.opacity(0.10))
                                         }
                                         if !isSelected {
-                                            HoverHighlightBackdrop(cornerRadius: 7, hoverColor: .white, hoverAlpha: 0.12)
+                                            HoverHighlightBackdrop(cornerRadius: SaumRadius.menuItem, hoverColor: .white, hoverAlpha: 0.12)
                                         }
                                         if isSelected {
                                             if reduceMotion {
-                                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous)
                                                     .fill(Color.white.opacity(0.92))
                                             } else {
-                                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous)
                                                     .fill(Color.white.opacity(0.92))
                                                     .matchedGeometryEffect(id: "notchDayPill", in: dayPillNamespace)
                                             }
@@ -159,9 +159,9 @@ extension NotchIslandSurfaceView {
                             }
                             .padding(.horizontal, 6)
                             .frame(maxWidth: .infinity, minHeight: 32)
-                            .background(HoverHighlightBackdrop(cornerRadius: 8, hoverColor: .white, hoverAlpha: 0.08))
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.row, hoverColor: .white, hoverAlpha: 0.08))
+                            .clipShape(RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
                         }
                         .buttonStyle(NotchTactileButtonStyle(pressScale: 0.98))
                     } else {
@@ -217,9 +217,9 @@ extension NotchIslandSurfaceView {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(NotchSurface.cardFill)
         .overlay(
-            NotchTopLitBorder(shape: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            NotchTopLitBorder(shape: RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous))
         )
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous))
     }
 
     private func dayNavigationButton(direction: Int, dayRange: ClosedRange<Int>) -> some View {
@@ -290,9 +290,9 @@ extension NotchIslandSurfaceView {
                 }
                 .padding(.horizontal, 4)
                 .padding(.vertical, 1)
-                .background(HoverHighlightBackdrop(cornerRadius: 8, hoverColor: .white, hoverAlpha: 0.08))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(HoverHighlightBackdrop(cornerRadius: SaumRadius.row, hoverColor: .white, hoverAlpha: 0.08))
+                .clipShape(RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
             }
             .padding(.horizontal, -4)
             .buttonStyle(NotchTactileButtonStyle(pressScale: 0.98))
@@ -305,7 +305,7 @@ extension NotchIslandSurfaceView {
                 .font(NotchType.caption.weight(.semibold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 9)
-                .padding(.vertical, 4.5)
+                .padding(.vertical, 4)
                 .background(
                     ZStack {
                         Capsule().fill(Color.accentColor.opacity(0.92))
@@ -324,7 +324,7 @@ extension NotchIslandSurfaceView {
                     )
                     Text(verbatim: event.compactRemainingLabel(at: now, language: appState.language))
                         .font(.system(size: 10, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.94))
+                        .foregroundStyle(NotchInk.primary)
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
@@ -336,8 +336,8 @@ extension NotchIslandSurfaceView {
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                     .foregroundStyle(color)
                     .monospacedDigit()
-                    .padding(.horizontal, 7.5)
-                    .padding(.vertical, 3.5)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
                     .background(color.opacity(0.18))
                     .clipShape(Capsule())
             }

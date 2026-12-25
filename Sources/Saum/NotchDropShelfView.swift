@@ -71,20 +71,20 @@ struct NotchDropShelfContentView: View {
                 HStack(spacing: 6) {
                     Image(systemName: isDropTargeted ? "tray.and.arrow.down.fill" : "tray.full.fill")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(isDropTargeted ? Color.accentColor : .white.opacity(0.86))
+                        .foregroundStyle(isDropTargeted ? Color.accentColor : NotchInk.secondary)
                         .contentTransition(.symbolEffect(.replace))
                     Text(verbatim: L10n.string("notch.drop.title", language: language))
                         .font(NotchType.calloutTitle(for: language))
-                        .foregroundStyle(.white.opacity(0.92))
+                        .foregroundStyle(NotchInk.primary)
                         .lineLimit(1)
                     if !items.isEmpty {
                         Text(verbatim: "\(items.count)")
                             .font(.system(size: 10, weight: .semibold, design: .rounded))
                             .monospacedDigit()
-                            .foregroundStyle(.white.opacity(0.86))
+                            .foregroundStyle(NotchInk.secondary)
                             .appleNumericRoll(value: Double(items.count))
-                            .padding(.horizontal, 5.5)
-                            .padding(.vertical, 1.5)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
                             .background(Color.white.opacity(0.14), in: Capsule())
                             .transition(shelfControlTransition)
                     }
@@ -110,7 +110,7 @@ struct NotchDropShelfContentView: View {
                                 .lineLimit(1)
                                 .fixedSize()
                                 .padding(.horizontal, 8)
-                                .padding(.vertical, 3.5)
+                                .padding(.vertical, 4)
                                 .notchControlChrome(in: Capsule())
                         }
                         .buttonStyle(NotchTactileButtonStyle())
@@ -133,7 +133,7 @@ struct NotchDropShelfContentView: View {
                 VStack(spacing: 6) {
                     Image(systemName: isDropTargeted ? "arrow.down.doc.fill" : "tray.and.arrow.down")
                         .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(isDropTargeted ? Color.accentColor : .white.opacity(0.62))
+                        .foregroundStyle(isDropTargeted ? Color.accentColor : NotchInk.tertiary)
                         .contentTransition(.symbolEffect(.replace))
                         .scaleEffect(isDropTargeted && !reduceMotion ? 1.09 : 1.0)
                         .offset(y: isDropTargeted && !reduceMotion ? 2.5 : 0)
@@ -150,7 +150,7 @@ struct NotchDropShelfContentView: View {
                     HStack(spacing: 7) {
                         Text(verbatim: emptyLabel)
                             .font(NotchType.callout.weight(.medium))
-                            .foregroundStyle(isDropTargeted ? .white.opacity(0.96) : .white.opacity(0.64))
+                            .foregroundStyle(isDropTargeted ? NotchInk.primary : NotchInk.tertiary)
                             .lineLimit(1)
                         if canUndoClear {
                             dropShelfUndoButton(language: language, opacity: 0.14, action: onUndoClear)
@@ -161,7 +161,7 @@ struct NotchDropShelfContentView: View {
                 .frame(height: 82)
                 .background(
                     ZStack {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous)
                             .fill(isDropTargeted ? Color.accentColor.opacity(0.12) : Color.white.opacity(isEmptyHovered ? 0.09 : 0.05))
                         if isDropTargeted {
                             LinearGradient(
@@ -169,12 +169,12 @@ struct NotchDropShelfContentView: View {
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous))
                         }
                     }
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous)
                         .strokeBorder(
                             isDropTargeted ? Color.accentColor.opacity(0.76) : Color.white.opacity(0.16),
                             style: StrokeStyle(lineWidth: isDropTargeted ? 1.25 : 1.05, dash: [5, 4])
@@ -182,7 +182,7 @@ struct NotchDropShelfContentView: View {
                 )
                 .scaleEffect(isDropTargeted && !reduceMotion ? 1.015 : 1.0)
                 .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: isDropTargeted)
-                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous))
                 .onTapGesture(perform: onAddFiles)
                 .onHover { isEmptyHovered = $0 }
                 .help(L10n.string("notch.drop.add_files", language: language))
@@ -231,7 +231,7 @@ struct NotchDropShelfContentView: View {
                 .background(DropShelfTileAnchor(actions: previewActions, selectedURLs: selectedItems.map(\.url)))
                 .background(
                     ZStack {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous)
                             .fill(isDropTargeted ? Color.accentColor.opacity(0.12) : NotchSurface.wellFill)
                         if isDropTargeted {
                             LinearGradient(
@@ -239,16 +239,16 @@ struct NotchDropShelfContentView: View {
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous))
                         }
                     }
                 )
                 .overlay {
                     if isDropTargeted {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous)
                             .strokeBorder(Color.accentColor.opacity(0.72), lineWidth: 1.15)
                     } else {
-                        NotchTopLitBorder(shape: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        NotchTopLitBorder(shape: RoundedRectangle(cornerRadius: SaumRadius.subcard, style: .continuous))
                     }
                 }
                 .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: isDropTargeted)
@@ -256,7 +256,7 @@ struct NotchDropShelfContentView: View {
                 HStack(spacing: 6) {
                     Text(verbatim: statusMessage ?? L10n.string(selectedItems.isEmpty ? "notch.drop.drag_out_hint" : "notch.drop.space_preview", language: language))
                         .font(NotchType.caption)
-                        .foregroundStyle(statusMessage != nil ? SaumPalette.warning.opacity(0.92) : .white.opacity(0.54))
+                        .foregroundStyle(statusMessage != nil ? SaumPalette.warning : NotchInk.tertiary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .id(statusMessage != nil)
@@ -299,10 +299,10 @@ struct NotchDropShelfContentView: View {
                                     .font(NotchType.caption.weight(.semibold))
                                     .monospacedDigit()
                             }
-                            .foregroundStyle(.white.opacity(0.92))
+                            .foregroundStyle(NotchInk.primary)
                             .lineLimit(1)
                             .fixedSize()
-                            .padding(.horizontal, 9.5)
+                            .padding(.horizontal, 10)
                             .padding(.vertical, 4)
                             .notchControlChrome(in: Capsule(), fill: Color.white.opacity(0.12))
                             .overlay(
@@ -316,7 +316,7 @@ struct NotchDropShelfContentView: View {
                             )
                         }
                         .fixedSize()
-                        .scaleEffect(isDragAllPressed && !reduceMotion ? 0.93 : 1.0)
+                        .scaleEffect(isDragAllPressed && !reduceMotion ? 0.94 : 1.0)
                         .animation(reduceMotion ? nil : SaumMotion.Notch.press, value: isDragAllPressed)
                         .transition(shelfControlTransition)
                     }
@@ -344,7 +344,6 @@ private struct DropShelfItemTile: View {
     let onCommandClick: () -> Void
     var isBenchMode = false
     @State private var isPressed = false
-    @State private var sheenProgress: CGFloat = 0
     @State private var isHovered = false
     @State private var actions = DropShelfTileActions()
     @State private var isCopied = false
@@ -361,18 +360,18 @@ private struct DropShelfItemTile: View {
                             .interpolation(.high)
                             .aspectRatio(contentMode: isThumbnail ? .fill : .fit)
                             .frame(width: 34, height: 34)
-                            .clipShape(RoundedRectangle(cornerRadius: isThumbnail ? 7 : 4, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: isThumbnail ? SaumRadius.menuItem : 4, style: .continuous))
                             .overlay {
                                 if isThumbnail {
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    RoundedRectangle(cornerRadius: SaumRadius.menuItem, style: .continuous)
                                         .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.5)
                                 }
                             }
                             .transition(.opacity.animation(SaumMotion.Notch.exit))
                     } else {
                         Image(systemName: item.isDirectory ? "folder.fill" : "doc.fill")
-                            .font(.system(size: 22, weight: .medium))
-                            .foregroundStyle(item.isDirectory ? Color.accentColor : .white.opacity(0.84))
+                            .font(NotchType.numeral)
+                            .foregroundStyle(item.isDirectory ? Color.accentColor : NotchInk.secondary)
                             .frame(width: 34, height: 34)
                     }
                 }
@@ -380,7 +379,7 @@ private struct DropShelfItemTile: View {
 
                 Text(verbatim: item.fileName)
                     .font(NotchType.micro.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.88))
+                    .foregroundStyle(NotchInk.primary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .frame(width: 84)
@@ -392,19 +391,17 @@ private struct DropShelfItemTile: View {
                     RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
                         .fill(NotchSurface.tileFill)
                     HoverHighlightBackdrop(cornerRadius: SaumRadius.row, hoverColor: .white, hoverAlpha: 0.10)
-                    if !reduceMotion {
-                        SaumSpecularSheen(
-                            progress: sheenProgress,
-                            peakOpacity: SaumEdgeLight.tileSheenOpacity,
-                            bandWidthFraction: 0.28,
-                            minBandWidth: 20,
-                            maxBandWidth: 28
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
-                    }
                 }
             )
-            .overlay(NotchTopLitBorder(shape: RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)))
+            .overlay {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
+                        .strokeBorder(Color.accentColor.opacity(0.9), lineWidth: 1.2)
+                        .allowsHitTesting(false)
+                } else {
+                    NotchTopLitBorder(shape: RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
+                }
+            }
             .overlay(
                 NotchNativeFileDragOverlay(
                     urls: dragItems.map(\.url),
@@ -415,14 +412,7 @@ private struct DropShelfItemTile: View {
                     isBenchMode: isBenchMode
                 )
             )
-            .overlay {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous)
-                        .strokeBorder(Color.accentColor.opacity(0.9), lineWidth: 1.2)
-                        .allowsHitTesting(false)
-                }
-            }
-            .scaleEffect(isPressed && !reduceMotion ? 0.93 : 1.0)
+            .scaleEffect(isPressed && !reduceMotion ? 0.94 : 1.0)
             .animation(reduceMotion ? nil : SaumMotion.Notch.press, value: isPressed)
 
             Button(action: onRemove) {
@@ -494,12 +484,6 @@ private struct DropShelfItemTile: View {
             }
             Divider()
             Button(L10n.string("notch.drop.remove_item", language: language), systemImage: "xmark", role: .destructive) { onRemove() }
-        }
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: SaumEdgeLight.compactSweepDuration).delay(SaumChoreography.wingDelay)) {
-                sheenProgress = 1.0
-            }
         }
     }
 }

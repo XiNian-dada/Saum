@@ -171,14 +171,6 @@ enum SaumSeam {
     static let hudHeight: CGFloat = 5.5
 }
 
-/// Signature edge-light tokens retained temporarily until remaining tile/glyph sheens are retired.
-enum SaumEdgeLight {
-    static let sheenAngleDegrees: Double = 18
-    static let compactSweepDuration: Double = 0.30
-    static let cardSheenOpacity: Double = 0.09
-    static let tileSheenOpacity: Double = 0.11
-}
-
 /// Canonical reveal-stagger timings for Notch Island transitions:
 /// outer silhouette starts at t = 0 -> flanking wings / header unfold at +35ms -> content / footer stagger.
 enum SaumChoreography {

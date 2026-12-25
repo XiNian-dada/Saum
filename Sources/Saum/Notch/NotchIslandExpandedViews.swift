@@ -25,14 +25,13 @@ extension NotchIslandSurfaceView {
                             Circle()
                                 .fill(SaumPalette.screenRecordingInUse)
                                 .frame(width: 6, height: 6)
-                                .shadow(color: SaumPalette.screenRecordingInUse.opacity(0.75), radius: 3)
                             Text(appState.t("notch.privacy.state.recording"))
                                 .font(NotchType.micro)
                                 .foregroundStyle(SaumPalette.screenRecordingInUse)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.88)
                         }
-                        .padding(.horizontal, 7.5)
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(SaumPalette.screenRecordingInUse.opacity(0.18))
                         .clipShape(Capsule())
@@ -78,7 +77,7 @@ extension NotchIslandSurfaceView {
                                     .foregroundStyle(NotchInk.secondary)
                                     .appleNumericRoll(value: Double(bat.chargePercent))
                             }
-                            .padding(.horizontal, 5.5)
+                            .padding(.horizontal, 6)
                             .padding(.vertical, 3)
                             .notchControlChrome(in: Capsule())
                         }
@@ -134,7 +133,7 @@ extension NotchIslandSurfaceView {
                             )
                             .frame(width: 13, height: 11)
                         }
-                        .padding(.horizontal, 7.5)
+                        .padding(.horizontal, 8)
                         .frame(height: 22)
                         .background(
                             ZStack {
@@ -233,7 +232,7 @@ extension NotchIslandSurfaceView {
                     .fixedSize()
             }
             .padding(.horizontal, 6)
-            .padding(.vertical, 3.5)
+            .padding(.vertical, 4)
             .background {
                 HoverHighlightBackdrop(isCapsule: true, hoverColor: .white, hoverAlpha: 0.10)
             }
@@ -259,13 +258,11 @@ extension NotchIslandSurfaceView {
                     Circle()
                         .fill(SaumPalette.cameraInUse)
                         .frame(width: 6.5, height: 6.5)
-                        .shadow(color: SaumPalette.cameraInUse.opacity(0.70), radius: 3)
                 }
                 if privacySnap.microphoneActive {
                     Circle()
                         .fill(SaumPalette.microphoneInUse)
                         .frame(width: 6.5, height: 6.5)
-                        .shadow(color: SaumPalette.microphoneInUse.opacity(0.70), radius: 3)
                 }
             }
             .padding(.vertical, 4)

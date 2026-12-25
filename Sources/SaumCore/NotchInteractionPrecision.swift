@@ -102,3 +102,145 @@ package struct IslandPointerApproach {
         return time >= approachingAt && time - approachingAt < 0.12
     }
 }
+
+/// Pure state machine governing scoped Carbon Escape registration and workspace observation.
+package struct NotchEscapeHotkeyState: Equatable, Sendable {
+    package private(set) var isActive = false
+    package private(set) var isPointerInside = false
+    package private(set) var isSuspended = false
+
+    package init() {}
+
+    package var shouldRegisterHotkey: Bool {
+        isActive && isPointerInside && !isSuspended
+    }
+
+    package var shouldObserveWorkspace: Bool {
+        isActive && isPointerInside
+    }
+
+    package mutating func sync(active: Bool, pointerInside: Bool) {
+        isActive = active
+        isPointerInside = pointerInside
+        if !shouldObserveWorkspace {
+            isSuspended = false
+        }
+    }
+
+    package mutating func applicationDidActivate(isOwnApplication: Bool) {
+        if isOwnApplication {
+            isSuspended = false
+        } else if shouldObserveWorkspace {
+            isSuspended = true
+        }
+    }
+
+    package mutating func resumeIfSuspended() {
+        isSuspended = false
+    }
+
+    package mutating func reset() {
+        self = Self()
+    }
+}
+
+package enum NotchRightClickPhase: CaseIterable, Equatable, Sendable {
+    case collapsed
+    case hoverPeek
+    case focusHUD
+    case schedulePeek
+    case usbConnection
+    case audioConnection
+    case airPodsShowcase
+    case weatherGreeting
+    case volumeHUD
+    case systemEvent
+    case notificationStack
+    case dropShelf
+    case nowPlaying
+    case downloadProgress
+    case mirror
+    case expanded
+}
+
+package struct NotchRightClickDismissContext: Equatable, Sendable {
+    package var isDownloadInteractionActive: Bool
+    package var isAudioOutputMenuPresented: Bool
+    package var isDropShelfPreviewing: Bool
+    package var isMirrorRequestingPermission: Bool
+
+    package init(
+        isDownloadInteractionActive: Bool = false,
+        isAudioOutputMenuPresented: Bool = false,
+        isDropShelfPreviewing: Bool = false,
+        isMirrorRequestingPermission: Bool = false
+    ) {
+        self.isDownloadInteractionActive = isDownloadInteractionActive
+        self.isAudioOutputMenuPresented = isAudioOutputMenuPresented
+        self.isDropShelfPreviewing = isDropShelfPreviewing
+        self.isMirrorRequestingPermission = isMirrorRequestingPermission
+    }
+}
+
+package enum NotchRightClickDismissAction: Equatable, Sendable {
+    case ignore
+    case collapse
+    case dismissSchedulePeek
+    case dismissAllNotifications
+    case dismissAirPodsShowcase
+    case dismissDropShelfPreview
+
+    package static func resolve(
+        phase: NotchRightClickPhase,
+        context: NotchRightClickDismissContext = NotchRightClickDismissContext()
+    ) -> Self {
+        switch phase {
+        case .collapsed:
+            return .ignore
+        case .hoverPeek, .focusHUD, .volumeHUD, .usbConnection, .audioConnection, .weatherGreeting, .systemEvent:
+            return .collapse
+        case .schedulePeek:
+            return .dismissSchedulePeek
+        case .notificationStack:
+            return .dismissAllNotifications
+        case .airPodsShowcase:
+            return .dismissAirPodsShowcase
+        case .downloadProgress:
+            return context.isDownloadInteractionActive ? .ignore : .collapse
+        case .expanded, .nowPlaying:
+            return context.isAudioOutputMenuPresented ? .ignore : .collapse
+        case .dropShelf:
+            return context.isDropShelfPreviewing ? .dismissDropShelfPreview : .collapse
+        case .mirror:
+            return context.isMirrorRequestingPermission ? .ignore : .collapse
+        }
+    }
+}
+
+extension DownloadProgressItem {
+    /// Localized status description shared by collapsed download wing tooltips and VoiceOver values.
+    package func wingAccessibilityValue(language: AppLanguage) -> String {
+        if phase == .completed {
+            return L10n.string("notch.download.preview_complete", language: language)
+        }
+        if let percent = percentInt {
+            let base = L10n.format("notch.download.percent_fmt", language: language, percent)
+            if let speed = formattedSpeed {
+                return "\(base) · \(speed)"
+            }
+            return base
+        }
+        let base = L10n.string("notch.download.downloading", language: language)
+        if let speed = formattedSpeed {
+            return "\(base) · \(speed)"
+        }
+        if bytesReceived > 0 {
+            return "\(base) · \(formattedSizeSummary)"
+        }
+        return base
+    }
+
+    package func wingHelpText(language: AppLanguage) -> String {
+        "\(displayName) · \(wingAccessibilityValue(language: language))"
+    }
+}

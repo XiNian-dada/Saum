@@ -32,8 +32,8 @@ struct AppleMobileDeviceGlyph: View {
             }
             let first = (oldVal == isConnected)
             let anim = isConnected
-                ? Animation.spring(duration: 0.30, bounce: 0.12).delay(first ? 0.04 : 0.0)
-                : Animation.spring(duration: 0.28, bounce: 0.06).delay(first ? 0.03 : 0.0)
+                ? SaumMotion.Notch.glyphSettle.delay(first ? SaumChoreography.wingDelay : 0.0)
+                : SaumMotion.Notch.glyphSequence.delay(first ? 0.03 : 0.0)
             withAnimation(anim) {
                 wakeProgress = isConnected ? 1 : 0
             }
@@ -87,7 +87,6 @@ private struct AppleMobileDeviceCanvas: View, Animatable {
 
     var body: some View {
         let unit = min(max(wake, 0), 1)
-        let sweepPulse = sin(unit * .pi)
         let scale: CGFloat = 0.94 + 0.06 * unit
         let frameOpacity: Double = connected ? (0.80 + 0.20 * unit) : (0.52 + 0.44 * unit)
         let settleOffsetY: CGFloat = connected ? (1.8 * (1 - unit)) : (1.2 * (1 - unit))
@@ -109,7 +108,7 @@ private struct AppleMobileDeviceCanvas: View, Animatable {
             let bodyPath = Path(roundedRect: bodyRect, cornerRadius: s.cornerRadius, style: .continuous)
             ctx.fill(bodyPath, with: .color(Color(white: 0.035)))
 
-            // 3. Display glass window with Apple.com-inspired layered luminous abstract wallpaper + clipped sheen.
+            // 3. Display glass window with Apple.com-inspired layered luminous abstract wallpaper.
             let screenRect = CGRect(
                 x: bodyRect.minX + s.sideBezel,
                 y: bodyRect.minY + s.topBezel,
@@ -121,23 +120,6 @@ private struct AppleMobileDeviceCanvas: View, Animatable {
             ctx.drawLayer { screenCtx in
                 screenCtx.clip(to: screenPath)
                 drawWallpaper(in: screenCtx, rect: screenRect, illumination: unit)
-
-                // Strictly clipped diagonal glass reflection sweep on wake.
-                if connected && sweepPulse > 0.02 {
-                    var sheenCtx = screenCtx
-                    let travelX = screenRect.minX - 5 + (screenRect.width + 10) * unit
-                    sheenCtx.translateBy(x: travelX, y: screenRect.midY)
-                    sheenCtx.rotate(by: .degrees(22))
-                    let sheenRect = CGRect(x: -2.8, y: -(screenRect.height * 0.8), width: 5.6, height: screenRect.height * 1.6)
-                    sheenCtx.fill(
-                        Path(sheenRect),
-                        with: .linearGradient(
-                            Gradient(colors: [.clear, Color.white.opacity(0.50 * sweepPulse), .clear]),
-                            startPoint: CGPoint(x: sheenRect.minX, y: 0),
-                            endPoint: CGPoint(x: sheenRect.maxX, y: 0)
-                        )
-                    )
-                }
 
                 // Display-overlaid hardware cutouts (Dynamic Island / Notch) & modern Home Indicator.
                 drawDisplayOverlayDetails(in: screenCtx, screen: screenRect, illumination: unit)

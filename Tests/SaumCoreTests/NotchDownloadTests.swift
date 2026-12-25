@@ -257,4 +257,60 @@ final class NotchDownloadTests: XCTestCase {
         XCTAssertEqual(completed.first?.phase, .completed)
         XCTAssertTrue(tracker.activeItems.isEmpty)
     }
+
+    func testDownloadWingStatusSummaryCoversEnglishAndChineseStates() throws {
+        let now = Date(timeIntervalSince1970: 42)
+        let folder = URL(fileURLWithPath: "/tmp/Downloads")
+        func makeItem(
+            bytes: Int64,
+            total: Int64?,
+            speed: Double?,
+            phase: DownloadPhase = .downloading
+        ) -> DownloadProgressItem {
+            DownloadProgressItem(
+                id: "item",
+                displayName: "Saum.dmg",
+                destinationURL: folder.appendingPathComponent("Saum.dmg"),
+                folderURL: folder,
+                bytesReceived: bytes,
+                totalBytes: total,
+                bytesPerSecond: speed,
+                phase: phase,
+                startedAt: now,
+                updatedAt: now,
+                completedAt: phase == .completed ? now : nil,
+                sourceKind: .safari
+            )
+        }
+
+        let percentOnly = makeItem(bytes: 500, total: 1000, speed: nil)
+        XCTAssertEqual(percentOnly.wingAccessibilityValue(language: .en), "50% downloaded")
+        XCTAssertEqual(percentOnly.wingAccessibilityValue(language: .zhHans), "已下载 50%")
+        XCTAssertEqual(percentOnly.wingHelpText(language: .en), "Saum.dmg · 50% downloaded")
+        XCTAssertEqual(percentOnly.wingHelpText(language: .zhHans), "Saum.dmg · 已下载 50%")
+
+        let percentWithSpeed = makeItem(bytes: 500, total: 1000, speed: 5_000_000)
+        let speedString = try XCTUnwrap(percentWithSpeed.formattedSpeed)
+        XCTAssertEqual(percentWithSpeed.wingAccessibilityValue(language: .en), "50% downloaded · \(speedString)")
+        XCTAssertEqual(percentWithSpeed.wingAccessibilityValue(language: .zhHans), "已下载 50% · \(speedString)")
+
+        let indeterminateWithSpeed = makeItem(bytes: 2_000_000, total: nil, speed: 5_000_000)
+        XCTAssertEqual(indeterminateWithSpeed.wingAccessibilityValue(language: .en), "Downloading · \(speedString)")
+        XCTAssertEqual(indeterminateWithSpeed.wingAccessibilityValue(language: .zhHans), "正在下载 · \(speedString)")
+
+        let indeterminateWithBytes = makeItem(bytes: 2_000_000, total: nil, speed: nil)
+        let sizeString = indeterminateWithBytes.formattedSizeSummary
+        XCTAssertEqual(indeterminateWithBytes.wingAccessibilityValue(language: .en), "Downloading · \(sizeString)")
+        XCTAssertEqual(indeterminateWithBytes.wingAccessibilityValue(language: .zhHans), "正在下载 · \(sizeString)")
+
+        let indeterminateZero = makeItem(bytes: 0, total: nil, speed: nil)
+        XCTAssertEqual(indeterminateZero.wingAccessibilityValue(language: .en), "Downloading")
+        XCTAssertEqual(indeterminateZero.wingAccessibilityValue(language: .zhHans), "正在下载")
+
+        let completed = makeItem(bytes: 1000, total: 1000, speed: nil, phase: .completed)
+        XCTAssertEqual(completed.wingAccessibilityValue(language: .en), "Download complete")
+        XCTAssertEqual(completed.wingAccessibilityValue(language: .zhHans), "下载完成")
+        XCTAssertEqual(completed.wingHelpText(language: .en), "Saum.dmg · Download complete")
+        XCTAssertEqual(completed.wingHelpText(language: .zhHans), "Saum.dmg · 下载完成")
+    }
 }

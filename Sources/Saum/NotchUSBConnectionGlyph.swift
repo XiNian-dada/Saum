@@ -51,20 +51,13 @@ struct NotchHardwarePortSlot: View {
     var tint: Color = .white
 
     var body: some View {
-        ZStack {
-            if activeGlow > 0.01 {
+        Capsule(style: .continuous)
+            .fill(Color.black)
+            .overlay {
                 Capsule(style: .continuous)
-                    .fill(tint.opacity(0.45 * activeGlow))
-                    .frame(width: 5.5, height: 14)
-                    .blur(radius: 2.2)
+                    .strokeBorder(tint.opacity(0.54 + 0.40 * activeGlow), lineWidth: 1.2)
             }
-            Capsule(style: .continuous)
-                .fill(Color.black)
-                .overlay {
-                    Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.54 + 0.40 * activeGlow), lineWidth: 1.2)
-                }
-                .frame(width: 3.0, height: 12.0)
-        }
+            .frame(width: 3.0, height: 12.0)
     }
 }
 
@@ -123,31 +116,31 @@ private struct USBFlashDriveScene: View {
             switch newKind {
             case .storageConnected:
                 ledGreen = false
-                withAnimation(.spring(duration: 0.30, bounce: 0.14).delay(isFirstAppear ? 0.04 : 0.0)) {
+                withAnimation(SaumMotion.Notch.glyphSettle.delay(isFirstAppear ? SaumChoreography.wingDelay : 0.0)) {
                     insertion = 1.0
                 }
 
             case .volumeReady:
-                withAnimation(.spring(duration: 0.28, bounce: 0.14)) {
+                withAnimation(SaumMotion.Notch.glyphSettle) {
                     insertion = 1.0
                     ledGreen = true
                 }
 
             case .ejected:
                 ledGreen = false
-                withAnimation(.spring(duration: 0.30, bounce: 0.15).delay(isFirstAppear ? 0.04 : 0.0)) {
+                withAnimation(SaumMotion.Notch.glyphSettle.delay(isFirstAppear ? SaumChoreography.wingDelay : 0.0)) {
                     insertion = 0.28
                 }
 
             case .disconnected:
                 ledGreen = false
-                withAnimation(.spring(duration: 0.28, bounce: 0.08).delay(isFirstAppear ? 0.03 : 0.0)) {
+                withAnimation(SaumMotion.Notch.glyphSequence.delay(isFirstAppear ? 0.03 : 0.0)) {
                     insertion = 0.0
                 }
 
             case .unsafeRemoval:
                 ledGreen = false
-                withAnimation(.spring(duration: 0.26, bounce: 0.10).delay(isFirstAppear ? 0.03 : 0.0)) {
+                withAnimation(SaumMotion.Notch.glyphSettle.delay(isFirstAppear ? 0.03 : 0.0)) {
                     insertion = 0.08
                 }
             default:
@@ -249,10 +242,10 @@ private struct USBFlashDriveCanvas: View, Animatable {
                         }
 
                         VStack(spacing: 1.4) {
-                            RoundedRectangle(cornerRadius: 0.35)
+                            RoundedRectangle(cornerRadius: 0.35, style: .continuous)
                                 .fill(Color.black.opacity(0.62))
                                 .frame(width: 2.1, height: 1.4)
-                            RoundedRectangle(cornerRadius: 0.35)
+                            RoundedRectangle(cornerRadius: 0.35, style: .continuous)
                                 .fill(Color.black.opacity(0.62))
                                 .frame(width: 2.1, height: 1.4)
                         }
@@ -307,8 +300,8 @@ private struct USBCablePlugScene: View {
             }
             let first = (oldVal == isConnected)
             let motion = isConnected
-                ? Animation.spring(duration: 0.30, bounce: 0.14).delay(first ? 0.04 : 0.0)
-                : Animation.spring(duration: 0.28, bounce: 0.08).delay(first ? 0.03 : 0.0)
+                ? SaumMotion.Notch.glyphSettle.delay(first ? SaumChoreography.wingDelay : 0.0)
+                : SaumMotion.Notch.glyphSequence.delay(first ? 0.03 : 0.0)
             withAnimation(motion) {
                 insertion = isConnected ? 1 : 0
             }

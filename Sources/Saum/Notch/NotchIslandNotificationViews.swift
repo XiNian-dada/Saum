@@ -29,8 +29,8 @@ extension NotchIslandSurfaceView {
                             .font(.system(size: 10, weight: .semibold, design: .rounded))
                             .foregroundStyle(.white.opacity(0.86))
                             .appleNumericRoll(value: Double(totalCount))
-                            .padding(.horizontal, 5.5)
-                            .padding(.vertical, 1.5)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
                             .background(Color.white.opacity(0.14), in: Capsule())
                     }
                 }
@@ -76,7 +76,7 @@ extension NotchIslandSurfaceView {
                     .transition(
                         reduceMotion
                             ? .opacity
-                            : .notchMorph(offsetY: 6, scale: 0.95, blurRadius: 3)
+                            : .notchMorph(offsetY: 6, scale: 0.95)
                     )
                     .visualEffect { content, proxy in
                         let room = proxy.bounds(of: .named("notch.surface")).map { $0.maxY - proxy.size.height } ?? 12
@@ -98,7 +98,7 @@ extension NotchIslandSurfaceView {
                         HStack(spacing: 4) {
                             Text(appState.f("notch.notif.more_fmt", model.notificationOverflowCount))
                             Image(systemName: "chevron.right")
-                                .font(.system(size: 8.5, weight: .semibold))
+                                .font(NotchType.micro)
                         }
                         .font(NotchType.micro.weight(.medium))
                         .foregroundStyle(NotchInk.tertiary)
@@ -318,7 +318,7 @@ struct NotchNotificationRowView: View {
             .symbolEffect(.bounce, value: alertSettled && !reduceMotion)
             .onAppear {
                 guard !reduceMotion, item.severity == .warning || item.severity == .critical else { return }
-                withAnimation(.linear(duration: 0.44).delay(0.11)) {
+                withAnimation(.linear(duration: 0.24).delay(0.05)) {
                     alertSettled = true
                 }
             }

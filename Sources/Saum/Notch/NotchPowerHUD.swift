@@ -84,24 +84,22 @@ struct NotchPowerHUD: View {
     private var batteryFillColor: Color {
         if parsedPercent <= 10 { return SaumPalette.critical }
         if parsedPercent <= 20 { return SaumPalette.warning }
-        return Color.white.opacity(0.90)
+        return NotchInk.primary
     }
 
     private var source: some View {
         ZStack {
             Group {
                 if hud.motionKind == .powerDisconnected {
-                    NotchBatteryGlyph(
-                        percent: parsedPercent,
-                        fillColor: batteryFillColor,
-                        reduceMotion: reduceMotion
-                    )
-                    .frame(width: 28, height: 20)
-                    .scaleEffect(0.88)
+                    Image(systemName: hud.symbolName)
+                        .symbolRenderingMode(.monochrome)
+                        .font(NotchType.callout.weight(.semibold))
+                        .foregroundStyle(batteryFillColor)
+                        .frame(width: 28, height: 20)
                 } else {
                     Image(systemName: "powerplug.fill")
                         .symbolRenderingMode(.monochrome)
-                        .font(.system(size: 13.5, weight: .semibold))
+                        .font(NotchType.headline)
                         .foregroundStyle(SaumPalette.normal)
                         .frame(width: 28, height: 20)
                 }

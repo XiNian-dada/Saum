@@ -478,7 +478,7 @@ private struct LyricLineLayout {
 
     static func compute(words: [SongLyrics.Word], maxWidth: CGFloat) -> LyricLineLayout {
         let usableWidth = max(120, maxWidth - 8)
-        let candidateSizes: [CGFloat] = [16.5, 15.2, 14.0, 13.0]
+        let candidateSizes: [CGFloat] = [17.0, 15.0, 14.0, 13.0]
 
         for (idx, size) in candidateSizes.enumerated() {
             let layout = tryLayout(words: words, fontSize: size, maxWidth: usableWidth)
@@ -561,12 +561,12 @@ private struct CompactSingleLineLayout {
     let items: [NotchLyricPlacedWord]
 
     static func compute(words: [SongLyrics.Word], availableWidth: CGFloat, canvasHeight: CGFloat) -> CompactSingleLineLayout {
-        // Prefer 12.0pt semibold, step gently down to 11.2pt if that lets the entire line fit without panning.
+        // Prefer 12pt semibold, step gently down to 11pt if that lets the entire line fit without panning.
         let primary = measure(words: words, fontSize: 12.0, canvasHeight: canvasHeight)
         if primary.totalWidth <= availableWidth {
             return primary
         }
-        let slightlySmaller = measure(words: words, fontSize: 11.2, canvasHeight: canvasHeight)
+        let slightlySmaller = measure(words: words, fontSize: 11.0, canvasHeight: canvasHeight)
         if slightlySmaller.totalWidth <= availableWidth {
             return slightlySmaller
         }

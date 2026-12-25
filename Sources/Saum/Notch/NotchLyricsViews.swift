@@ -370,7 +370,7 @@ private struct NotchRailLyricRow: View {
             .scaleEffect(targetScale, anchor: .center)
             .opacity(targetOpacity)
             .animation(reduceMotion ? .easeOut(duration: 0.14) : .easeOut(duration: 0.16), value: isHovered)
-            .animation(reduceMotion ? .easeOut(duration: 0.16) : .spring(duration: 0.34, bounce: 0.0), value: isPaused)
+            .animation(reduceMotion ? .easeOut(duration: 0.16) : SaumMotion.Notch.morph, value: isPaused)
             .offset(y: CGFloat(item.slot) * slotStride)
             .allowsHitTesting(true)
             .onChange(of: interactive) { _, canClick in
@@ -400,7 +400,7 @@ private struct NotchRailLyricRow: View {
             // Keep the text and timed Canvas geometrically aligned, then switch visibility in one
             // update so their glyphs never crossfade over each other.
             let content = Text(verbatim: text)
-                .font(.system(size: 17, weight: .bold))
+                .font(NotchType.title.bold())
                 .multilineTextAlignment(.center)
                 .lineSpacing(1.5)
                 .lineLimit(isActive ? 2 : 1)

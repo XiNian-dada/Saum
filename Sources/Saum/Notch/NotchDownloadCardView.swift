@@ -152,33 +152,47 @@ struct NotchDownloadCardView: View {
 struct NotchDownloadWingView: View {
     let item: DownloadProgressItem
     let showsValue: Bool
+    let language: AppLanguage
+    let onOpen: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pulse = false
 
     var body: some View {
-        if showsValue {
-            Text(item.percentInt.map { "\($0)%" } ?? item.formattedSpeed ?? item.formattedSizeSummary)
-                .font(NotchType.micro).monospacedDigit().lineLimit(1)
-        } else {
-            ZStack {
-                Circle().stroke(NotchInk.quaternary.opacity(!reduceMotion && pulse ? 0.75 : 1), lineWidth: 1.5)
-                if let fraction = item.fraction {
-                    Circle().trim(from: 0, to: fraction).stroke(NotchInk.secondary, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
+        Button(action: onOpen) {
+            if showsValue {
+                Text(item.percentInt.map { "\($0)%" } ?? item.formattedSpeed ?? item.formattedSizeSummary)
+                    .font(NotchType.micro).monospacedDigit().lineLimit(1)
+                    .contentShape(Rectangle())
+            } else {
+                ZStack {
+                    Circle().stroke(NotchInk.quaternary.opacity(!reduceMotion && pulse ? 0.75 : 1), lineWidth: 1.5)
+                    if let fraction = item.fraction {
+                        Circle().trim(from: 0, to: fraction).stroke(NotchInk.secondary, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                    }
+                    Image(systemName: "arrow.down.to.line").font(.system(size: 10, weight: .medium))
+                        .frame(width: 18, height: 18)
+                        .scaleEffect(item.fraction == nil && !reduceMotion && pulse ? 0.94 : 1)
                 }
-                Image(systemName: "arrow.down.to.line").font(.system(size: 10, weight: .medium))
-                    .frame(width: 18, height: 18)
-                    .scaleEffect(item.fraction == nil && !reduceMotion && pulse ? 0.9 : 1)
-            }
-            .frame(width: 18, height: 18)
-            .task(id: shouldPulse) {
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) { pulse = false }
-                guard shouldPulse else { return }
-                withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { pulse = true }
+                .frame(width: 18, height: 18)
+                .contentShape(Circle())
+                .task(id: shouldPulse) {
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) { pulse = false }
+                    guard shouldPulse else { return }
+                    withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { pulse = true }
+                }
             }
         }
+        .buttonStyle(.plain)
+        .help(item.wingHelpText(language: language))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: item.displayName))
+        .accessibilityValue(Text(verbatim: item.wingAccessibilityValue(language: language)))
+        .accessibilityHint(Text(verbatim: L10n.string("notch.download.wing_hint", language: language)))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { onOpen() }
     }
 
     private var shouldPulse: Bool { item.phase == .downloading && item.fraction == nil && !reduceMotion && !showsValue }

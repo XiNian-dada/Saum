@@ -66,7 +66,7 @@ struct NotchIslandSurfaceView: View {
     }
     func topAnchorTransition(offsetY: CGFloat) -> AnyTransition {
         guard !reduceMotion else { return .opacity }
-        return .notchMorph(offsetY: offsetY, scale: 0.97, blurRadius: 3)
+        return .notchMorph(offsetY: offsetY, scale: 0.97)
     }
 
     private var interactiveTransition: AnyTransition {
@@ -152,7 +152,7 @@ struct NotchIslandSurfaceView: View {
                         .id(model.audioCardSessionID ?? notice.id)
                         .transition(model.audioSeamlessFromShowcase
                             ? .asymmetric(insertion: .identity, removal: .opacity)
-                            : (audioReduceMotion ? .opacity : .notchMorph(offsetY: 3, scale: 0.96, blurRadius: 3)))
+                            : (audioReduceMotion ? .opacity : .notchMorph(offsetY: 3, scale: 0.96)))
                     }
                 case .airPodsShowcase:
                     if let showcase = model.airPodsShowcase {
@@ -190,7 +190,7 @@ struct NotchIslandSurfaceView: View {
                         )
                         .frame(height: height, alignment: .top)
                         .id(notice.id)
-                        .transition(reduceMotion ? .opacity : .notchMorph(offsetY: 4, scale: 0.96, blurRadius: 4))
+                        .transition(reduceMotion ? .opacity : .notchMorph(offsetY: 4, scale: 0.96))
                     }
                 case .volumeHUD:
                     if let volume = model.volumeState {
@@ -223,7 +223,7 @@ struct NotchIslandSurfaceView: View {
                         )
                         .frame(height: height, alignment: .top)
                         .id(event.presentationID)
-                        .transition(reduceMotion ? .opacity : .notchMorph(offsetY: 4, scale: 0.96, blurRadius: 4))
+                        .transition(reduceMotion ? .opacity : .notchMorph(offsetY: 4, scale: 0.96))
                     }
                 case .schedulePeek:
                     if let event = model.previewEvent {

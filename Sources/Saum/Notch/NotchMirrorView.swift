@@ -53,7 +53,6 @@ struct NotchMirrorView: View {
                 Circle()
                     .fill(SaumPalette.cameraInUse)
                     .frame(width: 6, height: 6)
-                    .shadow(color: SaumPalette.cameraInUse.opacity(0.7), radius: 3)
                     .opacity(controller.status == .running ? 1 : 0)
                     .animation(
                         SaumMotion.Notch.adaptive(SaumMotion.Notch.micro, reduceMotion: reduceMotion),

@@ -506,15 +506,15 @@ struct NotchAirPodsShowcaseCard: View {
             ) {
                 if isHeadset {
                     Image(systemName: packet.model.deviceSymbolName)
-                        .font(.system(size: 9, weight: .medium))
+                        .font(NotchType.glyphNumeral.weight(.medium))
                         .foregroundStyle(.white.opacity(0.72))
                 } else if isCase {
                     Image(systemName: packet.model.caseSymbolName)
-                        .font(.system(size: 9, weight: .medium))
+                        .font(NotchType.glyphNumeral.weight(.medium))
                         .foregroundStyle(.white.opacity(0.72))
                 } else {
                     Text(verbatim: label)
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(NotchType.glyphNumeral)
                         .foregroundStyle(.white.opacity(0.78))
                 }
             }
@@ -529,7 +529,7 @@ struct NotchAirPodsShowcaseCard: View {
                     .foregroundStyle(.white.opacity(0.46))
                 if charging {
                     Image(systemName: "bolt.fill")
-                        .font(.system(size: 8, weight: .semibold))
+                        .font(NotchType.micro)
                         .foregroundStyle(tint)
                         .padding(.leading, 2)
                 }

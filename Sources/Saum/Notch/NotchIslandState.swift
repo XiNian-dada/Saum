@@ -26,7 +26,7 @@ struct NotchFocusHUD: Equatable {
     static let spacing: CGFloat = 6
     static let outerInset: CGFloat = 22
     static let cutoutInset: CGFloat = 10
-    static let fontSize: CGFloat = 11.5
+    static let fontSize: CGFloat = 12
 
     init(
         id: UUID,

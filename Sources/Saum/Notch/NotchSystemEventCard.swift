@@ -192,7 +192,7 @@ struct NotchSystemEventCard: View {
                                 .foregroundStyle(tint)
                             Text(verbatim: L10n.string(statusKey, language: language))
                                 .font(NotchType.caption)
-                                .foregroundStyle(isConn ? .white.opacity(0.84) : .secondary)
+                                .foregroundStyle(isConn ? NotchInk.secondary : NotchInk.tertiary)
                         }
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
@@ -239,7 +239,7 @@ struct NotchSystemEventCard: View {
             case .manual:
                 Text(verbatim: L10n.string("keep_awake.stop", language: language))
                     .font(compact ? NotchType.micro : NotchType.caption.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.76))
+                    .foregroundStyle(NotchInk.secondary)
                     .lineLimit(1)
             case .processExited(_, let elapsedSeconds, _, _):
                 Text(verbatim: SaumFormat.duration(elapsedSeconds, language: language))
@@ -265,7 +265,7 @@ struct NotchSystemEventCard: View {
                     endPoint: .trailing
                 ))
             case .off:
-                AnyShapeStyle(Color.white.opacity(0.62))
+                AnyShapeStyle(NotchInk.tertiary)
             }
             let fullLabel = L10n.string(notice.mode.titleKey, language: language)
             let shortKey = switch notice.mode {
@@ -291,7 +291,7 @@ struct NotchSystemEventCard: View {
 
     private func eventActionPill(
         _ title: String,
-        foreground: Color = .white.opacity(0.92),
+        foreground: Color = NotchInk.primary,
         fill: Color,
         stroke: Color? = nil,
         horizontalPadding: CGFloat = 8,
@@ -304,7 +304,7 @@ struct NotchSystemEventCard: View {
                 .lineLimit(1)
                 .fixedSize()
                 .padding(.horizontal, horizontalPadding)
-                .padding(.vertical, 3.5)
+                .padding(.vertical, 4)
                 .background(fill, in: Capsule())
                 .overlay {
                     if let stroke {
@@ -326,7 +326,7 @@ struct NotchSystemEventCard: View {
             HStack(spacing: 6) {
                 Text(verbatim: L10n.string(isBreak ? "notch.timer.break_complete_title" : "notch.timer.complete_title", language: language))
                     .font(compact ? NotchType.caption.weight(NotchType.titleWeight(for: language)) : NotchType.calloutTitle(for: language))
-                    .foregroundStyle(.white.opacity(0.95))
+                    .foregroundStyle(NotchInk.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
 
@@ -348,7 +348,7 @@ struct NotchSystemEventCard: View {
 
                     eventActionPill(
                         L10n.string("notch.timer.restart", language: language),
-                        foreground: .white.opacity(0.90),
+                        foreground: NotchInk.primary,
                         fill: Color.white.opacity(0.14),
                         stroke: Color.white.opacity(0.10)
                     ) { onStartTimer?(duration, isBreak) }
@@ -365,7 +365,7 @@ struct NotchSystemEventCard: View {
             HStack(spacing: 8) {
                 Text(verbatim: L10n.format("notch.process_exit.title_fmt", language: language, notice.name))
                     .font(compact ? NotchType.caption.weight(NotchType.titleWeight(for: language)) : NotchType.calloutTitle(for: language))
-                    .foregroundStyle(.white.opacity(0.95))
+                    .foregroundStyle(NotchInk.primary)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .minimumScaleFactor(0.85)
@@ -374,7 +374,7 @@ struct NotchSystemEventCard: View {
                     Spacer(minLength: 4)
                     eventActionPill(
                         L10n.string("notch.process_exit.open", language: language),
-                        foreground: .white.opacity(0.94),
+                        foreground: NotchInk.primary,
                         fill: SaumPalette.normal.opacity(0.24),
                         stroke: SaumPalette.normal.opacity(0.40),
                         horizontalPadding: 8
@@ -398,7 +398,7 @@ struct NotchSystemEventCard: View {
             HStack(spacing: 6) {
                 Text(verbatim: titleText)
                     .font(compact ? NotchType.caption.weight(NotchType.titleWeight(for: language)) : NotchType.calloutTitle(for: language))
-                    .foregroundStyle(.white.opacity(0.95))
+                    .foregroundStyle(NotchInk.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
 
@@ -420,7 +420,7 @@ struct NotchSystemEventCard: View {
         default:
             Text(verbatim: accessibilityTitle)
                 .font(compact ? NotchType.caption.weight(NotchType.titleWeight(for: language)) : NotchType.calloutTitle(for: language))
-                .foregroundStyle(.white.opacity(0.94))
+                .foregroundStyle(NotchInk.primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
                     .minimumScaleFactor(0.85)

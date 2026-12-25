@@ -215,7 +215,7 @@ struct NotchNowPlayingCardView: View {
                             .foregroundStyle(accentColor)
                         Text(verbatim: track.source.name(in: language))
                             .font(NotchType.callout.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.86))
+                            .foregroundStyle(NotchInk.secondary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.88)
                     }
@@ -286,12 +286,12 @@ struct NotchNowPlayingCardView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: track.title)
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.97))
+                        .foregroundStyle(NotchInk.primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Text(verbatim: subtitleText ?? " ")
                         .font(NotchType.callout.weight(.medium))
-                        .foregroundStyle(.white.opacity(!track.subtitle.isEmpty ? 0.56 : 0.52))
+                        .foregroundStyle(NotchInk.tertiary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .opacity(subtitleText == nil ? 0 : 1)
@@ -346,7 +346,7 @@ struct NotchNowPlayingCardView: View {
                         } else if sharedLyrics?.id == recording {
                             Text(verbatim: L10n.string(sharedLyricsFailed ? "notch.lyrics.failed" : "notch.lyrics.empty", language: language))
                                 .font(NotchType.callout.weight(.medium))
-                                .foregroundStyle(.white.opacity(0.48))
+                                .foregroundStyle(NotchInk.tertiary)
                                 .frame(maxWidth: .infinity, alignment: .center)
                                 .frame(height: 76)
                         } else {
@@ -359,7 +359,7 @@ struct NotchNowPlayingCardView: View {
                                 .frame(width: 34, height: 14)
                                 Text(verbatim: L10n.string("notch.lyrics.loading", language: language))
                                     .font(NotchType.callout.weight(.medium))
-                                    .foregroundStyle(.white.opacity(0.50))
+                                    .foregroundStyle(NotchInk.tertiary)
                             }
                             .frame(maxWidth: .infinity, alignment: .center)
                             .frame(height: 76)
@@ -466,13 +466,13 @@ private struct NotchTransportButton: View {
                         .opacity(symbol == symbolName ? 1 : 0)
                 }
             }
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(primary ? Color.black.opacity(0.92) : Color.white.opacity(0.86))
+                .font(NotchType.title)
+                .foregroundStyle(primary ? Color.black.opacity(0.92) : NotchInk.secondary)
                 .animation(.easeInOut(duration: reduceMotion ? 0.15 : 0.22), value: kind)
                 .frame(width: primary ? 34 : 36, height: 34)
                 .keyframeAnimator(initialValue: CGFloat.zero, trigger: taps) { glyph, pulse in
                     glyph
-                        .scaleEffect(reduceMotion ? 1 : 1 - pulse * 0.14)
+                        .scaleEffect(reduceMotion ? 1 : 1 - pulse * 0.06)
                         .offset(x: reduceMotion ? 0 : direction * 3.0 * pulse)
                         .background(shape.fill(.white.opacity(0.18 * pulse)))
                 } keyframes: { _ in
@@ -512,7 +512,7 @@ private struct NotchNowPlayingScrubberRow: View {
             Text(verbatim: (track.usesLyricClock ? "≈" : "") + NowPlayingTrack.formatClock(previewElapsed))
                 .font(NotchType.caption)
                 .monospacedDigit()
-                .foregroundStyle(.white.opacity(isEngaged ? 0.84 : 0.60))
+                .foregroundStyle(isEngaged ? NotchInk.secondary : NotchInk.tertiary)
                 .frame(width: max(34, CGFloat(NowPlayingTrack.formatClock(track.duration).count) * 7 + 9), alignment: .leading)
 
             GeometryReader { geo in
@@ -585,7 +585,7 @@ private struct NotchNowPlayingScrubberRow: View {
             Text(verbatim: "-\(NowPlayingTrack.formatClock(remaining))")
                 .font(NotchType.caption)
                 .monospacedDigit()
-                .foregroundStyle(.white.opacity(isEngaged ? 0.84 : 0.60))
+                .foregroundStyle(isEngaged ? NotchInk.secondary : NotchInk.tertiary)
                 .appleNumericRoll(value: isEngaged ? 0 : remaining)
                 .frame(width: max(38, CGFloat(NowPlayingTrack.formatClock(track.duration).count) * 7 + 10), alignment: .trailing)
         }

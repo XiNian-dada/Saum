@@ -54,7 +54,7 @@ struct NotchPrivacySensorGlyph: View {
                 settled = true
                 return
             }
-            withAnimation(.spring(duration: 0.26, bounce: 0.12).delay(0.05)) {
+            withAnimation(SaumMotion.Notch.glyphSettle.delay(SaumChoreography.wingDelay)) {
                 settled = true
             }
         }
@@ -113,36 +113,15 @@ struct NotchAirPodsListeningModeGlyph: View {
 
     @State private var pulseProgress: CGFloat = 0
 
-    var accentColor: Color {
-        switch mode {
-        case .noiseCancellation: Color(red: 0.38, green: 0.56, blue: 1.0)
-        case .transparency: Color(red: 0.24, green: 0.86, blue: 0.98)
-        case .adaptive: Color(red: 0.48, green: 0.72, blue: 1.0)
-        case .off: Color.white.opacity(0.56)
-        }
-    }
-
     var body: some View {
         Color.clear
             .frame(width: compact ? 24 : 42, height: 22)
             .overlay {
-                ZStack {
-                    if mode != .off {
-                        Circle()
-                            .fill(accentColor.opacity(0.24))
-                            .frame(width: 16, height: 16)
-                            .blur(radius: 3.5)
-                            .frame(width: 22, height: 22)
-                            .clipShape(Circle())
-                            .animation(reduceMotion ? nil : SaumMotion.Notch.content, value: mode)
-                    }
-
-                    AirPodsListeningModeCanvas(
-                        mode: mode,
-                        pulse: reduceMotion ? 1.0 : pulseProgress
-                    )
-                    .frame(width: compact ? 24 : 28, height: 26)
-                }
+                AirPodsListeningModeCanvas(
+                    mode: mode,
+                    pulse: reduceMotion ? 1.0 : pulseProgress
+                )
+                .frame(width: compact ? 24 : 28, height: 26)
                 .frame(width: compact ? 24 : 42, height: 26)
                 .clipped()
             }
@@ -257,14 +236,6 @@ struct AirPodsListeningModeCanvas: View, Animatable {
                 var rightArc = Path()
                 rightArc.addArc(center: center, radius: 7.4 + (1 - p) * 1.2, startAngle: .degrees(-48 - sweep * 0.4), endAngle: .degrees(48 + sweep * 0.4), clockwise: false)
                 ctx.stroke(rightArc, with: grad, style: StrokeStyle(lineWidth: 1.65, lineCap: .round))
-
-                var halo = Path()
-                halo.addArc(center: center, radius: 9.8, startAngle: .degrees(-35 + sweep), endAngle: .degrees(35 + sweep), clockwise: false)
-                ctx.stroke(halo, with: grad, style: StrokeStyle(lineWidth: 1.15, lineCap: .round, dash: [2.4, 2.2]))
-
-                var haloL = Path()
-                haloL.addArc(center: center, radius: 9.8, startAngle: .degrees(145 + sweep), endAngle: .degrees(215 + sweep), clockwise: false)
-                ctx.stroke(haloL, with: grad, style: StrokeStyle(lineWidth: 1.15, lineCap: .round, dash: [2.4, 2.2]))
 
             case .off:
                 // Quiet muted outer ring signifying neutral passive audio

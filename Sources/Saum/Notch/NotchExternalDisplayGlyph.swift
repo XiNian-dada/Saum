@@ -26,8 +26,8 @@ struct ExternalDisplayGlyph: View {
             }
             let first = (oldVal == isConnected)
             let anim = isConnected
-                ? Animation.spring(duration: 0.30, bounce: 0.08).delay(first ? 0.04 : 0.0)
-                : Animation.spring(duration: 0.28, bounce: 0.06).delay(first ? 0.03 : 0.0)
+                ? SaumMotion.Notch.glyphSettle.delay(first ? SaumChoreography.wingDelay : 0.0)
+                : SaumMotion.Notch.glyphSequence.delay(first ? 0.03 : 0.0)
             withAnimation(anim) {
                 wakeProgress = isConnected ? 1 : 0
             }
@@ -46,7 +46,6 @@ private struct ExternalDisplayCanvas: View, Animatable {
 
     var body: some View {
         let unit = min(max(wake, 0), 1)
-        let sweepPulse = sin(unit * .pi)
         // Clamp monotonic scale (0.94 -> 1.00) so the display never pops oversized and shrinks back.
         let scale: CGFloat = connected ? (0.94 + 0.06 * unit) : (0.95 + 0.05 * unit)
         let frameOpacity: Double = connected ? (0.76 + 0.24 * unit) : (0.50 + 0.46 * unit)
@@ -68,7 +67,7 @@ private struct ExternalDisplayCanvas: View, Animatable {
                 RoundedRectangle(cornerRadius: 2.4, style: .continuous)
                     .fill(Color(white: 0.06))
 
-                // Cool-blue screen illumination + strictly clipped glass wake sheen inside the display viewport
+                // Cool-blue screen illumination inside the display viewport
                 RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                     .fill(
                         LinearGradient(
@@ -80,21 +79,6 @@ private struct ExternalDisplayCanvas: View, Animatable {
                             endPoint: .bottomTrailing
                         )
                     )
-                    .overlay {
-                        if connected && sweepPulse > 0.02 {
-                            Rectangle()
-                                .fill(
-                                    LinearGradient(
-                                        colors: [.clear, Color.white.opacity(0.55 * sweepPulse), .clear],
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    )
-                                )
-                                .frame(width: 6.5, height: 18)
-                                .rotationEffect(.degrees(SaumEdgeLight.sheenAngleDegrees))
-                                .offset(x: -13 + 26 * unit)
-                        }
-                    }
                     .clipShape(RoundedRectangle(cornerRadius: 1.5, style: .continuous))
                     .padding(1.6)
 
@@ -138,16 +122,16 @@ struct NotchUSBConfirmationGlyph: View {
         // A card inserted into an already-connected reader can arrive directly as a mount.
         let entering = !appeared && !reduceMotion
         let confirmed = ready && !entering
-        let sealSpring: Animation? = reduceMotion ? nil : .spring(duration: 0.30, bounce: 0.15)
+        let sealSpring: Animation? = reduceMotion ? nil : SaumMotion.Notch.glyphEmphasis
         let gatherMotion: Animation? = reduceMotion ? nil : .easeInOut(duration: 0.30)
-        let checkSpring: Animation? = reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.12).delay(confirmed ? 0.04 : 0)
+        let checkSpring: Animation? = reduceMotion ? nil : SaumMotion.Notch.glyphSettle.delay(confirmed ? SaumChoreography.wingDelay : 0)
 
         ZStack {
             // Subtle green interior tint blooming cleanly once sealed.
             Circle()
                 .inset(by: 1.5)
                 .fill(Self.appleGreen.opacity(0.15))
-                .scaleEffect(confirmed ? 1.0 : 0.78)
+                .scaleEffect(confirmed ? 1.0 : 0.94)
                 .opacity(confirmed ? 1.0 : 0.0)
                 .animation(sealSpring, value: confirmed)
 
@@ -249,7 +233,7 @@ struct NotchUSBUsageMeter: View {
     }
 
     private var leadingTint: Color {
-        clampedFraction >= 0.88 ? Color.orange.opacity(0.92) : Color.white.opacity(0.76)
+        clampedFraction >= 0.88 ? SaumPalette.warning.opacity(0.92) : Color.white.opacity(0.76)
     }
 
     private var trailingTint: Color {

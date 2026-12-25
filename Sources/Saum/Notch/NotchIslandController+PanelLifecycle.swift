@@ -296,17 +296,50 @@ extension NotchIslandController {
         p.onDirectNotchClick = { [weak self] in self?.handleDirectNotchTap() }
         p.onLocalEscape = { [weak self] in self?.collapse(userInitiated: true) }
         p.onRightClickDismiss = { [weak self] in
-            guard let self, self.isSurfaceActive else { return }
-            if self.model.phase == .notificationStack {
-                self.dismissAllNotifications(userInitiated: true)
-            } else if self.model.phase == .schedulePeek {
-                self.dismissSchedulePeek(suppressPersistent: true)
-            } else if self.showingPeripheralNotice
-                || self.model.phase == .downloadProgress
-                || self.model.phase == .weatherGreeting
-                || self.model.phase == .systemEvent
-                || self.model.phase == .volumeHUD {
+            guard let self, self.isSurfaceActive else { return false }
+            let phase: NotchRightClickPhase = switch self.model.phase {
+            case .collapsed: .collapsed
+            case .hoverPeek: .hoverPeek
+            case .focusHUD: .focusHUD
+            case .schedulePeek: .schedulePeek
+            case .usbConnection: .usbConnection
+            case .audioConnection: .audioConnection
+            case .airPodsShowcase: .airPodsShowcase
+            case .weatherGreeting: .weatherGreeting
+            case .volumeHUD: .volumeHUD
+            case .systemEvent: .systemEvent
+            case .notificationStack: .notificationStack
+            case .dropShelf: .dropShelf
+            case .nowPlaying: .nowPlaying
+            case .downloadProgress: .downloadProgress
+            case .mirror: .mirror
+            case .expanded: .expanded
+            }
+            let context = NotchRightClickDismissContext(
+                isDownloadInteractionActive: self.model.isDownloadInteractionActive,
+                isAudioOutputMenuPresented: self.isAudioOutputMenuPresented,
+                isDropShelfPreviewing: DropShelfTileActions.isPreviewing(in: self.panel),
+                isMirrorRequestingPermission: self.mirrorController.status == .requestingPermission
+            )
+            switch NotchRightClickDismissAction.resolve(phase: phase, context: context) {
+            case .ignore:
+                return false
+            case .collapse:
                 self.collapse(userInitiated: true)
+                return true
+            case .dismissSchedulePeek:
+                self.dismissSchedulePeek(suppressPersistent: true)
+                return true
+            case .dismissAllNotifications:
+                self.dismissAllNotifications(userInitiated: true)
+                return true
+            case .dismissAirPodsShowcase:
+                self.dismissAirPodsShowcase(userInitiated: true)
+                return true
+            case .dismissDropShelfPreview:
+                let dismissed = DropShelfTileActions.dismissPreview(in: self.panel)
+                if dismissed { self.syncPanelMousePassThrough() }
+                return dismissed
             }
         }
         p.isOpaque = false

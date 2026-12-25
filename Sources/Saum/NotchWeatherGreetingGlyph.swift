@@ -83,8 +83,8 @@ struct NotchWeatherGreetingCard: View {
                 reduceMotion: reduceMotion
             )
             Text(verbatim: formattedTemperature(snapshot.temperatureC))
-                .font(.system(size: compact ? 11.5 : 13, weight: .semibold, design: .rounded))
-                .foregroundStyle(.white)
+                .font(.system(size: compact ? 12 : 13, weight: .semibold, design: .rounded))
+                .foregroundStyle(NotchInk.primary)
                 .monospacedDigit()
                 .lineLimit(1)
                 .fixedSize()
@@ -96,11 +96,11 @@ struct NotchWeatherGreetingCard: View {
         if showsRainProbability {
             HStack(spacing: 2.5) {
                 Image(systemName: "drop.fill")
-                    .font(.system(size: compact ? 8.5 : 9.5, weight: .semibold))
+                    .font(NotchType.micro)
                     .foregroundStyle(Color(red: 0.42, green: 0.78, blue: 1.0))
                 Text(verbatim: "\(snapshot.precipitationProbability)%")
-                    .font(.system(size: compact ? 10.5 : 11.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.88))
+                    .font(.system(size: compact ? 11 : 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(NotchInk.primary)
                     .monospacedDigit()
             }
             .lineLimit(1)
@@ -108,11 +108,11 @@ struct NotchWeatherGreetingCard: View {
         } else {
             HStack(spacing: 1.5) {
                 Text(verbatim: formattedTemperature(snapshot.dailyLowC))
-                    .foregroundStyle(.white.opacity(0.54))
+                    .foregroundStyle(NotchInk.tertiary)
                 Text(verbatim: "–")
-                    .foregroundStyle(.white.opacity(0.34))
+                    .foregroundStyle(NotchInk.quaternary)
                 Text(verbatim: formattedTemperature(snapshot.dailyHighC))
-                    .foregroundStyle(.white.opacity(0.90))
+                    .foregroundStyle(NotchInk.primary)
             }
             .font(.system(size: compact ? 10 : 11, weight: .medium, design: .rounded))
             .monospacedDigit()
@@ -124,11 +124,11 @@ struct NotchWeatherGreetingCard: View {
     private func greetingSummaryLine(compact: Bool) -> some View {
         let greeting = Text(verbatim: notice.greeting)
             .font(.system(size: compact ? 11 : 12, weight: NotchType.titleWeight(for: language)))
-            .foregroundStyle(.white.opacity(0.96))
+            .foregroundStyle(NotchInk.primary)
         let separator = Text(verbatim: " · ")
-            .foregroundStyle(.white.opacity(0.38))
+            .foregroundStyle(NotchInk.quaternary)
         let advice = Text(verbatim: notice.advice)
-            .foregroundStyle(.white.opacity(0.84))
+            .foregroundStyle(NotchInk.secondary)
         return Text("\(greeting)\(separator)\(advice)")
             .font(.system(size: compact ? 11 : 12, weight: .medium))
             .lineLimit(1)
@@ -178,15 +178,15 @@ private struct NotchWeatherConditionGlyph: View {
                 ? Color(red: 1.0, green: 0.80, blue: 0.28)
                 : Color(red: 0.78, green: 0.86, blue: 1.0)
         case .partlyCloudy:
-            return .white.opacity(0.94)
+            return NotchInk.primary
         case .cloudy, .fog:
-            return .white.opacity(0.86)
+            return NotchInk.secondary
         case .drizzle, .rain:
-            return .white.opacity(0.92)
+            return NotchInk.primary
         case .snow:
-            return .white.opacity(0.95)
+            return NotchInk.primary
         case .thunderstorm:
-            return .white.opacity(0.94)
+            return NotchInk.primary
         }
     }
 
@@ -201,7 +201,7 @@ private struct NotchWeatherConditionGlyph: View {
         case .cloudy:
             return .white.opacity(0.68)
         case .fog:
-            return .white.opacity(0.56)
+            return NotchInk.tertiary
         case .drizzle, .rain:
             return Color(red: 0.42, green: 0.78, blue: 1.0)
         case .snow:
@@ -217,7 +217,7 @@ private struct NotchWeatherConditionGlyph: View {
 
     var body: some View {
         let active = settled || reduceMotion
-        let symbolSize: CGFloat = compact ? 12.5 : 14.5
+        let symbolSize: CGFloat = compact ? 13 : 15
 
         ZStack {
             if condition == .clear {
@@ -252,7 +252,7 @@ private struct NotchWeatherConditionGlyph: View {
                 settled = true
                 return
             }
-            withAnimation(.spring(duration: 0.26, bounce: 0.10).delay(0.05)) {
+            withAnimation(SaumMotion.Notch.glyphSettle.delay(SaumChoreography.wingDelay)) {
                 settled = true
             }
         }

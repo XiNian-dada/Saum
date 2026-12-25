@@ -55,11 +55,11 @@ struct NotchBatteryGlyph: View {
                             .overlay {
                                 Image(systemName: badgeSymbol)
                                     .symbolRenderingMode(.monochrome)
-                                    .font(.system(size: 9.2, weight: .bold))
+                                    .font(NotchType.micro.weight(.bold))
                                     .foregroundStyle(badgeColor)
                             }
                             .offset(x: -1.0, y: 3.8)
-                            .scaleEffect(active ? 1.0 : 0.72)
+                            .scaleEffect(active ? 1.0 : 0.94)
                             .opacity(active ? 1.0 : 0.0)
                     }
                 }
@@ -74,7 +74,7 @@ struct NotchBatteryGlyph: View {
         .scaleEffect(active ? 1.0 : 0.94)
         .opacity(active ? 1.0 : 0.72)
         .onAppear {
-            settleGlyph(reduceMotion: reduceMotion, animation: .spring(duration: 0.26, bounce: 0.10).delay(0.05)) {
+            settleGlyph(reduceMotion: reduceMotion, animation: SaumMotion.Notch.glyphSettle.delay(SaumChoreography.wingDelay)) {
                 settled = true
             }
         }
@@ -187,11 +187,11 @@ struct NotchBluetoothPeripheralGlyph: View {
         .frame(width: 42, height: 22)
         .scaleEffect(connected ? (active ? 1.0 : 0.94) : (active ? 0.94 : 1.0))
         .onAppear {
-            settleGlyph(reduceMotion: reduceMotion, animation: .spring(duration: 0.26, bounce: 0.12).delay(0.05)) {
+            settleGlyph(reduceMotion: reduceMotion, animation: SaumMotion.Notch.glyphSettle.delay(SaumChoreography.wingDelay)) {
                 settled = true
             }
-            if connected && !isLowBattery {
-                withAnimation(.linear(duration: 0.24).delay(0.05)) {
+            if connected && !isLowBattery && !reduceMotion {
+                withAnimation(.linear(duration: 0.24).delay(SaumChoreography.wingDelay)) {
                     rippleProgress = 1.0
                 }
             }
@@ -216,7 +216,7 @@ struct NotchMiniBatteryRing: View {
             progressOverride: progress
         ) {
             Text(verbatim: "\(percent)")
-                .font(.system(size: percent >= 100 ? 9 : 10, weight: .semibold, design: .rounded).monospacedDigit())
+                .font(NotchType.glyphNumeral)
                 .minimumScaleFactor(1)
                 .lineLimit(1)
                 .foregroundStyle(ringColor == SaumPalette.normal ? .white : ringColor)
@@ -225,7 +225,7 @@ struct NotchMiniBatteryRing: View {
         .frame(width: 24, height: 24)
         .scaleEffect((filled || reduceMotion) ? 1.0 : 0.94)
         .onAppear {
-            settleGlyph(reduceMotion: reduceMotion, animation: .spring(duration: 0.26, bounce: 0.10).delay(0.05)) {
+            settleGlyph(reduceMotion: reduceMotion, animation: SaumMotion.Notch.glyphSettle.delay(SaumChoreography.wingDelay)) {
                 filled = true
             }
         }
@@ -273,19 +273,19 @@ struct NotchNetworkGlyph: View {
             }
             switch kind {
             case .connectedHotspot, .restoredOnline(.cellularHotspot):
-                withAnimation(.spring(duration: 0.26, bounce: 0.16).delay(0.05)) {
+                withAnimation(SaumMotion.Notch.emphasis.delay(SaumChoreography.wingDelay)) {
                     phase = 1.0
                 }
             case .restoredOnline(.wifi), .restoredOnline(.other):
-                withAnimation(SaumMotion.Notch.content.delay(0.08)) {
+                withAnimation(SaumMotion.Notch.content.delay(SaumChoreography.wingDelay)) {
                     phase = 1.0
                 }
             case .wentOffline:
-                withAnimation(.easeOut(duration: 0.24).delay(0.05)) {
+                withAnimation(.easeOut(duration: 0.24).delay(SaumChoreography.wingDelay)) {
                     phase = 1.0
                 }
             case .restoredOnline(.wiredEthernet):
-                withAnimation(.spring(duration: 0.25, bounce: 0.12).delay(0.05)) {
+                withAnimation(SaumMotion.Notch.glyphSettle.delay(SaumChoreography.wingDelay)) {
                     phase = 1.0
                 }
             }
@@ -320,14 +320,6 @@ struct HotspotInterlockCanvas: View, Animatable {
 
             let leftPath = Path(roundedRect: leftRect, cornerRadius: ringH * 0.5, style: .continuous)
             let rightPath = Path(roundedRect: rightRect, cornerRadius: ringH * 0.5, style: .continuous)
-
-            let glowAlpha = sin(Double(clamped) * .pi) * 0.36
-            if glowAlpha > 0.02 {
-                ctx.fill(
-                    Path(ellipseIn: CGRect(x: cx - 7, y: cy - 5, width: 14, height: 10)),
-                    with: .color(green.opacity(glowAlpha))
-                )
-            }
 
             let alpha = 0.45 + 0.55 * Double(clamped)
             ctx.stroke(leftPath, with: .color(green.opacity(alpha)), style: stroke)
