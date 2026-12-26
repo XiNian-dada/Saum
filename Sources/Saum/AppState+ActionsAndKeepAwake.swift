@@ -185,6 +185,13 @@ extension AppState {
         }
     }
 
+    func unregisterSleepWakeObservers() {
+        guard !sleepWakeObservers.isEmpty else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        for observer in sleepWakeObservers { center.removeObserver(observer) }
+        sleepWakeObservers.removeAll()
+    }
+
     public func shutdownBackgroundResources() {
         updateCheckTask?.cancel()
         updateCheckTask = nil
@@ -197,6 +204,8 @@ extension AppState {
         terminationMonitorTokens.removeAll(keepingCapacity: false)
         fanRefreshTask?.cancel()
         fanRefreshTask = nil
+        invalidateHardwareSampleGeneration()
+        unregisterSleepWakeObservers()
         watchedExitProcessesByPID.removeAll(keepingCapacity: false)
         stopKeepAwake(reason: .manual, silent: true)
         processExitWatcher.cancelAll()
@@ -307,10 +316,19 @@ extension AppState {
 
     public func openGitHubReleasesPage() { NSWorkspace.shared.open(AppUpdateEvaluator.releasesPageURL) }
 
+    private static var startupTogglesInFlight: Set<String> = []
+
     public func toggleStartupItem(_ item: StartupItem) {
+        guard Self.startupTogglesInFlight.insert(item.id).inserted else { return }
         let targetEnabled = item.isDisabled
         Task {
-            let result = await SystemActions.setUserLaunchAgentEnabled(item: item, enabled: targetEnabled, language: language)
+            defer { Self.startupTogglesInFlight.remove(item.id) }
+            guard let latest = startupItems.first(where: { $0.id == item.id }),
+                  latest.enablement == item.enablement, latest.label == item.label,
+                  latest.scope == item.scope, latest.plistPath == item.plistPath else {
+                return
+            }
+            let result = await SystemActions.setUserLaunchAgentEnabled(item: latest, enabled: targetEnabled, language: language)
             switch result {
             case .success:
                 let key = targetEnabled ? "feedback.enabled_fmt" : "feedback.disabled_fmt"
@@ -324,6 +342,7 @@ extension AppState {
 
     public func applyFanRequest(_ request: FanControlRequest) {
         guard hardwareControlEnabled, !isApplyingFan, !isManagingHelper else { return }
+        invalidateHardwareSampleGeneration()
         isApplyingFan = true
         fanActionMessage = nil
         fanActionIsError = false
@@ -343,6 +362,7 @@ extension AppState {
 
     public func applyFanTargets(_ targets: [(fanIndex: Int, rpm: Double)]) {
         guard hardwareControlEnabled, !isApplyingFan, !isManagingHelper, !targets.isEmpty else { return }
+        invalidateHardwareSampleGeneration()
         isApplyingFan = true
         fanActionMessage = nil
         fanActionIsError = false

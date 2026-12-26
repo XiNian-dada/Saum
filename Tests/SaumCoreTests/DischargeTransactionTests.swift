@@ -1,4 +1,5 @@
 import XCTest
+import SaumCore
 import SaumSMC
 
 final class DischargeTransactionTests: XCTestCase {
@@ -284,5 +285,71 @@ final class DischargeTransactionTests: XCTestCase {
         XCTAssertThrowsError(
             try DischargeControlTransaction.disable(writeDischarge: {}, readbackVerify: { false })
         )
+    }
+
+    func testTransientRestoreResultRetainsFailedOperationDetails() {
+        let result = SystemActions.TransientHardwareRestoreResult(
+            fan: .success,
+            discharge: .failure("CH0I readback mismatch"),
+            charging: .failure("Skipped because discharge disable failed")
+        )
+        XCTAssertFalse(result.allRequestedSucceeded)
+        XCTAssertFalse(result.discharge.succeeded)
+        XCTAssertEqual(result.discharge.errorDescription, "CH0I readback mismatch")
+        XCTAssertTrue(result.fan.succeeded)
+    }
+
+    func testTransientRestoreResultMarksUnrequestedChargingAsSuccessful() {
+        let result = SystemActions.TransientHardwareRestoreResult(
+            fan: .notRequested,
+            discharge: .success,
+            charging: .notRequested
+        )
+        XCTAssertTrue(result.allRequestedSucceeded)
+        XCTAssertFalse(result.charging.attempted)
+    }
+
+    func testTransientRestoreDisablesDischargeBeforeRestoringCharging() {
+        var commands: [SMCHelperProtocol.Command] = []
+        let result = SystemActions.performTransientHardwareRestore(
+            disableDischarge: true,
+            restoreFansAuto: false,
+            restoreChargingAllowed: true
+        ) { command in
+            commands.append(command)
+            return .success
+        }
+        XCTAssertEqual(commands, [.discharge(enabled: false), .charge(allowed: true)])
+        XCTAssertTrue(result.discharge.succeeded)
+        XCTAssertTrue(result.charging.succeeded)
+    }
+
+    func testTransientRestoreSkipsChargingWhenDischargeDisableFails() {
+        var commands: [SMCHelperProtocol.Command] = []
+        let result = SystemActions.performTransientHardwareRestore(
+            disableDischarge: true,
+            restoreFansAuto: true,
+            restoreChargingAllowed: true
+        ) { command in
+            commands.append(command)
+            return command == .discharge(enabled: false) ? .failure("CH0I readback mismatch") : .success
+        }
+        XCTAssertEqual(commands, [.discharge(enabled: false), .auto(fanIndex: nil)])
+        XCTAssertFalse(result.discharge.succeeded)
+        XCTAssertFalse(result.charging.succeeded)
+        XCTAssertTrue(result.charging.errorDescription?.contains("CH0I readback mismatch") == true)
+        XCTAssertTrue(result.fan.succeeded)
+    }
+
+    func testChargingRestorePolicyUsesLimitAndTopUpState() {
+        XCTAssertTrue(SystemActions.chargingAllowedAfterDischarge(
+            chargePercent: 79, limitEnabled: true, limitPercent: 80, topUp: false
+        ))
+        XCTAssertFalse(SystemActions.chargingAllowedAfterDischarge(
+            chargePercent: 80, limitEnabled: true, limitPercent: 80, topUp: false
+        ))
+        XCTAssertTrue(SystemActions.chargingAllowedAfterDischarge(
+            chargePercent: 100, limitEnabled: true, limitPercent: 80, topUp: true
+        ))
     }
 }

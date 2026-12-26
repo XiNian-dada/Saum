@@ -26,6 +26,7 @@ extension AppState {
             return
         }
 
+        invalidateHardwareSampleGeneration()
         isApplyingBattery = true
         batteryActionMessage = nil
         Task {
@@ -54,6 +55,7 @@ extension AppState {
             setBatteryError(t("battery.msg.topup_requires_adapter"))
             return
         }
+        invalidateHardwareSampleGeneration()
         isApplyingBattery = true
         batteryActionMessage = nil
 
@@ -92,6 +94,7 @@ extension AppState {
             return
         }
 
+        invalidateHardwareSampleGeneration()
         isApplyingBattery = true
         batteryActionMessage = nil
         Task {
@@ -464,46 +467,28 @@ extension AppState {
         }
     }
 
-    public func requestQuit() {
-        if hasManualFans || hasActiveBatteryOverride {
-            showQuitFanGuard = true
-        } else {
-            NSApp.terminate(nil)
-        }
-    }
+    public func requestQuit() { AppDelegate.sharedDelegate.requestQuit() }
 
     public func restoreSafeOverridesAndQuit() {
         guard hardwareControlEnabled, !isApplyingFan, !isApplyingBattery else { return }
+        invalidateHardwareSampleGeneration()
         isApplyingFan = true
         isApplyingBattery = true
-        Task {
-            defer {
-                isApplyingFan = false
-                isApplyingBattery = false
-            }
-            if hasManualFans {
-                let result = await SystemActions.applyFanControl(request: .restoreAuto(fanIndex: nil), language: language)
-                finishManualFanAction(result)
-                if case .failure = result {
-                    showQuitFanGuard = false
-                    selectedTab = .fans
-                    return
-                }
-            }
-            if hasActiveBatteryOverride {
-                refreshAlDenteStatus()
-                if isAlDenteRunning {
-                    setBatteryError(t("battery.aldente_conflict"))
-                } else if await applyBatteryDecision(.disableDischarge(allowCharging: true), limitEnabled: false, interactive: true) {
-                    NSApp.terminate(nil)
-                    return
-                }
-                showQuitFanGuard = false
-                selectedTab = .battery
-                await refreshBatteryOnlyAsync()
-                return
-            }
+        defer {
+            isApplyingFan = false
+            isApplyingBattery = false
+        }
+        let result = restoreTransientHardwareOverridesOnQuit()
+        if result.allRequestedSucceeded {
             NSApp.terminate(nil)
+            return
+        }
+        showQuitFanGuard = false
+        selectedTab = result.fan.succeeded ? .battery : .fans
+        if !AppDelegate.sharedDelegate.isPopoverVisible {
+            Task { @MainActor in
+                AppDelegate.sharedDelegate.requestQuit()
+            }
         }
     }
 
@@ -514,22 +499,78 @@ extension AppState {
 
     /// Best-effort synchronous cleanup of transient overrides (forced discharge & active fan overrides) on graceful quit.
     /// Persistent charge limits and explicit "Keep Overrides & Quit" requests are respected.
-    func restoreTransientHardwareOverridesOnQuit() {
-        guard hardwareControlEnabled, isSMCHelperInstalled, !keepOverridesOnTermination else { return }
-        let disableDischarge = isDischargeActive || latestSampledBattery?.isAdapterInhibitedSMC == true
-        let restoreFans = hasManualFans || prefs.fanAutoCurveEnabled
-        guard disableDischarge || restoreFans else { return }
-        SystemActions.restoreTransientHardwareOverridesSync(
+    @discardableResult
+    func restoreTransientHardwareOverridesOnQuit() -> SystemActions.TransientHardwareRestoreResult {
+        let disableDischarge = isDischargeActive || hasActiveBatteryOverride
+        let restoreFans = hasManualFans || lastCurveAppliedPercent != nil
+        let restoreCharging = disableDischarge ? chargingAllowedForQuit() : nil
+        guard !keepOverridesOnTermination else {
+            return .init(fan: .notRequested, discharge: .notRequested, charging: .notRequested)
+        }
+        guard hardwareControlEnabled else {
+            return .init(
+                fan: restoreFans ? .failure("Hardware restoration is disabled") : .notRequested,
+                discharge: disableDischarge ? .failure("Hardware restoration is disabled") : .notRequested,
+                charging: restoreCharging == nil ? .notRequested : .failure("Hardware restoration is disabled")
+            )
+        }
+        guard disableDischarge || restoreFans else {
+            return .init(fan: .notRequested, discharge: .notRequested, charging: .notRequested)
+        }
+        let result = SystemActions.restoreTransientHardwareOverridesSync(
             disableDischarge: disableDischarge,
             restoreFansAuto: restoreFans,
+            restoreChargingAllowed: restoreCharging,
             timeoutSeconds: 0.75
         )
-        if disableDischarge {
-            isDischargeActive = false
+        if restoreCharging != nil {
+            chargingRestorePending = !result.charging.succeeded
         }
-        if restoreFans {
+        if disableDischarge && result.discharge.succeeded {
+            isDischargeActive = false
+            // The last sampled SMC flag can remain stale until the next telemetry tick. Keep the
+            // guard only when the requested charging restoration still needs attention.
+            hasActiveBatteryOverride = restoreCharging != nil && !result.charging.succeeded
+        }
+        if result.charging.attempted && !result.charging.succeeded {
+            hasActiveBatteryOverride = true
+        } else if result.charging.attempted && result.charging.succeeded {
+            batteryActionMessage = nil
+            batteryActionIsError = false
+        }
+        if restoreFans && result.fan.succeeded {
             hasManualFans = false
             lastCurveAppliedPercent = nil
+            fanActionMessage = nil
+            fanActionIsError = false
+        }
+        if let error = [result.discharge, result.charging].first(where: { $0.attempted && !$0.succeeded })?.errorDescription {
+            setBatteryError(error)
+        }
+        if let error = result.fan.errorDescription, !result.fan.succeeded {
+            fanActionMessage = error
+            fanActionIsError = true
+        }
+        if !result.discharge.succeeded { updateActiveBatteryOverrideFlag() }
+        return result
+    }
+
+    private func chargingAllowedForQuit() -> Bool {
+        guard let bat = latestSampledBattery ?? battery else { return !prefs.chargeLimitEnabled }
+        switch batteryDecision(for: bat, limitEnabled: prefs.chargeLimitEnabled, topUp: false) {
+        case .allowCharging:
+            return true
+        case .disableDischarge(let allow), .completeDischarge(let allow):
+            return allow
+        case .pauseCharging, .completeTopUp:
+            return false
+        case .enableDischarge, .none:
+            return SystemActions.chargingAllowedAfterDischarge(
+                chargePercent: bat.chargePercent,
+                limitEnabled: prefs.chargeLimitEnabled,
+                limitPercent: prefs.chargeLimitPercent,
+                topUp: false
+            )
         }
     }
 

@@ -1,3 +1,5 @@
+import Foundation
+
 extension SMCClient {
     private static let chargingControlKeys = ["CHTE", "CH0B"]
     private static let dischargeControlKeys = ["CHIE", "CH0I"]
@@ -116,7 +118,15 @@ extension SMCClient {
                     ),
                     writeCharging: { state in
                         try connection.writeKey(chargingKey, bytes: state.primary)
-                        if let companionKey, let bytes = state.companion { try connection.writeKey(companionKey, bytes: bytes) }
+                        guard try connection.readKey(chargingKey).bytes == state.primary else {
+                            throw SMCError.unsupportedType("\(chargingKey) readback verification")
+                        }
+                        if let companionKey, let bytes = state.companion {
+                            try connection.writeKey(companionKey, bytes: bytes)
+                            guard try connection.readKey(companionKey).bytes == bytes else {
+                                throw SMCError.unsupportedType("\(companionKey) readback verification")
+                            }
+                        }
                     },
                     writeDischarge: { try connection.writeKey(dischargeKey, bytes: dischargeValue) },
                     readbackVerify: { try connection.readKey(dischargeKey).bytes == dischargeValue },
@@ -142,16 +152,94 @@ extension SMCClient {
     }
 
     private func writeChargingAllowed(_ allowed: Bool, on connection: SMCConnection) throws {
-        switch batteryControlKey(Self.chargingControlKeys, on: connection) {
-        case "CHTE":
-            try connection.writeKey("CHTE", bytes: allowed ? [0x00, 0x00, 0x00, 0x00] : [0x01, 0x00, 0x00, 0x00])
-        case "CH0B":
-            try connection.writeKey("CH0B", bytes: allowed ? [0x00] : [0x02])
-            if connection.keyExists("CH0C") {
-                try? connection.writeKey("CH0C", bytes: allowed ? [0x00] : [0x02])
+        let chargingKey = batteryControlKey(Self.chargingControlKeys, on: connection)
+        guard let chargingKey else { throw SMCError.unsupportedType("CHTE/CH0B") }
+        let companionKey = chargingKey == "CH0B" && connection.keyExists("CH0C") ? "CH0C" : nil
+        let keys = [chargingKey] + (companionKey.map { [$0] } ?? [])
+        let original = try keys.map {
+            ChargingControlTransaction.Register(key: $0, bytes: try connection.readKey($0).bytes)
+        }
+        let desiredPrimary: [UInt8] = chargingKey == "CHTE"
+            ? (allowed ? [0x00, 0x00, 0x00, 0x00] : [0x01, 0x00, 0x00, 0x00])
+            : (allowed ? [0x00] : [0x02])
+        var desired = [ChargingControlTransaction.Register(key: chargingKey, bytes: desiredPrimary)]
+        if let companionKey {
+            desired.append(.init(key: companionKey, bytes: allowed ? [0x00] : [0x02]))
+        }
+
+        try ChargingControlTransaction.apply(
+            original: original,
+            desired: desired,
+            write: { key, bytes in try connection.writeKey(key, bytes: bytes) },
+            read: { key in try connection.readKey(key).bytes }
+        )
+    }
+}
+
+/// Unit-testable transaction for charging control registers. Every requested register is written and
+/// read back individually. A failed write or readback restores the original state before returning.
+package enum ChargingControlTransaction {
+    package struct Register: Equatable {
+        let key: String
+        let bytes: [UInt8]
+
+        package init(key: String, bytes: [UInt8]) {
+            self.key = key
+            self.bytes = bytes
+        }
+    }
+
+    package enum Failure: Error, LocalizedError {
+        case operation(Error)
+        case rollback(operation: Error, rollback: Error)
+
+        package var errorDescription: String? {
+            switch self {
+            case .operation(let error):
+                return "Charging control write failed: \(error.localizedDescription)"
+            case .rollback(let operation, let rollback):
+                return "Charging control write failed (\(operation.localizedDescription)); rollback failed (\(rollback.localizedDescription))"
             }
-        default:
-            throw SMCError.unsupportedType("CHTE/CH0B")
+        }
+    }
+
+    package static func apply(
+        original: [Register],
+        desired: [Register],
+        write: (String, [UInt8]) throws -> Void,
+        read: (String) throws -> [UInt8]
+    ) throws {
+        guard !desired.isEmpty, original.count == desired.count,
+              zip(original, desired).allSatisfy({ before, after in
+                  before.key == after.key && !before.bytes.isEmpty && before.bytes.count == after.bytes.count
+              }) else {
+            throw SMCError.unsupportedType("charging control transaction shape")
+        }
+        var attempted = 0
+        do {
+            for register in desired {
+                attempted += 1
+                try write(register.key, register.bytes)
+                guard try read(register.key) == register.bytes else {
+                    throw SMCError.unsupportedType("\(register.key) readback verification")
+                }
+            }
+        } catch {
+            let operationError = error
+            // A write may take effect even when it reports failure. Restore that key too.
+            var rollbackError: Error?
+            for register in original.prefix(attempted) {
+                do {
+                    try write(register.key, register.bytes)
+                    guard try read(register.key) == register.bytes else {
+                        throw SMCError.unsupportedType("\(register.key) rollback verification")
+                    }
+                } catch {
+                    rollbackError = rollbackError ?? error
+                }
+            }
+            if let rollbackError { throw Failure.rollback(operation: operationError, rollback: rollbackError) }
+            throw Failure.operation(operationError)
         }
     }
 }

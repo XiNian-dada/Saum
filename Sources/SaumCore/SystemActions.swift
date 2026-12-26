@@ -375,22 +375,102 @@ public enum SystemActions {
         await executeSMC(.discharge(enabled: enabled), allowInteractiveFallback: allowInteractiveFallback, language: language)
     }
 
-    /// Best-effort bounded synchronous restore of transient SMC overrides on graceful app shutdown.
+    public enum HardwareRestoreStepResult: Sendable, Equatable {
+        case notRequested
+        case skipped(String)
+        case success
+        case failure(String)
+
+        public var attempted: Bool {
+            switch self {
+            case .success, .failure: true
+            case .notRequested, .skipped: false
+            }
+        }
+
+        public var succeeded: Bool {
+            self == .success || self == .notRequested
+        }
+
+        public var errorDescription: String? {
+            switch self {
+            case .failure(let reason), .skipped(let reason): reason
+            case .notRequested, .success: nil
+            }
+        }
+    }
+
+    public struct TransientHardwareRestoreResult: Sendable, Equatable {
+        public let fan: HardwareRestoreStepResult
+        public let discharge: HardwareRestoreStepResult
+        public let charging: HardwareRestoreStepResult
+
+        public init(
+            fan: HardwareRestoreStepResult,
+            discharge: HardwareRestoreStepResult,
+            charging: HardwareRestoreStepResult
+        ) {
+            self.fan = fan
+            self.discharge = discharge
+            self.charging = charging
+        }
+
+        public var allRequestedSucceeded: Bool {
+            fan.succeeded && discharge.succeeded && charging.succeeded
+        }
+    }
+
+    /// Explicitly stopping discharge applies the limit immediately, without the normal cycling deadband.
+    public static func chargingAllowedAfterDischarge(
+        chargePercent: Int?, limitEnabled: Bool, limitPercent: Int, topUp: Bool
+    ) -> Bool {
+        if topUp || !limitEnabled { return true }
+        guard let chargePercent else { return false }
+        return chargePercent < min(100, max(20, limitPercent))
+    }
+
+    /// Each helper command has its own deadline, so even a battery timeout leaves a fan recovery budget.
     public static func restoreTransientHardwareOverridesSync(
         disableDischarge: Bool,
         restoreFansAuto: Bool,
-        timeoutSeconds: Double = 0.75
-    ) {
-        guard isSMCHelperInstalled(),
-              FileManager.default.fileExists(atPath: SMCHelperProtocol.helperSocketPath) else {
-            return
+        restoreChargingAllowed: Bool? = nil,
+        timeoutSeconds: Double = 0.75,
+        language: AppLanguage = .system,
+        batteryBlockReason: String? = nil
+    ) -> TransientHardwareRestoreResult {
+        let helperReady = isSMCHelperInstalled()
+            && FileManager.default.fileExists(atPath: SMCHelperProtocol.helperSocketPath)
+        return performTransientHardwareRestore(
+            disableDischarge: disableDischarge, restoreFansAuto: restoreFansAuto, restoreChargingAllowed: restoreChargingAllowed
+        ) { command in
+            if let batteryBlockReason, command != .auto(fanIndex: nil) { return .skipped(batteryBlockReason) }
+            guard helperReady else { return .skipped(L10n.string("error.helper.service_required", language: language)) }
+            switch SMCHelperClient.send(command, timeoutSeconds: timeoutSeconds) {
+            case .success: return .success
+            case .failure(let error): return .failure(localizeHelperError(error, language: language).localizedDescription)
+            }
         }
-        if disableDischarge {
-            _ = SMCHelperClient.send(.discharge(enabled: false), timeoutSeconds: timeoutSeconds)
+    }
+
+    package static func performTransientHardwareRestore(
+        disableDischarge: Bool,
+        restoreFansAuto: Bool,
+        restoreChargingAllowed: Bool?,
+        run: (SMCHelperProtocol.Command) -> HardwareRestoreStepResult
+    ) -> TransientHardwareRestoreResult {
+        let discharge: HardwareRestoreStepResult = disableDischarge ? run(.discharge(enabled: false)) : .notRequested
+        let charging: HardwareRestoreStepResult
+        if let restoreChargingAllowed {
+            if let reason = discharge.errorDescription {
+                charging = .skipped(reason)
+            } else {
+                charging = run(.charge(allowed: restoreChargingAllowed))
+            }
+        } else {
+            charging = .notRequested
         }
-        if restoreFansAuto {
-            _ = SMCHelperClient.send(.auto(fanIndex: nil), timeoutSeconds: timeoutSeconds)
-        }
+        let fan: HardwareRestoreStepResult = restoreFansAuto ? run(.auto(fanIndex: nil)) : .notRequested
+        return TransientHardwareRestoreResult(fan: fan, discharge: discharge, charging: charging)
     }
 
     private static func validatedRPM(_ rpm: Double) -> Int? {

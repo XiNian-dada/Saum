@@ -199,5 +199,46 @@ extension AppDelegate {
     }
     @objc private func quickDashboard() { openPopoverProgrammatically(activateApp: true) }
     @objc private func quickSettings() { appState?.openSettings() }
-    @objc private func quickQuit() { appState?.requestQuit() }
+
+    /// Central quit coordinator used by the main menu, quick menu, and AppState footer action.
+    /// A closed popover gets an independent modal guard so transient hardware state cannot be
+    /// bypassed by quitting from the menu bar.
+    func requestQuit() {
+        guard let state = appState else {
+            NSApp.terminate(nil)
+            return
+        }
+        guard state.hasManualFans || state.hasActiveBatteryOverride || state.batteryActionIsError else {
+            NSApp.terminate(nil)
+            return
+        }
+        if isPopoverVisible {
+            state.showQuitFanGuard = true
+            return
+        }
+
+        let titleKey: String
+        if state.hasManualFans && state.hasActiveBatteryOverride {
+            titleKey = "quit_guard.both_title"
+        } else if state.hasActiveBatteryOverride || state.batteryActionIsError {
+            titleKey = "quit_guard.battery_title"
+        } else {
+            titleKey = "quit_guard.title"
+        }
+        let alert = NSAlert()
+        alert.messageText = state.t(titleKey)
+        alert.addButton(withTitle: state.t("quit_guard.restore_safe"))
+        alert.addButton(withTitle: state.t("quit_guard.keep_and_quit"))
+        alert.addButton(withTitle: state.t("quit_guard.cancel"))
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            state.restoreSafeOverridesAndQuit()
+        case .alertSecondButtonReturn:
+            state.quitKeepingOverrides()
+        default:
+            break
+        }
+    }
+
+    @objc private func quickQuit() { requestQuit() }
 }

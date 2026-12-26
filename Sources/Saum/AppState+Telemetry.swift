@@ -104,6 +104,7 @@ extension AppState {
             }
         } }
     }
+
     private func handleDisplaySleepChange(isWake: Bool) {
         let sleeping = !isWake
         guard isDisplaySleeping != sleeping else { return }
@@ -165,6 +166,8 @@ extension AppState {
     func applyBatteryDecision(
         _ action: BatteryChargeController.Action, limitEnabled: Bool, interactive: Bool = false
     ) async -> Bool {
+        guard action != .none else { return true }
+        invalidateHardwareSampleGeneration()
         switch action {
         case .none:
             return true
@@ -720,21 +723,17 @@ extension AppState {
             && !prefs.showMenuBarTemp && !prefs.showMenuBarNetwork && !prefs.showMenuBarFanRPM && !prefs.showMenuBarBattery {
             return AppDelegate.gaugeNeedleSymbol(vitals: prev) != AppDelegate.gaugeNeedleSymbol(vitals: next)
         }
-        if prefs.showMenuBarCPU && Int(prev.cpuTotalPercent.rounded()) != Int(next.cpuTotalPercent.rounded()) { return true }
-        if prefs.showMenuBarGPU, prev.gpuUtilizationPercent?.rounded() != next.gpuUtilizationPercent?.rounded() { return true }
-        if prefs.showMenuBarMemory {
-            if Int(prev.memoryUsedPercent.rounded()) != Int(next.memoryUsedPercent.rounded()) { return true }
-            if prev.memoryPressure != next.memoryPressure { return true }
+        // Compare the renderer's text, tone and quantized mark together, including the 20 W bolt and thermal tiers.
+        func item(_ reading: MenuBarReading) -> MenuBarRenderer.MetricItem {
+            reading.item(icon: prefs.menuBarIcons[reading.metric])
         }
-        if prefs.showMenuBarPowerWatts, prev.systemPowerW.map({ Int($0.rounded()) }) != next.systemPowerW.map({ Int($0.rounded()) }) { return true }
-        if prefs.showMenuBarTemp, prev.socPeakTempC.map({ Int($0.rounded()) }) != next.socPeakTempC.map({ Int($0.rounded()) }) { return true }
-        if prefs.showMenuBarNetwork {
-            if SaumFormat.compactMenuBarRate(prev.netRxBytesPerSec) != SaumFormat.compactMenuBarRate(next.netRxBytesPerSec)
-                || SaumFormat.compactMenuBarRate(prev.netTxBytesPerSec) != SaumFormat.compactMenuBarRate(next.netTxBytesPerSec) {
-                return true
-            }
-        }
-        return false
+        if prefs.showMenuBarCPU, item(.cpu(prev.cpuTotalPercent)) != item(.cpu(next.cpuTotalPercent)) { return true }
+        if prefs.showMenuBarGPU, prev.gpuUtilizationPercent.map({ item(.gpu($0)) }) != next.gpuUtilizationPercent.map({ item(.gpu($0)) }) { return true }
+        if prefs.showMenuBarMemory, item(.memory(prev.memoryUsedPercent, prev.memoryPressure)) != item(.memory(next.memoryUsedPercent, next.memoryPressure)) { return true }
+        if prefs.showMenuBarPowerWatts, prev.systemPowerW.map({ item(.power($0)) }) != next.systemPowerW.map({ item(.power($0)) }) { return true }
+        if prefs.showMenuBarTemp, prev.socPeakTempC.map({ item(.temperature($0)) }) != next.socPeakTempC.map({ item(.temperature($0)) }) { return true }
+        return prefs.showMenuBarNetwork && (SaumFormat.compactMenuBarRate(prev.netRxBytesPerSec) != SaumFormat.compactMenuBarRate(next.netRxBytesPerSec)
+            || SaumFormat.compactMenuBarRate(prev.netTxBytesPerSec) != SaumFormat.compactMenuBarRate(next.netTxBytesPerSec))
     }
 
 }

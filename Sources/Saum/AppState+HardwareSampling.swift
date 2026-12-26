@@ -5,8 +5,41 @@ import SaumCore
 /// Performance: Closed-popover publication is thresholded to avoid telemetry-driven view invalidation.
 /// Troubleshooting: Compare samples with published values and the active probe plan before blaming the UI.
 extension AppState {
+    // Keep the battery sequence independent of fan-only refreshes and scoped to the owning state.
+    @MainActor
+    private final class BatterySamplingState {
+        var generation: UInt64 = 0
+        var chargingRestorePending = false
+    }
+
+    private static let batterySamplingStates = NSMapTable<AppState, BatterySamplingState>(
+        keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory
+    )
+
+    private var batterySampling: BatterySamplingState {
+        if let current = Self.batterySamplingStates.object(forKey: self) { return current }
+        let current = BatterySamplingState()
+        Self.batterySamplingStates.setObject(current, forKey: self)
+        return current
+    }
+
+    var chargingRestorePending: Bool {
+        get { batterySampling.chargingRestorePending }
+        set {
+            batterySampling.chargingRestorePending = newValue
+            updateActiveBatteryOverrideFlag()
+        }
+    }
+
+    func invalidateHardwareSampleGeneration(battery: Bool = true, fans: Bool = true) {
+        if battery { batterySampling.generation &+= 1 }
+        if fans { fanRefreshGeneration &+= 1 }
+    }
+
     func refreshBatteryOnlyAsync() async {
-        guard batteryPresence != .absent else { return }
+        guard !Task.isCancelled, batteryPresence != .absent else { return }
+        invalidateHardwareSampleGeneration(fans: false)
+        let generation = batterySampling.generation
         let smc = self.smcClient
         let previousVitals = latestSampledVitals
         let previousBattery = latestSampledBattery
@@ -25,6 +58,7 @@ extension AppState {
                 preloadedControlState: selective.batteryControl
             )
         }.value
+        guard !Task.isCancelled, batterySampling.generation == generation else { return }
         let now = Date()
         lastBatteryPowerSampleAt = now
         lastSystemPowerSampleAt = now
@@ -57,7 +91,7 @@ extension AppState {
         isSamplingVitals = true
         defer { isSamplingVitals = false }
         repeat {
-            guard motionBindings?.pausesForegroundTelemetry != true else { return }
+            guard !Task.isCancelled, motionBindings?.pausesForegroundTelemetry != true else { return }
             pendingVitalsRefresh = false
             onMusicSamplingTick?()
             let plan = currentVitalsProbePlan
@@ -65,6 +99,11 @@ extension AppState {
             let now = Date()
             let closedLightweight = plan.useLightweightClosedVitals
             var batteryFreshlySampled = false
+            let readsFans = plan.smcOptions.contains(.fans)
+            let readsBattery = plan.readSmartBattery || plan.smcOptions.contains(.batteryControl) || plan.smcOptions.contains(.batteryTempAndPower)
+            invalidateHardwareSampleGeneration(battery: readsBattery, fans: readsFans)
+            let batteryGeneration = readsBattery ? batterySampling.generation : nil
+            let fanGeneration = fanRefreshGeneration
             if plan.requiresAnyHardwareProbe {
                 let smc = self.smcClient
                 let smcOptions = plan.smcOptions
@@ -96,6 +135,7 @@ extension AppState {
                     }
                     return (selective, mergedThermal, bat)
                 }.value
+                guard !Task.isCancelled else { return }
 
                 sampled = await vitalsSampler.sample(
                     preloadedThermalPower: hw.1,
@@ -104,28 +144,27 @@ extension AppState {
                     includeGPU: prefs.showMenuBarGPU && !prefs.menuBarDotOnly,
                     includeNetwork: prefs.showMenuBarNetwork && !prefs.menuBarDotOnly
                 )
-                guard motionBindings?.pausesForegroundTelemetry != true else { return }
+                guard !Task.isCancelled, motionBindings?.pausesForegroundTelemetry != true else { return }
                 if smcOptions.contains(.socTemp) {
                     lastHardwareSMCSampleAt = now
                 }
                 if smcOptions.contains(.systemPower) || smcOptions.contains(.batteryTempAndPower) {
                     lastSystemPowerSampleAt = now
                 }
-                if smcOptions.contains(.batteryTempAndPower) {
-                    lastBatteryPowerSampleAt = now
-                }
-                if smcOptions.contains(.batteryControl) {
-                    lastBatteryControlSampleAt = now
-                }
-                if let batResult = hw.2 {
-                    batteryFreshlySampled = applySampledBattery(batResult, forcePublish: isPopoverOpen)
-                    if case .transientError = batResult {
-                        await stopForcedDischargeForInvalidTelemetryIfNeeded()
-                    } else {
-                        lastSmartBatterySampleAt = now
+                if let batteryGeneration, batteryGeneration == batterySampling.generation {
+                    if smcOptions.contains(.batteryTempAndPower) { lastBatteryPowerSampleAt = now }
+                    if smcOptions.contains(.batteryControl) { lastBatteryControlSampleAt = now }
+                    if let batResult = hw.2 {
+                        batteryFreshlySampled = applySampledBattery(batResult, forcePublish: isPopoverOpen)
+                        if case .transientError = batResult {
+                            await stopForcedDischargeForInvalidTelemetryIfNeeded()
+                            guard !Task.isCancelled else { return }
+                        } else {
+                            lastSmartBatterySampleAt = now
+                        }
                     }
                 }
-                if let readFans = hw.0.fans {
+                if fanRefreshGeneration == fanGeneration, let readFans = hw.0.fans {
                     lastFansHardwareSampleAt = now
                     if smcOptions.contains(.fanTargets) {
                         lastFanTargetsSampleAt = now
@@ -150,7 +189,7 @@ extension AppState {
                     includeGPU: prefs.showMenuBarGPU && !prefs.menuBarDotOnly,
                     includeNetwork: prefs.showMenuBarNetwork && !prefs.menuBarDotOnly
                 )
-                guard motionBindings?.pausesForegroundTelemetry != true else { return }
+                guard !Task.isCancelled, motionBindings?.pausesForegroundTelemetry != true else { return }
             }
             lastVitalsSampleAt = now
             if !closedLightweight {
@@ -178,7 +217,7 @@ extension AppState {
             if batteryFreshlySampled {
                 await enforceBatteryPolicyIfNeeded(telemetry: latestSampledBattery)
             }
-            if plan.smcOptions.contains(.socTemp) && plan.smcOptions.contains(.fans) {
+            if !Task.isCancelled, fanRefreshGeneration == fanGeneration, plan.smcOptions.contains(.socTemp), readsFans {
                 await enforceFanCurveIfNeeded(sampledTempC: sampled.socPeakTempC, currentFans: latestSampledFans, at: now)
             }
             recomputeTelemetryAnomalies()
@@ -263,7 +302,7 @@ extension AppState {
         }
     }
     func updateActiveBatteryOverrideFlag() {
-        let active = isDischargeActive || (latestSampledBattery?.isAdapterInhibitedSMC == true)
+        let active = isDischargeActive || chargingRestorePending || (latestSampledBattery?.isAdapterInhibitedSMC == true)
         if hasActiveBatteryOverride != active {
             hasActiveBatteryOverride = active
         }
@@ -284,7 +323,7 @@ extension AppState {
     func refreshFansOnly() {
         let smc = self.smcClient
         fanRefreshTask?.cancel()
-        fanRefreshGeneration &+= 1
+        invalidateHardwareSampleGeneration(battery: false)
         let generation = fanRefreshGeneration
         fanRefreshTask = Task { [weak self] in
             let readFans = await Task.detached(priority: .userInitiated) {

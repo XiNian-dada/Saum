@@ -120,8 +120,23 @@ extension AppDelegate {
             appState?.keepOverridesOnTermination = false
             return .terminateCancel
         }
+        if let state = appState,
+           (state.hasManualFans || state.isDischargeActive || state.hasActiveBatteryOverride || state.batteryActionIsError),
+           !state.keepOverridesOnTermination {
+            requestQuit()
+            return .terminateCancel
+        }
         if barrierStatusItem == nil && statusItem == nil {
-            return .terminateNow
+            isFinalizingTermination = true
+            Task { @MainActor [weak self] in
+                guard let self else {
+                    sender.reply(toApplicationShouldTerminate: true)
+                    return
+                }
+                await self.screenshotCoordinator.cleanupRecordingForTermination()
+                sender.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
         }
 
         isFinalizingTermination = true
@@ -131,21 +146,37 @@ extension AppDelegate {
         yieldRestoreTask = nil
         barrierLayoutSettleTask?.cancel()
         barrierLayoutSettleTask = nil
-        overflowController?.tearDown()
-        overflowController = nil
-
-        // Collapse item lengths first, then allow Control Center XPC slot teardown to flush cleanly
-        // so neither `Saum.Barrier` nor `Saum.Primary` leaves behind orphaned `Item-0` ghost windows.
-        barrierStatusItem?.length = 0
-        statusItem?.length = 0
-
-        Self.scheduleTerminationTimer(after: 0.04) { [weak self] in
-            MainActor.assumeIsolated {
-                self?.removeHideBarrier()
-                self?.removePrimaryStatusItem()
-                Self.scheduleTerminationTimer(after: 0.10) {
-                    MainActor.assumeIsolated {
-                        sender.reply(toApplicationShouldTerminate: true)
+        Task { @MainActor [weak self] in
+            guard let self else {
+                sender.reply(toApplicationShouldTerminate: true)
+                return
+            }
+            await self.screenshotCoordinator.cleanupRecordingForTermination()
+            Self.scheduleTerminationTimer(after: 0.01) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let restore = self.appState?.restoreTransientHardwareOverridesOnQuit()
+                    if let restore, !restore.allRequestedSucceeded {
+                        self.isFinalizingTermination = false
+                        self.appState?.showQuitFanGuard = true
+                        sender.reply(toApplicationShouldTerminate: false)
+                        Task { @MainActor [weak self] in
+                            self?.requestQuit()
+                        }
+                        return
+                    }
+                    // Restore first so a failure leaves the menu bar and its recovery controls usable.
+                    // Collapse item lengths only after every requested hardware step is confirmed.
+                    self.overflowController?.tearDown()
+                    self.overflowController = nil
+                    self.barrierStatusItem?.length = 0
+                    self.statusItem?.length = 0
+                    self.removeHideBarrier()
+                    self.removePrimaryStatusItem()
+                    Self.scheduleTerminationTimer(after: 0.10) {
+                        MainActor.assumeIsolated {
+                            sender.reply(toApplicationShouldTerminate: true)
+                        }
                     }
                 }
             }
