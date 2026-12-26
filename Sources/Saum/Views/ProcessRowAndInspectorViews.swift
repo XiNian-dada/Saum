@@ -28,7 +28,6 @@ struct ProcessRowLabels: Equatable, Sendable {
     let expandChildrenFormat: ProcessRowFormatParts
     let inspectDetailFormat: ProcessRowFormatParts
     let quittingLabel: String
-    let forceKillShortLabel: String
     let watchingBadgeTooltip: String
     let keepAwakeBadgeTooltip: String
     let copyPIDLabel: String
@@ -49,7 +48,6 @@ struct ProcessRowLabels: Equatable, Sendable {
         expandChildrenFormat = ProcessRowFormatParts(template: state.t("processes.a11y.expand_children_fmt"))
         inspectDetailFormat = ProcessRowFormatParts(template: state.t("processes.a11y.inspect_detail_fmt"))
         quittingLabel = state.t("processes.quitting")
-        forceKillShortLabel = state.t("processes.force_quit_short")
         watchingBadgeTooltip = state.t("processes.watching_badge")
         keepAwakeBadgeTooltip = state.t("keep_awake.badge")
         copyPIDLabel = state.t("processes.copy_pid")
@@ -199,21 +197,19 @@ struct ProcessRowCell: View, Equatable {
 
                     Spacer(minLength: 4)
 
-                    if !canForceKill {
-                        Text(row.cpuText)
-                            .font(.callout.weight(hot ? .bold : .semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(Color.primary)
-                            .lineLimit(1)
-                            .frame(width: 54, alignment: .trailing)
+                    Text(row.cpuText)
+                        .font(.callout.weight(hot ? .bold : .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                        .frame(width: 54, alignment: .trailing)
 
-                        Text(row.rssText)
-                            .font(.callout.weight(largeFootprint ? .semibold : .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(largeFootprint || contrast == .increased ? Color.primary : Color.readableSecondary)
-                            .lineLimit(1)
-                            .frame(width: 64, alignment: .trailing)
-                    }
+                    Text(row.rssText)
+                        .font(.callout.weight(largeFootprint ? .semibold : .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(largeFootprint || contrast == .increased ? Color.primary : Color.readableSecondary)
+                        .lineLimit(1)
+                        .frame(width: 64, alignment: .trailing)
                 }
                 .contentShape(Rectangle())
             }
@@ -224,13 +220,6 @@ struct ProcessRowCell: View, Equatable {
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .accessibilityHint(labels.inspectTooltip)
             .accessibilityValue("\(row.isInspected ? labels.expandedLabel : labels.collapsedLabel), \(row.cpuText), \(row.rssText)")
-
-            if canForceKill {
-                Button(labels.forceKillShortLabel, role: .destructive, action: requestForceKill)
-                    .compactPillButton(.destructive)
-                    .insetCapsuleFocus()
-                    .disabled(isTerminating)
-            }
         }
         .padding(.vertical, 5)
         .padding(.horizontal, 6)

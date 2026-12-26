@@ -9,10 +9,12 @@ struct SparklineView: View {
     let color: Color
     var chartHeight: CGFloat = 24
     var leader: ((Date) -> String?)?
+    var accessibilityTitle = ""
     @Environment(\.displayScale) private var displayScale
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hoveredIndex: Int?
+    @State private var accessibilitySelectedIndex: Int?
 
     var body: some View {
         GeometryReader { geometry in
@@ -30,6 +32,17 @@ struct SparklineView: View {
                     drawTrace(in: &context, points: points, plot: plot, size: size)
                 }
                 .contentShape(Rectangle())
+                .focusable()
+                .onKeyPress(keys: [.leftArrow, .rightArrow], phases: [.down, .repeat]) { press in
+                    selectSample(by: press.key == .rightArrow ? 1 : -1)
+                    return .handled
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(accessibilityTitle)
+                .accessibilityValue(accessibilityValue(for: accessibilitySelectedIndex ?? samples.count - 1))
+                .accessibilityAdjustableAction { direction in
+                    selectSample(by: direction == .increment ? 1 : -1)
+                }
                 .onContinuousHover { phase in
                     let next: Int?
                     switch phase {
@@ -58,8 +71,12 @@ struct SparklineView: View {
                 }
                 .onChange(of: samples.count) { _, count in
                     if let index = hoveredIndex, index >= count { hoveredIndex = nil }
+                    if let index = accessibilitySelectedIndex, index >= count { accessibilitySelectedIndex = max(0, count - 1) }
                 }
-                .onDisappear { hoveredIndex = nil }
+                .onDisappear {
+                    hoveredIndex = nil
+                    accessibilitySelectedIndex = nil
+                }
             }
         }
         .frame(height: chartHeight)
@@ -175,5 +192,20 @@ struct SparklineView: View {
         .padding(.horizontal, SaumSpace.sm)
         .padding(.vertical, 3)
         .liquidGlassSurface(in: RoundedRectangle(cornerRadius: SaumRadius.chip, style: .continuous))
+    }
+
+    private func selectSample(by offset: Int) {
+        let next = (accessibilitySelectedIndex ?? samples.count - 1) + offset
+        guard samples.indices.contains(next) else { return }
+        accessibilitySelectedIndex = next
+        hoveredIndex = next
+    }
+
+    private func accessibilityValue(for index: Int) -> String {
+        guard samples.indices.contains(index) else { return "—" }
+        let sample = samples[index]
+        let time = sample.timestamp.formatted(.dateTime.hour().minute().second())
+        let value = (sample.value / 100).formatted(.percent.precision(.fractionLength(1)))
+        return [time, value, leader?(sample.timestamp)].compactMap { $0 }.joined(separator: ", ")
     }
 }

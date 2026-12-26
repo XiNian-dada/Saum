@@ -1,3 +1,4 @@
+import AppKit
 import Carbon.HIToolbox
 import Foundation
 import Observation
@@ -76,8 +77,6 @@ final class GlobalHotkeyManager {
 
     private var eventHandlerRef: EventHandlerRef?
     private var hotKeyRefs: [GlobalHotkeyAction: EventHotKeyRef] = [:]
-    private var registeredActions: Set<GlobalHotkeyAction> = []
-    private var lastSyncedDesired: Set<GlobalHotkeyAction> = []
     private var lastBindings: [GlobalHotkeyAction: CustomHotkeyBinding] = [:]
     private let resources = CarbonHotKeyResources()
 
@@ -99,44 +98,41 @@ final class GlobalHotkeyManager {
         if prefs.hotkeyCaptureScreenshot { desired.insert(.captureScreenshot) }
 
         let bindings = Dictionary(uniqueKeysWithValues: desired.map { ($0, prefs.effectiveHotkeyBinding(for: $0)) })
-        guard desired != lastSyncedDesired || bindings != lastBindings else { return }
-        stop()
-        lastSyncedDesired = desired
-        lastBindings = bindings
-
-        if desired.isEmpty {
+        if bindings != lastBindings {
             stop()
-            return
+            lastBindings = bindings
         }
+        retryPendingRegistrations()
+    }
 
+    func retryPendingRegistrations() {
+        guard !lastBindings.isEmpty && (eventHandlerRef == nil || hotKeyRefs.count != lastBindings.count) else { return }
         if eventHandlerRef == nil {
             eventHandlerRef = CarbonHotKeyBridge.installPressedHandler(callback: Self.carbonCallback, owner: self)
         }
-        guard eventHandlerRef != nil else { return }
-
-        for removed in registeredActions.subtracting(desired) {
-            if let ref = hotKeyRefs.removeValue(forKey: removed) {
-                UnregisterEventHotKey(ref)
-            }
+        guard eventHandlerRef != nil else {
+            conflictedActions = Set(lastBindings.keys)
+            return
         }
-        for added in desired.subtracting(registeredActions) {
+
+        for action in GlobalHotkeyAction.allCases {
+            guard let binding = lastBindings[action], hotKeyRefs[action] == nil else { continue }
             var ref: EventHotKeyRef?
-            let hkID = EventHotKeyID(signature: Self.signature, id: added.hotkeyID)
+            let hkID = EventHotKeyID(signature: Self.signature, id: action.hotkeyID)
             let status = RegisterEventHotKey(
-                prefs.effectiveHotkeyBinding(for: added).keyCode,
-                prefs.effectiveHotkeyBinding(for: added).carbonModifiers,
+                binding.keyCode,
+                binding.carbonModifiers,
                 hkID,
                 GetApplicationEventTarget(),
                 0,
                 &ref
             )
             if status == noErr, let ref {
-                hotKeyRefs[added] = ref
-            } else {
-                conflictedActions.insert(added)
+                hotKeyRefs[action] = ref
             }
         }
-        registeredActions = Set(hotKeyRefs.keys)
+        let failures = Set(lastBindings.keys).subtracting(hotKeyRefs.keys)
+        if conflictedActions != failures { conflictedActions = failures }
         if hotKeyRefs.isEmpty, let handler = eventHandlerRef {
             RemoveEventHandler(handler)
             eventHandlerRef = nil
@@ -147,10 +143,8 @@ final class GlobalHotkeyManager {
     func stop() {
         conflictedActions.removeAll()
         lastBindings.removeAll()
-        lastSyncedDesired.removeAll()
         resources.tearDown()
         hotKeyRefs.removeAll()
-        registeredActions.removeAll()
         eventHandlerRef = nil
     }
 
@@ -166,6 +160,12 @@ final class GlobalHotkeyManager {
             manager?.onAction?(action)
         }
         return noErr
+    }
+}
+
+extension AppDelegate {
+    func applicationDidBecomeActive(_ notification: Notification) {
+        hotkeyManager.retryPendingRegistrations()
     }
 }
 

@@ -162,7 +162,8 @@ extension SettingsView {
                                 }
                             }
                             Slider(value: $state.prefs.menuBarOverflowRightZonePt, in: 360...1100, step: 10)
-                                .accessibilityLabel(state.f("settings.shelf.right_zone_fmt", Int(state.prefs.menuBarOverflowRightZonePt.rounded())))
+                                .accessibilityLabel(state.t("settings.shelf.right_zone.label"))
+                                .accessibilityValue(state.f("settings.shelf.right_zone_fmt", Int(state.prefs.menuBarOverflowRightZonePt.rounded())))
                             Text(state.t("settings.shelf.right_zone.subtitle"))
                                 .font(.subheadline)
                                 .foregroundStyle(contrast == .increased ? Color.primary : Color.secondary)

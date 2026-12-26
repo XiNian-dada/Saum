@@ -12,7 +12,7 @@ extension AppKitTabDeckNSView {
             }
             #if compiler(>=6.2)
             if #available(macOS 26.0, *) {
-                scroll.scrollEdgeEffectStyle(.soft, for: .bottom)
+                scroll.modifier(PopoverScrollEdges())
             } else {
                 scroll
             }

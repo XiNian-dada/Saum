@@ -583,42 +583,8 @@ extension View {
         modifier(InsetCapsuleFocus())
     }
 
-    @ViewBuilder
     func liquidGlassSurface<S: Shape>(in shape: S, tint: Color? = nil, interactive: Bool = false) -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            let baseGlass: Glass = {
-                var glass = Glass.regular
-                if let tint {
-                    glass = glass.tint(tint)
-                }
-                if interactive {
-                    glass = glass.interactive()
-                }
-                return glass
-            }()
-            self.glassEffect(baseGlass, in: shape)
-        } else {
-            liquidGlassFallbackSurface(in: shape, tint: tint)
-        }
-        #else
-        liquidGlassFallbackSurface(in: shape, tint: tint)
-        #endif
-    }
-
-    private func liquidGlassFallbackSurface<S: Shape>(in shape: S, tint: Color?) -> some View {
-        self
-            .background {
-                ZStack {
-                    shape.fill(.thinMaterial)
-                    if let tint {
-                        shape.fill(tint)
-                    }
-                }
-            }
-            .overlay(
-                shape.stroke(Color.primary.opacity(0.12), lineWidth: 0.7)
-            )
+        modifier(LiquidGlassSurfaceModifier(shape: shape, tint: tint, interactive: interactive))
     }
 
     func liquidGlassCapsule(tint: Color? = nil, interactive: Bool = false) -> some View {
@@ -682,6 +648,54 @@ extension View {
 
     func interactiveRow(cornerRadius: CGFloat = SaumRadius.row) -> some View {
         modifier(InteractiveRowModifier(cornerRadius: cornerRadius))
+    }
+}
+
+private struct LiquidGlassSurfaceModifier<S: Shape>: ViewModifier {
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    let shape: S
+    let tint: Color?
+    let interactive: Bool
+
+    func body(content: Content) -> some View {
+        if reduceTransparency || contrast == .increased {
+            content
+                .background(shape.fill(Color(nsColor: .controlBackgroundColor)))
+                .overlay(shape.stroke(Color.primary.opacity(contrast == .increased ? 0.72 : 0.55),
+                                      lineWidth: contrast == .increased ? SaumStroke.increased : SaumStroke.hairline))
+        } else {
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                let glass: Glass = {
+                    var glass = Glass.regular
+                    if let tint { glass = glass.tint(tint) }
+                    if interactive { glass = glass.interactive() }
+                    return glass
+                }()
+                content.glassEffect(glass, in: shape)
+            } else {
+                fallback(content)
+            }
+            #else
+            fallback(content)
+            #endif
+        }
+    }
+
+    private func fallback(_ content: Content) -> some View {
+        content
+            .background {
+                ZStack {
+                    shape.fill(.thinMaterial)
+                    if let tint {
+                        shape.fill(tint)
+                    }
+                }
+            }
+            .overlay(
+                shape.stroke(Color.primary.opacity(0.12), lineWidth: 0.7)
+            )
     }
 }
 

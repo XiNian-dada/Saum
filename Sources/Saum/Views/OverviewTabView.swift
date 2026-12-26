@@ -259,12 +259,12 @@ private struct OverviewPrimaryVitalsSection: View {
         let samples = showHistory ? history() : []
         return Group {
             if samples.count >= 2 {
-                SparklineView(samples: samples, color: tint, chartHeight: 34, leader: leader)
+                SparklineView(samples: samples, color: tint, chartHeight: 34, leader: leader, accessibilityTitle: title)
+            } else {
+                AnimatedGaugeBar(progress: percent / 100, tint: tint)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(title)
                     .accessibilityValue(accessibilityValue)
-            } else {
-                AnimatedGaugeBar(progress: percent / 100, tint: tint)
             }
         }
         .frame(height: showHistory ? 34 : 14)

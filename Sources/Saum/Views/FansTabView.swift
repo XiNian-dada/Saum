@@ -12,16 +12,18 @@ struct FansTabView: View {
     @State private var draftRPMByIndex: [Int: Double] = [:]
     @State private var isEditingManual = false
     @State private var pendingChange: FanChange?
+    @State private var draftCurvePreferences = UserPreferences()
 
     private enum FanChange {
         case request(FanControlRequest)
         case targets([(fanIndex: Int, rpm: Double)])
         case curve(Bool)
+        case curvePreferences(before: UserPreferences, after: UserPreferences)
     }
 
     private var hasManualOverride: Bool { state.hasManualFans && !state.isFanCurveDrivingFans }
     private var showingManualEditor: Bool { hasManualOverride || isEditingManual }
-    private var controlsBusy: Bool { state.isApplyingFan || state.isManagingHelper || state.isRefreshingSystemProfile }
+    private var controlsBusy: Bool { state.isApplyingFan || state.isManagingHelper || state.isRefreshingSystemProfile || state.systemProfileBusy }
 
     private var syncedRPMRange: ClosedRange<Double>? {
         guard validRanges, let minimum = state.fans.map(\.minRPM).max(), let maximum = state.fans.map(\.maxRPM).min(),
@@ -53,7 +55,6 @@ struct FansTabView: View {
                 }
             } else {
                 unifiedFansTelemetryCard
-
                 if validRanges {
                     controlCard
                 } else {
@@ -61,12 +62,10 @@ struct FansTabView: View {
                         Text(state.t("error.helper.fan_targets")).font(.callout)
                     }
                 }
-
                 if !state.isSMCHelperInstalled || state.helperNeedsUpgrade {
                     HardwareHelperPrompt(state: state, missingHint: "fans.helper.missing_subtitle")
                         .transition(reduceMotion ? .opacity : .appleReveal)
                 }
-
                 autoCurveCard
             }
         }
@@ -74,6 +73,7 @@ struct FansTabView: View {
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: isEditingManual)
         .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.isSMCHelperInstalled)
         .onAppear {
+            draftCurvePreferences = state.prefs
             if !isEditingManual { syncDraftsFromHardware() }
             state.motionBindings?.fanDraft = MotionFanDraft(
                 custom: enterCustomEditing, preset: stagePresetPercent, cancel: cancelDraftEditing,
@@ -103,8 +103,10 @@ struct FansTabView: View {
         }
         .onChange(of: state.prefs.fanAutoCurveEnabled) { _, _ in
             pendingChange = nil
+            draftCurvePreferences = state.prefs
             cancelDraftEditing()
         }
+        .onChange(of: curveValues(state.prefs)) { _, _ in draftCurvePreferences = state.prefs }
         .onChange(of: state.isPopoverOpen && state.selectedTab == .fans) { _, active in
             if !active { pendingChange = nil }
         }
@@ -120,6 +122,7 @@ struct FansTabView: View {
                 case .request(let request): state.applyFanRequest(request)
                 case .targets(let targets): state.applyFanTargets(targets)
                 case .curve(let enabled): state.setFanCurveEnabled(enabled)
+                case .curvePreferences(_, let after): saveCurvePreferences(after)
                 }
             }
             .disabled(!canConfirm(change))
@@ -140,6 +143,9 @@ struct FansTabView: View {
             return !state.helperNeedsUpgrade && hasPendingManualChanges && state.fans.elementsEqual(targets) {
                 $0.index == $1.fanIndex && draftRPM(for: $0) == $1.rpm
             }
+        case .curvePreferences(let before, let after):
+            return state.helperIsReady && validRanges && state.prefs.fanAutoCurveEnabled && hasPendingCurvePreferenceChanges
+                && curveValues(before) == curveValues(state.prefs) && curveValues(after) == curveValues(draftCurvePreferences)
         }
     }
 
@@ -147,7 +153,7 @@ struct FansTabView: View {
         switch change {
         case .request(.restoreAuto), .curve(false): state.t("fans.restore_auto")
         case .curve(true): state.t("common.confirm")
-        case .request(.setTargetRPM), .targets: state.t("fans.control.apply")
+        case .request(.setTargetRPM), .targets, .curvePreferences(_, _): state.t("fans.control.apply")
         }
     }
 
@@ -163,6 +169,7 @@ struct FansTabView: View {
                 return fan.localizedName(totalFans: state.fans.count, language: state.language) + " · " + state.f("unit.rpm_fmt", target.rpm)
             }
             return ([state.t("fans.confirm.manual")] + speeds).joined(separator: "\n")
+        case .curvePreferences(let before, let after): return curveSummary(before) + "\n→\n" + curveSummary(after)
         }
     }
 
@@ -190,7 +197,6 @@ struct FansTabView: View {
                                  (state.hasManualFans ? "fans.mode_status.manual" : "fans.mode_status.auto")))
                         .font(.callout.weight(.semibold))
                         .foregroundStyle(Color.primary)
-
                     Spacer(minLength: SaumSpace.xs)
                     if let temp = state.vitals?.socPeakTempC, temp.isFinite {
                         let tier = ThermalSeverityTier.evaluate(celsius: temp)
@@ -207,7 +213,6 @@ struct FansTabView: View {
                         .fixedSize()
                     }
                 }
-
                 if state.fans.count == 2 {
                     HStack(alignment: .top, spacing: SaumSpace.md) {
                         FanReadout(state: state, fan: state.fans[0])
@@ -223,7 +228,6 @@ struct FansTabView: View {
                         }
                     }
                 }
-
                 if hasManualOverride {
                     Divider()
                     HStack(spacing: SaumSpace.md) {
@@ -264,7 +268,6 @@ struct FansTabView: View {
                             .transition(reduceMotion ? .opacity : .appleControlSwap)
                     }
                 }
-
                 if !showingManualEditor && !state.isFanCurveDrivingFans {
                     Text(state.t("fans.control.auto_hint"))
                         .readableSecondaryText()
@@ -314,17 +317,14 @@ struct FansTabView: View {
                         }
                         .transition(reduceMotion ? .opacity : .appleControlSwap)
                     }
-
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: SaumSpace.md) {
                             Spacer(minLength: 8)
-
                             if !hasManualOverride {
                                 Button(state.t("fans.control.cancel")) { cancelDraftEditing() }
                                     .compactPillButton(.neutral)
                                     .disabled(controlsBusy)
                             }
-
                             Button { applySliders() } label: {
                                 HStack(spacing: 5) {
                                     if state.isApplyingFan {
@@ -336,7 +336,6 @@ struct FansTabView: View {
                             .compactPillButton(hasPendingManualChanges ? .prominent : .neutral)
                             .disabled(controlsBusy || state.helperNeedsUpgrade || !hasPendingManualChanges)
                         }
-
                         if !state.isSMCHelperInstalled {
                             Text(state.t("fans.helper.note_prompt"))
                                 .readableSecondaryText(font: .caption)
@@ -345,12 +344,10 @@ struct FansTabView: View {
                     }
                     .transition(reduceMotion ? .opacity : .appleControlSwap)
                 }
-
                 if state.helperIsReady {
                     Divider()
                     HardwareHelperReadyRow(state: state)
                 }
-
                 if let msg = state.fanActionMessage {
                     HStack(alignment: .firstTextBaseline, spacing: SaumSpace.sm) {
                         if state.fanActionIsError {
@@ -458,35 +455,30 @@ struct FansTabView: View {
                     .font(.callout)
                     .disabled(controlsBusy || ((!state.helperIsReady || !validRanges) && !state.prefs.fanAutoCurveEnabled))
                 }
-
                 if !state.helperIsReady {
                     Text(state.t("fans.curve.requires_helper")).readableSecondaryText()
-                } else if state.prefs.fanAutoCurveEnabled && validRanges {
+                } else if validRanges {
                     VStack(alignment: .leading, spacing: 10) {
                         Divider()
-
-                        let start = min(85, max(50, state.prefs.fanCurveStartTempC))
+                        let start = min(85, max(50, draftCurvePreferences.fanCurveStartTempC))
                         let minimumHigh = max(60, start + 5)
-                        let high = min(100, max(minimumHigh, state.prefs.fanCurveHighTempC))
-                        let percent = min(100, max(35, state.prefs.fanCurveHighPercent))
+                        let high = min(100, max(minimumHigh, draftCurvePreferences.fanCurveHighTempC))
+                        let percent = min(100, max(35, draftCurvePreferences.fanCurveHighPercent))
                         thermalCurve(start: start, high: high, percent: percent)
-                        curveSlider(state.f("fans.curve.start_temp_fmt", PopoverTemperatureFormatter.format(start)), value: Binding(
-                            get: { min(85, max(50, state.prefs.fanCurveStartTempC)) },
-                            set: { value in
-                                var next = state.prefs
-                                next.fanCurveStartTempC = value
-                                next.fanCurveHighTempC = min(100, max(next.fanCurveHighTempC, max(60, value + 5)))
-                                state.prefs = next
-                            }
-                        ), range: 50...85)
-                        curveSlider(state.f("fans.curve.high_temp_fmt", PopoverTemperatureFormatter.format(high)), value: Binding(
-                            get: { min(100, max(minimumHigh, state.prefs.fanCurveHighTempC)) },
-                            set: { state.prefs.fanCurveHighTempC = max(minimumHigh, $0) }
-                        ), range: minimumHigh...100)
-                        curveSlider(state.f("fans.curve.high_pct_fmt", percent), value: Binding(
-                            get: { min(100, max(35, state.prefs.fanCurveHighPercent)) },
-                            set: { state.prefs.fanCurveHighPercent = $0 }
-                        ), range: 35...100, step: 5)
+                        let startLabel = state.f("fans.curve.start_temp_fmt", PopoverTemperatureFormatter.format(start))
+                        curveSlider(startLabel, parameter: curveParameterName(startLabel), spokenValue: PopoverTemperatureFormatter.format(start),
+                                    value: curveBinding(\.fanCurveStartTempC, range: 50...85, adjustsStart: true), range: 50...85)
+                        let highLabel = state.f("fans.curve.high_temp_fmt", PopoverTemperatureFormatter.format(high))
+                        curveSlider(highLabel, parameter: curveParameterName(highLabel), spokenValue: PopoverTemperatureFormatter.format(high),
+                                    value: curveBinding(\.fanCurveHighTempC, range: minimumHigh...100), range: minimumHigh...100)
+                        let percentLabel = state.f("fans.curve.high_pct_fmt", percent)
+                        curveSlider(percentLabel, parameter: curveParameterName(percentLabel), spokenValue: (Double(percent) / 100).formatted(.percent),
+                                    value: curveBinding(\.fanCurveHighPercent, range: 35...100), range: 35...100, step: 5)
+                        if state.prefs.fanAutoCurveEnabled, hasPendingCurvePreferenceChanges {
+                            Button(state.t("fans.control.apply"), action: { pendingChange = .curvePreferences(before: state.prefs, after: draftCurvePreferences) })
+                                .compactPillButton(.prominent)
+                                .disabled(controlsBusy)
+                        }
                         Text(state.t("fans.curve.hysteresis_note"))
                             .readableSecondaryNumericText()
                             .fixedSize(horizontal: false, vertical: true)
@@ -539,17 +531,43 @@ struct FansTabView: View {
                 .accessibilityValue(ticks.map { ($0.0 / 100).formatted(.percent) + " · " + $0.1 }.joined(separator: ", "))
         }
     }
-
-    private func curveSlider(_ label: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double = 1) -> some View {
+    private var hasPendingCurvePreferenceChanges: Bool { curveValues(draftCurvePreferences) != curveValues(state.prefs) }
+    private func curveValues(_ prefs: UserPreferences) -> [Double] {
+        [prefs.fanCurveStartTempC, prefs.fanCurveHighTempC, prefs.fanCurveHighPercent]
+    }
+    private func saveCurvePreferences(_ draft: UserPreferences) {
+        var next = state.prefs
+        next.fanCurveStartTempC = draft.fanCurveStartTempC
+        next.fanCurveHighTempC = draft.fanCurveHighTempC
+        next.fanCurveHighPercent = draft.fanCurveHighPercent
+        state.prefs = next
+    }
+    private func curveBinding(_ keyPath: WritableKeyPath<UserPreferences, Double>, range: ClosedRange<Double>, adjustsStart: Bool = false) -> Binding<Double> {
+        Binding(get: { min(range.upperBound, max(range.lowerBound, draftCurvePreferences[keyPath: keyPath])) }, set: { value in
+            var next = draftCurvePreferences
+            next[keyPath: keyPath] = value
+            if adjustsStart { next.fanCurveHighTempC = min(100, max(next.fanCurveHighTempC, max(60, value + 5))) }
+            draftCurvePreferences = next
+            if !state.prefs.fanAutoCurveEnabled || !state.hardwareControlEnabled || !state.helperIsReady {
+                saveCurvePreferences(next)
+            }
+        })
+    }
+    private func curveSummary(_ prefs: UserPreferences) -> String {
+        [state.f("fans.curve.start_temp_fmt", PopoverTemperatureFormatter.format(prefs.fanCurveStartTempC)),
+         state.f("fans.curve.high_temp_fmt", PopoverTemperatureFormatter.format(prefs.fanCurveHighTempC)),
+         state.f("fans.curve.high_pct_fmt", prefs.fanCurveHighPercent)].joined(separator: "\n")
+    }
+    private func curveParameterName(_ label: String) -> String { String(label.prefix(while: { $0 != ":" && $0 != "：" })) }
+    private func curveSlider(_ label: String, parameter: String, spokenValue: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double = 1) -> some View {
         VStack(alignment: .leading, spacing: SaumSpace.xs) {
             Text(label).font(.callout).fontDesign(.rounded).monospacedDigit().accessibilityHidden(true)
             Slider(value: value, in: range, step: step)
                 .labelsHidden()
-                .accessibilityLabel(state.t("fans.curve.title"))
-                .accessibilityValue(label)
+                .accessibilityLabel(parameter)
+                .accessibilityValue(spokenValue)
         }
     }
-
     private var sharedRPMBinding: Binding<Double> {
         Binding(get: {
             guard let range = syncedRPMRange else { return sharedTargetRPM }
@@ -558,7 +576,6 @@ struct FansTabView: View {
             stageSharedRPM(rpm)
         })
     }
-
     private var syncBinding: Binding<Bool> {
         Binding(get: { syncAllFans }, set: { enabled in
             guard enabled != syncAllFans, let range = syncedRPMRange, let first = state.fans.first else { return }
@@ -692,7 +709,6 @@ private struct FanCurvePlot: View {
                 nextLabelX = leading + tick.size.width + 6
             }
             context.stroke(grid, with: .color(.primary.opacity(increased ? 0.28 : 0.12)), lineWidth: increased ? 1 : SaumStroke.hairline)
-
             // Preserve the controller's linear ramp and exact knee, even at the shortest 5° interval.
             let origin = CGPoint(x: x(start), y: plot.maxY)
             let onset = CGPoint(x: origin.x, y: y(25))
@@ -718,7 +734,6 @@ private struct FanCurvePlot: View {
                 context.fill(stop, with: gradient)
                 context.stroke(stop, with: .color(.primary.opacity(increased ? 1 : 0.45)), lineWidth: 1)
             }
-
             guard let temperature else { return }
             let point = CGPoint(x: x(temperature), y: target.map(y) ?? plot.maxY)
             var guide = Path()

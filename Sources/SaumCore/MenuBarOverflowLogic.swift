@@ -107,8 +107,11 @@ public enum MenuBarOverflowPlanner {
         (14.0...48.0).contains(bounds.height) && (6.0...420.0).contains(bounds.width)
     }
 
-    private static func isInMenuBarStrip(_ bounds: CGRect, displayBounds: CGRect) -> Bool {
-        bounds.minY >= displayBounds.minY - 6.0 && bounds.minY <= displayBounds.minY + 12.0
+    private static func isInMenuBarStrip(_ window: StatusBarWindowSnapshot, displayBounds: CGRect) -> Bool {
+        let bounds = window.bounds
+        guard bounds.minY >= displayBounds.minY - 6.0, bounds.minY <= displayBounds.minY + 12.0 else { return false }
+        // The barrier can move hidden items far beyond the display. Only visible items must belong to it.
+        return !window.isOnscreen || displayBounds.contains(CGPoint(x: bounds.midX, y: bounds.midY))
     }
 
     private static func visiblePreferredPositions(in values: [String: Any]) -> [(name: String, position: Double)] {
@@ -216,9 +219,7 @@ public enum MenuBarOverflowPlanner {
             win.layer == statusWindowLayer
                 && isStatusItemGeometry(win.bounds)
         }
-        let primaryMinY = primaryDisplayBounds.minY - 6.0
-        let primaryMaxY = primaryDisplayBounds.minY + 12.0
-        let primaryStrip = stripWindows.filter { $0.bounds.minY >= primaryMinY && $0.bounds.minY <= primaryMaxY }
+        let primaryStrip = stripWindows.filter { isInMenuBarStrip($0, displayBounds: primaryDisplayBounds) }
         guard let primaryAnchor = primaryStrip.max(by: { $0.bounds.maxX < $1.bounds.maxX }) else {
             return [:]
         }
@@ -309,7 +310,7 @@ public enum MenuBarOverflowPlanner {
         let primaryStrip = liveWindows.filter { win in
             win.layer == statusWindowLayer
                 && isStatusItemGeometry(win.bounds)
-                && isInMenuBarStrip(win.bounds, displayBounds: primaryDisplayBounds)
+                && isInMenuBarStrip(win, displayBounds: primaryDisplayBounds)
         }
 
         var bestPrimary: Double = 0
@@ -409,7 +410,7 @@ public enum MenuBarOverflowPlanner {
             guard win.layer == statusWindowLayer else { return false }
             let rect = win.bounds
             guard isStatusItemGeometry(rect) else { return false }
-            guard isInMenuBarStrip(rect, displayBounds: displayBounds) else { return false }
+            guard isInMenuBarStrip(win, displayBounds: displayBounds) else { return false }
             if excluded.contains(where: { rectsRoughlyMatch($0, rect) }) { return false }
             let title = win.windowTitle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             // macOS dynamically inserts transient AudioVideoModule privacy/capture indicators left of
@@ -447,7 +448,7 @@ public enum MenuBarOverflowPlanner {
             let rect = win.bounds
             // Filter out popovers, menus, or ultra-wide barrier windows (> 420pt).
             guard isStatusItemGeometry(rect) else { continue }
-            guard isInMenuBarStrip(rect, displayBounds: displayBounds) else { continue }
+            guard isInMenuBarStrip(win, displayBounds: displayBounds) else { continue }
             // Allow far-left offscreen coordinates (`x ≈ -10_000`) created when the `10_000pt` hide barrier is active.
             guard rect.maxX >= displayBounds.minX - 24_000.0 && rect.minX <= displayBounds.maxX + 4.0 else { continue }
 

@@ -48,7 +48,6 @@ final class CleaningModeController {
         onActiveChanged?(true)
         installLocalMonitor()
         installEventTap()
-        overlay.lockLevel = lockLevel
         NSApp.activate()
         NSApp.presentationOptions = [
             .hideDock, .hideMenuBar, .disableProcessSwitching, .disableForceQuit,
@@ -154,7 +153,7 @@ final class CleaningModeController {
     }
 
     private func installEventTap() {
-        lockLevel = .screenAndLocalLock
+        setLockLevel(.screenAndLocalLock)
         guard Self.hasAccessibilityPermission else { return }
         let types: [CGEventType] = [
             .keyDown, .keyUp, .flagsChanged, .leftMouseDown, .leftMouseUp, .rightMouseDown,
@@ -171,7 +170,7 @@ final class CleaningModeController {
                     MainActor.assumeIsolated {
                         let controller = Unmanaged<CleaningModeController>.fromOpaque(context).takeUnretainedValue()
                         if controller.isActive, let tap = controller.eventTap {
-                            CGEvent.tapEnable(tap: tap, enable: true)
+                            controller.enableEventTap(tap)
                         }
                     }
                     return Unmanaged.passUnretained(event)
@@ -193,8 +192,18 @@ final class CleaningModeController {
         eventTap = tap
         tapSource = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        enableEventTap(tap)
+    }
+
+    private func enableEventTap(_ tap: CFMachPort) {
         CGEvent.tapEnable(tap: tap, enable: true)
-        lockLevel = CGEvent.tapIsEnabled(tap: tap) ? .fullHardwareLock : .screenAndLocalLock
+        setLockLevel(CGEvent.tapIsEnabled(tap: tap) ? .fullHardwareLock : .screenAndLocalLock)
+    }
+
+    private func setLockLevel(_ level: CleaningLockLevel) {
+        guard lockLevel != level else { return }
+        lockLevel = level
+        overlay.lockLevel = level
     }
 
     nonisolated private static func input(for event: NSEvent) -> CleaningUnlockStateMachine.Input {

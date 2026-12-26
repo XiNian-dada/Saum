@@ -398,11 +398,13 @@ extension EnvironmentValues {
     }
 }
 
-private struct PopoverScrollEdges: ViewModifier {
+struct PopoverScrollEdges: ViewModifier {
+    @Environment(\.usesSoftPopoverEdges) private var usesSoftPopoverEdges
+
     func body(content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
-            content.scrollEdgeEffectStyle(.soft, for: .bottom)
+            content.scrollEdgeEffectStyle(usesSoftPopoverEdges ? .soft : nil, for: .bottom)
         } else {
             content
         }

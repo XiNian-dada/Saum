@@ -38,6 +38,28 @@ final class MenuBarOverflowTests: XCTestCase {
         )
     }
 
+    func testOverflowOnRightDisplayExcludesVisibleItemsOnSameHeightLeftDisplay() {
+        let rightDisplay = CGRect(x: 1728, y: 0, width: 1728, height: 1117)
+        let visibleOnLeft = StatusBarWindowSnapshot(
+            windowID: 1, ownerPID: 10, ownerName: "Left display",
+            bounds: CGRect(x: 1650, y: 0, width: 32, height: 33), isOnscreen: true
+        )
+        let visibleOnRight = StatusBarWindowSnapshot(
+            windowID: 2, ownerPID: 11, ownerName: "Right display",
+            bounds: CGRect(x: 2600, y: 0, width: 32, height: 33), isOnscreen: true
+        )
+        let hiddenByBarrier = StatusBarWindowSnapshot(
+            windowID: 3, ownerPID: 12, ownerName: "Hidden",
+            bounds: CGRect(x: -8300, y: 0, width: 32, height: 33), isOnscreen: false
+        )
+
+        let overflow = MenuBarOverflowPlanner.selectOverflowWindows(
+            from: [visibleOnLeft, visibleOnRight, hiddenByBarrier],
+            displayBounds: rightDisplay, rightSafeZoneWidth: 640, ownPID: 42, excludedRects: []
+        )
+        XCTAssertEqual(overflow.map(\.windowID), [3, 2])
+    }
+
     func testYieldVisibilityRequiresWindowServerAndOnDisplayBounds() {
         let display = CGRect(x: 0, y: 0, width: 1728, height: 1117)
         let expected = [

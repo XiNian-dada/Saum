@@ -110,6 +110,7 @@ extension AppDelegate {
     }
 
     func removePrimaryStatusItem() {
+        if let state = appState, state.hideBarrierPlacedSafely { state.hideBarrierPlacedSafely = false }
         if let obs = mainStatusMoveObserver {
             NotificationCenter.default.removeObserver(obs)
             mainStatusMoveObserver = nil
@@ -395,6 +396,8 @@ extension AppDelegate {
     }
 
     func removeHideBarrier() {
+        barrierLayoutSettleTask?.cancel()
+        barrierLayoutSettleTask = nil
         isBarrierTemporarilyUnfolded = false
         for obs in [barrierMoveObserver, barrierScreenObserver].compactMap({ $0 }) {
             NotificationCenter.default.removeObserver(obs)
@@ -416,9 +419,7 @@ extension AppDelegate {
             overflowController?.attach(statusItem: statusItem, barrierStatusItem: nil)
         }
         if let state = appState, state.hideBarrierPlacedSafely {
-            Task { @MainActor in
-                state.hideBarrierPlacedSafely = false
-            }
+            state.hideBarrierPlacedSafely = false
         }
     }
 
@@ -433,13 +434,18 @@ extension AppDelegate {
     }
 
     func updateHideBarrierLayout(allowSettleRetry: Bool = true) {
-        guard let state = appState, let barrier = barrierStatusItem, let btn = barrier.button else { return }
-        guard let barrierWin = btn.window, let mainWin = statusItem?.button?.window else { return }
+        guard let state = appState else { return }
+        guard let barrier = barrierStatusItem, let btn = barrier.button,
+              let barrierWin = btn.window, let mainWin = statusItem?.button?.window else {
+            if state.hideBarrierPlacedSafely { state.hideBarrierPlacedSafely = false }
+            return
+        }
 
         // Note: Do NOT compare `barrierWin.screen != mainWin.screen` — an offscreen barrier window
         // (pushed past x < 0 when expanded or displaced) reports `screen == nil` in AppKit while
         // still sharing the exact same `minY` menu bar strip as `mainWin`.
         if !MenuBarOverflowPlanner.areOnSameMenuBarStrip(barrierFrame: barrierWin.frame, mainFrame: mainWin.frame) {
+            if state.hideBarrierPlacedSafely { state.hideBarrierPlacedSafely = false }
             barrierLayoutSettleTask?.cancel()
             barrierLayoutSettleTask = nil
             if allowSettleRetry {
@@ -457,9 +463,7 @@ extension AppDelegate {
 
         let safeLeft = MenuBarOverflowPlanner.canSafelyCollapseBarrier(barrierMinX: barrierWin.frame.minX, mainItemMinX: mainWin.frame.minX)
         if state.hideBarrierPlacedSafely != safeLeft {
-            Task { @MainActor in
-                state.hideBarrierPlacedSafely = safeLeft
-            }
+            state.hideBarrierPlacedSafely = safeLeft
         }
 
         let collapsedLength = Self.collapsedHideBarrierLength(for: mainWin)

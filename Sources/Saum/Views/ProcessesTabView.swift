@@ -309,8 +309,15 @@ private struct ProcessRowsListCard: View {
         Group {
             if display.rows.isEmpty {
                 SurfaceCard(padding: 14) {
-                    ContentUnavailableView(state.t("processes.empty"), systemImage: "magnifyingglass")
-                        .frame(maxWidth: .infinity)
+                    Group {
+                        if state.lastFullProcessSampleAt == nil {
+                            ProgressView(state.t("footer.sampling"))
+                                .padding(.vertical, SaumSpace.section)
+                        } else {
+                            ContentUnavailableView(state.t("processes.empty"), systemImage: "magnifyingglass")
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
                 }
             } else {
                 rowsCard(display: display)
@@ -336,7 +343,7 @@ private struct ProcessRowsListCard: View {
         let isTreeMode = (state.processViewMode == .tree)
         let labels = ProcessRowLabels(state: state)
 
-        return SurfaceCard(padding: 10) {
+        return SurfaceCard(padding: SaumSpace.list) {
             VStack(alignment: .leading, spacing: 4) {
                 // Activity Monitor-style sortable column header: sole sort control for CPU / RAM.
                 HStack(spacing: 6) {

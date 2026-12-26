@@ -127,7 +127,9 @@ struct RecentActivityView: View {
             Text(state.f("activity.peak", episode.peak.cpu))
                 .fontWeight(.medium)
             if let w = episode.maxPower, w.isFinite { Text(state.f("activity.watts", w)).foregroundStyle(secondary) }
-            if let t = episode.maxTemp, t.isFinite { Text(state.f("activity.temp", t)).foregroundStyle(secondary) }
+            if let t = episode.maxTemp, t.isFinite {
+                Text(PopoverTemperatureFormatter.format(t)).foregroundStyle(secondary)
+            }
             if episode.memoryPressure {
                 HStack(spacing: SaumSpace.xs) {
                     Image(systemName: "exclamationmark.triangle")

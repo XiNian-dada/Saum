@@ -196,6 +196,7 @@ private struct SettingsMatch: Identifiable {
         if id.hasPrefix("settings.menubar."), id != "settings.menubar.dot_only", prefs.menuBarDotOnly { return "settings.menubar.dot_only" }
         if id.hasPrefix("settings.shelf."), prefs.menuBarShelfMode == .off { return "settings.section.shelf" }
         if id.hasPrefix("settings.notch.weather."), !prefs.notchShowWeatherGreeting { return "settings.notch.section.weather" }
+        if id == "settings.notch.notif.hide_preview", prefs.notchNotificationPrivacyMode { return "settings.notch.notif.privacy_mode" }
         if id.hasPrefix("settings.notch.notif."), prefs.notchNotificationMode == .off { return "settings.notch.section.notifications" }
         switch id {
         case "settings.shelf.auto_hide", "settings.shelf.subsection.permissions", "settings.shelf.perm.screen", "settings.shelf.perm.accessibility":
