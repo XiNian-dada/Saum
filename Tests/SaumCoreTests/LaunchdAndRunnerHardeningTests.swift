@@ -5,6 +5,37 @@ import XCTest
 @testable import SaumCore
 
 final class LaunchdAndRunnerHardeningTests: XCTestCase {
+    func testCommandRunnerUsesMinimalEnvironmentAndAllowsExplicitAdditions() async {
+        let sanitized = CommandRunner.sanitizedEnvironment(
+            from: [
+                "PATH": "/safe/bin",
+                "LC_ALL": "C",
+                "LANG": "en_US.UTF-8",
+                "HOME": "/Users/test",
+                "TMPDIR": "/tmp",
+                "USER": "test",
+                "SSH_AUTH_SOCK": "/private/socket",
+            ],
+            adding: ["SAUM_TEST_RUNNER_VALUE": "included"]
+        )
+        XCTAssertEqual(sanitized["PATH"], "/safe/bin")
+        XCTAssertEqual(sanitized["LC_ALL"], "C")
+        XCTAssertEqual(sanitized["LANG"], "en_US.UTF-8")
+        XCTAssertEqual(sanitized["HOME"], "/Users/test")
+        XCTAssertEqual(sanitized["TMPDIR"], "/tmp")
+        XCTAssertEqual(sanitized["USER"], "test")
+        XCTAssertEqual(sanitized["SAUM_TEST_RUNNER_VALUE"], "included")
+        XCTAssertNil(sanitized["SSH_AUTH_SOCK"])
+
+        let result = await CommandRunner.run(
+            executable: "/usr/bin/env",
+            captureStderr: false,
+            environment: ["SAUM_TEST_RUNNER_VALUE": "included"]
+        )
+        XCTAssertEqual(result.exitCode, 0)
+        XCTAssertTrue(result.stdout.contains("SAUM_TEST_RUNNER_VALUE=included"))
+    }
+
     func testPlistReaderAcceptsRegularFileAndRejectsOversizedAndSpecialFiles() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

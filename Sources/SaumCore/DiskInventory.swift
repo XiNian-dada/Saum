@@ -51,6 +51,18 @@ public struct DiskVolume: Identifiable, Sendable, Equatable {
 public actor DiskInventory {
     public init() {}
 
+    static func byteCounts(
+        blocks: UInt64,
+        availableBlocks: UInt64,
+        blockSize: UInt64
+    ) -> (total: UInt64, free: UInt64)? {
+        guard blocks > 0, blockSize > 0 else { return nil }
+        let (total, totalOverflow) = blocks.multipliedReportingOverflow(by: blockSize)
+        let (free, freeOverflow) = min(blocks, availableBlocks).multipliedReportingOverflow(by: blockSize)
+        guard !totalOverflow, !freeOverflow else { return nil }
+        return (total, free)
+    }
+
     public func health(for volume: DiskVolume) -> DiskHealth {
         guard !Task.isCancelled else { return .unavailable }
         return volume.provider?.read() ?? .unsupported
@@ -109,9 +121,11 @@ public actor DiskInventory {
         var stats = statfs()
         guard statfs(path, &stats) == 0, cString(stats.f_mntfromname) == source,
               stats.f_blocks > 0, stats.f_bsize > 0 else { return nil }
-        let (total, overflow) = stats.f_blocks.multipliedReportingOverflow(by: UInt64(stats.f_bsize))
-        guard !overflow else { return nil }
-        let free = min(stats.f_blocks, stats.f_bavail) * UInt64(stats.f_bsize)
+        guard let capacity = Self.byteCounts(
+            blocks: stats.f_blocks,
+            availableBlocks: stats.f_bavail,
+            blockSize: UInt64(stats.f_bsize)
+        ) else { return nil }
         let name = text(kDADiskDescriptionVolumeNameKey)
         let model = [text(kDADiskDescriptionDeviceVendorKey), text(kDADiskDescriptionDeviceModelKey)]
             .filter { !$0.isEmpty }.joined(separator: " ")
@@ -120,7 +134,8 @@ public actor DiskInventory {
         return DiskVolume(
             id: hardware.mediaID, isSystem: system, name: name.isEmpty ? url.lastPathComponent : name,
             path: path, bsdName: String(source.dropFirst(5)), fileSystem: kind == "exfat" ? "ExFAT" : kind.uppercased(),
-            isReadOnly: stats.f_flags & UInt32(MNT_RDONLY) != 0, totalBytes: total, freeBytes: free,
+            isReadOnly: stats.f_flags & UInt32(MNT_RDONLY) != 0,
+            totalBytes: capacity.total, freeBytes: capacity.free,
             model: model, connection: connection, revision: revision.isEmpty || revision == "0" ? nil : revision,
             deviceBytes: hardware.bytes, driverID: hardware.driverID, provider: hardware.provider
         )

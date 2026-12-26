@@ -12,6 +12,7 @@ fi
 
 python3 - "$ROOT" <<'PY'
 import json
+import ast
 import os
 import re
 import shutil
@@ -467,6 +468,15 @@ for path in shell_scripts:
     if proc.returncode != 0:
         detail = proc.stderr.strip() or f"bash -n exited {proc.returncode}"
         fail("shell-syntax", rel, 1, detail)
+
+python_scripts = sorted((ROOT / "scripts").glob("*.py"))
+for path in python_scripts:
+    rel = path.relative_to(ROOT).as_posix()
+    try:
+        ast.parse(path.read_text(encoding="utf-8"), filename=rel)
+    except (OSError, UnicodeError, SyntaxError) as exc:
+        line_no = getattr(exc, "lineno", None) or 1
+        fail("python-syntax", rel, line_no, str(exc).splitlines()[0])
 
 perl_helper = ROOT / "Sources/SaumMediaRemoteHelper/mediaremote-qq-helper.pl"
 if perl_helper.exists() and shutil.which("perl"):

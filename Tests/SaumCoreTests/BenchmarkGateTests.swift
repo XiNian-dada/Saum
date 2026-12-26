@@ -142,6 +142,30 @@ final class BenchmarkGateTests: XCTestCase {
         XCTAssertFalse(leakedPopover.lifecyclePassed)
         XCTAssertTrue(leakedPopover.footprintPassed)
         XCTAssertFalse(leakedPopover.verified)
+
+        for invalidSample in [0.0, -1.0, Double.nan, Double.infinity] {
+            let invalid = BenchmarkGate.evaluateReclaim(
+                preCloseMB: 65.4,
+                samples: [(13, invalidSample), (16, 55.0)],
+                preCloseRoots: 4,
+                rootsCleared: true,
+                popoverReleased: true
+            )
+            XCTAssertFalse(invalid.footprintPassed, "invalid footprint sample must not verify reclaim")
+            XCTAssertFalse(invalid.verified, "invalid footprint sample must not verify reclaim")
+        }
+
+        for invalidPreClose in [0.0, -1.0, Double.nan, Double.infinity] {
+            let invalid = BenchmarkGate.evaluateReclaim(
+                preCloseMB: invalidPreClose,
+                samples: [(13, 1.0), (16, 1.0)],
+                preCloseRoots: 4,
+                rootsCleared: true,
+                popoverReleased: true
+            )
+            XCTAssertFalse(invalid.footprintPassed, "invalid pre-close footprint must not verify reclaim")
+            XCTAssertFalse(invalid.verified, "invalid pre-close footprint must not verify reclaim")
+        }
     }
 
     func testIdleProfileAndCollapsedBudgets() {
@@ -157,14 +181,29 @@ final class BenchmarkGateTests: XCTestCase {
     func testBudgetBoundariesAndEnvOverrides() {
         let idle = BenchmarkGate.budget(for: "01_open_idle", environment: [:])
         XCTAssertEqual(idle.tier, "idle")
+        XCTAssertEqual(idle.source, "default")
+        XCTAssertEqual(idle.multiplier, 1.0)
         XCTAssertTrue(BenchmarkGate.withinBudget(wallSeconds: 2.0, cpuPercent: 12.0, footprintMB: 120.0, budget: idle, environment: [:]))
         XCTAssertFalse(BenchmarkGate.withinBudget(wallSeconds: idle.maxWallSeconds + 1, cpuPercent: 10, footprintMB: 120, budget: idle, environment: [:]))
         XCTAssertFalse(BenchmarkGate.withinBudget(wallSeconds: 2, cpuPercent: idle.maxCPUPercent + 5, footprintMB: 120, budget: idle, environment: [:]))
         XCTAssertFalse(BenchmarkGate.withinBudget(wallSeconds: 2, cpuPercent: 10, footprintMB: idle.maxFootprintMB + 10, budget: idle, environment: [:]))
 
         let relaxed = BenchmarkGate.budget(for: "01_open_idle", environment: ["SAUM_BENCH_BUDGET_MULTIPLIER": "2.0"])
+        XCTAssertEqual(relaxed.source, "environment")
+        XCTAssertEqual(relaxed.multiplier, 2.0)
         XCTAssertEqual(relaxed.maxCPUPercent, idle.maxCPUPercent * 2.0)
         XCTAssertEqual(relaxed.maxChildCPUPercent, idle.maxChildCPUPercent * 2.0)
+        XCTAssertEqual(BenchmarkGate.budget(for: "01_open_idle", environment: [
+            "SAUM_BENCH_BUDGET_MULTIPLIER": "4.0",
+        ]).multiplier, 4.0)
+        for value in ["NaN", "inf", "-1", "0", "4.01"] {
+            let rejected = BenchmarkGate.budget(for: "01_open_idle", environment: [
+                "SAUM_BENCH_BUDGET_MULTIPLIER": value,
+            ])
+            XCTAssertEqual(rejected.multiplier, 1.0, "invalid multiplier must use the safe default: \(value)")
+            XCTAssertEqual(rejected.source, "default_invalid_environment")
+            XCTAssertEqual(rejected.maxCPUPercent, idle.maxCPUPercent)
+        }
 
         XCTAssertTrue(BenchmarkGate.withinBudget(
             wallSeconds: 999,

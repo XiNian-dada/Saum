@@ -23,6 +23,7 @@ final class UIBenchmarkRunner {
         let fpBeforeMB: Double
         let fpAfterMB: Double
         let fpPeakMB: Double
+        let footprintSamplesValid: Bool
         let note: String
     }
 
@@ -151,7 +152,7 @@ final class UIBenchmarkRunner {
         // Open popover and let live async AppState samplers populate the host's actual process snapshot.
         try? await Task.sleep(for: .milliseconds(200))
         openAction()
-        await waitUntilDataReady(timeout: 5.0)
+        let dataReady = await waitUntilDataReady(timeout: 5.0)
         try? await Task.sleep(for: .milliseconds(400))
         checkBenchmark(!appState.hardwareControlEnabled && appState.lastHelperCheckAt == nil,
                        "Benchmark setup or popover opening contacted the installed SMC helper")
@@ -164,6 +165,23 @@ final class UIBenchmarkRunner {
                 + "battery=\(appState.battery != nil)(\(batW)) fans=\(appState.fans.count) "
                 + "startup=\(appState.startupItems.count) ports=\(appState.listeningPorts.count)"
         )
+        log("DATA_READY_RESULT status=\(dataReady ? "ready" : "failed")")
+        guard dataReady else {
+            let scenarioName = filter.flatMap { $0.isEmpty || $0 == "all" ? nil : $0 } ?? "data_preparation"
+            let result = BenchmarkGate.ScenarioResult(
+                name: scenarioName, status: .failed, reason: "live_data_timeout"
+            )
+            scenarioResults.append(result)
+            let failure = ["scenario": scenarioName, "status": "failed", "reason": "live_data_timeout"]
+            if let jsonData = try? JSONSerialization.data(withJSONObject: failure, options: [.sortedKeys]),
+               let jsonStr = String(data: jsonData, encoding: .utf8) {
+                log("UI_BENCH_DATA_PREPARATION_JSON \(jsonStr)")
+            }
+            log("UI_BENCH_SUMMARY passed=0 skipped=0 failed=1")
+            log("UI_BENCH_RESULT exitStatus=2")
+            await beforeExit()
+            exit(2)
+        }
 
         if filter == "motion_audit" {
             if #available(macOS 15.0, *) {
@@ -227,12 +245,15 @@ final class UIBenchmarkRunner {
                     "wallSeconds": m.wallSeconds,
                     "cpuPercent": m.selfCPUPercent,
                     "footprintMB": m.fpPeakMB,
+                    "footprintSamplesValid": m.footprintSamplesValid,
                     "budgetTier": b.tier,
                     "maxWallSeconds": b.maxWallSeconds,
                     "maxCPUPercent": b.maxCPUPercent,
                     "childCPUPercent": m.childCPUPercent,
                     "maxChildCPUPercent": b.maxChildCPUPercent,
                     "maxFootprintMB": b.maxFootprintMB,
+                    "budgetSource": b.source,
+                    "budgetMultiplier": b.multiplier,
                 ]
             },
         ]
@@ -245,18 +266,21 @@ final class UIBenchmarkRunner {
         exit(exitStatus)
     }
 
-    func waitUntilDataReady(timeout: TimeInterval) async {
+    @discardableResult
+    func waitUntilDataReady(timeout: TimeInterval) async -> Bool {
         let deadline = monotonicSeconds() + timeout
         while monotonicSeconds() < deadline {
             if appState.vitals != nil && !appState.processTreeRoots.isEmpty {
-                return
+                return true
             }
             try? await Task.sleep(for: .milliseconds(50))
         }
+        return false
     }
 
     func measure(_ name: String, work: () async -> String) async {
         let fpBefore = currentFootprintMB()
+        var footprintSamplesValid = fpBefore.isFinite && fpBefore > 0
         var fpPeak = fpBefore
         let ruBefore = currentRUsage()
         let t0 = monotonicSeconds()
@@ -266,7 +290,9 @@ final class UIBenchmarkRunner {
                 try? await Task.sleep(for: name.hasPrefix("idle_profile_") ? .seconds(5) : .milliseconds(150))
                 guard !Task.isCancelled, let self else { break }
                 let cur = self.currentFootprintMB()
-                if cur > fpPeak {
+                if !cur.isFinite || cur <= 0 {
+                    footprintSamplesValid = false
+                } else if cur > fpPeak {
                     fpPeak = cur
                 }
             }
@@ -281,7 +307,11 @@ final class UIBenchmarkRunner {
         let wall = max(0.001, monotonicSeconds() - t0)
         let ruAfter = currentRUsage()
         let fpAfter = currentFootprintMB()
-        fpPeak = max(fpPeak, fpAfter)
+        if !fpAfter.isFinite || fpAfter <= 0 {
+            footprintSamplesValid = false
+        } else {
+            fpPeak = max(fpPeak, fpAfter)
+        }
 
         let selfUserMs = (ruAfter.selfUser - ruBefore.selfUser) * 1000.0
         let selfSysMs = (ruAfter.selfSys - ruBefore.selfSys) * 1000.0
@@ -292,7 +322,7 @@ final class UIBenchmarkRunner {
         let childCPUPct = ((childUserMs + childSysMs) / (wall * 1000.0)) * 100.0
 
         let budget = BenchmarkGate.budget(for: name)
-        let budgetPassed = BenchmarkGate.withinBudget(
+        let budgetPassed = footprintSamplesValid && BenchmarkGate.withinBudget(
             wallSeconds: wall,
             cpuPercent: selfCPUPct,
             footprintMB: fpPeak,
@@ -300,15 +330,20 @@ final class UIBenchmarkRunner {
             childCPUPercent: childCPUPct
         )
         let phasePassed = !phaseLogicFailed && budgetPassed
-        let failReason: String? = !budgetPassed ? "performance_budget_exceeded" : (phaseLogicFailed ? "assertion_failed" : nil)
+        let failReason: String? = !footprintSamplesValid
+            ? "footprint_sample_failed" : (!budgetPassed ? "performance_budget_exceeded" : (phaseLogicFailed ? "assertion_failed" : nil))
         scenarioResults.append(.init(name: name, status: phasePassed ? .passed : .failed, reason: failReason))
-        if !budgetPassed {
+        if !footprintSamplesValid {
+            recordAssertionFailure("footprint sample failed for \(name)")
+            log("UI_BENCH_FOOTPRINT_SAMPLE_FAIL scenario=\(name) beforeMB=\(fpBefore) afterMB=\(fpAfter) peakMB=\(fpPeak)")
+        } else if !budgetPassed {
             recordAssertionFailure("performance budget exceeded for \(name)")
             let wallStr = String(format: "%.2f", wall)
             let cpuStr = String(format: "%.1f", selfCPUPct)
             let fpStr = String(format: "%.1f", fpPeak)
             log(
                 "UI_BENCH_BUDGET_FAIL scenario=\(name) tier=\(budget.tier) "
+                    + "budgetSource=\(budget.source) budgetMultiplier=\(budget.multiplier) "
                     + "wall=\(wallStr)/\(budget.maxWallSeconds)s "
                     + "cpu=\(cpuStr)/\(budget.maxCPUPercent)% "
                     + "childCPU=\(childCPUPct)/\(budget.maxChildCPUPercent)% "
@@ -328,14 +363,18 @@ final class UIBenchmarkRunner {
                 fpBeforeMB: fpBefore,
                 fpAfterMB: fpAfter,
                 fpPeakMB: fpPeak,
+                footprintSamplesValid: footprintSamplesValid,
                 note: note
             )
         )
 
         let paddedName = name.padding(toLength: 38, withPad: " ", startingAt: 0)
         log(String(
-            format: "PHASE_END %@ wall=%.2fs selfCPU=%.2f%%(u=%.1f,s=%.1fms) childCPU=%.2f%%(u=%.1f,s=%.1fms) fp=%.1f->%.1f(peak=%.1f)MB (%@)",
-            paddedName, wall, selfCPUPct, selfUserMs, selfSysMs, childCPUPct, childUserMs, childSysMs, fpBefore, fpAfter, fpPeak, note
+            format: "PHASE_END %@ wall=%.2fs selfCPU=%.2f%%(u=%.1f,s=%.1fms) "
+                + "childCPU=%.2f%%(u=%.1f,s=%.1fms) fp=%.1f->%.1f(peak=%.1f)MB "
+                + "budgetSource=%@ budgetMultiplier=%.2f (%@)",
+            paddedName, wall, selfCPUPct, selfUserMs, selfSysMs, childCPUPct, childUserMs, childSysMs,
+            fpBefore, fpAfter, fpPeak, budget.source, budget.multiplier, note
         ))
     }
 
@@ -400,7 +439,7 @@ final class UIBenchmarkRunner {
                 task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
             }
         }
-        guard kr == KERN_SUCCESS else { return -1 }
+        guard kr == KERN_SUCCESS else { return 0 } // Reclaim gate rejects the zero failure sentinel.
         return Double(info.phys_footprint) / (1024.0 * 1024.0)
     }
 

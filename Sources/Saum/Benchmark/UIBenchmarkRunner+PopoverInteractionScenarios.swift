@@ -248,13 +248,13 @@ extension UIBenchmarkRunner {
                 let queries = ["a", "ap", "app", "helper", "sys", ""]
                 let modes: [AppState.ProcessViewMode] = [.tree, .flat]
                 let rounds = 3
-                var debounceMs: [Double] = []
-                var modelMs: [Double] = []
-                var syncFlushMs: [Double] = []
-                var clearDebounceMs: [Double] = []
-                var debounceByMode: [String: [Double]] = [:]
-                var modelByMode: [String: [Double]] = [:]
-                var syncFlushByMode: [String: [Double]] = [:]
+                var submissionToDerivationStartMs: [Double] = []
+                var modelDerivationMs: [Double] = []
+                var syncFlushRequestMs: [Double] = []
+                var clearSubmissionToDerivationStartMs: [Double] = []
+                var submissionToDerivationStartByMode: [String: [Double]] = [:]
+                var modelDerivationByMode: [String: [Double]] = [:]
+                var syncFlushRequestByMode: [String: [Double]] = [:]
                 var timeouts = 0
                 var modeTimeouts: [String] = []
                 var queryTimeouts: [String] = []
@@ -324,14 +324,14 @@ extension UIBenchmarkRunner {
                             let syncMs = (monotonicSeconds() - syncStart) * 1000.0
 
                             if modeCommitted && committed, let timing, timing.revision == targetRev {
-                                debounceMs.append(timing.debounceMs)
-                                modelMs.append(timing.modelMs)
-                                syncFlushMs.append(syncMs)
-                                debounceByMode[mode.rawValue, default: []].append(timing.debounceMs)
-                                modelByMode[mode.rawValue, default: []].append(timing.modelMs)
-                                syncFlushByMode[mode.rawValue, default: []].append(syncMs)
+                                submissionToDerivationStartMs.append(timing.debounceMs)
+                                modelDerivationMs.append(timing.modelMs)
+                                syncFlushRequestMs.append(syncMs)
+                                submissionToDerivationStartByMode[mode.rawValue, default: []].append(timing.debounceMs)
+                                modelDerivationByMode[mode.rawValue, default: []].append(timing.modelMs)
+                                syncFlushRequestByMode[mode.rawValue, default: []].append(syncMs)
                                 if q.isEmpty {
-                                    clearDebounceMs.append(timing.debounceMs)
+                                    clearSubmissionToDerivationStartMs.append(timing.debounceMs)
                                 }
                             }
                         }
@@ -349,43 +349,62 @@ extension UIBenchmarkRunner {
                 )
                 let expectedSamples = modes.count * rounds * queries.count
                 checkBenchmark(
-                    debounceMs.count == expectedSamples && modelMs.count == expectedSamples &&
-                        syncFlushMs.count == expectedSamples,
-                    "5b insufficient exact samples debounce=\(debounceMs.count)/\(expectedSamples) "
-                        + "model=\(modelMs.count)/\(expectedSamples) syncFlush=\(syncFlushMs.count)/\(expectedSamples)"
+                    submissionToDerivationStartMs.count == expectedSamples && modelDerivationMs.count == expectedSamples &&
+                        syncFlushRequestMs.count == expectedSamples,
+                    "5b insufficient exact samples requestToDerivationStart=\(submissionToDerivationStartMs.count)/\(expectedSamples) "
+                        + "modelDerivation=\(modelDerivationMs.count)/\(expectedSamples) "
+                        + "syncFlushRequest=\(syncFlushRequestMs.count)/\(expectedSamples)"
                 )
                 func percentile(_ values: [Double], _ probability: Double) -> Double {
                     guard !values.isEmpty else { return 0 }
                     let rank = max(1, min(values.count, Int(ceil(probability * Double(values.count)))))
                     return values.sorted()[rank - 1]
                 }
-                let clearMaxDebounce = clearDebounceMs.max() ?? 0
+                let clearMaxRequestToDerivationStart = clearSubmissionToDerivationStartMs.max() ?? 0
                 checkBenchmark(
-                    clearDebounceMs.allSatisfy { $0 <= 5.0 },
-                    "5b clear debounce exceeded 5ms values=\(clearDebounceMs)"
+                    clearSubmissionToDerivationStartMs.allSatisfy { $0 <= 5.0 },
+                    "5b clear request-to-derivation-start exceeded 5ms values=\(clearSubmissionToDerivationStartMs)"
                 )
                 let modeSummary = modes.map { mode in
                     let key = mode.rawValue
                     return String(
-                        format: "%@ debounce(p95=%.1fms) model(p95=%.1fms) syncFlush(p95=%.1fms) n=%d",
-                        key, percentile(debounceByMode[key] ?? [], 0.95),
-                        percentile(modelByMode[key] ?? [], 0.95),
-                        percentile(syncFlushByMode[key] ?? [], 0.95),
-                        modelByMode[key]?.count ?? 0
+                        format: "%@ requestToDerivationStartP95Ms=%.1f modelDerivationP95Ms=%.1f "
+                            + "syncFlushRequestP95Ms=%.1f n=%d",
+                        key, percentile(submissionToDerivationStartByMode[key] ?? [], 0.95),
+                        percentile(modelDerivationByMode[key] ?? [], 0.95),
+                        percentile(syncFlushRequestByMode[key] ?? [], 0.95),
+                        modelDerivationByMode[key]?.count ?? 0
                     )
                 }.joined(separator: " | ")
                 log(String(
-                    format: "5b debounce(n=%d p95=%.1fms clearMax=%.1fms) model(n=%d p95=%.1fms) "
-                        + "syncFlush(n=%d p95=%.1fms) modes=[%@]",
-                    debounceMs.count, percentile(debounceMs, 0.95), clearMaxDebounce,
-                    modelMs.count, percentile(modelMs, 0.95), syncFlushMs.count,
-                    percentile(syncFlushMs, 0.95), modeSummary
+                    format: "UI_BENCH_PROCESS_DISPLAY_STAGE_DIAGNOSTICS scenario=5b "
+                        + "scope=stage_durations screenPresentationLatencyMeasured=false "
+                        + "requestToDerivationStartN=%d requestToDerivationStartP95Ms=%.1f "
+                        + "clearRequestToDerivationStartMaxMs=%.1f modelDerivationN=%d "
+                        + "modelDerivationP95Ms=%.1f syncFlushRequestN=%d syncFlushRequestP95Ms=%.1f modes=[%@]",
+                    submissionToDerivationStartMs.count,
+                    percentile(submissionToDerivationStartMs, 0.95),
+                    clearMaxRequestToDerivationStart,
+                    modelDerivationMs.count,
+                    percentile(modelDerivationMs, 0.95),
+                    syncFlushRequestMs.count,
+                    percentile(syncFlushRequestMs, 0.95),
+                    modeSummary
                 ))
                 return String(
-                    format: "debounce(n=%d p95=%.1fms) model(n=%d p95=%.1fms) syncFlush(n=%d p95=%.1fms) "
-                        + "clearDebounceMax=%.1fms timeouts=%d modes=[%@]",
-                    debounceMs.count, percentile(debounceMs, 0.95), modelMs.count, percentile(modelMs, 0.95),
-                    syncFlushMs.count, percentile(syncFlushMs, 0.95), clearMaxDebounce, timeouts, modeSummary
+                    format: "requestToDerivationStartN=%d requestToDerivationStartP95Ms=%.1f "
+                        + "modelDerivationN=%d modelDerivationP95Ms=%.1f syncFlushRequestN=%d "
+                        + "syncFlushRequestP95Ms=%.1f clearRequestToDerivationStartMaxMs=%.1f "
+                        + "timeouts=%d screenPresentationLatencyMeasured=false modes=[%@]",
+                    submissionToDerivationStartMs.count,
+                    percentile(submissionToDerivationStartMs, 0.95),
+                    modelDerivationMs.count,
+                    percentile(modelDerivationMs, 0.95),
+                    syncFlushRequestMs.count,
+                    percentile(syncFlushRequestMs, 0.95),
+                    clearMaxRequestToDerivationStart,
+                    timeouts,
+                    modeSummary
                 )
             }
 

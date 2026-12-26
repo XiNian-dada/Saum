@@ -19,6 +19,19 @@ final class DiskTelemetryTests: XCTestCase {
         XCTAssertEqual(DiskVolume.capacity(0), "0 B")
     }
 
+    func testDiskInventoryRejectsOverflowingBlockByteCounts() {
+        XCTAssertEqual(
+            DiskInventory.byteCounts(blocks: 100, availableBlocks: 40, blockSize: 4096)?.total,
+            UInt64(409_600)
+        )
+        XCTAssertEqual(
+            DiskInventory.byteCounts(blocks: 100, availableBlocks: 40, blockSize: 4096)?.free,
+            UInt64(163_840)
+        )
+        XCTAssertNil(DiskInventory.byteCounts(blocks: UInt64.max, availableBlocks: UInt64.max, blockSize: 2))
+        XCTAssertNil(DiskInventory.byteCounts(blocks: 100, availableBlocks: 40, blockSize: 0))
+    }
+
     @MainActor
     func testStartupDiskCanReopenSMARTClientAfterSuccessfulRead() async throws {
         let inventory = DiskInventory()

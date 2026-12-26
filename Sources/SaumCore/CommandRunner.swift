@@ -28,9 +28,23 @@ public struct CommandResult: Sendable, Equatable {
     }
 }
 
-/// Runs external system tools with non-blocking pipe draining, output caps, task cancellation propagation,
-/// and a strict end-to-end deadline covering both process lifetime and pipe drainage.
+/// Runs external system tools with a minimal environment, non-blocking pipe draining, output caps,
+/// task cancellation propagation, and an end-to-end deadline covering process lifetime and pipe drainage.
 public enum CommandRunner {
+    private static let inheritedEnvironmentKeys: Set<String> = ["PATH", "LC_ALL", "LANG", "HOME", "TMPDIR", "USER"]
+
+    static func sanitizedEnvironment(
+        from inherited: [String: String],
+        adding additions: [String: String] = [:]
+    ) -> [String: String] {
+        var environment = inherited.filter { inheritedEnvironmentKeys.contains($0.key) }
+        if environment["PATH"] == nil {
+            environment["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
+        }
+        environment.merge(additions) { _, addition in addition }
+        return environment
+    }
+
     public static func hardDiscardByteLimit(for maxOutputBytes: Int) -> Int {
         let clampedInput = max(0, maxOutputBytes)
         let (scaled, overflow) = clampedInput.multipliedReportingOverflow(by: 4)
@@ -43,6 +57,7 @@ public enum CommandRunner {
         timeout: TimeInterval = 5.0,
         captureStderr: Bool = true,
         maxOutputBytes: Int = 4 * 1024 * 1024,
+        environment: [String: String] = [:],
         qos: DispatchQoS.QoSClass = .utility
     ) async -> CommandResult {
         if Task.isCancelled {
@@ -56,6 +71,7 @@ public enum CommandRunner {
             deadline: deadline,
             captureStderr: captureStderr,
             maxOutputBytes: max(1024, maxOutputBytes),
+            environment: sanitizedEnvironment(from: ProcessInfo.processInfo.environment, adding: environment),
             qos: qos
         )
 
@@ -177,6 +193,7 @@ private final class ProcessExecution: @unchecked Sendable {
     private let deadline: MonotonicDeadline?
     private let captureStderr: Bool
     private let maxOutputBytes: Int
+    private let environment: [String: String]
     private let qos: DispatchQoS.QoSClass
     private let ioQueue: DispatchQueue
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -187,6 +204,7 @@ private final class ProcessExecution: @unchecked Sendable {
         deadline: MonotonicDeadline?,
         captureStderr: Bool,
         maxOutputBytes: Int,
+        environment: [String: String],
         qos: DispatchQoS.QoSClass
     ) {
         self.executable = executable
@@ -194,6 +212,7 @@ private final class ProcessExecution: @unchecked Sendable {
         self.deadline = deadline
         self.captureStderr = captureStderr
         self.maxOutputBytes = maxOutputBytes
+        self.environment = environment
         self.qos = qos
         self.ioQueue = Self.sharedQueue(for: qos)
     }
@@ -402,7 +421,7 @@ private final class ProcessExecution: @unchecked Sendable {
         }
         defer { freeCStringArray(argv) }
 
-        let envStrings = ProcessInfo.processInfo.environment.map { "\($0.key)=\($0.value)" }
+        let envStrings = environment.map { "\($0.key)=\($0.value)" }
         guard var envp = makeNullTerminatedCStringArray(envStrings) else {
             completeSpawnFailure("Unable to allocate child environment")
             return nil

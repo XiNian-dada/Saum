@@ -24,6 +24,12 @@ enum ProcessEntryMetricOrder {
 }
 
 public enum ProcessTreeBuilder {
+    private struct AppGroupKey: Hashable {
+        let uid: UInt32
+        let bundleRoot: String
+        let appGroupName: String
+    }
+
     public static func sortFlatEntries(_ entries: [ProcessEntry], sortByCPU: Bool) -> [ProcessEntry] {
         entries.sorted { lhs, rhs in
             ProcessEntryMetricOrder.precedes(
@@ -107,36 +113,40 @@ public enum ProcessTreeBuilder {
 
         // Group reparented `.app` helpers (ppid == 1) under the matching main app root when present.
         // Pre-resolve `primaryIdx` once per app group in O(K) instead of re-scanning per sibling in O(K^2).
-        var groupedIndicesByApp: [String: [Int]] = [:]
+        var groupedIndicesByApp: [AppGroupKey: [Int]] = [:]
         for (idx, node) in rawRoots.enumerated() {
-            if let appName = node.entry.appGroupName {
-                groupedIndicesByApp[appName, default: []].append(idx)
+            if let key = appGroupKey(for: node.entry) {
+                groupedIndicesByApp[key, default: []].append(idx)
             }
         }
 
-        var primaryIndexByApp: [String: Int] = [:]
+        var primaryIndexByApp: [AppGroupKey: Int] = [:]
         primaryIndexByApp.reserveCapacity(groupedIndicesByApp.count)
-        for (appName, siblingIndices) in groupedIndicesByApp where siblingIndices.count > 1 {
-            let expectedSuffix = "/\(appName).app/Contents/MacOS/\(appName)"
+        for (key, siblingIndices) in groupedIndicesByApp where siblingIndices.count > 1 {
+            let expectedSuffix = "\(key.bundleRoot)/Contents/MacOS/\(key.appGroupName)"
             var bestIdx = siblingIndices[0]
-            var bestRank = primaryAppRank(rawRoots[bestIdx].entry, appName: appName, expectedSuffix: expectedSuffix)
+            var bestRank = primaryAppRank(
+                rawRoots[bestIdx].entry, appName: key.appGroupName, expectedSuffix: expectedSuffix
+            )
             for idx in siblingIndices.dropFirst() {
-                let rank = primaryAppRank(rawRoots[idx].entry, appName: appName, expectedSuffix: expectedSuffix)
+                let rank = primaryAppRank(
+                    rawRoots[idx].entry, appName: key.appGroupName, expectedSuffix: expectedSuffix
+                )
                 if rank < bestRank {
                     bestRank = rank
                     bestIdx = idx
                 }
             }
-            primaryIndexByApp[appName] = bestIdx
+            primaryIndexByApp[key] = bestIdx
         }
 
         var mergedRoots: [ProcessNode] = []
         mergedRoots.reserveCapacity(rawRoots.count)
 
         for (idx, root) in rawRoots.enumerated() {
-            if let appName = root.entry.appGroupName,
-               let primaryIdx = primaryIndexByApp[appName],
-               let siblingIndices = groupedIndicesByApp[appName] {
+            if let key = appGroupKey(for: root.entry),
+               let primaryIdx = primaryIndexByApp[key],
+               let siblingIndices = groupedIndicesByApp[key] {
                 guard idx == primaryIdx else { continue }
 
                 let primary = rawRoots[primaryIdx]
@@ -166,6 +176,23 @@ public enum ProcessTreeBuilder {
         let exactBinary = entry.executablePath.hasSuffix(expectedSuffix)
             || entry.name == appName
         return (exactBinary ? 0 : 1, entry.pid)
+    }
+
+    private static func appGroupKey(for entry: ProcessEntry) -> AppGroupKey? {
+        guard entry.ppid == 1,
+              let appGroupName = entry.appGroupName,
+              let bundleRoot = normalizedBundleRoot(for: entry.executablePath) else { return nil }
+        return AppGroupKey(uid: entry.uid, bundleRoot: bundleRoot, appGroupName: appGroupName)
+    }
+
+    private static func normalizedBundleRoot(for executablePath: String) -> String? {
+        let normalizedPath = URL(fileURLWithPath: executablePath).standardizedFileURL.path
+        guard normalizedPath.hasPrefix("/") else { return nil }
+        let components = normalizedPath.split(separator: "/").map(String.init)
+        guard let bundleIndex = components.firstIndex(where: { $0.hasSuffix(".app") && $0.count > 4 }) else {
+            return nil
+        }
+        return "/" + components[...bundleIndex].joined(separator: "/")
     }
 
     private static func summarizeNode(

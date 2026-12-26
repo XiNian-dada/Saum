@@ -132,6 +132,74 @@ final class ProcessTreeTests: XCTestCase {
         XCTAssertEqual(chatRoot.children.first?.entry.pid, 1902)
     }
 
+    func testReparentedAppGroupsKeepUIDBundlePathAndParentIdentity() {
+        let roots: [(pid: Int32, helper: Int32, uid: UInt32, path: String)] = [
+            (3101, 3102, 501, "/Applications/SharedApp.app"),
+            (3201, 3202, 502, "/Applications/SharedApp.app"),
+            (3301, 3302, 501, "/Users/test/Applications/SharedApp.app"),
+        ]
+        var entries = roots.flatMap { group in
+            [
+                ProcessTestFixtures.entry(
+                    pid: group.pid, name: "SharedApp", cpuPercent: 1, uid: group.uid,
+                    executablePath: "\(group.path)/Contents/MacOS/SharedApp",
+                    commandLine: "\(group.path)/Contents/MacOS/SharedApp", appGroupName: "SharedApp"
+                ),
+                ProcessTestFixtures.entry(
+                    pid: group.helper, name: "SharedApp Helper", cpuPercent: 0.1, uid: group.uid,
+                    executablePath: "\(group.path)/Contents/Helpers/SharedApp Helper",
+                    commandLine: "\(group.path)/Contents/Helpers/SharedApp Helper", appGroupName: "SharedApp"
+                ),
+            ]
+        }
+        for pid in [3401, 3402] {
+            entries.append(ProcessTestFixtures.entry(
+                pid: Int32(pid), name: "SharedApp", cpuPercent: 0.1, ppid: 77, uid: 501,
+                commandLine: "/Applications/SharedApp.app/Contents/MacOS/SharedApp", appGroupName: "SharedApp"
+            ))
+        }
+
+        let tree = ProcessTreeBuilder.buildTree(from: entries, sortByCPU: false)
+
+        XCTAssertEqual(tree.roots.count, 5)
+        for group in roots {
+            let root = tree.roots.first { $0.entry.pid == group.pid }
+            XCTAssertEqual(root?.totalProcessCount, 2)
+            XCTAssertEqual(root?.children.map(\.entry.pid), [group.helper])
+        }
+        for pid in [3401, 3402] {
+            let root = tree.roots.first { $0.entry.pid == pid }
+            XCTAssertEqual(root?.totalProcessCount, 1, "non-launchd children must not be merged as reparented helpers")
+        }
+    }
+
+    func testPSParserRejectsInvalidCPUAndOverflowingRSS() {
+        let fixture = """
+        301 1 501 nan 4096 10:00 /usr/bin/true
+        302 1 501 inf 4096 10:00 /usr/bin/true
+        303 1 501 -0.1 4096 10:00 /usr/bin/true
+        304 1 501 1.0 18446744073709551615 10:00 /usr/bin/true
+        305 1 501 1.0 4096 10:00 /usr/bin/true
+        """
+        let entries = ProcessMonitor.parsePSOutput(fixture, currentUID: 501, sustainedByPID: [:])
+        XCTAssertEqual(entries.map(\.pid), [305])
+        XCTAssertEqual(entries.first?.rssBytes, 4_194_304)
+
+        var missingPIDs: [Int32] = []
+        let compact = ProcessMonitor.parseCompactPSOutput(
+            fixture,
+            ownPID: -1,
+            knownPathsByPID: [:],
+            startAbstimeByPID: [:],
+            startTimeByPID: [:],
+            cachedIdentityByPID: [:],
+            missingPIDs: &missingPIDs
+        )
+        XCTAssertEqual(compact.map(\.pid), [305])
+        XCTAssertEqual(compact.first?.rssBytes, 4_194_304)
+        XCTAssertEqual(missingPIDs, [305])
+    }
+
     func testCollectAllPIDsRespectsPIDCountAndExpandsWhenBufferFills() {
         let actualPIDs = (1...320).map { pid_t($0 * 3) }
         var callIndex = 0

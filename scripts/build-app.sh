@@ -92,14 +92,38 @@ STAGING_APP_DIR="$STAGING_PARENT/$APP_NAME.app"
 BACKUP_PARENT=""
 BACKUP_APP_DIR=""
 APP_SWAP_COMMITTED=0
+BACKUP_RESTORED=0
 cleanup_app_staging() {
     local status=$?
+    local restore_status=0
     trap - EXIT
-    if [ "$APP_SWAP_COMMITTED" != "1" ] && [ -n "$BACKUP_APP_DIR" ] && [ -e "$BACKUP_APP_DIR" ] && [ ! -e "$FINAL_APP_DIR" ]; then
-        mv "$BACKUP_APP_DIR" "$FINAL_APP_DIR" || echo "Error: failed to restore previous app bundle from $BACKUP_APP_DIR" >&2
+    if [ "$APP_SWAP_COMMITTED" != "1" ] && [ -n "$BACKUP_APP_DIR" ] && [ -e "$BACKUP_APP_DIR" ]; then
+        if [ ! -e "$FINAL_APP_DIR" ]; then
+            if mv "$BACKUP_APP_DIR" "$FINAL_APP_DIR"; then
+                BACKUP_RESTORED=1
+            else
+                restore_status=$?
+                echo "Error: failed to restore previous app bundle (mv status=$restore_status); backup retained at $BACKUP_PARENT" >&2
+                status=1
+            fi
+        else
+            restore_status=17
+            echo "Error: previous app could not be restored because destination already exists; backup retained at $BACKUP_PARENT (status=$restore_status)" >&2
+            status=1
+        fi
     fi
     if [ -n "$BACKUP_PARENT" ] && [ -d "$BACKUP_PARENT" ]; then
-        rm -rf "$BACKUP_PARENT" || true
+        if [ ! -e "$BACKUP_APP_DIR" ] || [ "$APP_SWAP_COMMITTED" = "1" ] || [ "$BACKUP_RESTORED" = "1" ]; then
+            if rm -rf "$BACKUP_PARENT"; then
+                BACKUP_PARENT=""
+            else
+                local cleanup_status=$?
+                echo "Error: failed to remove app backup directory (rm status=$cleanup_status): $BACKUP_PARENT" >&2
+                status=1
+            fi
+        else
+            echo "Error: previous app backup retained after unsuccessful restore (status=$restore_status): $BACKUP_PARENT" >&2
+        fi
     fi
     if [ -d "$STAGING_PARENT" ]; then
         rm -rf "$STAGING_PARENT" || true
@@ -296,15 +320,11 @@ if [ -e "$FINAL_APP_DIR" ]; then
     BACKUP_APP_DIR="$BACKUP_PARENT/$APP_NAME.app"
     mv "$FINAL_APP_DIR" "$BACKUP_APP_DIR"
 fi
-if ! mv "$STAGING_APP_DIR" "$FINAL_APP_DIR"; then
-    if [ -n "$BACKUP_APP_DIR" ] && [ -e "$BACKUP_APP_DIR" ] && [ ! -e "$FINAL_APP_DIR" ]; then
-        mv "$BACKUP_APP_DIR" "$FINAL_APP_DIR" || true
-    fi
-    echo "Error: failed to install staged app bundle; previous bundle restored if present." >&2
+if mv "$STAGING_APP_DIR" "$FINAL_APP_DIR"; then
+    APP_SWAP_COMMITTED=1
+else
+    install_status=$?
+    echo "Error: failed to install staged app bundle (mv status=$install_status); restore will be attempted." >&2
     exit 1
-fi
-APP_SWAP_COMMITTED=1
-if [ -n "$BACKUP_PARENT" ] && [ -d "$BACKUP_PARENT" ]; then
-    rm -rf "$BACKUP_PARENT"
 fi
 echo "Packaged and verified: $FINAL_APP_DIR"

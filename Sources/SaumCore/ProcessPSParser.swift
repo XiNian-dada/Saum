@@ -10,7 +10,7 @@ enum ProcessPSParser {
         let ppid: Int32
         let uid: UInt32
         let cpuPercent: Double
-        let rssKilobytes: UInt64
+        let rssBytes: UInt64
         let elapsedText: String
         let argumentsStart: String.UTF8View.Index
         let lineEnd: String.UTF8View.Index
@@ -40,7 +40,7 @@ enum ProcessPSParser {
                 ppid: prefix.ppid,
                 uid: prefix.uid,
                 cpuPercent: prefix.cpuPercent,
-                rssBytes: prefix.rssKilobytes * 1024,
+                rssBytes: prefix.rssBytes,
                 elapsedText: prefix.elapsedText
             ))
 
@@ -150,7 +150,7 @@ enum ProcessPSParser {
             uid: prefix.uid,
             identity: identity,
             cpuPercent: prefix.cpuPercent,
-            rssBytes: prefix.rssKilobytes * 1024,
+            rssBytes: prefix.rssBytes,
             elapsedText: prefix.elapsedText,
             isOwnedByCurrentUser: prefix.uid == currentUID,
             sustainedHighCPUSeconds: sustainedByPID[prefix.pid] ?? 0
@@ -180,6 +180,9 @@ enum ProcessPSParser {
               let rssKilobytes = UInt64(Substring(rssToken)) else {
             return nil
         }
+        guard cpu.isFinite, cpu >= 0 else { return nil }
+        let (rssBytes, rssOverflow) = rssKilobytes.multipliedReportingOverflow(by: 1024)
+        guard !rssOverflow else { return nil }
         while cursor < trimmedEnd && isASCIIWhitespace(utf8[cursor]) {
             cursor = utf8.index(after: cursor)
         }
@@ -188,7 +191,7 @@ enum ProcessPSParser {
             ppid: ppid,
             uid: uid,
             cpuPercent: cpu,
-            rssKilobytes: rssKilobytes,
+            rssBytes: rssBytes,
             elapsedText: String(Substring(elapsedToken)),
             argumentsStart: cursor,
             lineEnd: trimmedEnd

@@ -80,9 +80,16 @@ public enum BenchmarkGate {
         popoverReleased contentReleased: Bool,
         minReclaimMB: Double = 3.0
     ) -> ReclaimEvaluation {
-        let later = samples.filter { $0.seconds == 13 || $0.seconds == 16 }.map(\.footprintMB)
-        let bestDrop = later.map { preCloseMB - $0 }.max() ?? 0
-        let footprintPassed = !later.isEmpty && bestDrop >= minReclaimMB
+        let validPreCloseFootprint = preCloseMB.isFinite && preCloseMB > 0
+        let later = samples
+            .filter { ($0.seconds == 13 || $0.seconds == 16) && $0.footprintMB.isFinite && $0.footprintMB > 0 }
+            .map(\.footprintMB)
+        let hasInvalidLaterSample = samples.contains {
+            ($0.seconds == 13 || $0.seconds == 16) && (!$0.footprintMB.isFinite || $0.footprintMB <= 0)
+        }
+        let bestDrop = validPreCloseFootprint ? (later.map { preCloseMB - $0 }.max() ?? 0) : 0
+        let footprintPassed = validPreCloseFootprint && !later.isEmpty && !hasInvalidLaterSample && bestDrop.isFinite
+            && minReclaimMB.isFinite && minReclaimMB >= 0 && bestDrop >= minReclaimMB
         let lifecyclePassed = preCloseRoots > 0 && rootsCleared && contentReleased
         return ReclaimEvaluation(
             footprintPassed: footprintPassed,
@@ -95,6 +102,8 @@ public enum BenchmarkGate {
 
     public struct Budget: Codable, Sendable, Equatable {
         public let tier: String
+        public let source: String
+        public let multiplier: Double
         public let maxWallSeconds: Double
         public let maxCPUPercent: Double
         public let maxChildCPUPercent: Double
@@ -105,15 +114,21 @@ public enum BenchmarkGate {
             maxWallSeconds: Double,
             maxCPUPercent: Double,
             maxFootprintMB: Double,
-            maxChildCPUPercent: Double = 80
+            maxChildCPUPercent: Double = 80,
+            source: String = "default",
+            multiplier: Double = 1
         ) {
             self.tier = tier
+            self.source = source
+            self.multiplier = multiplier
             self.maxWallSeconds = maxWallSeconds
             self.maxCPUPercent = maxCPUPercent
             self.maxChildCPUPercent = maxChildCPUPercent
             self.maxFootprintMB = maxFootprintMB
         }
     }
+
+    private static let maximumBudgetMultiplier = 4.0
 
     public static func budget(
         for phaseName: String,
@@ -134,14 +149,21 @@ public enum BenchmarkGate {
         } else {
             base = Budget(tier: "stress", maxWallSeconds: 60, maxCPUPercent: 350, maxFootprintMB: 768, maxChildCPUPercent: 80)
         }
-        let mult = Double(environment["SAUM_BENCH_BUDGET_MULTIPLIER"] ?? "").flatMap { $0 > 0 ? $0 : nil } ?? 1.0
-        guard mult != 1.0 else { return base }
+        let configuredMultiplier = Double(environment["SAUM_BENCH_BUDGET_MULTIPLIER"] ?? "")
+        let isValidMultiplier = configuredMultiplier.map {
+            $0.isFinite && $0 > 0 && $0 <= maximumBudgetMultiplier
+        } ?? false
+        let multiplier = isValidMultiplier ? (configuredMultiplier ?? 1.0) : 1.0
+        let source = environment["SAUM_BENCH_BUDGET_MULTIPLIER"] == nil
+            ? "default" : (isValidMultiplier ? "environment" : "default_invalid_environment")
         return Budget(
             tier: base.tier,
-            maxWallSeconds: base.maxWallSeconds * mult,
-            maxCPUPercent: base.maxCPUPercent * mult,
-            maxFootprintMB: base.maxFootprintMB * mult,
-            maxChildCPUPercent: base.maxChildCPUPercent * mult
+            maxWallSeconds: base.maxWallSeconds * multiplier,
+            maxCPUPercent: base.maxCPUPercent * multiplier,
+            maxFootprintMB: base.maxFootprintMB * multiplier,
+            maxChildCPUPercent: base.maxChildCPUPercent * multiplier,
+            source: source,
+            multiplier: multiplier
         )
     }
 

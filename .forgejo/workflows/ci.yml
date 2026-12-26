@@ -180,7 +180,8 @@ jobs:
           for scenario in all natural_reclaim; do
             log="$LOG_DIR/$scenario.log"
             set +e
-            dist/SaumBench.app/Contents/MacOS/Saum "--ui-bench=$scenario" >"$log" 2>&1
+            env -u SAUM_BENCH_DISABLE_BUDGET -u SAUM_BENCH_BUDGET_MULTIPLIER \
+              dist/SaumBench.app/Contents/MacOS/Saum "--ui-bench=$scenario" >"$log" 2>&1
             scenario_status=$?
             set -e
             grep -E 'UI_BENCH_RESULT|UI_BENCH_SUMMARY|NATURAL_RECLAIM|reclaimVerified' "$log" | tee -a "$SUMMARY" || true

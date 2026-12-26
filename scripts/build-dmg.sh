@@ -90,6 +90,8 @@ WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/saum-dmg.XXXXXX")"
 STAGE_DIR="$WORK_DIR/stage"
 RW_DMG="$WORK_DIR/rw.dmg"
 MOUNT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/saum-dmg-mount.XXXXXX")"
+OUTPUT_DIR="$(mktemp -d "$ROOT_DIR/dist/.saum-dmg-output.XXXXXX")"
+TEMP_DMG="$OUTPUT_DIR/$DMG_NAME"
 ATTACHED_DEVICE=""
 
 cleanup() {
@@ -97,6 +99,7 @@ cleanup() {
         hdiutil detach "$ATTACHED_DEVICE" -quiet || hdiutil detach "$MOUNT_DIR" -quiet || hdiutil detach "$ATTACHED_DEVICE" -force -quiet || true
     fi
     [ ! -d "$MOUNT_DIR" ] || rmdir "$MOUNT_DIR" 2>/dev/null || true
+    [ ! -d "$OUTPUT_DIR" ] || rm -rf "$OUTPUT_DIR"
     rm -rf "$WORK_DIR"
 }
 trap cleanup EXIT
@@ -260,23 +263,25 @@ sync
 hdiutil detach "$ATTACHED_DEVICE" -quiet || hdiutil detach "$ATTACHED_DEVICE" -force -quiet
 ATTACHED_DEVICE=""
 
-rm -f "$DMG_PATH" "$ROOT_DIR/dist/Saum.dmg"
 echo "Creating compressed DMG: $DMG_PATH"
 hdiutil convert "$RW_DMG" \
     -format UDZO \
     -imagekey zlib-level=9 \
-    -o "$DMG_PATH" >/dev/null
+    -o "$TEMP_DMG" >/dev/null
 
-hdiutil verify "$DMG_PATH" >/dev/null
+hdiutil verify "$TEMP_DMG" >/dev/null
 if [ "$RELEASE_BUILD" = "1" ]; then
     if [ -n "${SAUM_CODESIGN_KEYCHAIN:-}" ]; then
-        codesign --force --timestamp --sign "$SAUM_CODESIGN_IDENTITY" --keychain "$SAUM_CODESIGN_KEYCHAIN" "$DMG_PATH"
+        codesign --force --timestamp --sign "$SAUM_CODESIGN_IDENTITY" --keychain "$SAUM_CODESIGN_KEYCHAIN" "$TEMP_DMG"
     else
-        codesign --force --timestamp --sign "$SAUM_CODESIGN_IDENTITY" "$DMG_PATH"
+        codesign --force --timestamp --sign "$SAUM_CODESIGN_IDENTITY" "$TEMP_DMG"
     fi
-    codesign --verify --verbose=2 "$DMG_PATH"
+    codesign --verify --verbose=2 "$TEMP_DMG"
+    hdiutil verify "$TEMP_DMG" >/dev/null
 fi
-ln -sf "$DMG_NAME" "$ROOT_DIR/dist/Saum.dmg"
+mv -f "$TEMP_DMG" "$DMG_PATH"
+ln -s "$DMG_NAME" "$OUTPUT_DIR/Saum.dmg"
+mv -f "$OUTPUT_DIR/Saum.dmg" "$ROOT_DIR/dist/Saum.dmg"
 
 (
     cd "$ROOT_DIR/dist"
