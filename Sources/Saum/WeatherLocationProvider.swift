@@ -21,10 +21,20 @@ final class WeatherLocationProvider {
     var onDetectedCityChanged: ((String?) -> Void)?
     var onAuthorizationGranted: (() -> Void)?
     var language: AppLanguage {
-        didSet { if oldValue != language { cachedAutoCity = nil } }
+        didSet {
+            guard oldValue != language else { return }
+            cachedAutoCity = nil
+            invalidatePendingResolution()
+        }
     }
     private static let autoLocationCacheTTL: TimeInterval = 6 * 3600
     private var cachedAutoCity: (city: SavedWeatherCity, resolvedAt: Date)?
+    private var requestGeneration: UInt64 = 0
+    private var isAutomaticMode = false
+    private var activeGeocoder: CLGeocoder?
+    private var activeLocationManager: CLLocationManager?
+    private var activeLocationDelegate: LocationDelegateBridge?
+    private var activeLocationToken: UInt64?
     private var locationManager: CLLocationManager?
     private var locationDelegate: LocationDelegateBridge?
     private var locationContinuation: CheckedContinuation<CLLocation?, Never>?
@@ -33,10 +43,22 @@ final class WeatherLocationProvider {
     private var hasAttemptedLocationPrompt = false
     init(language: AppLanguage) { self.language = language }
 
+    func setLocationMode(_ mode: WeatherLocationMode) {
+        let automatic = mode == .automatic
+        guard isAutomaticMode != automatic else { return }
+        isAutomaticMode = automatic
+        if !automatic { stop() }
+    }
+
     func stop() {
         locationPromptFallbackTask?.cancel()
         locationPromptFallbackTask = nil
-        cancelInFlightLocationRequest()
+        locationManager?.stopUpdatingLocation()
+        locationManager?.delegate = nil
+        locationManager = nil
+        locationDelegate = nil
+        cachedAutoCity = nil
+        invalidatePendingResolution()
     }
 
     func requestLocationAccess(onAuthorized: () -> Void) {
@@ -77,10 +99,13 @@ final class WeatherLocationProvider {
     }
 
     func resolveCity() async -> SavedWeatherCity? {
+        guard isAutomaticMode, !Task.isCancelled else { return nil }
+        invalidatePendingResolution()
+        let token = requestGeneration
         let manager = ensureLocationManager()
         let status = Self.mapAuthorizationStatus(manager.authorizationStatus)
         onLocationAccessChanged?(status)
-        guard status == .authorized else { return nil }
+        guard status == .authorized, isCurrentResolution(token) else { return nil }
 
         let now = Date()
         if let cached = cachedAutoCity, now.timeIntervalSince(cached.resolvedAt) <= Self.autoLocationCacheTTL {
@@ -88,12 +113,14 @@ final class WeatherLocationProvider {
             return cached.city
         }
 
-        guard let location = await requestSingleCoarseLocation(using: manager) else {
+        guard let location = await requestSingleCoarseLocation(using: manager, token: token) else {
+            guard isCurrentResolution(token) else { return nil }
             return cachedAutoCity?.city
         }
-        guard !Task.isCancelled else { return nil }
+        guard isCurrentResolution(token) else { return nil }
 
-        let cityName = await reverseGeocodeCityName(for: location) ?? ""
+        let cityName = await reverseGeocodeCityName(for: location, token: token) ?? ""
+        guard isCurrentResolution(token) else { return nil }
         let resolved = SavedWeatherCity(name: cityName, latitude: location.coordinate.latitude, longitude: location.coordinate.longitude)
         cachedAutoCity = (resolved, Date())
         if !cityName.isEmpty {
@@ -101,6 +128,7 @@ final class WeatherLocationProvider {
         }
         return resolved
     }
+
     private func ensureLocationManager() -> CLLocationManager {
         if let existing = locationManager {
             return existing
@@ -108,10 +136,13 @@ final class WeatherLocationProvider {
         let manager = CLLocationManager()
         manager.desiredAccuracy = kCLLocationAccuracyThreeKilometers
         manager.distanceFilter = 3000
-        let delegate = LocationDelegateBridge(
-            onAuthorizationChange: { [weak self] status in self?.handleAuthorizationChange(status) },
-            onLocationResolved: { [weak self] location in self?.finishLocationRequest(with: location) }
-        )
+        // Updates from the authorization prompt must never resolve a later one-shot request.
+        let managerID = ObjectIdentifier(manager)
+        let delegate = LocationDelegateBridge(onAuthorizationChange: { [weak self] status in
+            guard let self, let current = self.locationManager,
+                  ObjectIdentifier(current) == managerID, current.authorizationStatus == status else { return }
+            self.handleAuthorizationChange(status)
+        })
         manager.delegate = delegate
         self.locationDelegate = delegate
         self.locationManager = manager
@@ -143,75 +174,124 @@ final class WeatherLocationProvider {
         if mapped != .notDetermined {
             hasAttemptedLocationPrompt = false
         }
+        if mapped == .denied {
+            cachedAutoCity = nil
+            invalidatePendingResolution()
+        }
         onLocationAccessChanged?(mapped)
         if mapped == .authorized {
             onAuthorizationGranted?()
-        } else if mapped == .denied {
-            finishLocationRequest(with: nil)
         }
     }
 
-    private func requestSingleCoarseLocation(using manager: CLLocationManager) async -> CLLocation? {
-        cancelInFlightLocationRequest()
-        return await withCheckedContinuation { continuation in
-            locationContinuation = continuation
-            locationTimeoutTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(6))
-                guard !Task.isCancelled else { return }
-                self?.finishLocationRequest(with: nil)
+    private func requestSingleCoarseLocation(using manager: CLLocationManager, token: UInt64) async -> CLLocation? {
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard isCurrentResolution(token) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let requestManager = CLLocationManager()
+                requestManager.desiredAccuracy = manager.desiredAccuracy
+                requestManager.distanceFilter = manager.distanceFilter
+                let requestDelegate = LocationDelegateBridge(onLocationResolved: { [weak self] location in
+                    self?.finishLocationRequest(with: location, token: token)
+                })
+                activeLocationManager = requestManager
+                activeLocationDelegate = requestDelegate
+                activeLocationToken = token
+                locationContinuation = continuation
+                requestManager.delegate = requestDelegate
+                locationTimeoutTask = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(6))
+                    guard !Task.isCancelled else { return }
+                    self?.finishLocationRequest(with: nil, token: token)
+                }
+                requestManager.requestLocation()
             }
-            manager.requestLocation()
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.finishLocationRequest(with: nil, token: token) }
         }
     }
 
-    private func finishLocationRequest(with location: CLLocation?) {
+    private func finishLocationRequest(with location: CLLocation?, token: UInt64) {
+        guard activeLocationToken == token else { return }
         locationTimeoutTask?.cancel()
         locationTimeoutTask = nil
+        activeLocationManager?.stopUpdatingLocation()
+        activeLocationManager?.delegate = nil
+        activeLocationManager = nil
+        activeLocationDelegate = nil
+        activeLocationToken = nil
         let continuation = locationContinuation
         locationContinuation = nil
         continuation?.resume(returning: location)
     }
 
-    private func cancelInFlightLocationRequest() {
-        locationManager?.stopUpdatingLocation()
-        finishLocationRequest(with: nil)
-    }
-
-    private func reverseGeocodeCityName(for location: CLLocation) async -> String? {
+    private func reverseGeocodeCityName(for location: CLLocation, token: UInt64) async -> String? {
+        guard isCurrentResolution(token) else { return nil }
         let locale = Locale(identifier: AppLanguage.resolveCode(for: language))
         let geocoder = CLGeocoder()
-        return await withCheckedContinuation { continuation in
-            geocoder.reverseGeocodeLocation(location, preferredLocale: locale) { placemarks, _ in
-                let place = placemarks?.first
-                let resolved = place?.locality
-                    ?? place?.subAdministrativeArea
-                    ?? place?.administrativeArea
-                continuation.resume(returning: resolved?.trimmingCharacters(in: .whitespacesAndNewlines))
+        activeGeocoder = geocoder
+        defer {
+            if activeGeocoder === geocoder {
+                activeGeocoder = nil
+            }
+        }
+        return await withTaskCancellationHandler {
+            guard isCurrentResolution(token) else { return nil }
+            return await withCheckedContinuation { continuation in
+                geocoder.reverseGeocodeLocation(location, preferredLocale: locale) { placemarks, _ in
+                    let place = placemarks?.first
+                    let resolved = place?.locality
+                        ?? place?.subAdministrativeArea
+                        ?? place?.administrativeArea
+                    continuation.resume(returning: resolved?.trimmingCharacters(in: .whitespacesAndNewlines))
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self, self.requestGeneration == token else { return }
+                self.activeGeocoder?.cancelGeocode()
             }
         }
     }
 
+    private func isCurrentResolution(_ token: UInt64) -> Bool {
+        requestGeneration == token && isAutomaticMode && !Task.isCancelled
+    }
+
+    private func invalidatePendingResolution() {
+        requestGeneration &+= 1
+        activeGeocoder?.cancelGeocode()
+        activeGeocoder = nil
+        if let token = activeLocationToken {
+            finishLocationRequest(with: nil, token: token)
+        }
+    }
 }
 
 /// Thin `NSObject` CoreLocation delegate bridge isolating callbacks cleanly onto `@MainActor`.
 private final class LocationDelegateBridge: NSObject, CLLocationManagerDelegate, Sendable {
-    private let onAuthorizationChange: @Sendable @MainActor (CLAuthorizationStatus) -> Void
-    private let onLocationResolved: @Sendable @MainActor (CLLocation?) -> Void
+    private let onAuthorizationChange: (@Sendable @MainActor (CLAuthorizationStatus) -> Void)?
+    private let onLocationResolved: (@Sendable @MainActor (CLLocation?) -> Void)?
 
     init(
-        onAuthorizationChange: @escaping @Sendable @MainActor (CLAuthorizationStatus) -> Void,
-        onLocationResolved: @escaping @Sendable @MainActor (CLLocation?) -> Void
+        onAuthorizationChange: (@Sendable @MainActor (CLAuthorizationStatus) -> Void)? = nil,
+        onLocationResolved: (@Sendable @MainActor (CLLocation?) -> Void)? = nil
     ) {
         self.onAuthorizationChange = onAuthorizationChange
         self.onLocationResolved = onLocationResolved
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        guard onAuthorizationChange != nil else { return }
         let status = manager.authorizationStatus
-        Task { @MainActor [onAuthorizationChange] in onAuthorizationChange(status) }
+        Task { @MainActor [weak self] in self?.onAuthorizationChange?(status) }
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let onLocationResolved else { return }
         let best = locations.last.flatMap { location -> CLLocation? in
             guard CLLocationCoordinate2DIsValid(location.coordinate) else { return nil }
             let coordinates = WeatherCoordinatePrivacy.quantizeToCityGrid(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude)
@@ -221,6 +301,7 @@ private final class LocationDelegateBridge: NSObject, CLLocationManagerDelegate,
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        guard let onLocationResolved else { return }
         Task { @MainActor [onLocationResolved] in onLocationResolved(nil) }
     }
 }

@@ -13,6 +13,15 @@ public enum BoundedHTTPFetchError: Error, Sendable, Equatable {
 /// Streams an HTTP response into memory while enforcing a hard byte limit.
 /// The response body is never allowed to grow beyond `limit`.
 public enum BoundedHTTPFetcher {
+    /// Keeps redirect diagnostics useful without retaining path, query, or fragment data.
+    static func redirectTargetDescription(for url: URL?) -> String {
+        guard let url, let host = url.host?.lowercased(), !host.isEmpty else { return "missing" }
+        if let port = url.port {
+            return "\(host):\(port)"
+        }
+        return host
+    }
+
     public static func isAllowedRedirect(
         from originalURL: URL?,
         to targetURL: URL?,
@@ -45,6 +54,26 @@ public enum BoundedHTTPFetcher {
             originalURL: request.url,
             allowedHosts: allowedRedirectHosts
         )
+        do {
+            return try await readResponse(request, in: session, limit: limit, acceptableStatusCodes: acceptableStatusCodes, redirectDelegate: redirectDelegate)
+        } catch let error as BoundedHTTPFetchError {
+            throw error
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // URLSession can attach the request URL to both initial and mid-stream errors.
+            // Preserve the transport code without forwarding userInfo or nested errors.
+            throw URLError((error as? URLError)?.code ?? .unknown)
+        }
+    }
+
+    private static func readResponse(
+        _ request: URLRequest,
+        in session: URLSession,
+        limit: Int,
+        acceptableStatusCodes: ClosedRange<Int>,
+        redirectDelegate: BoundedHTTPRedirectDelegate
+    ) async throws -> Data {
         let (bytes, response) = try await session.bytes(for: request, delegate: redirectDelegate)
         var completedNormally = false
         defer {
@@ -105,7 +134,7 @@ private final class BoundedHTTPRedirectDelegate: NSObject, URLSessionTaskDelegat
         if BoundedHTTPFetcher.isAllowedRedirect(from: originalURL, to: request.url, allowedHosts: allowedHosts) {
             completionHandler(request)
         } else {
-            let target = request.url?.absoluteString ?? "(missing)"
+            let target = BoundedHTTPFetcher.redirectTargetDescription(for: request.url)
             blocked.withLock { $0 = target }
             completionHandler(nil)
         }

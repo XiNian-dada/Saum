@@ -159,9 +159,38 @@ final class BoundedFetchAndWeatherTests: XCTestCase {
             allowedHosts: ["cdn.open-meteo.com"]
         ))
     }
+
+    func testRedirectDiagnosticsKeepOnlyTargetHostAndPort() {
+        let target = URL(string: "https://user@evil.example:8443/redirect?token=secret#fragment")!
+        let description = BoundedHTTPFetcher.redirectTargetDescription(for: target)
+
+        XCTAssertEqual(description, "evil.example:8443")
+        XCTAssertFalse(description.contains("/"))
+        XCTAssertFalse(description.contains("?"))
+        XCTAssertFalse(description.contains("secret"))
+        XCTAssertEqual(BoundedHTTPFetcher.redirectTargetDescription(for: nil), "missing")
+    }
+
+    func testTransportErrorsDropRequestURLBeforeAndDuringStreaming() async throws {
+        let url = URL(string: "https://test.invalid/stream?city=private-test-city")!
+        for point in [BoundedTestURLProtocol.FailurePoint.beforeResponse, .duringBody] {
+            BoundedTestURLProtocol.handler = .init(status: 200, body: Data([1, 2]), failure: point)
+            do {
+                _ = try await BoundedHTTPFetcher.fetch(URLRequest(url: url), in: session(), limit: 1024)
+                XCTFail("Expected a transport error")
+            } catch let failure as URLError {
+                XCTAssertEqual(failure.code, .networkConnectionLost)
+                XCTAssertNil(failure.failingURL)
+                XCTAssertNil((failure as NSError).userInfo[NSURLErrorFailingURLStringErrorKey])
+                XCTAssertFalse(String(describing: (failure as NSError).userInfo).contains("private-test-city"))
+            }
+        }
+    }
 }
 
 private final class BoundedTestURLProtocol: URLProtocol, @unchecked Sendable {
+    enum FailurePoint: Sendable { case beforeResponse, duringBody }
+
     struct Handler: Sendable {
         let status: Int
         let body: Data
@@ -169,6 +198,7 @@ private final class BoundedTestURLProtocol: URLProtocol, @unchecked Sendable {
         var sendContentLength = true
         var chunked = false
         var delay: TimeInterval = 0
+        var failure: FailurePoint?
     }
     private struct SharedState: Sendable {
         var handler = Handler(status: 200, body: Data())
@@ -201,11 +231,25 @@ private final class BoundedTestURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
+    private func failWithRequestURL() {
+        guard let url = request.url else { return }
+        let error = URLError(.networkConnectionLost, userInfo: [
+            NSURLErrorFailingURLErrorKey: url,
+            NSURLErrorFailingURLStringErrorKey: url.absoluteString,
+            NSLocalizedDescriptionKey: url.absoluteString
+        ])
+        client?.urlProtocol(self, didFailWithError: error)
+    }
+
     override func startLoading() {
         instanceStopped.withLock { $0 = false }
         let h = Self.sharedState.withLock { state -> Handler in
             state.lastStopped = false
             return state.handler
+        }
+        if h.failure == .beforeResponse {
+            failWithRequestURL()
+            return
         }
         var headers = [String: String]()
         if h.sendContentLength {
@@ -222,6 +266,11 @@ private final class BoundedTestURLProtocol: URLProtocol, @unchecked Sendable {
             headerFields: headers
         )!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if h.failure == .duringBody {
+            client?.urlProtocol(self, didLoad: Data(h.body.prefix(1)))
+            failWithRequestURL()
+            return
+        }
 
         let body = h.body
         let delay = h.delay

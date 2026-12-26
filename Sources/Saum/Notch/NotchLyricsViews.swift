@@ -102,6 +102,7 @@ private struct LyricSyncTaskKey: Equatable {
     let snapshot: Date
     let elapsed: TimeInterval
     let isPlaying: Bool
+    let playbackRate: Double
     let duration: TimeInterval
     let hasWords: Bool
     let lineCount: Int
@@ -211,7 +212,8 @@ struct NotchAppleMusicLyricsStage: View {
         .task(id: LyricSyncTaskKey(
             trackID: track.trackID,
             snapshot: track.snapshotDate, elapsed: track.elapsedAtSnapshot, isPlaying: track.isPlaying,
-            duration: track.duration, hasWords: lyrics?.lines.first?.words.isEmpty == false, lineCount: lyrics?.lines.count ?? 0
+            playbackRate: track.playbackRate, duration: track.duration,
+            hasWords: lyrics?.lines.first?.words.isEmpty == false, lineCount: lyrics?.lines.count ?? 0
         )) {
             await synchronizeLyricBoundaries(track: track, lyrics: lyrics, animation: railAnimation, now: $syncNow)
         }
@@ -538,6 +540,7 @@ struct NotchCollapsedLyricStripView: View {
             snapshot: track.snapshotDate,
             elapsed: track.elapsedAtSnapshot,
             isPlaying: track.isPlaying,
+            playbackRate: track.playbackRate,
             duration: track.duration,
             hasWords: false,
             lineCount: lyrics?.lines.count ?? 0
@@ -602,8 +605,10 @@ private func synchronizeLyricBoundaries(track: NowPlayingTrack, lyrics: SongLyri
         guard elapsed < track.duration,
               let wake = lyrics.frame(at: elapsed, trackDuration: track.duration)?.nextWakeTime,
               wake > elapsed, wake <= track.duration else { return }
+        // Lyric timestamps advance at the track rate, so convert track time to wall time.
         // The 8ms cushion prevents an early timer wake from firing the same boundary twice.
-        try? await Task.sleep(for: .seconds(max(0.012, wake - elapsed + 0.008)))
+        let sleepSeconds = max(0.012, (wake - elapsed) / max(0.0625, track.playbackRate) + 0.008)
+        try? await Task.sleep(for: .seconds(sleepSeconds))
         guard !Task.isCancelled else { return }
         withAnimation(animation) { now.wrappedValue = Date() }
     }

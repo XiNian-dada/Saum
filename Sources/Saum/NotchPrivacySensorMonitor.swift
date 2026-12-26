@@ -40,6 +40,8 @@ final class NotchPrivacySensorMonitor {
 
     private var workspaceObservers: [NSObjectProtocol] = []
     private var isDisplaySleeping = false
+    private var sleepGeneration = 0
+    private var needsFastProbe = false
     private var cachedPIDBundles: [pid_t: String] = [:]
     private var screenRecordingProbeCount: UInt64 = 0
 
@@ -78,7 +80,7 @@ final class NotchPrivacySensorMonitor {
         pendingScreenRecordingActivation = false
         pendingScreenRecordingDeactivation = false
         lastNegativeStatusFingerprint = nil
-        isDisplaySleeping = false
+        isDisplaySleeping = CGDisplayIsAsleep(CGMainDisplayID()) != 0
         screenRecordingProbeCount = 0
         cachedPIDBundles = Dictionary(
             uniqueKeysWithValues: NSWorkspace.shared.runningApplications.compactMap { app in
@@ -93,24 +95,14 @@ final class NotchPrivacySensorMonitor {
                 self.scheduleEvaluation()
             }
         }
-        audioRunningBlock = { [weak self] _, _ in
-            MainActor.assumeIsolated {
-                guard let self, self.isRunning, self.generation == gen else { return }
-                self.scheduleEvaluation()
-            }
-        }
+        audioRunningBlock = audioDevicesBlock
         cmioDevicesBlock = { [weak self] _, _ in
             MainActor.assumeIsolated {
                 guard let self, self.isRunning, self.generation == gen else { return }
                 self.scheduleEvaluation()
             }
         }
-        cmioRunningBlock = { [weak self] _, _ in
-            MainActor.assumeIsolated {
-                guard let self, self.isRunning, self.generation == gen else { return }
-                self.scheduleEvaluation()
-            }
-        }
+        cmioRunningBlock = cmioDevicesBlock
 
         if let block = audioDevicesBlock {
             var addr = AudioObjectPropertyAddress(
@@ -154,21 +146,25 @@ final class NotchPrivacySensorMonitor {
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
             workspaceObservers.append(wsCenter.addObserver(forName: name, object: nil, queue: .main, using: handleWorkspaceEvent))
         }
-        for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.willSleepNotification] {
+        let sleepEvents = [NSWorkspace.screensDidSleepNotification, NSWorkspace.willSleepNotification]
+        for name in sleepEvents + [NSWorkspace.screensDidWakeNotification, NSWorkspace.didWakeNotification] {
             workspaceObservers.append(wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self, self.isRunning, self.generation == gen else { return }
-                    self.isDisplaySleeping = true
-                }
-            })
-        }
-        for name in [NSWorkspace.screensDidWakeNotification, NSWorkspace.didWakeNotification] {
-            workspaceObservers.append(wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, self.isRunning, self.generation == gen, self.isDisplaySleeping else { return }
-                    self.isDisplaySleeping = false
-                    self.lastNegativeStatusFingerprint = nil
-                    self.requestFastScreenRecordingCheck()
+                    // System wake can be dark. A screen wake is itself the display transition.
+                    let darkWake = name == NSWorkspace.didWakeNotification && CGDisplayIsAsleep(CGMainDisplayID()) != 0
+                    let asleep = sleepEvents.contains(name) || darkWake
+                    guard self.isDisplaySleeping != asleep else { return }
+                    self.isDisplaySleeping = asleep
+                    if asleep {
+                        self.sleepGeneration &+= 1
+                        self.needsFastProbe = false
+                        self.fastProbeTask?.cancel()
+                        self.screenRecordingConfirmTask?.cancel()
+                    } else {
+                        self.lastNegativeStatusFingerprint = nil
+                        self.requestFastScreenRecordingCheck()
+                    }
                 }
             })
         }
@@ -181,9 +177,7 @@ final class NotchPrivacySensorMonitor {
 
         screenRecordingTask = Task { [weak self] in
             guard let self, self.isRunning, self.generation == gen else { return }
-            if !self.isDisplaySleeping {
-                await self.performScreenRecordingProbe(generation: gen)
-            }
+            await self.performScreenRecordingProbe(generation: gen)
             while !Task.isCancelled {
                 let hasCaptureApp = self.cachedPIDBundles.values.contains {
                     Self.isScreenCaptureRelatedApp(bundleID: $0.lowercased(), name: "")
@@ -192,7 +186,6 @@ final class NotchPrivacySensorMonitor {
                     && !self.hasScreenRecordingWindowCandidate && !hasCaptureApp
                 try? await Task.sleep(for: .milliseconds(idle ? 5000 : 2500))
                 guard !Task.isCancelled, self.isRunning, self.generation == gen else { return }
-                guard !self.isDisplaySleeping else { continue }
                 await self.performScreenRecordingProbe(generation: gen)
             }
         }
@@ -210,6 +203,7 @@ final class NotchPrivacySensorMonitor {
         screenRecordingConfirmTask = nil
         fastProbeTask?.cancel()
         fastProbeTask = nil
+        needsFastProbe = false
         screenRecordingProbeInFlight = false
         hasSeededScreenRecording = false
         pendingScreenRecordingActivation = false
@@ -293,19 +287,39 @@ final class NotchPrivacySensorMonitor {
 
     private func requestFastScreenRecordingCheck() {
         guard !isDisplaySleeping else { return }
+        needsFastProbe = true
+        guard !screenRecordingProbeInFlight else { return }
         let gen = generation
         fastProbeTask?.cancel()
         fastProbeTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(180))
-            guard !Task.isCancelled, let self, self.isRunning, self.generation == gen else { return }
-            await self.performScreenRecordingProbe(generation: gen, forceProcessCommandScan: true)
+            guard !Task.isCancelled, let self, self.needsFastProbe else { return }
+            await self.performScreenRecordingProbe(generation: gen)
         }
     }
 
-    private func performScreenRecordingProbe(generation gen: Int, forceProcessCommandScan: Bool = false) async {
-        guard isRunning, self.generation == gen, !screenRecordingProbeInFlight else { return }
+    private func scheduleScreenRecordingConfirmation(generation gen: Int) {
+        screenRecordingConfirmTask?.cancel()
+        screenRecordingConfirmTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled, let self, self.generation == gen, !self.isDisplaySleeping else { return }
+            self.needsFastProbe = true
+            await self.performScreenRecordingProbe(generation: gen)
+        }
+    }
+
+    private func performScreenRecordingProbe(generation gen: Int) async {
+        guard isRunning, self.generation == gen, !isDisplaySleeping, !screenRecordingProbeInFlight else { return }
+        let startingSleepGeneration = sleepGeneration
+        let forceProcessCommandScan = needsFastProbe
+        needsFastProbe = false
         screenRecordingProbeInFlight = true
-        defer { if self.generation == gen { screenRecordingProbeInFlight = false } }
+        defer {
+            if self.generation == gen {
+                screenRecordingProbeInFlight = false
+                if needsFastProbe { requestFastScreenRecordingCheck() }
+            }
+        }
 
         if hardware.needsReconciliation() { refreshHardware() }
         let hw = hardware.sample
@@ -333,7 +347,7 @@ final class NotchPrivacySensorMonitor {
             )
         }.value
 
-        guard isRunning, self.generation == gen else { return }
+        guard isRunning, self.generation == gen, !isDisplaySleeping, sleepGeneration == startingSleepGeneration else { return }
 
         guard revision == hardware.revision else {
             // The detached probe may have attributed a camera or mic indicator to recording.
@@ -369,12 +383,7 @@ final class NotchPrivacySensorMonitor {
                     confirmedScreenRecordingSourceName = result.sourceName
                 } else {
                     pendingScreenRecordingActivation = true
-                    screenRecordingConfirmTask?.cancel()
-                    screenRecordingConfirmTask = Task { [weak self] in
-                        try? await Task.sleep(for: .milliseconds(700))
-                        guard !Task.isCancelled, let self, self.isRunning, self.generation == gen else { return }
-                        await self.performScreenRecordingProbe(generation: gen, forceProcessCommandScan: true)
-                    }
+                    scheduleScreenRecordingConfirmation(generation: gen)
                 }
             } else {
                 pendingScreenRecordingActivation = false
@@ -394,12 +403,7 @@ final class NotchPrivacySensorMonitor {
             screenRecordingConfirmTask = nil
         } else {
             pendingScreenRecordingDeactivation = true
-            screenRecordingConfirmTask?.cancel()
-            screenRecordingConfirmTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(700))
-                guard !Task.isCancelled, let self, self.isRunning, self.generation == gen else { return }
-                await self.performScreenRecordingProbe(generation: gen, forceProcessCommandScan: true)
-            }
+            scheduleScreenRecordingConfirmation(generation: gen)
         }
         let clearNegative = result.isActive || confirmedScreenRecordingActive || pendingScreenRecordingActivation
         lastNegativeStatusFingerprint = clearNegative ? nil : fingerprint

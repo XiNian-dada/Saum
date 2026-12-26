@@ -145,6 +145,28 @@ final class NotchNotificationTests: XCTestCase {
         XCTAssertLessThanOrEqual(queue.items[0].expiresAt.timeIntervalSince(exitTime), NotchNotificationQueue.postHoverExitCap + 0.01)
     }
 
+    func testQueueClearRestoresHoverPauseState() {
+        var queue = NotchNotificationQueue()
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let item = NotchNotificationItem(
+            id: "hover-clear",
+            source: .saum,
+            appName: "Saum",
+            title: "Alert",
+            body: "Read me",
+            receivedAt: now
+        )
+        XCTAssertTrue(queue.enqueue(item, now: now))
+        queue.pauseForHover(at: now.addingTimeInterval(0.5))
+        XCTAssertTrue(queue.isPausedForHover)
+
+        queue.clearAll()
+
+        XCTAssertFalse(queue.isPausedForHover)
+        XCTAssertTrue(queue.isEmpty)
+        XCTAssertNil(queue.nextExpirationDate)
+    }
+
     func testAXParserFiltersChromeAndDetectsPhoneMirroring() {
         let banner = NotificationCenterAXParser.ExtractedBanner(
             texts: ["关闭", "选项", "刚刚", "HOMOLAB [你的关注]", "发了视频：SK Hynix 评测报告"],

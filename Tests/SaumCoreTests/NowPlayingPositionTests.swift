@@ -4,6 +4,10 @@ import XCTest
 final class NowPlayingPositionTests: XCTestCase {
     private let start = Date(timeIntervalSince1970: 100)
 
+    private func lyricBoundarySleepSeconds(elapsed: TimeInterval, wake: TimeInterval, playbackRate: Double) -> TimeInterval {
+        max(0.012, (wake - elapsed) / max(0.0625, playbackRate) + 0.008)
+    }
+
     private func track(_ source: NowPlayingSource = .spotify, id: String = "recording") -> NowPlayingTrack {
         NowPlayingTrack(source: source, trackID: id, title: "Song", artist: "Artist", duration: 180,
                         elapsedAtSnapshot: 3, snapshotDate: start, isPlaying: true)
@@ -45,5 +49,25 @@ final class NowPlayingPositionTests: XCTestCase {
             XCTAssertTrue(gate.accepts(read: gate, for: source))
             XCTAssertTrue(gate.accepts(read: before, for: source == .netEase ? .qqMusic : .netEase))
         }
+    }
+
+    func testLyricBoundarySleepScalesByPlaybackRateAndClampsLowRates() {
+        for (rate, seconds) in [(1.0, 2.008), (2.0, 1.008), (0.5, 4.008)] {
+            XCTAssertEqual(
+                lyricBoundarySleepSeconds(elapsed: 10, wake: 12, playbackRate: rate),
+                seconds,
+                accuracy: 0.000_001
+            )
+        }
+        XCTAssertEqual(
+            lyricBoundarySleepSeconds(elapsed: 10, wake: 12, playbackRate: 0),
+            32.008,
+            accuracy: 0.000_001
+        )
+        XCTAssertEqual(
+            lyricBoundarySleepSeconds(elapsed: 10, wake: 10.001, playbackRate: 16),
+            0.012,
+            accuracy: 0.000_001
+        )
     }
 }

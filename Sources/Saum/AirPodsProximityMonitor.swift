@@ -25,6 +25,7 @@ final class AirPodsProximityMonitor {
     private static let candidateTrackingWindow: TimeInterval = 6.0
 
     private var isRunning = false
+    private var generation: UInt64 = 0
     private var isDisplayAsleep = false
     private var stateMachine = AirPodsProximityStateMachine()
     private var scanner: BLEScannerBridge?
@@ -40,9 +41,13 @@ final class AirPodsProximityMonitor {
 
     static var bluetoothAuthorization: CBManagerAuthorization { CBManager.authorization }
 
+    isolated deinit { stop() }
+
     func start() {
         guard !isRunning else { return }
         isRunning = true
+        generation &+= 1
+        let gen = generation
         isDisplayAsleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
         scannerAllowsDuplicates = false
         openCandidate = nil
@@ -53,16 +58,18 @@ final class AirPodsProximityMonitor {
         let bridge = BLEScannerBridge { [weak self] packet, acknowledge in
             Task { @MainActor [weak self] in
                 defer { acknowledge() }
-                self?.handlePacket(packet)
+                guard let self, self.generation == gen else { return }
+                self.handlePacket(packet)
             }
         }
         scanner = bridge
-        if !isDisplayAsleep { bridge.start() }
+        if !isDisplayAsleep { bridge.resume() }
     }
 
     func stop() {
         guard isRunning else { return }
         isRunning = false
+        isPairedRefreshInFlight = false
         isDisplayAsleep = false
         scannerAllowsDuplicates = false
         openCandidate = nil
@@ -208,7 +215,11 @@ final class AirPodsProximityMonitor {
         }
         for name in [NSWorkspace.screensDidWakeNotification, NSWorkspace.didWakeNotification] {
             sleepObservers.append(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.setDisplayAsleep(false) }
+                MainActor.assumeIsolated {
+                    // System wake can be dark. A screen wake is itself the display transition.
+                    let darkWake = name == NSWorkspace.didWakeNotification && CGDisplayIsAsleep(CGMainDisplayID()) != 0
+                    self?.setDisplayAsleep(darkWake)
+                }
             })
         }
     }
@@ -236,6 +247,7 @@ final class AirPodsProximityMonitor {
         guard force || now.timeIntervalSince(lastPairedRefresh) >= 30 else { return }
         lastPairedRefresh = now
         isPairedRefreshInFlight = true
+        let gen = generation
         DispatchQueue.global(qos: .utility).async { [weak self] in
             var models = Set<AirPodsModel>()
             var names: [AirPodsModel: String] = [:]
@@ -251,7 +263,7 @@ final class AirPodsProximityMonitor {
             let capturedModels = models
             let capturedNames = names
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.isRunning, self.generation == gen else { return }
                 self.isPairedRefreshInFlight = false
                 self.pairedModels = capturedModels
                 self.pairedNameByModel = capturedNames
@@ -348,20 +360,6 @@ private final class BLEScannerBridge: NSObject, CBCentralManagerDelegate, @unche
         super.init()
     }
 
-    func start() {
-        queue.async { [weak self] in
-            guard let self else { return }
-            self.wantsScan = true
-            if self.central == nil {
-                self.central = CBCentralManager(delegate: self, queue: self.queue, options: [
-                    CBCentralManagerOptionShowPowerAlertKey: false
-                ])
-            } else {
-                self.configureScanning()
-            }
-        }
-    }
-
     func setAllowDuplicates(_ allow: Bool) {
         queue.async { [weak self] in
             guard let self, self.allowDuplicates != allow else { return }
@@ -388,13 +386,19 @@ private final class BLEScannerBridge: NSObject, CBCentralManagerDelegate, @unche
         queue.async { [weak self] in
             guard let self else { return }
             self.wantsScan = true
+            if self.central == nil {
+                self.central = CBCentralManager(delegate: self, queue: self.queue, options: [
+                    CBCentralManagerOptionShowPowerAlertKey: false
+                ])
+            }
+            // The delegate uses this same serial queue. A later powered-on callback also retries.
             self.configureScanning()
         }
     }
 
     func stop() {
-        queue.async { [weak self] in
-            guard let self else { return }
+        // The monitor releases its bridge immediately after stop. Retain it through teardown.
+        queue.async { [self] in
             self.wantsScan = false
             self.allowDuplicates = false
             self.clearPendingDelivery()
@@ -419,8 +423,8 @@ private final class BLEScannerBridge: NSObject, CBCentralManagerDelegate, @unche
     }
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        guard self.central === central else { return }
         if central.state == .poweredOn, wantsScan {
-            activeScanAllowsDuplicates = nil
             configureScanning()
         } else {
             stopScanningIfNeeded()
@@ -431,7 +435,8 @@ private final class BLEScannerBridge: NSObject, CBCentralManagerDelegate, @unche
         _ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
         advertisementData: [String: Any], rssi RSSI: NSNumber
     ) {
-        guard let data = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data else { return }
+        guard self.central === central, wantsScan,
+              let data = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data else { return }
         let rssiValue = RSSI.intValue
         guard (rssiValue < 0 && rssiValue >= -78) || (!allowDuplicates && rssiValue == 127),
               let packet = AirPodsProximityPacket.parse(manufacturerData: data, rssi: rssiValue) else { return }

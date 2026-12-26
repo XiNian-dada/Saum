@@ -199,6 +199,8 @@ final class NotchIslandModel {
     var downloadCardItem: DownloadProgressItem?
     var isDownloadInteractionActive = false
     var onDownloadInteractionChanged: ((Bool) -> Void)?
+    /// Lets the controller restore queue-owned notification timers when only the model payload is cleared.
+    @ObservationIgnored var onNotificationsPayloadCleared: (() -> Void)?
     private var rawSystemEventWingWidth: CGFloat?
     var systemEventWingWidth: CGFloat? {
         get {
@@ -587,6 +589,7 @@ final class NotchIslandModel {
             visibleNotifications = []
             notificationOverflowCount = 0
             isNotificationStackHovered = false
+            onNotificationsPayloadCleared?()
         }
         if effective.contains(.usb) {
             usbNotice = nil

@@ -93,6 +93,7 @@ final class NotchWeatherMonitor {
         self.cadence = cadence
         self.changeAlertsEnabled = changeAlertsEnabled
         self.language = language
+        locationProvider.setLocationMode(mode)
         locationProvider.language = language
 
         if modeChanged || cityChanged {
@@ -101,6 +102,7 @@ final class NotchWeatherMonitor {
             activeFetchTask?.cancel()
             activeFetchTask = nil
             fetchGenerationState.configurationChanged()
+            resetRetry()
             cachedForecast = nil
             lastObservedSnapshot = nil
             lastChangeCheckAt = nil
@@ -252,14 +254,14 @@ final class NotchWeatherMonitor {
 
         guard !presenceMonitor.deferDeliveryIfAbsent(forceDeliver: forceDeliver) else { return }
 
-        guard let targetCity = await resolveTargetCity() else {
+        let resolvedCity = await resolveTargetCity()
+        guard !Task.isCancelled, fetchGenerationState.isCurrent(startingHandle, coordinateKey: "") else { return }
+        guard let targetCity = resolvedCity else {
             if !forceDeliver && dueScheduled != nil {
                 scheduleTransientRetry(reason: "location_unavailable")
             }
             return
         }
-        guard !Task.isCancelled else { return }
-
         let coordKey = String(format: "%.2f,%.2f", targetCity.latitude, targetCity.longitude)
         guard let fetchHandle = fetchGenerationState.bindCoordinateKey(coordKey, for: startingHandle),
               fetchGenerationState.isCurrent(fetchHandle, coordinateKey: coordKey) else { return }
@@ -282,14 +284,15 @@ final class NotchWeatherMonitor {
                 upcomingCondition: cached.snapshot.upcomingCondition
             )
         } else {
-            guard let fetched = await fetchForecast(for: targetCity) else {
+            let forecast = await fetchForecast(for: targetCity)
+            guard !Task.isCancelled,
+                  fetchGenerationState.isCurrent(fetchHandle, coordinateKey: coordKey) else { return }
+            guard let fetched = forecast else {
                 if !forceDeliver && dueScheduled != nil {
                     scheduleTransientRetry(reason: "network_unavailable")
                 }
                 return
             }
-            guard !Task.isCancelled,
-                  fetchGenerationState.isCurrent(fetchHandle, coordinateKey: coordKey) else { return }
             cachedForecast = (coordKey, fetched)
             snapshot = fetched
         }
@@ -391,7 +394,19 @@ final class NotchWeatherMonitor {
             guard !data.isEmpty else { return nil }
             return data
         } catch {
-            Self.log.notice("Weather fetch failed: \(error.localizedDescription, privacy: .public)")
+            let failureCode: String
+            if let boundedError = error as? BoundedHTTPFetchError {
+                switch boundedError {
+                case .invalidResponse: failureCode = "invalid_response"
+                case .unacceptableStatus: failureCode = "unacceptable_status"
+                case .contentLengthExceedsLimit: failureCode = "content_length_limit"
+                case .responseExceedsLimit: failureCode = "response_limit"
+                case .disallowedRedirect: failureCode = "disallowed_redirect"
+                }
+            } else {
+                failureCode = "transport_error"
+            }
+            Self.log.notice("Weather fetch failed (\(failureCode, privacy: .public))")
             return nil
         }
     }
