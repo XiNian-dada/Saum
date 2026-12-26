@@ -75,8 +75,8 @@ extension ScreenshotCanvasView {
             viewSize: bounds.size
         ) else { return }
         if stay {
-            _ = ScreenshotHUDChrome.writeTextToPasteboard(color.formatted(as: colorFormat))
-            showInlineToast("screenshot.color.copied_continue")
+            let copied = ScreenshotHUDChrome.writeTextToPasteboard(color.formatted(as: colorFormat))
+            showInlineToast(copied ? "screenshot.color.copied_continue" : "clipboard.preview.copy_failed")
         } else {
             onPickColor?(color, colorFormat)
         }

@@ -15,33 +15,145 @@ public enum ScreenRecordingStatus: String, Sendable, Equatable {
     package var hasUnsavedRecording: Bool { self == .recording || self == .paused }
 }
 
+package enum ScreenRecordingError: LocalizedError, Sendable, Equatable {
+    case permissionDenied
+    case displayUnavailable
+    case scrollSelectionInvalid
+    case writerSetupFailed(String)
+    case videoWriterUnavailable
+    case audioWriterUnavailable
+    case noFramesCaptured
+    case exportFailed(String)
+    case writerNotRecording
+    case writerStopped
+    case writerStartFailed(String)
+    case videoFrameEncodeFailed(String)
+    case audioFrameEncodeFailed(String)
+    case streamFailed(String)
+
+    package func localizedMessage(language: AppLanguage) -> String {
+        switch self {
+        case .permissionDenied:
+            L10n.string("screenshot.permission.required", language: language)
+        case .displayUnavailable:
+            L10n.string("screenshot.recording.error.display_unavailable", language: language)
+        case .scrollSelectionInvalid:
+            L10n.string("screenshot.scroll.error.reselect", language: language)
+        case .writerSetupFailed(let detail):
+            detail
+        case .exportFailed(let detail):
+            detail.isEmpty ? L10n.string("screenshot.recording.save_failed", language: language) : detail
+        case .writerNotRecording:
+            L10n.string("screenshot.recording.error.writer_not_recording", language: language)
+        case .writerStopped:
+            L10n.string("screenshot.recording.error.writer_stopped", language: language)
+        case .writerStartFailed(let detail):
+            detail.isEmpty
+                ? L10n.string("screenshot.recording.error.writer_start", language: language)
+                : L10n.format("screenshot.recording.error.writer_start_detail", language: language, detail)
+        case .videoFrameEncodeFailed(let detail):
+            detail.isEmpty
+                ? L10n.string("screenshot.recording.error.video_encode", language: language)
+                : L10n.format("screenshot.recording.error.video_encode_detail", language: language, detail)
+        case .audioFrameEncodeFailed(let detail):
+            detail.isEmpty
+                ? L10n.string("screenshot.recording.error.audio_encode", language: language)
+                : L10n.format("screenshot.recording.error.audio_encode_detail", language: language, detail)
+        case .streamFailed(let detail):
+            detail
+        case .videoWriterUnavailable:
+            L10n.string("screenshot.recording.error.video_writer", language: language)
+        case .audioWriterUnavailable:
+            L10n.string("screenshot.recording.error.audio_writer", language: language)
+        case .noFramesCaptured:
+            L10n.string("screenshot.recording.error.no_frames", language: language)
+        }
+    }
+
+    package var errorDescription: String? {
+        localizedMessage(language: .system)
+    }
+}
+
 public struct ScreenRecordingRegion: Sendable, Equatable {
     public let displayID: CGDirectDisplayID
     public let displayLocalPointRect: CGRect
     public let globalAppKitRect: CGRect
     public let backingScale: CGFloat
+    public let backingScaleY: CGFloat
 
     public init(
         displayID: CGDirectDisplayID,
         displayLocalPointRect: CGRect,
         globalAppKitRect: CGRect,
-        backingScale: CGFloat
+        backingScale: CGFloat,
+        backingScaleY: CGFloat? = nil
     ) {
         self.displayID = displayID
         self.displayLocalPointRect = displayLocalPointRect
         self.globalAppKitRect = globalAppKitRect
         self.backingScale = backingScale
+        self.backingScaleY = backingScaleY ?? backingScale
+    }
+
+    public var pixelAlignedSourceRect: CGRect {
+        ScreenRecordingConfiguration.pixelAlignedPointRect(displayLocalPointRect, scaleX: backingScale, scaleY: backingScaleY)
+    }
+
+    public var pixelSize: CGSize {
+        ScreenRecordingConfiguration.pixelAlignedRect(displayLocalPointRect, scaleX: backingScale, scaleY: backingScaleY).size
     }
 
     public var evenPixelSize: CGSize {
-        CGSize(
-            width: CGFloat(ScreenRecordingConfiguration.evenPixelDimension(displayLocalPointRect.width * backingScale)),
-            height: CGFloat(ScreenRecordingConfiguration.evenPixelDimension(displayLocalPointRect.height * backingScale))
+        let size = pixelSize
+        return CGSize(
+            width: CGFloat(ScreenRecordingConfiguration.evenPixelDimension(size.width)),
+            height: CGFloat(ScreenRecordingConfiguration.evenPixelDimension(size.height))
         )
     }
 }
 
 public enum ScreenRecordingConfiguration: Sendable {
+    /// Returns a point-space rectangle whose edges map to complete backing pixels.
+    /// Static screenshots, ScreenCaptureKit source rectangles, and recording HUD geometry
+    /// all use this boundary before any encoder-only even-dimension adjustment.
+    public static func pixelAlignedPointRect(_ rect: CGRect, scale: CGFloat) -> CGRect {
+        pixelAlignedPointRect(rect, scaleX: scale, scaleY: scale)
+    }
+
+    public static func pixelAlignedPointRect(
+        _ rect: CGRect,
+        scaleX: CGFloat,
+        scaleY: CGFloat
+    ) -> CGRect {
+        let pixels = pixelAlignedRect(rect, scaleX: scaleX, scaleY: scaleY)
+        guard !pixels.isEmpty else { return .zero }
+        return CGRect(
+            x: pixels.minX / scaleX, y: pixels.minY / scaleY,
+            width: pixels.width / scaleX, height: pixels.height / scaleY
+        )
+    }
+
+    public static func pixelAlignedRect(_ rect: CGRect, scaleX: CGFloat, scaleY: CGFloat) -> CGRect {
+        guard !rect.isEmpty, scaleX.isFinite, scaleY.isFinite, scaleX > 0, scaleY > 0 else { return .zero }
+        let minX = rect.minX * scaleX
+        let minY = rect.minY * scaleY
+        let maxX = rect.maxX * scaleX
+        let maxY = rect.maxY * scaleY
+        guard minX.isFinite, minY.isFinite, maxX.isFinite, maxY.isFinite else { return .zero }
+        let lowerX = floor(removingPixelRoundoff(minX))
+        let lowerY = floor(removingPixelRoundoff(minY))
+        let width = ceil(removingPixelRoundoff(maxX)) - lowerX
+        let height = ceil(removingPixelRoundoff(maxY)) - lowerY
+        guard width.isFinite, height.isFinite else { return .zero }
+        return CGRect(x: lowerX, y: lowerY, width: width, height: height)
+    }
+
+    private static func removingPixelRoundoff(_ value: CGFloat) -> CGFloat {
+        let nearest = value.rounded()
+        return abs(nearest - value) <= value.ulp * 4 ? nearest : value
+    }
+
     public static func clampedSourceRect(_ rect: CGRect, displaySize: CGSize) -> CGRect {
         let validDisplay = displaySize.width.isFinite && displaySize.height.isFinite
             && displaySize.width > 0 && displaySize.height > 0
@@ -196,6 +308,12 @@ public struct GIFExportPlan: Sendable, Equatable {
         self.frameTimestamps = frameTimestamps
         self.frameDelaySeconds = frameDelaySeconds
         self.wasTrimmedToCap = wasTrimmedToCap
+    }
+
+    package func encodedDelay(from start: Double, until next: Double?) -> Double {
+        let end = next ?? ((frameTimestamps.last ?? 0) + frameDelaySeconds)
+        // Quantize absolute endpoints so rounding individual GIF delays doesn't shorten the animation.
+        return max(0.01, ((end * 100).rounded() - (start * 100).rounded()) / 100)
     }
 }
 

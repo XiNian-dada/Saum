@@ -7,8 +7,18 @@ import UniformTypeIdentifiers
 
 /// Architecture: samples bounded video frames and atomically promotes a completed temporary GIF.
 /// Troubleshooting: cancellation removes the temporary file and destination names are collision-free.
+struct RecordingGIFExportResult: Sendable {
+    let url: URL
+    let wasTrimmedToCap: Bool
+}
+
 enum RecordingGIFExporter {
     static func exportGIF(from sourceURL: URL) async throws -> URL {
+        let result = try await exportGIFResult(from: sourceURL)
+        return result.url
+    }
+
+    static func exportGIFResult(from sourceURL: URL) async throws -> RecordingGIFExportResult {
         let asset = AVURLAsset(url: sourceURL)
         let duration = try await asset.load(.duration)
         let tracks = try await asset.loadTracks(withMediaType: .video)
@@ -45,14 +55,8 @@ enum RecordingGIFExporter {
 
         let globalProperties = [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary
         CGImageDestinationSetProperties(destination, globalProperties)
-        let delay = plan.frameDelaySeconds as NSNumber
-        let frameProperties = [
-            kCGImagePropertyGIFDictionary: [
-                kCGImagePropertyGIFUnclampedDelayTime: delay,
-                kCGImagePropertyGIFDelayTime: delay
-            ]
-        ] as CFDictionary
-        var addedFrames = 0
+        var pendingImage: CGImage?
+        var pendingTimestamp = 0.0
         for timestamp in plan.frameTimestamps {
             try Task.checkCancellation()
             let time = CMTime(seconds: timestamp, preferredTimescale: 600)
@@ -62,26 +66,38 @@ enum RecordingGIFExporter {
                     decodedImage.flatMap { compactFrame($0, maximumSize: plan.outputPixelSize) }
                 }
                 decodedImage = nil
-                let wasAdded = autoreleasepool {
-                    guard let compactImage else { return false }
-                    CGImageDestinationAddImage(destination, compactImage, frameProperties)
-                    return true
+                guard let compactImage else { throw RecordingGIFExportError.invalidVideo }
+                if let pendingImage {
+                    addFrame(pendingImage, delay: plan.encodedDelay(from: pendingTimestamp, until: timestamp), to: destination)
+                    pendingTimestamp = timestamp
                 }
-                guard wasAdded else { throw RecordingGIFExportError.invalidVideo }
-                addedFrames += 1
+                // If early samples failed, hold the first usable frame from time zero.
+                pendingImage = compactImage
             } catch {
-                if Task.isCancelled { throw CancellationError() }
-                if addedFrames == 0 { throw error }
+                try Task.checkCancellation()
             }
         }
-        guard addedFrames > 0 else { throw RecordingGIFExportError.invalidVideo }
+        guard let pendingImage else { throw RecordingGIFExportError.invalidVideo }
+        addFrame(pendingImage, delay: plan.encodedDelay(from: pendingTimestamp, until: nil), to: destination)
         try Task.checkCancellation()
         guard CGImageDestinationFinalize(destination) else { throw RecordingGIFExportError.finalizationFailed }
         let finalURL = GIFExportPolicy.collisionFreeGIFDestination(for: outputBaseURL) {
             fileManager.fileExists(atPath: $0.path)
         }
         try fileManager.moveItem(at: temporaryURL, to: finalURL)
-        return finalURL
+        return RecordingGIFExportResult(url: finalURL, wasTrimmedToCap: plan.wasTrimmedToCap)
+    }
+
+    private static func addFrame(_ image: CGImage, delay: Double, to destination: CGImageDestination) {
+        let frameProperties = [
+            kCGImagePropertyGIFDictionary: [
+                kCGImagePropertyGIFUnclampedDelayTime: delay as NSNumber,
+                kCGImagePropertyGIFDelayTime: delay as NSNumber
+            ]
+        ] as CFDictionary
+        autoreleasepool {
+            CGImageDestinationAddImage(destination, image, frameProperties)
+        }
     }
 
     private static func compactFrame(_ image: CGImage, maximumSize: CGSize) -> CGImage? {

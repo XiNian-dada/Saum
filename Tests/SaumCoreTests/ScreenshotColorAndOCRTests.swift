@@ -35,6 +35,15 @@ final class ScreenshotColorAndOCRTests: XCTestCase {
         XCTAssertNil(PixelColorSampler.sample(from: image, pixelX: 0, pixelY: 3))
     }
 
+    func testFractionalCaptureScaleRoundTripsThroughPointAndPixelRects() {
+        let selection = CGRect(x: 5.25, y: 9.5, width: 91.1, height: 42.6)
+        let scaleX = 1_601.0 / 1_000.0 as CGFloat
+        let scaleY = 1_203.0 / 750.0 as CGFloat
+        let pixels = ScreenRecordingConfiguration.pixelAlignedRect(selection, scaleX: scaleX, scaleY: scaleY)
+        let points = ScreenRecordingConfiguration.pixelAlignedPointRect(selection, scaleX: scaleX, scaleY: scaleY)
+        XCTAssertEqual(ScreenRecordingConfiguration.pixelAlignedRect(points, scaleX: scaleX, scaleY: scaleY), pixels)
+    }
+
     func testViewMappingAndClamping() throws {
         let image = try checkerboard()
         let size = CGSize(width: 30, height: 60)

@@ -22,6 +22,7 @@ final class ScrollingCaptureHUDController {
     private var activeRegion: ScreenRecordingRegion?
     private var language: AppLanguage = .system
     private var latestProgress: ScrollingCaptureProgress?
+    private var pendingCopy: ScrollingCaptureResult?
 
     private var metricsLabel: NSTextField?
     private var hintLabel: NSTextField?
@@ -46,7 +47,8 @@ final class ScrollingCaptureHUDController {
             if let previous = self.latestProgress, progress.previewImage == nil,
                previous.frameCount == progress.frameCount, previous.pixelWidth == progress.pixelWidth,
                previous.pixelHeight == progress.pixelHeight, previous.reachedBottom == progress.reachedBottom,
-               previous.reachedHeightLimit == progress.reachedHeightLimit { return }
+               previous.reachedHeightLimit == progress.reachedHeightLimit,
+               previous.stopHintKey == progress.stopHintKey { return }
             self.latestProgress = progress
             self.refreshHUD()
         }
@@ -85,36 +87,19 @@ final class ScrollingCaptureHUDController {
     }
 
     func finishAndCopy() {
-        guard let captureSession = session, let savedRegion = activeRegion else { return }
-        guard captureSession.isActive else {
-            cancel()
-            return
-        }
-        session = nil
-        setFinishing()
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let result = await captureSession.finish()
-            self.tearDownLiveUI()
-            if let result {
-                if ScreenshotHUDChrome.writeDataToPasteboard(result.pngData, type: .png) {
-                    let message = String(
-                        format: L10n.string("screenshot.scroll.copied", language: self.language),
-                        result.pixelWidth,
-                        result.pixelHeight
-                    )
-                    self.showToast(message)
-                } else {
-                    self.showToast(L10n.string("clipboard.preview.copy_failed", language: self.language))
-                }
-                self.onCompleteStow?(result.pngData, result.image, savedRegion.globalAppKitRect)
-            } else {
-                self.onFinished?()
-            }
-        }
+        finish(copy: true)
     }
 
     func finishAndSave() {
+        finish(copy: false)
+    }
+
+    private func finish(copy: Bool) {
+        guard !isFinishing, let region = activeRegion else { return }
+        if let pendingCopy {
+            deliver(pendingCopy, copy: copy, region: region)
+            return
+        }
         guard let captureSession = session else { return }
         guard captureSession.isActive else {
             cancel()
@@ -124,28 +109,66 @@ final class ScrollingCaptureHUDController {
         setFinishing()
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let result = await captureSession.finish()
-            self.tearDownLiveUI()
-            if let result {
-                let panel = NSSavePanel()
-                panel.allowedContentTypes = [.png]
-                panel.canCreateDirectories = true
-                panel.nameFieldStringValue = ScreenRecordingConfiguration.defaultScrollingScreenshotFilename()
-                NSApp.activate()
-                if panel.runModal() == .OK, let destination = panel.url {
-                    do {
-                        try result.pngData.write(to: destination, options: .atomic)
-                    } catch {
-                        let alert = NSAlert()
-                        alert.messageText = L10n.string("screenshot.scroll.save", language: self.language)
-                        alert.informativeText = error.localizedDescription
-                        alert.addButton(withTitle: L10n.string("common.ok", language: self.language))
-                        alert.runModal()
+            defer { self.isFinishing = false }
+            do {
+                let result = try await captureSession.finish()
+                self.deliver(result, copy: copy, region: region)
+            } catch {
+                let detail = (error as? ScrollingCaptureOutputError).map {
+                    L10n.string($0.localizationKey, language: self.language)
+                } ?? error.localizedDescription
+                self.tearDownLiveUI()
+                self.showToast(L10n.format("screenshot.scroll.failed", language: self.language, detail))
+            }
+        }
+    }
+
+    private func deliver(_ result: ScrollingCaptureResult, copy: Bool, region: ScreenRecordingRegion) {
+        if copy {
+            guard ScreenshotHUDChrome.writeDataToPasteboard(result.pngData, type: .png) else {
+                pendingCopy = result
+                regionFrame.close()
+                busyIndicator?.stopAnimation(nil)
+                busyIndicator?.isHidden = true
+                captureIcon?.isHidden = false
+                for button in hudButtons {
+                    let retryActions = [#selector(handleDone), #selector(handleSave), #selector(handleCancel)]
+                    button.isEnabled = button.action.map(retryActions.contains) ?? false
+                    button.alphaValue = button.isEnabled ? 1 : 0.35
+                    if button.action == #selector(handleDone) {
+                        button.title = L10n.string("screenshot.action.copy", language: language)
                     }
                 }
+                refreshHUD()
+                return
             }
-            self.onFinished?()
+            tearDownLiveUI()
+            showToast(L10n.format("screenshot.scroll.copied", language: language, result.pixelWidth, result.pixelHeight))
+            onCompleteStow?(result.pngData, result.image, region.globalAppKitRect)
+            return
         }
+
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = ScreenRecordingConfiguration.defaultScrollingScreenshotFilename()
+        NSApp.activate()
+        if panel.runModal() == .OK, let destination = panel.url {
+            do {
+                try result.pngData.write(to: destination, options: .atomic)
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = L10n.string("screenshot.scroll.save", language: language)
+                alert.informativeText = error.localizedDescription
+                alert.addButton(withTitle: L10n.string("common.ok", language: language))
+                alert.runModal()
+                if pendingCopy != nil { return }
+            }
+        } else if pendingCopy != nil {
+            return
+        }
+        tearDownLiveUI()
+        onFinished?()
     }
 
     func cancel() {
@@ -297,8 +320,12 @@ final class ScrollingCaptureHUDController {
         }
 
         let hintKey: String
-        if isFinishing {
+        if pendingCopy != nil {
+            hintKey = "clipboard.preview.copy_failed"
+        } else if isFinishing {
             hintKey = "screenshot.scroll.stitching"
+        } else if let stopHint = latestProgress?.stopHintKey {
+            hintKey = stopHint
         } else if latestProgress?.reachedHeightLimit == true {
             hintKey = "screenshot.scroll.hint.limit"
         } else if latestProgress?.reachedBottom == true {
@@ -315,6 +342,8 @@ final class ScrollingCaptureHUDController {
         }
 
         if !isFinishing, let autoBtn = autoScrollButton {
+            autoBtn.isEnabled = pendingCopy == nil && latestProgress?.reachedHeightLimit != true
+            autoBtn.alphaValue = autoBtn.isEnabled ? 1 : 0.35
             let autoOn = session?.isAutoScrolling == true
             let label = L10n.string(
                 autoOn ? "screenshot.scroll.auto_pause" : "screenshot.scroll.auto_resume",
@@ -353,6 +382,7 @@ final class ScrollingCaptureHUDController {
     }
 
     private func tearDownLiveUI() {
+        pendingCopy = nil
         latestProgress = nil
         regionFrame.close()
         ScreenshotHUDChrome.closePanel(hudPanel)

@@ -18,6 +18,15 @@ final class ScreenshotCoordinator {
         activeRecordingHUD?.canTerminate() ?? true
     }
 
+    @MainActor
+    func cleanupRecordingForTermination() async {
+        guard let recorder = activeRecordingHUD else { return }
+        await recorder.discardRecordingForTermination()
+        if activeRecordingHUD === recorder {
+            activeRecordingHUD = nil
+        }
+    }
+
     func makeRecordingHUD() -> ScreenRecordingHUDController {
         let hud = ScreenRecordingHUDController()
         hud.onFinished = { [weak self, weak hud] in
@@ -134,10 +143,6 @@ final class ScreenshotCoordinator {
                     self?.activeOverlay = nil
                     onColorPicked?(formatted, color)
                 }
-                overlay.onOCRRecognized = { [weak self] text in
-                    self?.activeOverlay = nil
-                    onOCRRecognized?(text)
-                }
                 overlay.onPin = { [weak self] image, rect in
                     guard let self else { return }
                     self.activeOverlay = nil
@@ -149,6 +154,7 @@ final class ScreenshotCoordinator {
                 }
                 overlay.onOCRResult = { [weak self] result, rect in
                     guard let self else { return }
+                    self.activeOverlay = nil
                     self.ocrResultPanel?.close()
                     let card = ScreenshotOCRResultPanel()
                     card.onClose = { [weak self, weak card] in

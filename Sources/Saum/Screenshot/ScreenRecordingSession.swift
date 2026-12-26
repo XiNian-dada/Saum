@@ -41,44 +41,13 @@ func isCompleteScreenCaptureFrame(
     return status == .complete
 }
 
-enum ScreenRecordingError: Error, LocalizedError, Sendable {
-    case permissionDenied
-    case displayUnavailable
-    case writerSetupFailed(String)
-    case videoWriterUnavailable
-    case audioWriterUnavailable
-    case noFramesCaptured
-    case exportFailed(String)
-
-    func localizedMessage(language: AppLanguage) -> String {
-        switch self {
-        case .permissionDenied:
-            L10n.string("screenshot.permission.required", language: language)
-        case .displayUnavailable:
-            L10n.string("screenshot.recording.error.display_unavailable", language: language)
-        case .writerSetupFailed(let detail), .exportFailed(let detail):
-            detail
-        case .videoWriterUnavailable:
-            L10n.string("screenshot.recording.error.video_writer", language: language)
-        case .audioWriterUnavailable:
-            L10n.string("screenshot.recording.error.audio_writer", language: language)
-        case .noFramesCaptured:
-            L10n.string("screenshot.recording.error.no_frames", language: language)
-        }
-    }
-
-    var errorDescription: String? {
-        localizedMessage(language: .system)
-    }
-}
-
 /// Architecture: owns the stream and serial AVAssetWriter pipeline for one region recording.
 /// Coordinates: capture source rectangles are display-local points scaled to even output pixels.
 /// Troubleshooting: stop SCStream delivery before draining the writer queue or deleting partial output.
 @MainActor
 final class ScreenRecordingSession {
     var onStatusChange: ((ScreenRecordingStatus) -> Void)?
-    var onError: ((String) -> Void)?
+    var onError: ((ScreenRecordingError) -> Void)?
 
     private(set) var status: ScreenRecordingStatus = .idle {
         didSet {
@@ -95,6 +64,7 @@ final class ScreenRecordingSession {
     private var pipeline: ScreenRecordingWriterPipeline?
     private var pipelineID: UUID?
     private var startGeneration: UInt64 = 0
+    private var cancellationTask: Task<Void, Never>?
 
     func start(region: ScreenRecordingRegion, captureAudio: Bool) async throws {
         guard status == .idle else { return }
@@ -119,13 +89,16 @@ final class ScreenRecordingSession {
             throw ScreenRecordingError.displayUnavailable
         }
 
+        let displayBounds = CGRect(x: 0, y: 0, width: display.width, height: display.height)
+        let sourceRect = region.pixelAlignedSourceRect
+        guard displayBounds.contains(region.displayLocalPointRect), displayBounds.contains(sourceRect),
+              sourceRect.width >= 2, sourceRect.height >= 2 else {
+            throw ScreenRecordingError.displayUnavailable
+        }
         let destinationURL = try Self.makeOutputURL()
-        let sourceRect = ScreenRecordingConfiguration.clampedSourceRect(
-            region.displayLocalPointRect,
-            displaySize: CGSize(width: display.width, height: display.height)
-        )
-        let pixelWidth = ScreenRecordingConfiguration.evenPixelDimension(sourceRect.width * region.backingScale)
-        let pixelHeight = ScreenRecordingConfiguration.evenPixelDimension(sourceRect.height * region.backingScale)
+        let outputSize = region.evenPixelSize
+        let pixelWidth = Int(outputSize.width)
+        let pixelHeight = Int(outputSize.height)
 
         let config = SCStreamConfiguration()
         config.sourceRect = sourceRect
@@ -149,15 +122,16 @@ final class ScreenRecordingSession {
             var attemptStream: SCStream?
             do {
                 let pipeline = try ScreenRecordingWriterPipeline(
-                    outputURL: destinationURL,
+                    outputURL: Self.partialOutputURL(for: destinationURL),
+                    finalURL: destinationURL,
                     pixelWidth: pixelWidth,
                     pixelHeight: pixelHeight,
                     captureAudio: actualCaptureAudio,
-                    onStreamFailure: { [weak self] message in
+                    onStreamFailure: { [weak self] failure in
                         Task { @MainActor [weak self] in
                             guard let self, self.pipelineID == attemptID else { return }
                             await self.cancel()
-                            self.onError?(message)
+                            self.onError?(failure)
                         }
                     }
                 )
@@ -170,8 +144,8 @@ final class ScreenRecordingSession {
                     try stream.addStreamOutput(pipeline, type: .audio, sampleHandlerQueue: pipeline.queue)
                 }
                 try await stream.startCapture()
-                if let failureMessage = pipeline.failureMessage {
-                    throw ScreenRecordingError.writerSetupFailed(failureMessage)
+                if let failure = pipeline.failureError {
+                    throw failure
                 }
                 guard !Task.isCancelled, startGeneration == generation else {
                     await stopScreenshotStream(stream)
@@ -238,12 +212,20 @@ final class ScreenRecordingSession {
     }
 
     func cancel() async {
+        if let cancellationTask {
+            await cancellationTask.value
+            return
+        }
         startGeneration &+= 1
         let active = detachActiveCapture(clearOutput: true)
         status = .idle
-
-        await stopScreenshotStream(active.stream)
-        await active.pipeline?.drainAndCancel()
+        let task = Task { @MainActor in
+            await stopScreenshotStream(active.stream)
+            await active.pipeline?.drainAndCancel()
+        }
+        cancellationTask = task
+        await task.value
+        cancellationTask = nil
     }
 
     private func detachActiveCapture(
@@ -270,20 +252,27 @@ final class ScreenRecordingSession {
         )
         return folder.appendingPathComponent(filename)
     }
+
+    private static func partialOutputURL(for finalURL: URL) -> URL {
+        finalURL.deletingLastPathComponent()
+            .appendingPathComponent(".\(UUID().uuidString).saum-recording.partial.mp4")
+    }
 }
 
 /// Runs sample ingestion on the private serial queue and drains via barrier before finish or cancel.
 private final class ScreenRecordingWriterPipeline: NSObject, SCStreamOutput, SCStreamDelegate {
     let queue = DispatchQueue(label: "com.leeinx.saum.screenrecording.writer", qos: .userInitiated)
-    private let onStreamFailure: @Sendable (String) -> Void
+    private let logger = Logger(subsystem: "com.leeinx.saum", category: "screen-recording")
+    private let onStreamFailure: @Sendable (ScreenRecordingError) -> Void
     private let pauseFlag = OSAllocatedUnfairLock(initialState: false)
     private let audioMutedFlag = OSAllocatedUnfairLock(initialState: false)
     private let finishedFlag = OSAllocatedUnfairLock(initialState: false)
-    private let failureMessageFlag = OSAllocatedUnfairLock<String?>(initialState: nil)
+    private let failureErrorFlag = OSAllocatedUnfairLock<ScreenRecordingError?>(initialState: nil)
 
-    var failureMessage: String? { failureMessageFlag.withLock { $0 } }
+    var failureError: ScreenRecordingError? { failureErrorFlag.withLock { $0 } }
 
     private let outputURL: URL
+    private let finalURL: URL
     private let writer: AVAssetWriter
     private let videoInput: AVAssetWriterInput
     private let pixelBufferAdaptor: AVAssetWriterInputPixelBufferAdaptor
@@ -299,12 +288,14 @@ private final class ScreenRecordingWriterPipeline: NSObject, SCStreamOutput, SCS
 
     init(
         outputURL: URL,
+        finalURL: URL,
         pixelWidth: Int,
         pixelHeight: Int,
         captureAudio: Bool,
-        onStreamFailure: @escaping @Sendable (String) -> Void
+        onStreamFailure: @escaping @Sendable (ScreenRecordingError) -> Void
     ) throws {
         self.outputURL = outputURL
+        self.finalURL = finalURL
         self.onStreamFailure = onStreamFailure
         if FileManager.default.fileExists(atPath: outputURL.path) {
             throw ScreenRecordingError.writerSetupFailed(CocoaError(.fileWriteFileExists).localizedDescription)
@@ -390,8 +381,8 @@ private final class ScreenRecordingWriterPipeline: NSObject, SCStreamOutput, SCS
         await Self.drain(queue)
 
         if alreadyFinished {
-            if writer.status == .completed { return }
-            try failWriter(failureMessage ?? writer.error?.localizedDescription ?? "Writer stopped.")
+            if writer.status == .completed, FileManager.default.fileExists(atPath: finalURL.path) { return }
+            try failWriter(failureError ?? .writerStopped)
         }
 
         guard sessionStarted else {
@@ -399,8 +390,7 @@ private final class ScreenRecordingWriterPipeline: NSObject, SCStreamOutput, SCS
             throw ScreenRecordingError.noFramesCaptured
         }
         guard writer.status == .writing else {
-            let detail = writer.error?.localizedDescription ?? "Writer is not recording."
-            try failWriter(detail)
+            try failWriter(.writerNotRecording)
         }
         if sessionEndPTS.isValid, sessionEndPTS > sessionStartPTS {
             writer.endSession(atSourceTime: sessionEndPTS)
@@ -409,10 +399,10 @@ private final class ScreenRecordingWriterPipeline: NSObject, SCStreamOutput, SCS
         audioInput?.markAsFinished()
         await writer.finishWriting()
         guard writer.status == .completed else {
-            let detail = writer.error?.localizedDescription ?? "Writer failed."
-            try? FileManager.default.removeItem(at: outputURL)
-            throw ScreenRecordingError.exportFailed(detail)
+            let detail = writer.error?.localizedDescription ?? ""
+            try failWriter(.exportFailed(detail))
         }
+        try promoteCompletedOutput()
     }
 
     /// Must be called only after `SCStream.stopCapture()` has returned (or before capture started).
@@ -425,12 +415,36 @@ private final class ScreenRecordingWriterPipeline: NSObject, SCStreamOutput, SCS
 
     private func discardOutput() {
         writer.cancelWriting()
-        try? FileManager.default.removeItem(at: outputURL)
+        Self.removePartialOutput(at: outputURL, logger: logger)
     }
 
-    private func failWriter(_ detail: String) throws -> Never {
+    private static func removePartialOutput(at outputURL: URL, logger: Logger) {
+        do {
+            try FileManager.default.removeItem(at: outputURL)
+        } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
+            return
+        } catch {
+            logger.error("Could not remove partial recording \(outputURL.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .private)")
+        }
+    }
+
+    private func failWriter(_ error: ScreenRecordingError) throws -> Never {
         discardOutput()
-        throw ScreenRecordingError.exportFailed(detail)
+        throw error
+    }
+
+    private func promoteCompletedOutput() throws {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: outputURL.path),
+              let fileSize = attributes[.size] as? NSNumber,
+              fileSize.intValue > 0 else {
+            try failWriter(.exportFailed(""))
+        }
+        do {
+            try FileManager.default.moveItem(at: outputURL, to: finalURL)
+        } catch {
+            logger.error("Could not promote recording file: \(error.localizedDescription, privacy: .public)")
+            throw ScreenRecordingError.exportFailed(error.localizedDescription)
+        }
     }
 
     private static func drain(_ targetQueue: DispatchQueue) async {
@@ -442,19 +456,19 @@ private final class ScreenRecordingWriterPipeline: NSObject, SCStreamOutput, SCS
     }
 
     func stream(_ stream: SCStream, didStopWithError error: any Error) {
-        failPipeline(error.localizedDescription)
+        failPipeline(.streamFailed(error.localizedDescription))
     }
 
-    private func failPipeline(_ message: String) {
-        let failureMessageFlag = self.failureMessageFlag
+    private func failPipeline(_ error: ScreenRecordingError) {
+        let failureErrorFlag = self.failureErrorFlag
         let shouldNotify = finishedFlag.withLock { flag -> Bool in
             guard !flag else { return false }
-            failureMessageFlag.withLock { $0 = message }
+            failureErrorFlag.withLock { $0 = error }
             flag = true
             return true
         }
         if shouldNotify {
-            onStreamFailure(message)
+            onStreamFailure(error)
         }
     }
 
@@ -492,12 +506,12 @@ private final class ScreenRecordingWriterPipeline: NSObject, SCStreamOutput, SCS
             if !sessionStarted {
                 guard writer.status == .unknown else {
                     if writer.status == .failed {
-                        failPipeline(writer.error?.localizedDescription ?? "Failed to start MP4 writer.")
+                        failPipeline(.writerStartFailed(writer.error?.localizedDescription ?? ""))
                     }
                     return
                 }
                 guard writer.startWriting() else {
-                    failPipeline(writer.error?.localizedDescription ?? "Failed to start MP4 writer.")
+                    failPipeline(.writerStartFailed(writer.error?.localizedDescription ?? ""))
                     return
                 }
                 writer.startSession(atSourceTime: adjustedPTS)
@@ -506,7 +520,7 @@ private final class ScreenRecordingWriterPipeline: NSObject, SCStreamOutput, SCS
             }
             guard writer.status == .writing else {
                 if writer.status == .failed {
-                    failPipeline(writer.error?.localizedDescription ?? "Video frame encode failed.")
+                    failPipeline(.videoFrameEncodeFailed(writer.error?.localizedDescription ?? ""))
                 }
                 return
             }
@@ -516,7 +530,7 @@ private final class ScreenRecordingWriterPipeline: NSObject, SCStreamOutput, SCS
                     let duration = CMSampleBufferGetDuration(sampleBuffer)
                     updateSessionEnd(at: adjustedPTS, duration: duration.isNumeric && duration > .zero ? duration : CMTime(value: 1, timescale: 60))
                 } else if writer.status == .failed {
-                    failPipeline(writer.error?.localizedDescription ?? "Video frame encode failed.")
+                    failPipeline(.videoFrameEncodeFailed(writer.error?.localizedDescription ?? ""))
                 }
             }
             return
@@ -534,7 +548,7 @@ private final class ScreenRecordingWriterPipeline: NSObject, SCStreamOutput, SCS
                 lastAudioPTS = adjustedPTS
                 updateSessionEnd(at: adjustedPTS, duration: CMSampleBufferGetDuration(adjusted))
             } else if writer.status == .failed {
-                failPipeline(writer.error?.localizedDescription ?? "Audio frame encode failed.")
+                failPipeline(.audioFrameEncodeFailed(writer.error?.localizedDescription ?? ""))
             }
         }
     }

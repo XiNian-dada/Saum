@@ -4,6 +4,18 @@ import XCTest
 @testable import SaumCore
 
 final class ScrollingScreenshotStitcherMemoryTests: XCTestCase {
+    func testWideFramesReserveSourceStripsAndCanvasIncludingRowPadding() {
+        let stitcher = ScrollingScreenshotStitcher()
+        let height = 2_880
+        let stride = 5_120 * 4
+        let maximum = stitcher.maximumTotalHeight(bytesPerRow: stride, frameHeight: height)
+        let budget = ScrollingStitchConfiguration().maxLiveBufferBytes
+        XCTAssertLessThan(maximum, 24_000)
+        XCTAssertLessThanOrEqual((2 * maximum + height) * stride, budget)
+        XCTAssertGreaterThan((2 * (maximum + 1) + height) * stride, budget)
+        XCTAssertLessThan(stitcher.maximumTotalHeight(bytesPerRow: stride + 256, frameHeight: height), maximum)
+    }
+
     func testCommittedStripHasCompactIndependentProviderAndOutputPreservesPixels() throws {
         let width = 64
         let height = 600

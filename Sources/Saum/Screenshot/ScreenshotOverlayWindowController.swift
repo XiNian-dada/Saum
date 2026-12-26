@@ -34,7 +34,6 @@ final class ScreenshotOverlayWindowController: NSObject {
     var onSaveComplete: (() -> Void)?
     var onCancel: (() -> Void)?
     var onColorPicked: ((_ formatted: String, _ color: PickedPixelColor) -> Void)?
-    var onOCRRecognized: ((_ text: String) -> Void)?
     var onOCRResult: ((ScreenshotRecognitionResult, NSRect) -> Void)?
     var onPin: ((NSImage, NSRect) -> Void)?
     var onStartRecording: ((_ region: ScreenRecordingRegion) -> Void)?
@@ -281,7 +280,10 @@ final class ScreenshotOverlayWindowController: NSObject {
     func confirmStow() {
         beginExport(needsPNG: true) { [weak self] pngData, image, screenRect in
             guard let self, let pngData else { return }
-            writeToPasteboard(pngData: pngData)
+            guard writeToPasteboard(pngData: pngData) else {
+                showTransientFeedback(L10n.string("clipboard.preview.copy_failed", language: language))
+                return
+            }
             let callback = onConfirmStow
             dismiss()
             callback?(pngData, image, screenRect)
@@ -291,7 +293,10 @@ final class ScreenshotOverlayWindowController: NSObject {
     func copySelection() {
         beginExport(needsPNG: true) { [weak self] pngData, image, screenRect in
             guard let self, let pngData else { return }
-            writeToPasteboard(pngData: pngData)
+            guard writeToPasteboard(pngData: pngData) else {
+                showTransientFeedback(L10n.string("clipboard.preview.copy_failed", language: language))
+                return
+            }
             let callback = onCopyOnly
             dismiss()
             callback?(pngData, image, screenRect)
@@ -413,23 +418,31 @@ final class ScreenshotOverlayWindowController: NSObject {
               selection.height >= 16 else {
             return nil
         }
-        let globalRect = ScreenshotSelectionGeometry.globalAppKitRect(
-            fromFlippedViewRect: selection,
-            in: capture.screen.frame
+        let scaleX = CGFloat(capture.image.width) / canvasView.bounds.width
+        let scaleY = CGFloat(capture.image.height) / canvasView.bounds.height
+        let alignedSelection = ScreenRecordingConfiguration.pixelAlignedPointRect(
+            selection, scaleX: scaleX, scaleY: scaleY
         )
+        guard !alignedSelection.isEmpty else { return nil }
         return ScreenRecordingRegion(
             displayID: displayID,
-            displayLocalPointRect: selection.integral,
-            globalAppKitRect: globalRect,
-            backingScale: max(1.0, capture.screen.backingScaleFactor)
+            displayLocalPointRect: alignedSelection,
+            globalAppKitRect: ScreenshotSelectionGeometry.globalAppKitRect(
+                fromFlippedViewRect: alignedSelection, in: capture.screen.frame
+            ),
+            backingScale: scaleX,
+            backingScaleY: scaleY
         )
     }
 
     func handlePickedColor(_ color: PickedPixelColor, format: PickedColorFormat) {
         guard !isColorPickDismissing else { return }
-        isColorPickDismissing = true
         let formatted = color.formatted(as: format)
-        writeStringToPasteboard(formatted)
+        guard ScreenshotHUDChrome.writeTextToPasteboard(formatted) else {
+            showFeedbackBanner(L10n.string("clipboard.preview.copy_failed", language: language))
+            return
+        }
+        isColorPickDismissing = true
         let message = String(
             format: L10n.string("screenshot.color.copied", language: language),
             formatted
@@ -446,15 +459,12 @@ final class ScreenshotOverlayWindowController: NSObject {
     }
 
     func recognizeSelectionText() {
-        guard ocrTask == nil, let cropped = cropUnannotatedSelection() else { return }
+        guard ocrTask == nil else { return }
+        canvasView?.commitActiveTextField()
+        guard let request = exportRequest(needsPNG: false) else { return }
         ocrGeneration &+= 1
         let generation = ocrGeneration
         let targetCanvas = canvasView
-        let anchor = capture.flatMap { capture in
-            targetCanvas?.selectionRect.map {
-                ScreenshotSelectionGeometry.globalAppKitRect(fromFlippedViewRect: $0, in: capture.screen.frame)
-            }
-        } ?? NSRect(origin: NSEvent.mouseLocation, size: .zero)
         targetCanvas?.setOCRBusy(true)
         showFeedbackBanner(L10n.string("screenshot.ocr.recognizing", language: language))
 
@@ -467,19 +477,21 @@ final class ScreenshotOverlayWindowController: NSObject {
                 }
             }
             do {
-                let result = try await ScreenshotOCRService.recognizeTextAndBarcodes(in: cropped)
+                let rendered = await Task.detached(priority: .userInitiated) { Self.renderExport(request) }.value
                 guard !Task.isCancelled, self.ocrGeneration == generation else { return }
-                let trimmed = result.combinedText
-                if trimmed.isEmpty {
+                guard let rendered else {
+                    self.showTransientFeedback(L10n.string("screenshot.ocr.failed", language: self.language))
+                    return
+                }
+                let result = try await ScreenshotOCRService.recognizeTextAndBarcodes(in: rendered.image)
+                guard !Task.isCancelled, self.ocrGeneration == generation else { return }
+                if result.combinedText.isEmpty {
                     self.showTransientFeedback(L10n.string("screenshot.ocr.empty", language: self.language))
                     return
                 }
-                self.writeStringToPasteboard(trimmed)
-                let callback = self.onOCRRecognized
-                let resultCallback = self.onOCRResult
+                guard let resultCallback = self.onOCRResult else { return }
                 self.dismiss()
-                callback?(trimmed)
-                resultCallback?(result, anchor)
+                resultCallback(result, rendered.screenRect)
             } catch {
                 guard !Task.isCancelled, self.ocrGeneration == generation else { return }
                 self.showTransientFeedback(L10n.string("screenshot.ocr.failed", language: self.language))
@@ -487,7 +499,7 @@ final class ScreenshotOverlayWindowController: NSObject {
         }
     }
 
-    private func cropUnannotatedSelection() -> CGImage? {
+    private func exportRequest(needsPNG: Bool) -> ScreenshotExportRequest? {
         guard let capture, let canvasView,
               let selection = canvasView.selectionRect,
               selection.width >= 2,
@@ -498,22 +510,15 @@ final class ScreenshotOverlayWindowController: NSObject {
         }
         let scaleX = CGFloat(capture.image.width) / canvasView.bounds.width
         let scaleY = CGFloat(capture.image.height) / canvasView.bounds.height
-        let rawPixelRect = CGRect(
-            x: selection.minX * scaleX,
-            y: selection.minY * scaleY,
-            width: selection.width * scaleX,
-            height: selection.height * scaleY
-        ).integral
-        let imageBounds = CGRect(x: 0, y: 0, width: capture.image.width, height: capture.image.height)
-        let pixelRect = rawPixelRect.intersection(imageBounds)
-        guard !pixelRect.isNull, pixelRect.width >= 1, pixelRect.height >= 1 else {
-            return nil
-        }
-        return capture.image.cropping(to: pixelRect)
-    }
-
-    private func writeStringToPasteboard(_ text: String) {
-        ScreenshotHUDChrome.writeToPasteboard(text)
+        return ScreenshotExportRequest(
+            image: capture.image,
+            selection: selection,
+            screenFrame: capture.screen.frame,
+            annotations: canvasView.annotations,
+            scale: scaleX,
+            scaleY: scaleY,
+            needsPNG: needsPNG
+        )
     }
 
     private func showTransientFeedback(_ message: String) {
@@ -570,28 +575,7 @@ final class ScreenshotOverlayWindowController: NSObject {
     func exportSelection(
         needsPNG: Bool = true
     ) async -> (pngData: Data?, image: NSImage, screenRect: NSRect)? {
-        guard let capture, let canvasView,
-              let selection = canvasView.selectionRect,
-              selection.width >= 2,
-              selection.height >= 2 else {
-            return nil
-        }
-
-        let boundsSize = canvasView.bounds.size
-        guard boundsSize.width > 0, boundsSize.height > 0 else { return nil }
-
-        let scaleX = CGFloat(capture.image.width) / boundsSize.width
-        let scaleY = CGFloat(capture.image.height) / boundsSize.height
-
-        let request = ScreenshotExportRequest(
-            image: capture.image,
-            selection: selection,
-            screenFrame: capture.screen.frame,
-            annotations: canvasView.annotations,
-            scale: scaleX,
-            scaleY: scaleY,
-            needsPNG: needsPNG
-        )
+        guard let request = exportRequest(needsPNG: needsPNG) else { return nil }
         guard let result = await Task.detached(priority: .userInitiated, operation: {
             Self.renderExport(request)
         }).value else { return nil }
@@ -602,18 +586,18 @@ final class ScreenshotOverlayWindowController: NSObject {
         return (result.pngData, outputImage, result.screenRect)
     }
 
-    func writeToPasteboard(pngData: Data) {
-        ScreenshotHUDChrome.writeToPasteboard(pngData, type: .png)
+    @discardableResult
+    func writeToPasteboard(pngData: Data) -> Bool {
+        ScreenshotHUDChrome.writeDataToPasteboard(pngData, type: .png)
     }
 
     nonisolated private static func renderExport(_ request: ScreenshotExportRequest) -> ScreenshotExportResult? {
         let imageBounds = CGRect(x: 0, y: 0, width: request.image.width, height: request.image.height)
-        let rawPixelRect = CGRect(
-            x: request.selection.minX * request.scale,
-            y: request.selection.minY * request.scaleY,
-            width: request.selection.width * request.scale,
-            height: request.selection.height * request.scaleY
-        ).integral
+        let rawPixelRect = ScreenRecordingConfiguration.pixelAlignedRect(
+            request.selection,
+            scaleX: request.scale,
+            scaleY: request.scaleY
+        )
         let pixelRect = rawPixelRect.intersection(imageBounds)
         guard !pixelRect.isNull, pixelRect.width >= 1, pixelRect.height >= 1,
               let cropped = request.image.cropping(to: pixelRect) else { return nil }
@@ -649,12 +633,16 @@ final class ScreenshotOverlayWindowController: NSObject {
             ? ScreenshotImageEncoder.encode(rendered, type: UTType.png.identifier as CFString)
             : nil
         if request.needsPNG && pngData == nil { return nil }
+        let pointRect = CGRect(
+            x: pixelRect.minX / request.scale, y: pixelRect.minY / request.scaleY,
+            width: pixelRect.width / request.scale, height: pixelRect.height / request.scaleY
+        )
         return ScreenshotExportResult(
             image: rendered,
             pngData: pngData,
-            selectionSize: request.selection.size,
+            selectionSize: pointRect.size,
             screenRect: ScreenshotSelectionGeometry.globalAppKitRect(
-                fromFlippedViewRect: request.selection,
+                fromFlippedViewRect: pointRect,
                 in: request.screenFrame
             )
         )

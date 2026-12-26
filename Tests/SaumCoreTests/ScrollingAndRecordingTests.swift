@@ -11,6 +11,31 @@ final class ScrollingAndRecordingTests: XCTestCase {
         XCTAssertFalse(ScreenRecordingStatus.finalizing.hasUnsavedRecording)
     }
 
+    func testPixelAlignmentUsesBackingPixelBoundariesBeforeEvenEncodingSize() {
+        let selection = CGRect(x: 0.25, y: 1.25, width: 100.25, height: 50.25)
+        let cropped = ScreenRecordingConfiguration.pixelAlignedRect(selection, scaleX: 2, scaleY: 2)
+        XCTAssertEqual(cropped, CGRect(x: 0, y: 2, width: 201, height: 101))
+        let region = ScreenRecordingRegion(
+            displayID: 1,
+            displayLocalPointRect: selection,
+            globalAppKitRect: .zero,
+            backingScale: 2
+        )
+        XCTAssertEqual(region.pixelAlignedSourceRect, CGRect(x: 0, y: 1, width: 100.5, height: 50.5))
+        XCTAssertEqual(region.pixelSize, cropped.size)
+        XCTAssertEqual(region.evenPixelSize, CGSize(width: 202, height: 102))
+    }
+
+    func testRecordingFailureUsesTypedLocalizedReasons() {
+        let failure: ScreenRecordingError = .writerNotRecording
+        for language in [AppLanguage.en, .zhHans] {
+            XCTAssertEqual(failure.localizedMessage(language: language), L10n.string("screenshot.recording.error.writer_not_recording", language: language))
+            XCTAssertEqual(ScreenRecordingError.exportFailed("").localizedMessage(language: language),
+                           L10n.string("screenshot.recording.save_failed", language: language))
+        }
+        XCTAssertNotEqual(failure, .writerStopped)
+    }
+
     func testFrameSignatureUsesNarrowGrayscaleAndPrefixVariation() throws {
         let image = try makeImage(width: 5120, height: 32) { x, y in
             let value = UInt8((x < 5000 ? y * 5 : 240) % 256)
@@ -291,6 +316,28 @@ final class ScrollingAndRecordingTests: XCTestCase {
         )
         let stitched = try XCTUnwrap(stitcher.finalize())
         XCTAssertEqual(stitched.height, 280)
+    }
+
+    func testLiveBufferBudgetStopsBeforeConfiguredHeightCap() throws {
+        var stitcher = ScrollingScreenshotStitcher(configuration: ScrollingStitchConfiguration(
+            maxTotalHeightPixels: 24_000,
+            maxLiveBufferBytes: 512_000
+        ))
+        _ = stitcher.append(try patternFrame(startY: 0))
+        XCTAssertEqual(
+            stitcher.append(try patternFrame(startY: 60)),
+            .appended(deltaPixels: 60, totalWidth: 160, totalHeight: 260, frameCount: 2)
+        )
+        XCTAssertEqual(
+            stitcher.append(try patternFrame(startY: 140)),
+            .appended(deltaPixels: 40, totalWidth: 160, totalHeight: 300, frameCount: 3)
+        )
+        XCTAssertTrue(stitcher.hasReachedHeightLimit)
+        XCTAssertEqual(
+            stitcher.append(try patternFrame(startY: 220)),
+            .memoryLimitReached(totalWidth: 160, totalHeight: 300)
+        )
+        XCTAssertEqual(try XCTUnwrap(stitcher.finalize()).height, 300)
     }
 
     func testLargeScrollUsesPreviousFrameBridgeAboveStickyHeader() throws {

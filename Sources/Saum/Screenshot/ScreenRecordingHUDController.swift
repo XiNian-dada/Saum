@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SaumCore
 import UniformTypeIdentifiers
 
@@ -98,6 +99,7 @@ final class ScreenRecordingHUDController {
     private var gifExportTask: Task<Void, Never>?
     private var gifExportGeneration: UInt64 = 0
     private var toastAnchorRect: NSRect = .zero
+    private var copyRetry: (durationText: String, isGIF: Bool, gifWasTrimmed: Bool)?
     private var timer: DispatchSourceTimer?
 
     private var activeRegion: ScreenRecordingRegion?
@@ -125,8 +127,9 @@ final class ScreenRecordingHUDController {
         session.onStatusChange = { [weak self] status in
             self?.refreshHUDState(status)
         }
-        session.onError = { [weak self] detail in
+        session.onError = { [weak self] error in
             guard let self else { return }
+            let detail = error.localizedMessage(language: self.language)
             let message = String(format: L10n.string("screenshot.recording.failed", language: self.language), detail)
             self.tearDownLiveUI()
             self.showErrorToast(message)
@@ -200,10 +203,15 @@ final class ScreenRecordingHUDController {
             do {
                 let url = try await self.session.stop()
                 self.tearDownLiveUI()
-                self.writeFileURLToPasteboard(url)
+                let copied = self.writeFileURLToPasteboard(url)
                 self.onRecordingSaved?(url)
                 if let savedRegion {
-                    self.showCompletionToast(url: url, durationText: savedDuration, anchorRect: savedRegion.globalAppKitRect)
+                    self.showCompletionToast(
+                        url: url,
+                        durationText: savedDuration,
+                        anchorRect: savedRegion.globalAppKitRect,
+                        clipboardCopied: copied
+                    )
                 } else {
                     self.onFinished?()
                 }
@@ -222,16 +230,46 @@ final class ScreenRecordingHUDController {
     func cancelRecording() {
         guard !isFinishing, session.status != .finalizing else { return }
         isFinishing = true
-        startTask?.cancel()
+        let pendingStart = startTask
+        pendingStart?.cancel()
         startTask = nil
         stopElapsedTimer()
         tearDownLiveUI()
         dismissToast()
         Task { @MainActor [self] in
             await self.session.cancel()
+            await pendingStart?.value
             self.isFinishing = false
             self.onFinished?()
         }
+    }
+
+    @MainActor
+    func discardRecordingForTermination() async {
+        let pendingStart = startTask
+        pendingStart?.cancel()
+        startTask = nil
+        tearDownLiveUI()
+        dismissToast()
+        // ScreenCaptureKit's stop callback can outlive the quit deadline.
+        let (completion, signal) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        Task { @MainActor [session] in
+            await session.cancel()
+            await pendingStart?.value
+            signal.yield(true)
+        }
+        let timeout = Task {
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            signal.yield(false)
+        }
+        var events = completion.makeAsyncIterator()
+        if await events.next() == false {
+            Logger(subsystem: "com.leeinx.saum", category: "screen-recording")
+                .error("Recording cleanup timed out during termination")
+        }
+        timeout.cancel()
+        signal.finish()
+        isFinishing = false
     }
 
     func canTerminate() -> Bool {
@@ -339,19 +377,40 @@ final class ScreenRecordingHUDController {
         hudPanel = panel
     }
 
-    private func showCompletionToast(url: URL, durationText: String, anchorRect: NSRect, isGIF: Bool = false) {
+    private func showCompletionToast(
+        url: URL,
+        durationText: String,
+        anchorRect: NSRect,
+        isGIF: Bool = false,
+        clipboardCopied: Bool = true,
+        gifWasTrimmed: Bool = false
+    ) {
         dismissToast()
         toastAnchorRect = anchorRect
         let status = ScreenshotHUDChrome.makeStack(spacing: 8)
         let check = NSImageView()
-        check.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)?
+        let symbol = clipboardCopied ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+        check.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 14, weight: .semibold))
-        check.contentTintColor = .systemGreen
+        check.contentTintColor = clipboardCopied ? .systemGreen : .systemOrange
         status.addArrangedSubview(check)
 
-        let title = isGIF
-            ? L10n.string("screenshot.recording.gif_ready", language: language)
-            : String(format: L10n.string("screenshot.recording.saved", language: language), durationText)
+        let title: String
+        if isGIF {
+            if gifWasTrimmed {
+                let trimmed = L10n.format("screenshot.recording.gif_trimmed", language: language, Int(GIFExportPolicy.maxDurationSeconds))
+                let failed = L10n.string("clipboard.preview.copy_failed", language: language)
+                title = clipboardCopied ? trimmed : "\(trimmed) · \(failed)"
+            } else if !clipboardCopied {
+                title = L10n.string("screenshot.recording.gif_copy_failed", language: language)
+            } else {
+                title = L10n.string("screenshot.recording.gif_ready", language: language)
+            }
+        } else if clipboardCopied {
+            title = String(format: L10n.string("screenshot.recording.saved", language: language), durationText)
+        } else {
+            title = String(format: L10n.string("screenshot.recording.saved_copy_failed", language: language), durationText)
+        }
         status.addArrangedSubview(ScreenshotHUDChrome.makeLabel(
             title, font: .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         ))
@@ -360,6 +419,10 @@ final class ScreenRecordingHUDController {
             ("screenshot.recording.save_as", #selector(handleSaveAs(_:))),
             ("screenshot.recording.export_gif", #selector(handleExportGIF(_:)))
         ]
+        if !clipboardCopied {
+            copyRetry = (durationText, isGIF, gifWasTrimmed)
+            actions.insert(("screenshot.action.copy", #selector(handleRetryCopy(_:))), at: 0)
+        }
         actions += [
             ("screenshot.recording.reveal", #selector(handleRevealInFinder(_:))),
             ("screenshot.recording.open", #selector(handleOpenRecording(_:)))
@@ -422,8 +485,10 @@ final class ScreenRecordingHUDController {
         )
         toastPanel = panel
 
-        toastDismissTask = ScreenshotHUDChrome.makeDismissTask(after: .seconds(6)) { [weak self] in
-            self?.dismissToast(notifyFinished: true)
+        if clipboardCopied {
+            toastDismissTask = ScreenshotHUDChrome.makeDismissTask(after: .seconds(6)) { [weak self] in
+                self?.dismissToast(notifyFinished: true)
+            }
         }
     }
 
@@ -520,6 +585,7 @@ final class ScreenRecordingHUDController {
     }
 
     private func dismissToast(notifyFinished: Bool = false) {
+        copyRetry = nil
         toastDismissTask?.cancel()
         toastDismissTask = nil
         gifExportGeneration &+= 1
@@ -532,8 +598,9 @@ final class ScreenRecordingHUDController {
         }
     }
 
-    private func writeFileURLToPasteboard(_ url: URL) {
-        ScreenshotHUDChrome.writeFileURLToPasteboard(url)
+    @discardableResult
+    private func writeFileURLToPasteboard(_ url: URL) -> Bool {
+        ScreenshotHUDChrome.writeToPasteboard([url as NSURL])
     }
 
     private func refreshAudioButton() {
@@ -569,6 +636,15 @@ final class ScreenRecordingHUDController {
     }
     @objc private func handleDismissToast() { dismissToast(notifyFinished: true) }
 
+    @objc private func handleRetryCopy(_ sender: NSButton) {
+        guard let retry = copyRetry, let url = sender.cell?.representedObject as? URL,
+              writeFileURLToPasteboard(url) else { return }
+        showCompletionToast(
+            url: url, durationText: retry.durationText, anchorRect: toastAnchorRect,
+            isGIF: retry.isGIF, gifWasTrimmed: retry.gifWasTrimmed
+        )
+    }
+
     @objc private func handleExportGIF(_ sender: NSButton) {
         guard let url = sender.cell?.representedObject as? URL else { return }
         toastDismissTask?.cancel()
@@ -584,11 +660,19 @@ final class ScreenRecordingHUDController {
         }
         gifExportTask = Task { @MainActor [weak self] in
             do {
-                let gifURL = try await RecordingGIFExporter.exportGIF(from: url)
+                let export = try await RecordingGIFExporter.exportGIFResult(from: url)
+                let gifURL = export.url
                 guard let self, self.gifExportGeneration == generation, !Task.isCancelled else { return }
                 self.gifExportTask = nil
-                self.writeFileURLToPasteboard(gifURL)
-                self.showCompletionToast(url: gifURL, durationText: "", anchorRect: self.toastAnchorRect, isGIF: true)
+                let copied = self.writeFileURLToPasteboard(gifURL)
+                self.showCompletionToast(
+                    url: gifURL,
+                    durationText: "",
+                    anchorRect: self.toastAnchorRect,
+                    isGIF: true,
+                    clipboardCopied: copied,
+                    gifWasTrimmed: export.wasTrimmedToCap
+                )
             } catch {
                 guard let self, self.gifExportGeneration == generation, !Task.isCancelled else { return }
                 self.gifExportTask = nil

@@ -10,6 +10,8 @@ public enum ScrollingStitchStatus: Sendable, Equatable {
     case unchanged(consecutiveUnchanged: Int)
     case rejectedOverlap
     case heightLimitReached(totalWidth: Int, totalHeight: Int)
+    case memoryLimitReached(totalWidth: Int, totalHeight: Int)
+    case allocationFailed(totalWidth: Int, totalHeight: Int)
 }
 
 public struct ScrollingStitchConfiguration: Sendable, Equatable {
@@ -17,17 +19,20 @@ public struct ScrollingStitchConfiguration: Sendable, Equatable {
     public let maxFrames: Int
     public let rightScrollbarIgnorePixels: Int
     public let maxUnchangedBeforeBottom: Int
+    public let maxLiveBufferBytes: Int
 
     public init(
         maxTotalHeightPixels: Int = 24_000,
         maxFrames: Int = 60,
         rightScrollbarIgnorePixels: Int = 36,
-        maxUnchangedBeforeBottom: Int = 3
+        maxUnchangedBeforeBottom: Int = 3,
+        maxLiveBufferBytes: Int = 320 * 1_024 * 1_024
     ) {
         self.maxTotalHeightPixels = maxTotalHeightPixels
         self.maxFrames = maxFrames
         self.rightScrollbarIgnorePixels = rightScrollbarIgnorePixels
         self.maxUnchangedBeforeBottom = maxUnchangedBeforeBottom
+        self.maxLiveBufferBytes = maxLiveBufferBytes
     }
 }
 
@@ -43,6 +48,8 @@ public struct ScrollingScreenshotStitcher: Sendable {
     private var lastFrame: CGImage?
     private var tailStartY = 0
     private var previousSignature: FrameSignature?
+    public private(set) var hasReachedMemoryLimit = false
+    public private(set) var hasFailedAllocation = false
 
     public init(configuration: ScrollingStitchConfiguration = ScrollingStitchConfiguration()) {
         self.configuration = configuration
@@ -53,10 +60,23 @@ public struct ScrollingScreenshotStitcher: Sendable {
     }
 
     public var hasReachedHeightLimit: Bool {
-        lastFrame != nil && (totalPixelHeight >= configuration.maxTotalHeightPixels || frameCount >= configuration.maxFrames)
+        hasReachedMemoryLimit || hasFailedAllocation || (lastFrame != nil && (
+            totalPixelHeight >= configuration.maxTotalHeightPixels || frameCount >= configuration.maxFrames
+        ))
     }
 
     public mutating func append(_ frame: CGImage) -> ScrollingStitchStatus {
+        if hasReachedHeightLimit {
+            if hasReachedMemoryLimit { return .memoryLimitReached(totalWidth: totalPixelWidth, totalHeight: totalPixelHeight) }
+            if hasFailedAllocation { return .allocationFailed(totalWidth: totalPixelWidth, totalHeight: totalPixelHeight) }
+            return .heightLimitReached(totalWidth: totalPixelWidth, totalHeight: totalPixelHeight)
+        }
+        let budgetHeight = maximumTotalHeight(bytesPerRow: frame.bytesPerRow, frameHeight: frame.height)
+        if budgetHeight <= 0 {
+            hasReachedMemoryLimit = true
+            totalPixelWidth = lastFrame?.width ?? frame.width
+            return .memoryLimitReached(totalWidth: totalPixelWidth, totalHeight: totalPixelHeight)
+        }
         guard let signature = FrameSignature(image: frame, ignoredRightPixels: configuration.rightScrollbarIgnorePixels) else {
             return .rejectedOverlap
         }
@@ -65,7 +85,7 @@ public struct ScrollingScreenshotStitcher: Sendable {
             guard configuration.maxTotalHeightPixels > 0, configuration.maxFrames > 0 else {
                 return .heightLimitReached(totalWidth: 0, totalHeight: 0)
             }
-            let initialHeight = min(frame.height, configuration.maxTotalHeightPixels)
+            let initialHeight = min(frame.height, configuration.maxTotalHeightPixels, budgetHeight)
             let baseFrame: CGImage
             if initialHeight == frame.height {
                 baseFrame = frame
@@ -73,16 +93,22 @@ public struct ScrollingScreenshotStitcher: Sendable {
                 guard let cropped = Self.detachCroppedSlice(
                     frame, rect: CGRect(x: 0, y: 0, width: frame.width, height: initialHeight)
                 ) else {
-                    return .rejectedOverlap
+                    hasFailedAllocation = true
+                    totalPixelWidth = frame.width
+                    return .allocationFailed(totalWidth: frame.width, totalHeight: 0)
                 }
                 baseFrame = cropped
             }
 
             let seamY = Self.interiorSeamY(forHeight: baseFrame.height)
-            if seamY > 0, seamY < baseFrame.height,
-               let topSlice = Self.detachCroppedSlice(
-                baseFrame, rect: CGRect(x: 0, y: 0, width: baseFrame.width, height: seamY)
-               ) {
+            if seamY > 0, seamY < baseFrame.height {
+                guard let topSlice = Self.detachCroppedSlice(
+                    baseFrame, rect: CGRect(x: 0, y: 0, width: baseFrame.width, height: seamY)
+                ) else {
+                    hasFailedAllocation = true
+                    totalPixelWidth = frame.width
+                    return .allocationFailed(totalWidth: frame.width, totalHeight: 0)
+                }
                 committedSlices = [topSlice]
                 committedHeight = seamY
                 tailStartY = seamY
@@ -96,14 +122,15 @@ public struct ScrollingScreenshotStitcher: Sendable {
             totalPixelHeight = baseFrame.height
             frameCount = 1
             self.previousSignature = signature
+            hasReachedMemoryLimit = budgetHeight < configuration.maxTotalHeightPixels && initialHeight >= budgetHeight
+            if hasReachedMemoryLimit {
+                return .memoryLimitReached(totalWidth: baseFrame.width, totalHeight: baseFrame.height)
+            }
             return .initial(pixelWidth: baseFrame.width, pixelHeight: baseFrame.height)
         }
 
         guard frame.width == totalPixelWidth, signature.height == previousSignature.height else {
             return .rejectedOverlap
-        }
-        guard !hasReachedHeightLimit else {
-            return .heightLimitReached(totalWidth: totalPixelWidth, totalHeight: totalPixelHeight)
         }
 
         if meanDifference(
@@ -121,26 +148,36 @@ public struct ScrollingScreenshotStitcher: Sendable {
             return .rejectedOverlap
         }
 
-        let allowedHeight = max(configuration.maxTotalHeightPixels - totalPixelHeight, 0)
+        let allowedHeight = max(
+            min(configuration.maxTotalHeightPixels, budgetHeight) - totalPixelHeight,
+            0
+        )
         let actualDelta = min(delta, allowedHeight)
         guard actualDelta > 0 else {
-            return .heightLimitReached(totalWidth: totalPixelWidth, totalHeight: totalPixelHeight)
+            hasReachedMemoryLimit = budgetHeight <= totalPixelHeight
+            return hasReachedMemoryLimit
+                ? .memoryLimitReached(totalWidth: totalPixelWidth, totalHeight: totalPixelHeight)
+                : .heightLimitReached(totalWidth: totalPixelWidth, totalHeight: totalPixelHeight)
         }
 
         if actualDelta < delta {
             // Reached height cap mid-step: commit previous tail cleanly, then append only the remaining bottom rows.
-            if tailStartY < previousFrame.height,
-               let prevTail = Self.detachCroppedSlice(
-                   previousFrame,
-                   rect: CGRect(x: 0, y: tailStartY, width: previousFrame.width, height: previousFrame.height - tailStartY)
-               ) {
-                committedSlices.append(prevTail)
-                committedHeight += prevTail.height
-            }
             guard let finalStrip = Self.detachCroppedSlice(
                 frame, rect: CGRect(x: 0, y: frame.height - delta, width: frame.width, height: actualDelta)
             ) else {
-                return .rejectedOverlap
+                hasFailedAllocation = true
+                return .allocationFailed(totalWidth: totalPixelWidth, totalHeight: totalPixelHeight)
+            }
+            if tailStartY < previousFrame.height {
+                guard let prevTail = Self.detachCroppedSlice(
+                   previousFrame,
+                   rect: CGRect(x: 0, y: tailStartY, width: previousFrame.width, height: previousFrame.height - tailStartY)
+                ) else {
+                    hasFailedAllocation = true
+                    return .allocationFailed(totalWidth: totalPixelWidth, totalHeight: totalPixelHeight)
+                }
+                committedSlices.append(prevTail)
+                committedHeight += prevTail.height
             }
             committedSlices.append(finalStrip)
             committedHeight += finalStrip.height
@@ -150,6 +187,8 @@ public struct ScrollingScreenshotStitcher: Sendable {
             frameCount += 1
             self.previousSignature = signature
             consecutiveUnchangedCount = 0
+            hasReachedMemoryLimit = budgetHeight < configuration.maxTotalHeightPixels
+                && totalPixelHeight >= budgetHeight
             return .appended(
                 deltaPixels: actualDelta,
                 totalWidth: totalPixelWidth,
@@ -173,7 +212,8 @@ public struct ScrollingScreenshotStitcher: Sendable {
                   let cleanStrip = Self.detachCroppedSlice(
                       frame, rect: CGRect(x: 0, y: correspondingY, width: frame.width, height: stripHeight)
                   ) else {
-                return .rejectedOverlap
+                hasFailedAllocation = true
+                return .allocationFailed(totalWidth: totalPixelWidth, totalHeight: totalPixelHeight)
             }
             addedSlices.append(cleanStrip)
             addedHeight += cleanStrip.height
@@ -183,7 +223,8 @@ public struct ScrollingScreenshotStitcher: Sendable {
                 guard let bridgeSlice = Self.detachCroppedSlice(
                     previousFrame, rect: CGRect(x: 0, y: tailStartY, width: previousFrame.width, height: bridgeHeight)
                 ) else {
-                    return .rejectedOverlap
+                    hasFailedAllocation = true
+                    return .allocationFailed(totalWidth: totalPixelWidth, totalHeight: totalPixelHeight)
                 }
                 addedSlices.append(bridgeSlice)
                 addedHeight += bridgeSlice.height
@@ -194,7 +235,8 @@ public struct ScrollingScreenshotStitcher: Sendable {
                 guard let cleanStrip = Self.detachCroppedSlice(
                     frame, rect: CGRect(x: 0, y: currentStart, width: frame.width, height: stripHeight)
                 ) else {
-                    return .rejectedOverlap
+                    hasFailedAllocation = true
+                    return .allocationFailed(totalWidth: totalPixelWidth, totalHeight: totalPixelHeight)
                 }
                 addedSlices.append(cleanStrip)
                 addedHeight += cleanStrip.height
@@ -209,6 +251,8 @@ public struct ScrollingScreenshotStitcher: Sendable {
         frameCount += 1
         self.previousSignature = signature
         consecutiveUnchangedCount = 0
+        hasReachedMemoryLimit = budgetHeight < configuration.maxTotalHeightPixels
+            && totalPixelHeight >= budgetHeight
         return .appended(
             deltaPixels: actualDelta,
             totalWidth: totalPixelWidth,
@@ -223,9 +267,10 @@ public struct ScrollingScreenshotStitcher: Sendable {
         if tailStartY < lastFrame.height {
             if tailStartY == 0 {
                 allSlices.append(lastFrame)
-            } else if let tail = Self.detachCroppedSlice(
-                lastFrame, rect: CGRect(x: 0, y: tailStartY, width: lastFrame.width, height: lastFrame.height - tailStartY)
-            ) {
+            } else {
+                guard let tail = Self.detachCroppedSlice(
+                    lastFrame, rect: CGRect(x: 0, y: tailStartY, width: lastFrame.width, height: lastFrame.height - tailStartY)
+                ) else { return nil }
                 allSlices.append(tail)
             }
         }
@@ -233,6 +278,7 @@ public struct ScrollingScreenshotStitcher: Sendable {
         guard allSlices.count > 1 else { return firstSlice }
 
         let finalHeight = allSlices.reduce(0) { $0 + $1.height }
+        guard finalHeight <= maximumTotalHeight(bytesPerRow: lastFrame.bytesPerRow, frameHeight: lastFrame.height) else { return nil }
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         guard let context = CGContext(
             data: nil,
@@ -262,11 +308,20 @@ public struct ScrollingScreenshotStitcher: Sendable {
         lastFrame = nil
         tailStartY = 0
         previousSignature = nil
+        hasReachedMemoryLimit = false
+        hasFailedAllocation = false
+    }
+
+    package func maximumTotalHeight(bytesPerRow: Int, frameHeight: Int) -> Int {
+        guard bytesPerRow > 0, frameHeight > 0, configuration.maxLiveBufferBytes > 0 else { return 0 }
+        // Reserve the previous frame, detached strips (including the tail), and the final canvas.
+        let budgetRows = configuration.maxLiveBufferBytes / bytesPerRow
+        guard budgetRows > frameHeight else { return 0 }
+        return (budgetRows - frameHeight) / 2
     }
 
     private static func detachCroppedSlice(_ source: CGImage, rect: CGRect) -> CGImage? {
         guard let cropped = source.cropping(to: rect) else { return nil }
-        if rect.height >= CGFloat(source.height) * 0.85 { return cropped }
         let width = cropped.width
         let height = cropped.height
         let colorSpace = cropped.colorSpace ?? CGColorSpaceCreateDeviceRGB()
@@ -275,13 +330,13 @@ public struct ScrollingScreenshotStitcher: Sendable {
             width: width,
             height: height,
             bitsPerComponent: cropped.bitsPerComponent,
-            bytesPerRow: 0,
+            bytesPerRow: width * ((cropped.bitsPerPixel + 7) / 8),
             space: colorSpace,
             bitmapInfo: cropped.bitmapInfo.rawValue
-        ) else { return cropped }
+        ) else { return nil }
         context.interpolationQuality = .none
         context.draw(cropped, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return context.makeImage() ?? cropped
+        return context.makeImage()
     }
 
     private static func stickyTopInset(forHeight height: Int) -> Int {

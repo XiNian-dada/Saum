@@ -55,6 +55,25 @@ final class GIFExportPolicyTests: XCTestCase {
         XCTAssertTrue(frameLimited.wasTrimmedToCap)
     }
 
+    func testTrimmedPlanKeepsUniformSourceTimeAxis() throws {
+        let plan = try XCTUnwrap(GIFExportPolicy.plan(
+            durationSeconds: 60,
+            naturalSize: CGSize(width: 640, height: 480)
+        ))
+        XCTAssertTrue(plan.wasTrimmedToCap)
+        XCTAssertEqual(plan.frameTimestamps.first, 0)
+        XCTAssertEqual(try XCTUnwrap(plan.frameTimestamps.last), 239.0 / 12.0, accuracy: 0.000_001)
+        let retained = [plan.frameTimestamps[2], plan.frameTimestamps[6], plan.frameTimestamps[235]]
+        let first = plan.encodedDelay(from: 0, until: retained[1])
+        let middle = plan.encodedDelay(from: retained[1], until: retained[2])
+        let last = plan.encodedDelay(from: retained[2], until: nil)
+        XCTAssertEqual(first, 0.50, accuracy: 0.000_001)
+        XCTAssertEqual(middle, 19.08, accuracy: 0.000_001)
+        XCTAssertEqual(last, 0.42, accuracy: 0.000_001)
+        XCTAssertEqual(first + middle + last, 20, accuracy: 0.000_001)
+        XCTAssertEqual(plan.encodedDelay(from: 0, until: nil), 20, accuracy: 0.000_001)
+    }
+
     func testExtremeRatesCannotOverflowOrAllocateUnboundedTimestamps() throws {
         let plan = try XCTUnwrap(GIFExportPolicy.plan(
             durationSeconds: .greatestFiniteMagnitude,
