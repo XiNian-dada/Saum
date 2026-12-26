@@ -338,6 +338,51 @@ final class ClipboardPolishTests: XCTestCase {
         }
     }
 
+    func testLegacyRowsBackfillSummaryPayloadInBatches() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SaumClipboardSummaryBackfill-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let items = try (0..<70).map { index in
+            try XCTUnwrap(ClipboardItem.makeText("legacy-summary-\(index)"))
+        }
+        try withDatabase(directory) { database in
+            let schema = """
+                CREATE TABLE items (id TEXT PRIMARY KEY, content_hash TEXT NOT NULL UNIQUE, last_used_at REAL NOT NULL,
+                    pinned INTEGER NOT NULL, blob_filename TEXT, payload BLOB NOT NULL);
+                """
+            XCTAssertEqual(sqlite3_exec(database, schema, nil, nil, nil), SQLITE_OK)
+            for item in items {
+                let payload = try JSONEncoder().encode(item).map { String(format: "%02x", $0) }.joined()
+                let insert = "INSERT INTO items VALUES ('\(item.id.uuidString)', '\(item.contentHash)', \(item.lastUsedAt.timeIntervalSince1970), 0, NULL, X'\(payload)');"
+                XCTAssertEqual(sqlite3_exec(database, insert, nil, nil, nil), SQLITE_OK)
+            }
+        }
+
+        let store = ClipboardHistoryStore(directoryURL: directory)
+        try await store.openIfNeeded()
+        XCTAssertEqual(try storedSummaryCount(in: directory), 64)
+        let summaries = try await store.loadRecentSummaries(limit: 70)
+        XCTAssertEqual(Set(summaries.map(\.id)), Set(items.map(\.id)))
+        XCTAssertEqual(try storedSummaryCount(in: directory), 70)
+        await store.close()
+    }
+
+    private func storedSummaryCount(in directory: URL) throws -> Int64 {
+        var count: Int64 = 0
+        try withDatabase(directory) { database in
+            var statement: OpaquePointer?
+            XCTAssertEqual(
+                sqlite3_prepare_v2(database, "SELECT COUNT(*) FROM items WHERE summary_payload IS NOT NULL", -1, &statement, nil),
+                SQLITE_OK
+            )
+            defer { sqlite3_finalize(statement) }
+            XCTAssertEqual(sqlite3_step(statement), SQLITE_ROW)
+            count = sqlite3_column_int64(statement, 0)
+        }
+        return count
+    }
+
     private func withDatabase(_ directory: URL, perform: (OpaquePointer) throws -> Void) throws {
         var database: OpaquePointer?
         XCTAssertEqual(sqlite3_open(directory.appendingPathComponent("history.sqlite3").path, &database), SQLITE_OK)

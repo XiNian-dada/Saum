@@ -258,6 +258,10 @@ public enum ClipboardPrivacyPolicy {
     ) -> Bool {
         if pasteboardTypes.contains(internalMarkerType) { return true }
         if ignoreConcealed && !pasteboardTypes.isDisjoint(with: concealedPasteboardTypes) { return true }
+        return shouldIgnoreSource(sourceBundleID, excludedBundleIDs: excludedBundleIDs, ignoreConcealed: ignoreConcealed)
+    }
+
+    public static func shouldIgnoreSource(_ sourceBundleID: String?, excludedBundleIDs: Set<String>, ignoreConcealed: Bool) -> Bool {
         guard let bundle = sourceBundleID?.lowercased() else { return false }
         return excludedBundleIDs.contains { $0.lowercased() == bundle }
             || (ignoreConcealed && defaultSensitiveBundleIDs.contains { $0.lowercased() == bundle })

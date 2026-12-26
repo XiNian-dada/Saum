@@ -55,6 +55,7 @@ final class ClipboardMonitor {
         let token: UUID
         let item: ClipboardItem
         let imageData: Data?
+        let deadline: ContinuousClock.Instant
     }
 
     private var currentPrefs = UserPreferences()
@@ -72,6 +73,7 @@ final class ClipboardMonitor {
     private var historyClearTask: Task<Void, Never>?
     private var pendingUndo: PendingClipboardUndo?
     private var undoExpiryTask: Task<Void, Never>?
+    private var undoInFlight = false
     private var undoGeneration: UInt64 = 0
     private var ingestionBoundary = ClipboardIngestionBoundary()
     private var monitorGeneration: UInt64 = 0
@@ -161,54 +163,55 @@ final class ClipboardMonitor {
         sourceAppName: String? = "Saum",
         sourceBundleID: String? = Bundle.main.bundleIdentifier
     ) {
-        guard isMonitoring, recording.canRecord, text.utf8.count <= ClipboardCaptureLimits.maxTextBytes else { return }
+        guard isMonitoring, recording.canRecord, text.utf8.count <= ClipboardCaptureLimits.maxTextBytes,
+              !ClipboardPrivacyPolicy.shouldIgnoreSource(
+                  sourceBundleID, excludedBundleIDs: Set(currentPrefs.clipboardExcludedBundleIDs),
+                  ignoreConcealed: currentPrefs.clipboardIgnoreConcealed
+              ) else { return }
         enqueue(ClipboardCapture(
             payload: .text(text, rtf: nil, html: nil), appName: sourceAppName, bundleID: sourceBundleID, generation: ingestionBoundary.generation
         ))
     }
 
-    func copyItem(_ item: ClipboardItem, plainTextOnly: Bool = false) async -> Bool {
+    func prepareCopy(_ item: ClipboardItem, plainTextOnly: Bool = false) async -> ClipboardPreparedPayload? {
         let item = await fullItem(for: item)
-        let didWrite: Bool
-        if let text = item.textContent {
-            let representation = NSPasteboardItem()
-            guard representation.setString(text, forType: .string) else { return false }
-            let rich = item.richRepresentations(plainTextOnly: plainTextOnly)
-            if let rtf = rich.rtf, !representation.setData(rtf, forType: .rtf) { return false }
-            if let html = rich.html, !representation.setData(html, forType: .html) { return false }
-            didWrite = ScreenshotHUDChrome.writeToPasteboard([representation], on: pasteboard)
-        } else if !plainTextOnly, !item.filePaths.isEmpty {
-            let urls = item.filePaths.map { URL(fileURLWithPath: $0) as NSURL }
-            didWrite = ScreenshotHUDChrome.writeToPasteboard(urls, on: pasteboard)
-        } else if !plainTextOnly,
-                  let filename = item.imageBlobFilename,
-                  let data = await store.loadImageData(blobFilename: filename) {
+        guard !item.isPayloadDeferred else { return nil }
+        if let payload = ClipboardPreparedPayload.nonImage(for: item, plainTextOnly: plainTextOnly) { return payload }
+        if !plainTextOnly, let filename = item.imageBlobFilename,
+           let data = await store.loadImageData(blobFilename: filename) {
             let lower = filename.lowercased()
-            let pasteboardType: NSPasteboard.PasteboardType = (lower.hasSuffix(".jpg") || lower.hasSuffix(".jpeg"))
-                ? NSPasteboard.PasteboardType("public.jpeg")
-                : .png
-            didWrite = ScreenshotHUDChrome.writeDataToPasteboard(data, type: pasteboardType, on: pasteboard)
-        } else {
-            return false
+            let type = (lower.hasSuffix(".jpg") || lower.hasSuffix(".jpeg")) ? "public.jpeg" : NSPasteboard.PasteboardType.png.rawValue
+            return ClipboardPreparedPayload(
+                itemID: item.id, content: .image(data, type: type), includeInternalMarker: true
+            )
         }
-        guard didWrite else { return false }
-        if !plainTextOnly {
-            pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType(ClipboardPrivacyPolicy.internalMarkerType))
-        }
-        lastChangeCount = pasteboard.changeCount
-        let itemID = item.id
+        return nil
+    }
+
+    @discardableResult
+    func writePreparedCopy(_ payload: ClipboardPreparedPayload) -> Int? {
+        guard isMonitoring, payload.write(to: pasteboard) else { return nil }
+        let changeCount = pasteboard.changeCount
+        lastChangeCount = changeCount
+        let itemID = payload.itemID
         Task { [weak self] in
             guard let self else { return }
             try? await self.store.touchUsed(id: itemID, at: Date())
             await self.refreshFromStore()
         }
-        return true
+        return changeCount
     }
 
     func togglePin(id: UUID) {
         Task { [weak self] in
             guard let self else { return }
-            _ = try? await store.togglePin(id: id)
+            do {
+                _ = try await store.togglePin(id: id, maxUnpinnedCount: unpinnedRetentionLimit)
+            } catch {
+                recordWriteFailure(error)
+                if error is ClipboardCommittedMutationError { await refreshFromStore(preservingError: true) }
+                return
+            }
             await refreshFromStore()
         }
     }
@@ -242,29 +245,41 @@ final class ClipboardMonitor {
     }
 
     func undoLastDelete() async -> UUID? {
-        guard isMonitoring, storeOpened, let pending = pendingUndo else { return nil }
-        clearPendingUndo()
-        do {
-            let restored = try await store.upsert(
-                pending.item,
-                imageData: pending.imageData,
-                maxUnpinnedCount: unpinnedRetentionLimit,
-                maxImageDiskBytes: ClipboardCaptureLimits.maxTotalImageDiskBytes
-            )
-            await refreshFromStore()
-            return restored.id
-        } catch {
-            return nil
+        guard isMonitoring, storeOpened, !undoInFlight, let pending = pendingUndo,
+              ContinuousClock.now < pending.deadline else { return nil }
+        undoInFlight = true
+        canUndoDelete = false
+        defer {
+            undoInFlight = false
+            canUndoDelete = pendingUndo != nil
         }
+        let restoredID: UUID
+        var cleanupPending = false
+        do {
+            restoredID = try await store.restoreDeletedItem(
+                pending.item, imageData: pending.imageData, maxUnpinnedCount: unpinnedRetentionLimit, before: pending.deadline
+            ).id
+        } catch is CancellationError {
+            return nil
+        } catch {
+            recordWriteFailure(error)
+            guard let committedID = (error as? ClipboardCommittedMutationError)?.restoredItemID else { return nil }
+            restoredID = committedID
+            cleanupPending = true
+        }
+        if pendingUndo?.token == pending.token { clearPendingUndo() }
+        await refreshFromStore(preservingError: cleanupPending)
+        return restoredID
     }
 
     private func storePendingUndo(item: ClipboardItem, imageData: Data?) {
         undoExpiryTask?.cancel()
         let token = UUID()
-        pendingUndo = PendingClipboardUndo(token: token, item: item, imageData: imageData)
-        canUndoDelete = true
+        let deadline = ContinuousClock.now.advanced(by: .seconds(6))
+        pendingUndo = PendingClipboardUndo(token: token, item: item, imageData: imageData, deadline: deadline)
+        canUndoDelete = !undoInFlight
         undoExpiryTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(6))
+            try? await Task.sleep(until: deadline, clock: .continuous)
             guard !Task.isCancelled, let self, self.pendingUndo?.token == token else { return }
             self.clearPendingUndo()
         }
@@ -309,23 +324,25 @@ final class ClipboardMonitor {
         }
     }
 
-    func refreshFromStore() async {
+    func refreshFromStore(preservingError: Bool = false) async {
         guard storeOpened else { return }
-        let loaded = await operationCoordinator.load(limit: unpinnedRetentionLimit)
+        let loaded = await operationCoordinator.load(
+            limit: unpinnedRetentionLimit, preservingErrorOnSuccess: preservingError
+        )
         applyOperationState()
         if loaded { historyRevision &+= 1 }
     }
 
+    private enum SearchError: Error { case storeUnavailable }
+
     func searchSummaries(query: String, category: ClipboardFilterCategory) async throws -> [ClipboardItem] {
-        guard storeOpened else {
-            return ClipboardSearchEngine.filter(items, query: query, category: category)
-        }
+        guard storeOpened else { throw SearchError.storeUnavailable }
         return try await store.searchSummaries(query: query, category: category)
     }
 
     func retryStoreOperation() {
         if storeOpened {
-            if storeError == .clearAllFailed || storeError == .clearUnpinnedFailed {
+            if operationCoordinator.retryRequiresClearBoundary {
                 scheduleHistoryClear(.retry)
                 return
             }
@@ -354,6 +371,15 @@ final class ClipboardMonitor {
         storeError = state.storeError
         hasVerifiedStoreContents = state.hasVerifiedStoreContents
         if hasVerifiedStoreContents || storeError != nil { isLoadingHistory = false }
+    }
+
+    private func recordWriteFailure(_ error: any Error) {
+        if error is ClipboardCommittedMutationError {
+            operationCoordinator.recordPendingBlobCleanup()
+        } else {
+            operationCoordinator.recordWriteFailure()
+        }
+        applyOperationState()
     }
 
     private func applyMutationResult(_ result: ClipboardHistoryOperationResult) {
@@ -564,7 +590,9 @@ final class ClipboardMonitor {
             guard !Task.isCancelled, isMonitoring, ingestionBoundary.accepts(generation) else { return }
             await refreshFromStore()
         } catch {
-            // A failed write must not block subsequent copies.
+            guard !Task.isCancelled, isMonitoring, ingestionBoundary.accepts(generation) else { return }
+            recordWriteFailure(error)
+            if error is ClipboardCommittedMutationError { await refreshFromStore(preservingError: true) }
         }
     }
 

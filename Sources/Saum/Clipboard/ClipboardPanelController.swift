@@ -6,6 +6,52 @@ import SaumCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct ClipboardPreparedPayload: Sendable {
+    enum Content: Sendable {
+        case text(String, rtf: Data?, html: Data?)
+        case files([URL])
+        case image(Data, type: String)
+    }
+
+    let itemID: UUID
+    let content: Content
+    let includeInternalMarker: Bool
+
+    static func nonImage(for item: ClipboardItem, plainTextOnly: Bool) -> Self? {
+        if let text = item.textContent {
+            let rich = item.richRepresentations(plainTextOnly: plainTextOnly)
+            return Self(itemID: item.id, content: .text(text, rtf: rich.rtf, html: rich.html), includeInternalMarker: !plainTextOnly)
+        }
+        guard !plainTextOnly, !item.filePaths.isEmpty else { return nil }
+        let paths = item.filePaths.map { URL(fileURLWithPath: $0) }
+        return Self(itemID: item.id, content: .files(paths), includeInternalMarker: true)
+    }
+
+    @MainActor
+    func write(to pasteboard: NSPasteboard) -> Bool {
+        let didWrite: Bool
+        switch content {
+        case let .text(text, rtf, html):
+            let representation = NSPasteboardItem()
+            guard representation.setString(text, forType: .string) else { return false }
+            if let rtf, !representation.setData(rtf, forType: .rtf) { return false }
+            if let html, !representation.setData(html, forType: .html) { return false }
+            didWrite = ScreenshotHUDChrome.writeToPasteboard([representation], on: pasteboard)
+        case let .files(paths):
+            didWrite = ScreenshotHUDChrome.writeToPasteboard(paths.map { $0 as NSURL }, on: pasteboard)
+        case let .image(data, type):
+            didWrite = ScreenshotHUDChrome.writeDataToPasteboard(
+                data, type: NSPasteboard.PasteboardType(type), on: pasteboard
+            )
+        }
+        guard didWrite else { return false }
+        if includeInternalMarker {
+            pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType(ClipboardPrivacyPolicy.internalMarkerType))
+        }
+        return true
+    }
+}
+
 /// Owns the nonactivating panel and restores the captured front app before optional paste-key synthesis.
 /// Troubleshooting: paste is suppressed if copy fails, focus does not return, permissions are absent, or a new presentation starts.
 @MainActor
@@ -122,7 +168,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        guard panel?.attachedSheet == nil else { return }
+        guard let panel, notification.object as? NSWindow === panel, panel.isVisible, panel.attachedSheet == nil else { return }
         close()
     }
 
@@ -140,33 +186,38 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
                     self.activeSelectionToken = nil
                 }
             }
-            let copied = await monitor.copyItem(item, plainTextOnly: plainTextOnly)
-            guard generation == self.presentationGeneration else { return }
+            guard let payload = await monitor.prepareCopy(item, plainTextOnly: plainTextOnly),
+                  !Task.isCancelled, generation == presentationGeneration, activeSelectionToken == token,
+                  isVisible, let pasteboardChangeCount = monitor.writePreparedCopy(payload) else { return }
             close()
-            let postCloseGeneration = self.presentationGeneration
-            guard copied,
-                  !copyOnly,
-                  appState.prefs.clipboardAutoPaste,
-                  Self.canSynthesizePaste,
-                  let targetApp else {
-                return
-            }
+            guard !copyOnly, let targetApp else { return }
+            await paste(in: targetApp, changeCount: pasteboardChangeCount, generation: presentationGeneration)
+        }
+    }
+
+    private func paste(in targetApp: NSRunningApplication, changeCount: Int, generation: UInt64) async {
+        func canContinue() -> Bool {
+            !Task.isCancelled && generation == presentationGeneration && !isVisible && appState.prefs.clipboardAutoPaste
+                && Self.canSynthesizePaste && NSPasteboard.general.changeCount == changeCount && !targetApp.isTerminated
+        }
+        guard canContinue() else { return }
+        do {
             if !targetApp.isActive {
                 targetApp.activate()
-                for _ in 0..<12 {
-                    if targetApp.isActive { break }
-                    try? await Task.sleep(for: .milliseconds(15))
+                for _ in 0..<12 where !targetApp.isActive {
+                    try await Task.sleep(for: .milliseconds(15))
+                    guard canContinue() else { return }
                 }
             }
-            // orderOut restores the prior key window. Let the physical Return key release before ⌘V.
-            try? await Task.sleep(for: .milliseconds(90))
-            guard postCloseGeneration == self.presentationGeneration,
-                  !targetApp.isTerminated,
-                  targetApp.isActive else {
-                return
-            }
-            await Self.postPasteKeystroke()
+            guard targetApp.isActive else { return }
+            // Let the prior key window and the physical Return key settle after orderOut.
+            try await Task.sleep(for: .milliseconds(90))
+        } catch {
+            return
         }
+        guard canContinue(), targetApp.isActive,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == targetApp.processIdentifier else { return }
+        await Self.postPasteKeystroke()
     }
 
     static var canSynthesizePaste: Bool {

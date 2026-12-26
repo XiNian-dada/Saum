@@ -63,6 +63,19 @@ final class ClipboardCoreTests: XCTestCase {
                                                          excludedBundleIDs: [], ignoreConcealed: false))
     }
 
+    func testExplicitCopySourcesUseTheSameAppExclusionsAsPolling() {
+        let source = "COM.LEEINX.SAUM"
+        let excluded: Set<String> = ["com.leeinx.saum"]
+        XCTAssertTrue(ClipboardPrivacyPolicy.shouldIgnoreSource(source, excludedBundleIDs: excluded, ignoreConcealed: false))
+        XCTAssertTrue(ClipboardPrivacyPolicy.shouldIgnore(
+            pasteboardTypes: [], sourceBundleID: source, excludedBundleIDs: excluded, ignoreConcealed: false
+        ))
+        XCTAssertFalse(ClipboardPrivacyPolicy.shouldIgnoreSource(source, excludedBundleIDs: [], ignoreConcealed: true))
+        XCTAssertTrue(ClipboardPrivacyPolicy.shouldIgnore(
+            pasteboardTypes: ["org.nspasteboard.TransientType"], sourceBundleID: source, excludedBundleIDs: [], ignoreConcealed: true
+        ))
+    }
+
     func testSearchCategoriesMultipleWordsAndFuzzyScores() throws {
         var pinned = try XCTUnwrap(ClipboardItem.makeText("older", now: Date(timeIntervalSince1970: 1)))
         pinned.isPinned = true
@@ -201,6 +214,86 @@ final class ClipboardCoreTests: XCTestCase {
         try await store.upsert(pinned, maxUnpinnedCount: 0, maxImageDiskBytes: 0)
         let preserved = try await store.loadRecent()
         XCTAssertEqual(preserved.count, 2)
+        await store.close()
+    }
+
+    func testUnpinPrunesImmediatelyAtCurrentUnpinnedLimit() async throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardHistoryStore(directoryURL: directory)
+        let old = try XCTUnwrap(ClipboardItem.makeText("old", now: Date(timeIntervalSince1970: 1)))
+        let middle = try XCTUnwrap(ClipboardItem.makeText("middle", now: Date(timeIntervalSince1970: 2)))
+        let newest = try XCTUnwrap(ClipboardItem.makeText("newest", now: Date(timeIntervalSince1970: 3)))
+        try await store.upsert(old, maxUnpinnedCount: 10)
+        try await store.upsert(middle, maxUnpinnedCount: 10)
+        try await store.upsert(newest, maxUnpinnedCount: 10)
+        let pinned = try await store.togglePin(id: old.id)
+        XCTAssertTrue(pinned)
+        let unpinned = try await store.togglePin(id: old.id, maxUnpinnedCount: 1)
+        XCTAssertFalse(unpinned)
+
+        let remaining = try await store.loadRecent()
+        XCTAssertEqual(remaining.map(\.id), [newest.id])
+        await store.close()
+    }
+
+    func testRestoreDeletedItemPreservesPinAndMakesRoomBeforeReportingSuccess() async throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardHistoryStore(directoryURL: directory)
+        let snapshot = try XCTUnwrap(ClipboardItem.makeText("snapshot", now: Date(timeIntervalSince1970: 1)))
+        let current = try XCTUnwrap(ClipboardItem.makeText("current", now: Date(timeIntervalSince1970: 2)))
+        try await store.upsert(snapshot, maxUnpinnedCount: 10)
+        try await store.delete(id: snapshot.id)
+        try await store.upsert(current, maxUnpinnedCount: 1)
+
+        let restored = try await store.restoreDeletedItem(snapshot, imageData: nil, maxUnpinnedCount: 1)
+        XCTAssertEqual(restored.id, snapshot.id)
+        XCTAssertFalse(restored.isPinned)
+        let restoredLookup = try await store.loadFullItem(id: snapshot.id)
+        XCTAssertNotNil(restoredLookup)
+        let evictedLookup = try await store.loadFullItem(id: current.id)
+        XCTAssertNil(evictedLookup)
+
+        var pinnedSnapshot = try XCTUnwrap(ClipboardItem.makeText("pinned snapshot"))
+        pinnedSnapshot.isPinned = true
+        try await store.delete(id: snapshot.id)
+        try await store.upsert(pinnedSnapshot)
+        try await store.delete(id: pinnedSnapshot.id)
+        let newCopy = try XCTUnwrap(ClipboardItem.makeText("pinned snapshot"))
+        try await store.upsert(newCopy)
+        let pinnedRestore = try await store.restoreDeletedItem(pinnedSnapshot, imageData: nil, maxUnpinnedCount: 0)
+        XCTAssertEqual(pinnedRestore.id, newCopy.id)
+        let pinnedLookup = try await store.loadFullItem(id: pinnedRestore.id)
+        XCTAssertTrue(pinnedLookup?.isPinned == true)
+        await store.close()
+    }
+
+    func testRestoreDeletedImageRollsBackCapacityEvictionOnFailure() async throws {
+        let directory = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardHistoryStore(directoryURL: directory)
+        let data = Data([1, 2, 3])
+        let snapshot = try XCTUnwrap(ClipboardItem.makeImage(pngOrCompressedData: data, width: 1, height: 1))
+        try await store.upsert(snapshot, imageData: data)
+        try await store.delete(id: snapshot.id)
+        let laterCopy = try XCTUnwrap(ClipboardItem.makeText("occupies the only slot"))
+        try await store.upsert(laterCopy, maxUnpinnedCount: 1)
+
+        do {
+            _ = try await store.restoreDeletedItem(snapshot, imageData: data, maxUnpinnedCount: 1, maxImageDiskBytes: 0)
+            XCTFail("Restoring an unpinned image beyond the disk limit must fail")
+        } catch {
+            let remaining = try await store.loadRecent()
+            XCTAssertEqual(remaining.map(\.id), [laterCopy.id])
+            let filename = try XCTUnwrap(snapshot.imageBlobFilename)
+            let orphan = await store.loadImageData(blobFilename: filename)
+            XCTAssertNil(orphan)
+        }
+        let restored = try await store.restoreDeletedItem(snapshot, imageData: data, maxUnpinnedCount: 1, maxImageDiskBytes: data.count)
+        XCTAssertEqual(restored.id, snapshot.id)
+        let remaining = try await store.loadRecent()
+        XCTAssertEqual(remaining.map(\.id), [snapshot.id])
         await store.close()
     }
 

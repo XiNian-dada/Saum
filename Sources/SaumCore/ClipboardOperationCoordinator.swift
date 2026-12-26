@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 
 public struct ClipboardIngestionBoundary: Sendable {
     public private(set) var generation: UInt64 = 0
@@ -28,11 +29,26 @@ public protocol ClipboardHistoryStoring: Sendable {
     func clearAll() async throws
 }
 
+/// A mutation committed its SQLite transaction, but the follow-up blob sweep failed.
+/// Retrying this error must never execute the original DELETE again.
+public struct ClipboardCommittedMutationError: Error, Equatable, Sendable {
+    public let restoredItemID: UUID?
+
+    public init(restoredItemID: UUID? = nil) { self.restoredItemID = restoredItemID }
+}
+
+/// Stores that keep image blobs separately can expose a safe, idempotent cleanup retry.
+public protocol ClipboardBlobCleanupRetrying: Sendable {
+    func retryPendingBlobCleanup() async throws
+}
+
 public enum ClipboardStoreFailure: String, CaseIterable, Equatable, Sendable {
     case loadFailed
     case deleteFailed
     case clearUnpinnedFailed
     case clearAllFailed
+    case writeFailed
+    case blobCleanupFailed
 
     public var localizationKey: String {
         "clipboard.store_error.\(rawValue.snakeCase)"
@@ -93,9 +109,9 @@ public struct ClipboardHistoryOperationState: Equatable, Sendable {
         }
     }
 
-    mutating func mutationFailed(_ failure: ClipboardStoreFailure) {
+    mutating func mutationFailed(_ failure: ClipboardStoreFailure, preservingVerifiedContents: Bool = false) {
         storeError = failure
-        hasVerifiedStoreContents = false
+        if !preservingVerifiedContents { hasVerifiedStoreContents = false }
     }
 
     mutating func deleteSucceeded(id: UUID) {
@@ -122,10 +138,12 @@ public struct ClipboardHistoryOperationState: Equatable, Sendable {
 public struct ClipboardHistoryOperationResult: Equatable, Sendable {
     public let mutationSucceeded: Bool
     public let loadSucceeded: Bool
+    public let blobCleanupPending: Bool
 
-    public init(mutationSucceeded: Bool, loadSucceeded: Bool) {
+    public init(mutationSucceeded: Bool, loadSucceeded: Bool, blobCleanupPending: Bool = false) {
         self.mutationSucceeded = mutationSucceeded
         self.loadSucceeded = loadSucceeded
+        self.blobCleanupPending = blobCleanupPending
     }
 }
 
@@ -137,12 +155,14 @@ public final class ClipboardOperationCoordinator {
         case delete(UUID)
         case clearUnpinned
         case clearAll
+        case cleanupPending
 
         var failure: ClipboardStoreFailure {
             switch self {
             case .delete: .deleteFailed
             case .clearUnpinned: .clearUnpinnedFailed
             case .clearAll: .clearAllFailed
+            case .cleanupPending: .blobCleanupFailed
             }
         }
     }
@@ -205,8 +225,24 @@ public final class ClipboardOperationCoordinator {
         }
     }
 
-    public func recordLoadFailure() {
-        state.loadFailed()
+    public func recordLoadFailure(preservingVerifiedContents: Bool = false) {
+        state.loadFailed(preservingVerifiedContents: preservingVerifiedContents)
+    }
+
+    public func recordWriteFailure() {
+        guard lastFailedMutation == nil else { return }
+        loadGeneration &+= 1
+        state.mutationFailed(.writeFailed, preservingVerifiedContents: true)
+    }
+
+    public func recordPendingBlobCleanup() {
+        guard lastFailedMutation == nil else { return }
+        lastFailedMutation = .cleanupPending
+        state.mutationFailed(.blobCleanupFailed, preservingVerifiedContents: true)
+    }
+
+    public var retryRequiresClearBoundary: Bool {
+        lastFailedMutation == .clearAll || lastFailedMutation == .clearUnpinned
     }
 
     @discardableResult
@@ -233,6 +269,8 @@ public final class ClipboardOperationCoordinator {
             return await clearUnpinned(limit: limit)
         case .clearAll:
             return await clearAll(limit: limit)
+        case .cleanupPending:
+            return await retryPendingCleanup(limit: limit)
         case nil:
             return ClipboardHistoryOperationResult(
                 mutationSucceeded: true,
@@ -263,20 +301,52 @@ public final class ClipboardOperationCoordinator {
             switch mutation {
             case .delete(let id):
                 try await store.delete(id: id)
-                state.deleteSucceeded(id: id)
             case .clearUnpinned:
                 try await store.clearUnpinned()
-                state.clearUnpinnedSucceeded()
             case .clearAll:
                 try await store.clearAll()
-                state.clearAllSucceeded()
+            case .cleanupPending:
+                return await retryPendingCleanup(limit: limit)
             }
+            applyCommittedMutation(mutation)
             lastFailedMutation = nil
             let loadSucceeded = await load(limit: limit, preservingVerifiedContentsOnFailure: true)
             return ClipboardHistoryOperationResult(mutationSucceeded: true, loadSucceeded: loadSucceeded)
         } catch {
+            if error is ClipboardCommittedMutationError {
+                applyCommittedMutation(mutation)
+                lastFailedMutation = .cleanupPending
+                state.mutationFailed(.blobCleanupFailed, preservingVerifiedContents: true)
+                let loadSucceeded = await load(limit: limit, preservingVerifiedContentsOnFailure: true)
+                return ClipboardHistoryOperationResult(mutationSucceeded: true, loadSucceeded: loadSucceeded, blobCleanupPending: true)
+            }
             lastFailedMutation = mutation
             return await mutationFailed(mutation.failure, limit: limit)
+        }
+    }
+
+    private func applyCommittedMutation(_ mutation: FailedMutation) {
+        switch mutation {
+        case .delete(let id): state.deleteSucceeded(id: id)
+        case .clearUnpinned: state.clearUnpinnedSucceeded()
+        case .clearAll: state.clearAllSucceeded()
+        case .cleanupPending: break
+        }
+    }
+
+    private func retryPendingCleanup(limit: Int) async -> ClipboardHistoryOperationResult {
+        do {
+            guard let retryingStore = store as? any ClipboardBlobCleanupRetrying else { throw ClipboardCommittedMutationError() }
+            try await retryingStore.retryPendingBlobCleanup()
+            lastFailedMutation = nil
+            state.dismissStoreError()
+            let loadSucceeded = await load(limit: limit)
+            return ClipboardHistoryOperationResult(mutationSucceeded: true, loadSucceeded: loadSucceeded)
+        } catch {
+            lastFailedMutation = .cleanupPending
+            state.mutationFailed(.blobCleanupFailed, preservingVerifiedContents: true)
+            let loadSucceeded = await load(limit: limit, preservingVerifiedContentsOnFailure: true)
+            return ClipboardHistoryOperationResult(mutationSucceeded: true, loadSucceeded: loadSucceeded, blobCleanupPending: true)
         }
     }
 }
@@ -291,5 +361,149 @@ private extension String {
                 result.append(character)
             }
         }
+    }
+}
+
+// Full-payload search and index repair share the history store actor.
+extension ClipboardHistoryStore {
+    private struct SearchHit {
+        let id: UUID
+        let isPinned: Bool
+        let score: Int
+        let lastUsedAt: Double
+    }
+
+    public func searchSummaries(query: String, category: ClipboardFilterCategory) throws -> [ClipboardItem] {
+        try Task.checkCancellation()
+        try openIfNeeded()
+        try backfillSummaryPayloadBatch()
+        let words = ClipboardSearchEngine.searchWords(from: query)
+        let columns = words.isEmpty ? "item_id, pinned, last_used_at" : "item_id, pinned, last_used_at, search_text"
+        let (whereClause, values): (String, [SQLValue]) = switch category {
+        case .all: ("", [])
+        case .pinned: (" WHERE pinned = 1", [])
+        case .text, .image, .link, .color, .file: (" WHERE kind = ?", [.text(category.rawValue)])
+        }
+
+        var hits: [SearchHit] = []
+        try withStatement("SELECT \(columns) FROM item_search\(whereClause)", values: values) { statement in
+            var scanned = 0
+            while true {
+                if scanned & 31 == 0 { try Task.checkCancellation() }
+                switch sqlite3_step(statement) {
+                case SQLITE_ROW:
+                    scanned += 1
+                    guard let id = UUID(uuidString: try stringColumn(0, from: statement)) else { continue }
+                    let score: Int
+                    if words.isEmpty {
+                        score = 0
+                    } else {
+                        let searchText = try utf8StringColumn(3, from: statement)
+                        guard let matched = ClipboardSearchEngine.matchScore(words: words, in: searchText) else { continue }
+                        score = matched
+                    }
+                    hits.append(SearchHit(
+                        id: id,
+                        isPinned: sqlite3_column_int(statement, 1) != 0,
+                        score: score,
+                        lastUsedAt: sqlite3_column_double(statement, 2)
+                    ))
+                case SQLITE_DONE:
+                    return
+                default:
+                    throw failure()
+                }
+            }
+        }
+
+        try Task.checkCancellation()
+        hits.sort { left, right in
+            if left.isPinned != right.isPinned { return left.isPinned }
+            if left.score != right.score { return left.score > right.score }
+            if left.lastUsedAt != right.lastUsedAt { return left.lastUsedAt > right.lastUsedAt }
+            return ClipboardSearchEngine.uuidPrecedes(left.id, right.id)
+        }
+        return try fetchSummaries(orderedIDs: hits.map(\.id))
+    }
+
+    func synchronizeSearchIndexIfNeeded() throws {
+        let hasOrphans = try withStatement(
+            "SELECT 1 FROM item_search s WHERE NOT EXISTS (SELECT 1 FROM items i WHERE i.id = s.item_id) LIMIT 1"
+        ) { sqlite3_step($0) == SQLITE_ROW }
+        let hasMissing = try withStatement(
+            "SELECT 1 FROM items i WHERE NOT EXISTS (SELECT 1 FROM item_search s WHERE s.item_id = i.id) LIMIT 1"
+        ) { sqlite3_step($0) == SQLITE_ROW }
+        guard hasOrphans || hasMissing else { return }
+
+        try execute("BEGIN IMMEDIATE")
+        do {
+            if hasOrphans {
+                try execute("DELETE FROM item_search WHERE NOT EXISTS (SELECT 1 FROM items i WHERE i.id = item_search.item_id)")
+            }
+            if hasMissing {
+                let selectSQL = "SELECT id, last_used_at, pinned, payload FROM items i WHERE NOT EXISTS (SELECT 1 FROM item_search s WHERE s.item_id = i.id)"
+                try withStatement(selectSQL) { selectStatement in
+                    try withStatement(Self.upsertSearchSQL) { insertStatement in
+                        while true {
+                            switch sqlite3_step(selectStatement) {
+                            case SQLITE_ROW:
+                                let itemID = try stringColumn(0, from: selectStatement)
+                                let lastUsedAt = sqlite3_column_double(selectStatement, 1)
+                                let pinned = sqlite3_column_int64(selectStatement, 2)
+                                guard let payload = dataColumn(3, from: selectStatement) else { throw failure() }
+                                let decoded = try decoder.decode(ClipboardItem.self, from: payload)
+                                try bind([
+                                    .text(itemID), .text(decoded.kind.rawValue),
+                                    .int(pinned), .double(lastUsedAt), .text(decoded.normalizedSearchText)
+                                ], to: insertStatement)
+                                guard sqlite3_step(insertStatement) == SQLITE_DONE else { throw failure() }
+                                sqlite3_reset(insertStatement)
+                                sqlite3_clear_bindings(insertStatement)
+                            case SQLITE_DONE:
+                                return
+                            default:
+                                throw failure()
+                            }
+                        }
+                    }
+                }
+            }
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    private func fetchSummaries(orderedIDs: [UUID]) throws -> [ClipboardItem] {
+        guard !orderedIDs.isEmpty else { return [] }
+        let batchSize = 250
+        var byID: [UUID: ClipboardItem] = [:]
+        byID.reserveCapacity(orderedIDs.count)
+        var start = 0
+        while start < orderedIDs.count {
+            try Task.checkCancellation()
+            let end = min(start + batchSize, orderedIDs.count)
+            let slice = orderedIDs[start..<end]
+            let placeholders = Array(repeating: "?", count: slice.count).joined(separator: ", ")
+            let fetched = try rows(
+                "\(Self.summarySelectPrefix) WHERE id IN (\(placeholders))",
+                values: slice.map { .text($0.uuidString) },
+                summariesOnly: true
+            )
+            for item in fetched { byID[item.id] = item }
+            start = end
+        }
+        return orderedIDs.compactMap { byID[$0] }
+    }
+
+    private func utf8StringColumn(_ index: Int32, from statement: OpaquePointer) throws -> String {
+        let count = Int(sqlite3_column_bytes(statement, index))
+        guard count > 0 else {
+            guard sqlite3_column_type(statement, index) != SQLITE_NULL else { throw failure() }
+            return ""
+        }
+        guard let pointer = sqlite3_column_text(statement, index) else { throw failure() }
+        return String(decoding: UnsafeBufferPointer(start: pointer, count: count), as: UTF8.self)
     }
 }

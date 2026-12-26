@@ -204,6 +204,81 @@ final class ClipboardErrorHandlingTests: XCTestCase {
         XCTAssertEqual(coordinator.state.items, [freshCopy])
     }
 
+    func testCommittedDeleteRetriesOnlyBlobCleanup() async throws {
+        let items = try makeItems()
+        let store = CommittedCleanupStore(items: items)
+        let coordinator = ClipboardOperationCoordinator(store: store)
+        await loadInitial(items, into: coordinator)
+
+        let firstResult = await coordinator.delete(id: items[1].id)
+        XCTAssertTrue(firstResult.mutationSucceeded)
+        XCTAssertTrue(firstResult.blobCleanupPending)
+        XCTAssertEqual(coordinator.state.storeError, .blobCleanupFailed)
+        let deleteCallsAfterCommit = await store.deleteCalls
+        XCTAssertEqual(deleteCallsAfterCommit, 1)
+
+        let laterCopy = try XCTUnwrap(ClipboardItem.makeText("later-copy"))
+        await store.insert(laterCopy)
+        let retry = await coordinator.retryFailedOperation()
+        XCTAssertTrue(retry.mutationSucceeded)
+        let deleteCallsAfterRetry = await store.deleteCalls
+        let cleanupRetries = await store.cleanupRetries
+        XCTAssertEqual(deleteCallsAfterRetry, 1)
+        XCTAssertEqual(cleanupRetries, 1)
+        XCTAssertTrue(coordinator.state.items.contains { $0.id == laterCopy.id })
+        XCTAssertFalse(coordinator.state.items.contains { $0.id == items[1].id })
+    }
+
+    func testSQLiteDeletionRetriesOnlyBlobCleanupAfterDirectoryEnumerationFails() async throws {
+        enum Operation: CaseIterable { case delete, clearUnpinned, clearAll }
+        let manager = FileManager.default
+        for operation in Operation.allCases {
+            let directory = manager.temporaryDirectory.appendingPathComponent("SaumClipboardCleanup-\(UUID().uuidString)")
+            defer { try? manager.removeItem(at: directory) }
+            let store = ClipboardHistoryStore(directoryURL: directory)
+            let coordinator = ClipboardOperationCoordinator(store: store)
+            let data = Data([1, 2, 3])
+            let image = try XCTUnwrap(ClipboardItem.makeImage(pngOrCompressedData: data, width: 1, height: 1))
+            let filename = try XCTUnwrap(image.imageBlobFilename)
+            try await store.upsert(image, imageData: data)
+            let blobs = directory.appendingPathComponent("blobs", isDirectory: false)
+            let savedBlobs = directory.appendingPathComponent("saved-blobs")
+            try manager.moveItem(at: blobs, to: savedBlobs)
+            try Data([0]).write(to: blobs)
+
+            let result = switch operation {
+            case .delete: await coordinator.delete(id: image.id)
+            case .clearUnpinned: await coordinator.clearUnpinned()
+            case .clearAll: await coordinator.clearAll()
+            }
+            XCTAssertTrue(result.mutationSucceeded)
+            XCTAssertTrue(result.blobCleanupPending)
+            XCTAssertEqual(coordinator.state.storeError, .blobCleanupFailed)
+            XCTAssertTrue(coordinator.state.items.isEmpty)
+            let retryWhileBlocked = await coordinator.retryFailedOperation()
+            XCTAssertTrue(retryWhileBlocked.blobCleanupPending)
+
+            try manager.removeItem(at: blobs)
+            try manager.moveItem(at: savedBlobs, to: blobs)
+            // Prime disk measurement without sweeping so the next text capture leaves cleanup to the retry.
+            let measured = await store.diskUsageBytes()
+            XCTAssertEqual(measured, Int64(data.count))
+            let laterCopy = try XCTUnwrap(ClipboardItem.makeText("copied after SQL committed"))
+            try await store.upsert(laterCopy)
+            let orphan = blobs.appendingPathComponent(filename)
+            XCTAssertTrue(manager.fileExists(atPath: orphan.path))
+
+            let retry = await coordinator.retryFailedOperation()
+            XCTAssertTrue(retry.mutationSucceeded)
+            XCTAssertTrue(retry.loadSucceeded)
+            XCTAssertFalse(retry.blobCleanupPending)
+            XCTAssertNil(coordinator.state.storeError)
+            XCTAssertEqual(coordinator.state.items.map(\.id), [laterCopy.id])
+            XCTAssertFalse(manager.fileExists(atPath: orphan.path))
+            await store.close()
+        }
+    }
+
     func testFailedRefreshRetainsItemsUntilRetrySucceeds() async throws {
         let initial = try makeItems()
         let replacement = try makeItems(prefix: "updated")
@@ -382,4 +457,58 @@ private actor MockClipboardHistoryStore: ClipboardHistoryStoring {
 
 private enum MockStoreError: Error {
     case failure
+}
+
+private actor CommittedCleanupStore: ClipboardHistoryStoring, ClipboardBlobCleanupRetrying {
+    private(set) var items: [ClipboardItem]
+    private(set) var deleteCalls = 0
+    private(set) var cleanupRetries = 0
+    private var cleanupFailuresRemaining = 1
+
+    init(items: [ClipboardItem]) {
+        self.items = items
+    }
+
+    func loadRecentSummaries(limit: Int) async throws -> [ClipboardItem] {
+        Array(items.prefix(limit))
+    }
+
+    func loadPanelSummaries(unpinnedLimit: Int) async throws -> [ClipboardItem] {
+        let pinned = items.filter(\.isPinned)
+        let unpinned = items.filter { !$0.isPinned }.prefix(max(0, unpinnedLimit))
+        return pinned + unpinned
+    }
+
+    func searchSummaries(query: String, category: ClipboardFilterCategory) async throws -> [ClipboardItem] {
+        ClipboardSearchEngine.filter(items, query: query, category: category)
+    }
+
+    func delete(id: UUID) async throws {
+        deleteCalls += 1
+        items.removeAll { $0.id == id }
+        if cleanupFailuresRemaining > 0 {
+            cleanupFailuresRemaining -= 1
+            throw ClipboardCommittedMutationError()
+        }
+    }
+
+    func clearUnpinned() async throws {
+        items.removeAll { !$0.isPinned }
+    }
+
+    func clearAll() async throws {
+        items.removeAll()
+    }
+
+    func retryPendingBlobCleanup() async throws {
+        cleanupRetries += 1
+        if cleanupFailuresRemaining > 0 {
+            cleanupFailuresRemaining -= 1
+            throw MockStoreError.failure
+        }
+    }
+
+    func insert(_ item: ClipboardItem) {
+        items.append(item)
+    }
 }

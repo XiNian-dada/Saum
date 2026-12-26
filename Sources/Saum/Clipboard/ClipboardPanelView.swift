@@ -17,6 +17,7 @@ struct ClipboardPanelView: View {
         let query: String
         let category: ClipboardFilterCategory
         let historyRevision: UInt64
+        let retryToken: UInt64
     }
 
     @State private var query = ""
@@ -24,7 +25,10 @@ struct ClipboardPanelView: View {
     @State private var filteredResults: [ClipboardItem] = []
     @State private var isSearching = false
     @State private var searchGeneration: UInt64 = 0
+    @State private var searchRetryToken: UInt64 = 0
     @State private var lastSearchedQuery = ""
+    @State private var failedSearchKey: SearchRequestKey?
+    @State private var completedSearchKey: SearchRequestKey?
     @State private var selectedID: UUID?
     @State private var clearConfirmation = false
     @State private var clearConfirmationID = UUID()
@@ -57,8 +61,12 @@ struct ClipboardPanelView: View {
     }
 
     private var searchRequestKey: SearchRequestKey {
-        SearchRequestKey(query: query, category: category, historyRevision: monitor.historyRevision)
+        SearchRequestKey(
+            query: query, category: category, historyRevision: monitor.historyRevision, retryToken: searchRetryToken
+        )
     }
+
+    private var canActivateSearchResult: Bool { completedSearchKey == searchRequestKey }
 
     var body: some View {
         VStack(spacing: SaumSpace.md) {
@@ -79,6 +87,8 @@ struct ClipboardPanelView: View {
                 if monitor.items.isEmpty && monitor.isLoadingHistory {
                     ProgressView().controlSize(.small)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if failedSearchKey == searchRequestKey {
+                    searchErrorState
                 } else {
                     HStack(spacing: SaumSpace.md) {
                         ClipboardPanelListView(
@@ -95,8 +105,8 @@ struct ClipboardPanelView: View {
                                 selectedID = id
                                 searchFocused = false
                             },
-                            onSelect: onSelect,
-                            onCopyOnly: onCopyOnly,
+                            onSelect: selectSearchResult,
+                            onCopyOnly: copySearchResult,
                             onSendToDropShelf: onSendToDropShelf
                         )
                         preview
@@ -220,7 +230,7 @@ struct ClipboardPanelView: View {
         }
         .onKeyPress(characters: .init(charactersIn: "cC"), phases: .down) { press in
             guard press.modifiers.contains(.command), !Self.hasNativeTextSelection, let selected else { return .ignored }
-            onCopyOnly(selected)
+            copySearchResult(selected)
             return .handled
         }
         .onKeyPress(.space) {
@@ -392,9 +402,11 @@ struct ClipboardPanelView: View {
                 .font(.subheadline.weight(.medium))
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button(appState.t("clipboard.store_error.retry")) { monitor.retryStoreOperation() }
-                .buttonStyle(.bordered).controlSize(.small)
-                .clipboardFocus()
+            if error != .writeFailed {
+                Button(appState.t("clipboard.store_error.retry")) { monitor.retryStoreOperation() }
+                    .buttonStyle(.bordered).controlSize(.small)
+                    .clipboardFocus()
+            }
             Button(appState.t("clipboard.store_error.dismiss")) { monitor.dismissStoreError() }
                 .buttonStyle(.plain).controlSize(.small).foregroundStyle(.secondary)
                 .padding(.horizontal, SaumSpace.xs)
@@ -405,6 +417,20 @@ struct ClipboardPanelView: View {
         .padding(.vertical, 7)
         .background(SaumPalette.warning.opacity(0.10), in: RoundedRectangle(cornerRadius: ClipboardPanelMetrics.paneRadius, style: .continuous))
         .accessibilityElement(children: .contain)
+    }
+
+    private var searchErrorState: some View {
+        ContentUnavailableView {
+            Label(appState.t("clipboard.store_error.search_failed"), systemImage: "exclamationmark.triangle.fill")
+        } actions: {
+            Button(appState.t("clipboard.store_error.retry")) {
+                searchRetryToken &+= 1
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .clipboardFocus()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var storeErrorEmptyState: some View {
@@ -491,7 +517,7 @@ struct ClipboardPanelView: View {
                 .help(appState.t("settings.clipboard.auto_paste.needs_ax"))
             }
             ClipboardPreviewActionsView(item: item, monitor: monitor, language: appState.language) {
-                Button { onSelect(item, false) } label: {
+                Button { selectSearchResult(item, plain: false) } label: {
                     HStack(spacing: SaumSpace.sm) {
                         Text(appState.t(willAutoPaste ? "clipboard.action.paste" : "clipboard.action.copy"))
                             .font(.callout.weight(.semibold))
@@ -503,14 +529,15 @@ struct ClipboardPanelView: View {
                     .frame(minWidth: 64)
                 }
                 .keyboardShortcut(.defaultAction)
+                .disabled(!canActivateSearchResult)
             } leadingActions: {
                 if willAutoPaste {
-                    Button { onCopyOnly(item) } label: {
+                    Button { copySearchResult(item) } label: {
                         Label(appState.t("clipboard.action.copy_only"), systemImage: "doc.on.doc")
                     }
                 }
                 if item.hasRichFormatting {
-                    Button { onSelect(item, true) } label: {
+                    Button { selectSearchResult(item, plain: true) } label: {
                         Label(
                             appState.t(willAutoPaste ? "clipboard.action.paste_plain" : "clipboard.action.copy_plain"),
                             systemImage: "doc.plaintext"
@@ -590,14 +617,18 @@ struct ClipboardPanelView: View {
     private func runSearch() async {
         searchGeneration &+= 1
         let generation = searchGeneration
+        let request = searchRequestKey
         let currentQuery = query
         let currentCategory = category
         let queryChanged = currentQuery != lastSearchedQuery
         lastSearchedQuery = currentQuery
+        failedSearchKey = nil
+        completedSearchKey = nil
 
         if ClipboardSearchEngine.searchWords(from: currentQuery).isEmpty {
             filteredResults = ClipboardSearchEngine.filter(monitor.items, query: "", category: currentCategory)
             isSearching = false
+            completedSearchKey = request
             return
         }
 
@@ -606,19 +637,22 @@ struct ClipboardPanelView: View {
 
         if queryChanged {
             try? await Task.sleep(for: .milliseconds(35))
-            guard !Task.isCancelled, generation == searchGeneration else { return }
+            guard !Task.isCancelled, generation == searchGeneration, request == searchRequestKey else { return }
         }
 
         do {
             let results = try await monitor.searchSummaries(query: currentQuery, category: currentCategory)
-            guard !Task.isCancelled, generation == searchGeneration else { return }
+            guard !Task.isCancelled, generation == searchGeneration, request == searchRequestKey else { return }
             filteredResults = results
             isSearching = false
+            completedSearchKey = request
         } catch is CancellationError {
             return
         } catch {
-            guard !Task.isCancelled, generation == searchGeneration else { return }
+            guard !Task.isCancelled, generation == searchGeneration, request == searchRequestKey else { return }
             isSearching = false
+            failedSearchKey = request
+            filteredResults = []
         }
     }
 
@@ -644,12 +678,19 @@ struct ClipboardPanelView: View {
         (NSApp.keyWindow?.firstResponder as? NSTextView)?.selectedRange().length ?? 0 > 0
     }
 
-    private func choose(plain: Bool) {
-        if let selected { onSelect(selected, plain && selected.kind.supportsPlainText) }
+    private func selectSearchResult(_ item: ClipboardItem, plain: Bool) {
+        guard canActivateSearchResult else { return }
+        onSelect(item, plain && item.kind.supportsPlainText)
+    }
+
+    private func copySearchResult(_ item: ClipboardItem) {
+        guard canActivateSearchResult else { return }
+        onCopyOnly(item)
     }
 
     private func activateSelection(option: Bool, shift: Bool) {
-        if option, let selected { onCopyOnly(selected) } else { choose(plain: shift) }
+        guard let selected else { return }
+        if option { copySearchResult(selected) } else { selectSearchResult(selected, plain: shift) }
     }
 
     private func handleEscape() {
@@ -668,9 +709,10 @@ struct ClipboardPanelView: View {
     }
 
     private func selectByIndex(_ index: Int) {
-        guard filteredResults.indices.contains(index) else { return }
-        selectedID = filteredResults[index].id
-        choose(plain: false)
+        guard canActivateSearchResult, filteredResults.indices.contains(index) else { return }
+        let item = filteredResults[index]
+        selectedID = item.id
+        onSelect(item, false)
     }
 
     @discardableResult
@@ -686,7 +728,7 @@ struct ClipboardPanelView: View {
         case let .activate(option, shift): activateSelection(option: option, shift: shift)
         case .escape: handleEscape()
         case .quickLook: openQuickLook()
-        case .copyItem: if let selected { onCopyOnly(selected) }
+        case .copyItem: if let selected { copySearchResult(selected) }
         case .deleteItem: if let selected { monitor.delete(id: selected.id) }
         case .undoDelete: performUndoDelete()
         case .togglePin: if let selected { monitor.togglePin(id: selected.id) }
