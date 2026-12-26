@@ -669,6 +669,7 @@
 "settings.shelf.barrier_ready" = "⇤ divider active (left of Saum); left-side icons auto-hidden";
 "settings.shelf.barrier_place_hint" = "Hold ⌘ and drag the ⇤ divider icon in the menu bar to the left of Saum to activate";
 "settings.shelf.right_zone_fmt" = "Collapse items %d pt from the right";
+"settings.shelf.right_zone.label" = "Collapse position";
 "settings.shelf.notch_ref_fmt" = "Right of notch %d pt";
 "settings.shelf.auto_fit" = "Fit to Notch";
 "settings.shelf.right_zone.subtitle" = "Other menu bar items extending further than this distance from the right edge (or hidden behind the notch/divider) appear in the overflow bar.";
@@ -754,7 +755,7 @@
 "settings.notch.no_hardware_notch" = "No display with a hardware notch is currently active. Notch Island is sleeping automatically and will resume when a notched display is connected.";
 "settings.notch.hover_expand" = "Auto-Expand on Hover";
 "settings.notch.focus_prompts" = "Focus Prompts";
-"settings.notch.calendar" = "Calendar & Reminders";
+"settings.notch.calendar" = "Calendar & Event Alerts";
 "settings.notch.countdown_hints" = "Countdown Milestone Hints";
 "settings.notch.countdown_hints.help" = "Subtly show remaining time below the notch on hour, half-hour, quarter-hour, final minute, and final 15 seconds";
 "settings.notch.timer_presets" = "Focus Timer Presets";
@@ -1472,6 +1473,8 @@
 "screenshot.scroll.hint.manual" = "Scroll slowly inside the frame";
 "screenshot.scroll.hint.bottom" = "Reached bottom · Ready to finish";
 "screenshot.scroll.hint.limit" = "Maximum height reached";
+"screenshot.scroll.hint.memory_limit" = "Reached memory budget · Click Done to finish";
+"screenshot.scroll.hint.allocation_failed" = "Image buffer allocation failed · Select a smaller area or click Done";
 "screenshot.scroll.auto_pause" = "Pause Auto-Scroll";
 "screenshot.scroll.auto_resume" = "Resume Auto-Scroll";
 "screenshot.scroll.save" = "Save";
@@ -1697,3 +1700,18 @@
 "onboarding.step.ready" = "Ready";
 "settings.shelf.advanced" = "Advanced…";
 "screenshot.save.filename_fmt" = "Saum Screenshot %@.png";
+"clipboard.store_error.blob_cleanup_failed" = "Clipboard history was updated, but some image files could not be removed. Retry cleanup.";
+"clipboard.store_error.write_failed" = "Could not save the change to clipboard history. Try the action again.";
+"clipboard.store_error.search_failed" = "Could not search clipboard history. Try again.";
+"screenshot.recording.error.writer_not_recording" = "Screen recording writer is not active.";
+"screenshot.recording.error.writer_stopped" = "Screen recording writer has already stopped.";
+"screenshot.recording.error.writer_start" = "Could not start the screen recording writer.";
+"screenshot.recording.error.writer_start_detail" = "Could not start the screen recording writer: %@";
+"screenshot.recording.error.video_encode" = "Failed to append a video frame.";
+"screenshot.recording.error.video_encode_detail" = "Failed to append a video frame: %@";
+"screenshot.recording.error.audio_encode" = "Failed to append audio samples.";
+"screenshot.recording.error.audio_encode_detail" = "Failed to append audio samples: %@";
+"screenshot.recording.gif_trimmed" = "Trimmed to the first %d s cap";
+"screenshot.recording.gif_copy_failed" = "GIF saved, but copying to clipboard failed.";
+"screenshot.recording.saved_copy_failed" = "Recording saved (%@), but copying to clipboard failed.";
+"screenshot.scroll.error.reselect" = "Target display disconnected. Please select a region again.";

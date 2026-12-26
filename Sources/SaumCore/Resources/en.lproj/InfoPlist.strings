@@ -1,4 +1,4 @@
-"NSScreenCaptureUsageDescription" = "Saum uses screen recording to show previews of hidden menu bar icons when the overflow bar is enabled.";
+"NSScreenCaptureUsageDescription" = "Saum uses screen recording to preview hidden menu bar icons in the overflow bar, capture screenshots and screen recordings, and mirror notification icons.";
 "NSCalendarsUsageDescription" = "Saum accesses your calendar to show upcoming events when calendar features are enabled.";
 "NSCalendarsFullAccessUsageDescription" = "Saum accesses your calendar to show upcoming events when calendar features are enabled.";
 "NSLocationUsageDescription" = "Saum uses your location once to determine your city when automatic weather location is enabled.";

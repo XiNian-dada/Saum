@@ -1,4 +1,4 @@
-"NSScreenCaptureUsageDescription" = "启用菜单栏扩展栏后，Saum 会使用屏幕录制权限预览被隐藏的菜单栏图标。";
+"NSScreenCaptureUsageDescription" = "Saum 会使用屏幕录制权限在扩展栏预览被隐藏的菜单栏图标、执行截图与录屏，以及镜像通知图标。";
 "NSCalendarsUsageDescription" = "启用日历功能后，Saum 会访问日历以显示即将开始的日程。";
 "NSCalendarsFullAccessUsageDescription" = "启用日历功能后，Saum 会访问日历以显示即将开始的日程。";
 "NSLocationUsageDescription" = "启用自动天气定位后，Saum 会单次获取位置以确定所在城市。";

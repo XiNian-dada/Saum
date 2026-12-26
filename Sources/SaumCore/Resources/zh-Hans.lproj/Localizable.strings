@@ -669,6 +669,7 @@
 "settings.shelf.barrier_ready" = "⇤ 推杆已就绪（位于 Saum 左侧），常态自动隐藏左侧图标";
 "settings.shelf.barrier_place_hint" = "请按住 ⌘ 将菜单栏中的 ⇤ 推杆图标拖到 Saum 左侧即可生效（放右侧不会误隐藏）";
 "settings.shelf.right_zone_fmt" = "收纳位置：距右侧 %d pt";
+"settings.shelf.right_zone.label" = "收纳位置";
 "settings.shelf.notch_ref_fmt" = "刘海右侧 %d pt";
 "settings.shelf.auto_fit" = "自动适配刘海";
 "settings.shelf.right_zone.subtitle" = "距离屏幕右边界超过此宽度（或被刘海/推杆遮挡）的其他菜单栏图标，都会自动收入扩展栏。";
@@ -754,7 +755,7 @@
 "settings.notch.no_hardware_notch" = "当前未检测到带物理刘海的显示器，灵动半岛已自动休眠隐藏；接入带刘海屏幕或打开笔记本屏幕时将自动恢复。";
 "settings.notch.hover_expand" = "悬停自动展开";
 "settings.notch.focus_prompts" = "专注模式提示";
-"settings.notch.calendar" = "日程与提醒同步";
+"settings.notch.calendar" = "日历与日程提醒";
 "settings.notch.countdown_hints" = "倒计时节点轻提示";
 "settings.notch.countdown_hints.help" = "在整点、半小时、一刻钟、最后 1 分钟及最后 15 秒于刘海下方轻提示剩余时间";
 "settings.notch.timer_presets" = "专注计时预设";
@@ -1472,6 +1473,8 @@
 "screenshot.scroll.hint.manual" = "请在选框内缓慢向下滚动页面";
 "screenshot.scroll.hint.bottom" = "已滚动到底部 · 点击完成输出";
 "screenshot.scroll.hint.limit" = "已达到最大拼接高度";
+"screenshot.scroll.hint.memory_limit" = "已达到内存预算上限 · 点击完成输出";
+"screenshot.scroll.hint.allocation_failed" = "图像缓冲区分配失败 · 请缩小选区或点击完成";
 "screenshot.scroll.auto_pause" = "暂停自动滚动";
 "screenshot.scroll.auto_resume" = "继续自动滚动";
 "screenshot.scroll.save" = "保存";
@@ -1697,3 +1700,18 @@
 "onboarding.step.ready" = "就绪";
 "settings.shelf.advanced" = "高级设置…";
 "screenshot.save.filename_fmt" = "Saum 截图 %@.png";
+"clipboard.store_error.blob_cleanup_failed" = "历史记录已更新，部分图像文件未能清理。请重试清理。";
+"clipboard.store_error.write_failed" = "无法保存剪贴板历史更改。请重试刚才的操作。";
+"clipboard.store_error.search_failed" = "无法搜索剪贴板历史。请重试。";
+"screenshot.recording.error.writer_not_recording" = "录屏写入器未处于录制状态。";
+"screenshot.recording.error.writer_stopped" = "录屏写入器已停止，无法继续写入。";
+"screenshot.recording.error.writer_start" = "无法启动录屏文件写入器。";
+"screenshot.recording.error.writer_start_detail" = "无法启动录屏文件写入器：%@";
+"screenshot.recording.error.video_encode" = "视频帧写入失败。";
+"screenshot.recording.error.video_encode_detail" = "视频帧写入失败：%@";
+"screenshot.recording.error.audio_encode" = "音频数据写入失败。";
+"screenshot.recording.error.audio_encode_detail" = "音频数据写入失败：%@";
+"screenshot.recording.gif_trimmed" = "已按上限截取前 %d 秒";
+"screenshot.recording.gif_copy_failed" = "GIF 已保存，但写入剪贴板失败。";
+"screenshot.recording.saved_copy_failed" = "录屏已保存（%@），但写入剪贴板失败。";
+"screenshot.scroll.error.reselect" = "目标显示器已断开，请重新框选区域。";

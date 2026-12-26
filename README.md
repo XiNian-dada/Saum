@@ -258,7 +258,7 @@ python3 scripts/compare-idle.py candidate.log reference-1.log reference-2.log re
 
 | 能力 | 默认状态 | 所需权限 | 隐私与资源约束 |
 |:---|:---|:---|:---|
-| 系统监控、USB/显示器、蓝牙键鼠、电量节点、音量与亮度 HUD、隐私提示、文件暂存托盘、网络/热点、计时器、全局快捷键 | 免权限直接可用 | 无 | 本地事件与按需采样，启用隐私指示器后在亮屏时约每 2.5 秒检测一次录屏 |
+| 系统监控、USB/显示器、蓝牙键鼠、电量节点、音量与亮度 HUD、隐私提示、文件暂存托盘、网络/热点、计时器、全局快捷键 | 免权限直接可用 | 无 | 本地事件与按需采样，启用隐私指示器后在亮屏时按需检测录屏（空闲无候选约 5 秒，有活动或候选约 2.5 秒，唤醒时触发快速检查） |
 | 已信任的 iPhone 和 iPad | 默认关闭，在「设置 → 监控 → 概览卡片」开启 | 设备已通过 USB 连接并信任这台 Mac | 仅在查看概览时刷新型号、系统版本、电池和储存空间信息。关闭功能会清空设备缓存 |
 | Apple Music / Spotify 播放卡片 | 默认开启 | 获取封面、进度与播放控制可触发自动化授权 | 监听播放器通知 |
 | QQ 音乐 / 网易云音乐播放卡片 | 随音乐卡片启用 | 辅助功能 | 从运行中的客户端窗口读取歌曲和歌手，通过该客户端菜单控制播放；请保留可读取的播放器窗口 |
@@ -294,12 +294,18 @@ Saum/
 │   ├── build-app.sh              # Release / --benchmark 应用包编译、资源嵌入与签名校验
 │   ├── build-dmg.sh              # 压缩 DMG 安装镜像封装、hdiutil 校验与 SHA256SUMS 生成
 │   ├── check-code-hygiene.sh     # Swift 6 -warnings-as-errors、模块边界、行数与本地化门禁
+│   ├── code-hygiene-baseline.json # 代码卫生棘轮基线配置
+│   ├── compare-idle.py           # 空闲能耗日志与历史参考基线对比脚本
+│   ├── dmg-layout.py             # HFS+ DMG Finder 布局写入脚本
+│   ├── review-motion.py          # UI 动效帧序列校验与辅助审查脚本
 │   └── test-smc-helper-trust.py  # SMC 免密助手签名与 IPC 身份信任回归脚本
 ├── Sources/
-│   ├── Saum/                     # 菜单栏主应用、顶栏收纳、灵动半岛与 UIBenchmarkRunner
-│   ├── SaumCore/                 # 零子进程采样器、SMC/电池/风扇控制器、状态机与双语资源
-│   ├── SaumSMC/                  # 纯底层 AppleSMC / IPC 协议与签名身份校验
-│   └── saum-smc/                 # 按需唤醒的特权 SMC 守护进程与 CLI 状态工具
+│   ├── Saum/                     # 菜单栏主应用、顶栏收纳、灵动半岛与 UIBenchmarkRunner（SwiftPM）
+│   ├── SaumCore/                 # 零子进程采样器、SMC/电池/风扇控制器、状态机与双语资源（SwiftPM）
+│   ├── SaumSMART/                # C / IOKit SMART 磁盘健康底层模块（SwiftPM）
+│   ├── SaumSMC/                  # 纯底层 AppleSMC / IPC 协议与签名身份校验（SwiftPM）
+│   ├── SaumMediaRemoteHelper/    # Objective-C / Perl 辅助组件（由 build-app.sh 独立编译并签名打包）
+│   └── saum-smc/                 # 按需唤醒的特权 SMC 守护进程与 CLI 状态工具（SwiftPM）
 └── Tests/
     └── SaumCoreTests/            # 单元测试、双语与字面量 Key 门禁及硬件冒烟测试（详见 swift test 与顶部测试徽标）
 ```
