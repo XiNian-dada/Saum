@@ -216,6 +216,72 @@ extension AppState {
         publishMergedAnomalies()
     }
 
+    /// Builds the small, path-free snapshot used by the one-click copy action.
+    /// Formatting and redaction stay in SaumCore so this method only assembles current state.
+    func redactedDiagnosticSnapshot(at now: Date = Date()) -> String {
+        let currentVitals = latestSampledVitals ?? vitals
+        var recentAnomalies: [String] = []
+        for episode in recentActivity.episodes(at: now) {
+            var episodeSummary: [String] = []
+            if episode.peak.cpu >= 85 {
+                episodeSummary.append(f("activity.peak", episode.peak.cpu))
+            }
+            if episode.memoryPressure {
+                episodeSummary.append(t("overview.memory"))
+            }
+            if let temperature = episode.maxTemp, temperature.isFinite {
+                episodeSummary.append(PopoverTemperatureFormatter.format(temperature))
+            }
+            if episode.diskBurst {
+                let read = SaumFormat.rate(episode.maxDiskReadBytesPerSec ?? 0)
+                let write = SaumFormat.rate(episode.maxDiskWriteBytesPerSec ?? 0)
+                episodeSummary.append(f("activity.disk_burst_fmt", read, write))
+            }
+            if episode.networkBurst {
+                let receive = SaumFormat.rate(episode.maxNetRxBytesPerSec ?? 0)
+                let transmit = SaumFormat.rate(episode.maxNetTxBytesPerSec ?? 0)
+                episodeSummary.append(f("activity.network_burst_fmt", receive, transmit))
+            }
+            if !episodeSummary.isEmpty {
+                recentAnomalies.append(episodeSummary.joined(separator: " · "))
+            }
+        }
+        let remainingAnomalySlots = max(0, 12 - recentAnomalies.count)
+        recentAnomalies.append(contentsOf: anomalies.prefix(remainingAnomalySlots).map { "\($0.title): \($0.detail)" })
+
+        let systemSummary: String
+        if let currentVitals {
+            systemSummary = f(
+                "activity.snapshot_system_fmt",
+                ProcessInfo.processInfo.operatingSystemVersionString,
+                currentVitals.cpuTotalPercent,
+                currentVitals.memoryUsedPercent,
+                currentVitals.memoryPressure.localizedLabel(language: language)
+            )
+        } else {
+            systemSummary = ProcessInfo.processInfo.operatingSystemVersionString
+        }
+        let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "Unknown"
+        let batterySummary = battery.map {
+            f("activity.snapshot_battery_fmt", $0.chargePercent, $0.rawHealthPercent, $0.cycleCount)
+        }
+        let processes = topProcesses
+            .sorted { $0.cpuPercent > $1.cpuPercent }
+            .prefix(8)
+            .map { RecentActivity.SnapshotProcess(name: $0.name, cpuPercent: $0.cpuPercent) }
+        return RecentActivity.redactedDiagnosticSummary(.init(
+            timestamp: now,
+            appVersion: appVersion,
+            systemSummary: systemSummary,
+            anomalies: recentAnomalies,
+            topProcesses: Array(processes),
+            startupIssueCount: startupItems.filter { $0.issue.hasProblem }.count,
+            listeningPortCount: listeningPorts.count,
+            largeLogCount: largeLogs.count,
+            batterySummary: batterySummary
+        ))
+    }
+
     func publishMergedAnomalies() {
         let now = Date()
         let isAC = (latestSampledBattery ?? battery)?.isExternalConnected == true

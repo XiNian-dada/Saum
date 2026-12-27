@@ -26,6 +26,8 @@ struct DiagnosticReportView: View {
     @State private var full: String?
     @State private var copied = false
     @State private var copyFailed = false
+    @State private var redactedCopied = false
+    @State private var redactedCopyFailed = false
 
     private var redacted: Binding<Bool> {
         Binding(
@@ -33,6 +35,8 @@ struct DiagnosticReportView: View {
             set: { hide in
                 copied = false
                 copyFailed = false
+                redactedCopied = false
+                redactedCopyFailed = false
                 full = hide || !state.isPopoverOpen ? nil : state.diagnosticReport(redacted: false)
             }
         )
@@ -42,6 +46,8 @@ struct DiagnosticReportView: View {
         full = nil
         copied = false
         copyFailed = false
+        redactedCopied = false
+        redactedCopyFailed = false
     }
 
     var body: some View {
@@ -60,14 +66,14 @@ struct DiagnosticReportView: View {
                 .modifier(InstrumentControlFocus())
                 .keyboardShortcut(.cancelAction)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.horizontal, SaumSpace.content)
+            .padding(.vertical, SaumSpace.section)
 
             Divider()
 
             VStack(alignment: .leading, spacing: SaumSpace.section) {
                 SurfaceCard(padding: SaumSpace.section) {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: SaumSpace.md) {
                         Toggle(isOn: redacted) {
                             Label {
                                 Text(state.t("report.hide_identifiers"))
@@ -85,7 +91,7 @@ struct DiagnosticReportView: View {
                 }
                 copyToolbar
             }
-            .padding(16)
+            .padding(SaumSpace.content)
         }
         .onChange(of: state.isPopoverOpen, initial: true) { _, open in
             resetPreview()
@@ -105,7 +111,7 @@ struct DiagnosticReportView: View {
             Text(verbatim: full ?? summary)
                 .font(.callout.monospaced())
                 .monospacedDigit()
-                .lineSpacing(3)
+                .lineSpacing(SaumSpace.xxs)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -120,35 +126,98 @@ struct DiagnosticReportView: View {
     }
 
     private var copyToolbar: some View {
-        let status = state.t(copyFailed ? "clipboard.preview.copy_failed" : "footer.copied")
-        return HStack(spacing: SaumSpace.md) {
-            Spacer(minLength: 0)
-            if copied || copyFailed {
-                Label {
-                    Text(status)
-                        .font(.callout.weight(.medium))
-                        .fixedSize(horizontal: false, vertical: true)
-                } icon: {
-                    Image(systemName: copyFailed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                        .foregroundStyle(contrast == .increased ? Color.primary : (copyFailed ? SaumPalette.warning : SaumPalette.normal))
-                }
-                .transition(.opacity)
-            }
-            Button(action: copyReport) {
-                Label(state.t("footer.copy_report"), systemImage: "doc.on.doc")
-            }
-            .saumGlassButton(prominent: true)
-            .insetCapsuleFocus()
-            .fixedSize()
-            .accessibilityValue(copied || copyFailed ? status : "")
-            .disabled(!state.isPopoverOpen || summary.isEmpty)
+        let redactedStatusVisible = redactedCopied || redactedCopyFailed
+        let statusVisible = copied || copyFailed || redactedStatusVisible
+        let statusKey = redactedStatusVisible
+            ? (redactedCopyFailed ? "activity.copy_failed" : "activity.copy_success")
+            : (copyFailed ? "clipboard.preview.copy_failed" : "footer.copied")
+        let status = state.t(statusKey)
+        return ViewThatFits(in: .horizontal) {
+            copyToolbarRow(status: status, statusVisible: statusVisible)
+            copyToolbarColumn(status: status, statusVisible: statusVisible)
         }
-        .animation(reduceMotion ? nil : SaumMotion.quickFade, value: copied || copyFailed)
+        .animation(SaumMotion.adaptive(SaumMotion.quickFade, reduceMotion: reduceMotion), value: statusVisible)
+    }
+
+    private func copyToolbarRow(status: String, statusVisible: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: SaumSpace.md) {
+            Spacer(minLength: 0)
+            copyStatusLabel(status, visible: statusVisible)
+            copyReportButton(status: status)
+            copyRedactedButton
+        }
+    }
+
+    private func copyToolbarColumn(status: String, statusVisible: Bool) -> some View {
+        VStack(alignment: .trailing, spacing: SaumSpace.sm) {
+            copyStatusLabel(status, visible: statusVisible)
+            HStack(spacing: SaumSpace.md) {
+                copyReportButton(status: status)
+                copyRedactedButton
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    @ViewBuilder
+    private func copyStatusLabel(_ status: String, visible: Bool) -> some View {
+        if visible {
+            let failed = redactedCopyFailed || copyFailed
+            Label {
+                Text(status)
+                    .font(.callout.weight(.medium))
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: failed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                    .foregroundStyle(contrast == .increased ? Color.primary : (failed ? SaumPalette.warning : SaumPalette.normal))
+            }
+            .transition(.opacity)
+        }
+    }
+
+    private func copyReportButton(status: String) -> some View {
+        Button(action: copyReport) {
+            Label(state.t("footer.copy_report"), systemImage: "doc.on.doc")
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .saumGlassButton(prominent: true)
+        .insetCapsuleFocus()
+        .frame(maxWidth: 220)
+        .accessibilityValue(copied || copyFailed ? status : "")
+        .disabled(!state.isPopoverOpen || summary.isEmpty)
+    }
+
+    private var copyRedactedButton: some View {
+        Button(action: copyRedactedSummary) {
+            Label(state.t("report.copy_redacted"), systemImage: "lock.doc")
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .saumGlassButton(prominent: false)
+        .insetCapsuleFocus()
+        .frame(maxWidth: 220)
+        .accessibilityValue(redactedCopied || redactedCopyFailed ? state.t(redactedCopyFailed ? "activity.copy_failed" : "activity.copy_success") : "")
+        .disabled(!state.isPopoverOpen)
     }
 
     private func copyReport() {
         guard state.isPopoverOpen, !summary.isEmpty else { return }
+        redactedCopied = false
+        redactedCopyFailed = false
         copied = InstrumentClipboard.write(full ?? summary)
         copyFailed = !copied
+    }
+
+    private func copyRedactedSummary() {
+        let copied = InstrumentClipboard.write(state.redactedDiagnosticSnapshot())
+        self.copied = false
+        copyFailed = false
+        redactedCopied = copied
+        redactedCopyFailed = !copied
+        state.setActionFeedback(
+            state.t(copied ? "activity.copy_success" : "activity.copy_failed"),
+            isError: !copied
+        )
     }
 }

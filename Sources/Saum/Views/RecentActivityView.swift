@@ -78,6 +78,18 @@ struct RecentActivityView: View {
                             .font(.caption)
                             .foregroundStyle(secondary)
                             .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: SaumSpace.sm) {
+                            Spacer(minLength: 0)
+                            Button(action: copyRedactedSummary) {
+                                Label(state.t("activity.copy_redacted"), systemImage: "doc.on.doc")
+                                    .multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .saumGlassButton(prominent: true)
+                            .insetCapsuleFocus()
+                            .frame(maxWidth: 220)
+                            .help(state.t("activity.copy_redacted"))
+                        }
                     }
                     .font(.callout)
                     .monospacedDigit()
@@ -113,10 +125,10 @@ struct RecentActivityView: View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 0) {
                 timing.fixedSize()
-                Spacer(minLength: 8)
+                Spacer(minLength: SaumSpace.md)
                 status.fixedSize()
             }
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: SaumSpace.xs) {
                 timing
                 status
             }
@@ -135,6 +147,28 @@ struct RecentActivityView: View {
                     Image(systemName: "exclamationmark.triangle")
                         .foregroundStyle(OverviewGlyphInk(tint: SaumPalette.warning))
                     Text(state.t("overview.memory"))
+                }
+            }
+            if episode.diskBurst {
+                HStack(spacing: SaumSpace.xs) {
+                    Image(systemName: "internaldrive.fill")
+                        .foregroundStyle(OverviewGlyphInk(tint: SaumPalette.warning))
+                    Text(state.f(
+                        "activity.disk_burst_fmt",
+                        SaumFormat.rate(episode.maxDiskReadBytesPerSec ?? 0),
+                        SaumFormat.rate(episode.maxDiskWriteBytesPerSec ?? 0)
+                    ))
+                }
+            }
+            if episode.networkBurst {
+                HStack(spacing: SaumSpace.xs) {
+                    Image(systemName: "network")
+                        .foregroundStyle(OverviewGlyphInk(tint: SaumPalette.warning))
+                    Text(state.f(
+                        "activity.network_burst_fmt",
+                        SaumFormat.rate(episode.maxNetRxBytesPerSec ?? 0),
+                        SaumFormat.rate(episode.maxNetTxBytesPerSec ?? 0)
+                    ))
                 }
             }
         }
@@ -214,5 +248,13 @@ struct RecentActivityView: View {
                 .accessibilityHint(Text(state.t("overview.process_unavailable")))
                 .help(state.t("overview.process_unavailable"))
         }
+    }
+
+    private func copyRedactedSummary() {
+        let copied = InstrumentClipboard.write(state.redactedDiagnosticSnapshot())
+        state.setActionFeedback(
+            state.t(copied ? "activity.copy_success" : "activity.copy_failed"),
+            isError: !copied
+        )
     }
 }

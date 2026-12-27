@@ -1715,3 +1715,13 @@
 "screenshot.recording.gif_copy_failed" = "GIF saved, but copying to clipboard failed.";
 "screenshot.recording.saved_copy_failed" = "Recording saved (%@), but copying to clipboard failed.";
 "screenshot.scroll.error.reselect" = "Target display disconnected. Please select a region again.";
+"settings.clipboard.skip_sensitive_patterns" = "Skip Common Sensitive Patterns";
+"settings.clipboard.skip_sensitive_patterns.subtitle" = "Best-effort local filter for keys, tokens, and JWTs; skips matching copies before saving.";
+"activity.copy_redacted" = "Copy Redacted Summary";
+"activity.copy_success" = "Redacted summary copied";
+"activity.copy_failed" = "Copy failed";
+"activity.disk_burst_fmt" = "Disk burst: read %@ · write %@";
+"activity.network_burst_fmt" = "Network burst: receive %@ · send %@";
+"activity.snapshot_system_fmt" = "%@ · CPU %.1f%% · Memory %.1f%% · Pressure %@";
+"activity.snapshot_battery_fmt" = "Charge %d%% · Health %.1f%% · %d cycles";
+"report.copy_redacted" = "Copy Redacted Summary";

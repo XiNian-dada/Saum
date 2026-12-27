@@ -1715,3 +1715,13 @@
 "screenshot.recording.gif_copy_failed" = "GIF 已保存，但写入剪贴板失败。";
 "screenshot.recording.saved_copy_failed" = "录屏已保存（%@），但写入剪贴板失败。";
 "screenshot.scroll.error.reselect" = "目标显示器已断开，请重新框选区域。";
+"settings.clipboard.skip_sensitive_patterns" = "跳过常见敏感特征";
+"settings.clipboard.skip_sensitive_patterns.subtitle" = "本地尽力识别密钥、令牌与 JWT，命中后不写入剪贴板历史。";
+"activity.copy_redacted" = "复制脱敏摘要";
+"activity.copy_success" = "已复制脱敏摘要";
+"activity.copy_failed" = "复制失败";
+"activity.disk_burst_fmt" = "磁盘突增：读 %@ · 写 %@";
+"activity.network_burst_fmt" = "网络突增：收 %@ · 发 %@";
+"activity.snapshot_system_fmt" = "%@ · CPU %.1f%% · 内存 %.1f%% · 压力 %@";
+"activity.snapshot_battery_fmt" = "电量 %d%% · 健康度 %.1f%% · 循环 %d 次";
+"report.copy_redacted" = "复制脱敏摘要";
