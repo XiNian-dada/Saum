@@ -476,6 +476,7 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
         }
 
         if var draft = activeDraft, let selection = selectionRect {
+            let previousDraft = draft
             let localPoint = clampedSelectionLocalPoint(fromViewPoint: point, selection: selection)
             draft.endPoint = constrainedEndpoint(localPoint, draft: draft, flags: event.modifierFlags)
             if draft.kind == .pen || (draft.kind == .mosaic && !draft.points.isEmpty) {
@@ -489,8 +490,12 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
                     appendActivePenPath(to: draft.points)
                 }
             }
+            guard previousDraft.startPoint != draft.startPoint || previousDraft.endPoint != draft.endPoint
+                || previousDraft.points != draft.points || previousDraft.text != draft.text else { return }
+            if (draft.kind == .pen || (draft.kind == .mosaic && !draft.points.isEmpty)),
+               previousDraft.points == draft.points { return }
             activeDraft = draft
-            needsDisplay = true
+            invalidateAnnotationChange(from: previousDraft, to: draft)
         }
     }
 

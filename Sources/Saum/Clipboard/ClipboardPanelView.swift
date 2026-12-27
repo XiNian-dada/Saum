@@ -22,7 +22,7 @@ struct ClipboardPanelView: View {
 
     @State private var query = ""
     @State private var category: ClipboardFilterCategory = .all
-    @State private var filteredResults: [ClipboardItem] = []
+    @State private var resultSnapshot = ClipboardResultSnapshot(generation: 0, rows: [])
     @State private var isSearching = false
     @State private var searchGeneration: UInt64 = 0
     @State private var searchRetryToken: UInt64 = 0
@@ -33,6 +33,7 @@ struct ClipboardPanelView: View {
     @State private var clearConfirmation = false
     @State private var clearConfirmationID = UUID()
     @State private var quickLookURL: URL?
+    @State private var suppressCategoryAnimation = false
     @State private var resolvedTextItemID: UUID?
     @State private var resolvedText: String?
     @State private var listNavigated = false
@@ -44,9 +45,7 @@ struct ClipboardPanelView: View {
     private var isHighContrast: Bool { colorSchemeContrast == .increased }
     private var gentleAnimation: Animation { SaumMotion.adaptive(SaumMotion.gentle, reduceMotion: reduceMotion) }
 
-    private var selected: ClipboardItem? {
-        filteredResults.first(where: { $0.id == selectedID }) ?? filteredResults.first
-    }
+    private var selected: ClipboardItem? { resultSnapshot.rows.first(where: { $0.id == selectedID }) ?? resultSnapshot.rows.first }
 
     private var willAutoPaste: Bool {
         appState.prefs.clipboardAutoPaste && ClipboardPanelController.canSynthesizePaste
@@ -83,7 +82,11 @@ struct ClipboardPanelView: View {
             } else if storeUnavailable {
                 storeErrorEmptyState
             } else {
-                ClipboardFilterBar(appState: appState, selection: $category)
+                ClipboardFilterBar(
+                    appState: appState,
+                    selection: $category,
+                    suppressSelectionAnimation: suppressCategoryAnimation
+                )
                 if monitor.items.isEmpty && monitor.isLoadingHistory {
                     ProgressView().controlSize(.small)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -94,7 +97,7 @@ struct ClipboardPanelView: View {
                         ClipboardPanelListView(
                             monitor: monitor,
                             appState: appState,
-                            items: filteredResults,
+                            snapshot: resultSnapshot,
                             query: query,
                             isSearching: isSearching,
                             willAutoPaste: willAutoPaste,
@@ -113,7 +116,7 @@ struct ClipboardPanelView: View {
                     }
                     ClipboardPanelFooter(
                         appState: appState,
-                        itemCount: filteredResults.count,
+                        itemCount: resultSnapshot.rows.count,
                         canUndoDelete: monitor.canUndoDelete,
                         confirmingClear: clearConfirmation,
                         selectedKind: selected?.kind,
@@ -156,8 +159,11 @@ struct ClipboardPanelView: View {
         .onAppear {
             searchFocused = true
             if ClipboardSearchEngine.searchWords(from: query).isEmpty {
-                filteredResults = ClipboardSearchEngine.filter(monitor.items, query: "", category: category)
-                isSearching = false
+                applySearchResults(
+                    ClipboardSearchEngine.filter(monitor.items, query: "", category: category),
+                    generation: searchGeneration,
+                    searching: false
+                )
             }
         }
         .task(id: searchRequestKey) {
@@ -168,23 +174,6 @@ struct ClipboardPanelView: View {
         }
         .onChange(of: searchFocused) { _, focused in
             if focused { listNavigated = false }
-        }
-        .onChange(of: monitor.items) { _, _ in
-            if ClipboardSearchEngine.searchWords(from: query).isEmpty {
-                filteredResults = ClipboardSearchEngine.filter(monitor.items, query: "", category: category)
-                isSearching = false
-            }
-        }
-        .onChange(of: filteredResults.map(\.id)) { _, ids in
-            if isSearching && ids.isEmpty { return }
-            if let current = selectedID, ids.contains(current) { return }
-            selectedID = ids.first
-        }
-        .onChange(of: isSearching) { _, searching in
-            guard !searching else { return }
-            let ids = filteredResults.map(\.id)
-            if let current = selectedID, ids.contains(current) { return }
-            selectedID = ids.first
         }
         .onKeyPress(.upArrow) { moveSelection(-1) }
         .onKeyPress(.downArrow) { moveSelection(1) }
@@ -626,14 +615,20 @@ struct ClipboardPanelView: View {
         completedSearchKey = nil
 
         if ClipboardSearchEngine.searchWords(from: currentQuery).isEmpty {
-            filteredResults = ClipboardSearchEngine.filter(monitor.items, query: "", category: currentCategory)
-            isSearching = false
-            completedSearchKey = request
+            applySearchResults(
+                ClipboardSearchEngine.filter(monitor.items, query: "", category: currentCategory),
+                generation: generation,
+                searching: false,
+                completedKey: request
+            )
             return
         }
 
-        filteredResults = ClipboardSearchEngine.filter(monitor.items, query: currentQuery, category: currentCategory)
-        isSearching = true
+        applySearchResults(
+            ClipboardSearchEngine.filter(monitor.items, query: currentQuery, category: currentCategory),
+            generation: generation,
+            searching: true
+        )
 
         if queryChanged {
             try? await Task.sleep(for: .milliseconds(35))
@@ -643,17 +638,26 @@ struct ClipboardPanelView: View {
         do {
             let results = try await monitor.searchSummaries(query: currentQuery, category: currentCategory)
             guard !Task.isCancelled, generation == searchGeneration, request == searchRequestKey else { return }
-            filteredResults = results
-            isSearching = false
-            completedSearchKey = request
+            applySearchResults(results, generation: generation, searching: false, completedKey: request)
         } catch is CancellationError {
             return
         } catch {
             guard !Task.isCancelled, generation == searchGeneration, request == searchRequestKey else { return }
-            isSearching = false
-            failedSearchKey = request
-            filteredResults = []
+            applySearchResults([], generation: generation, searching: false, failedKey: request)
         }
+    }
+
+    private func applySearchResults(_ rows: [ClipboardItem], generation: UInt64, searching: Bool,
+                                    completedKey: SearchRequestKey? = nil, failedKey: SearchRequestKey? = nil) {
+        guard generation == searchGeneration else { return }
+        resultSnapshot = ClipboardResultSnapshot(generation: generation, rows: rows)
+        isSearching = searching
+        if let completedKey { self.completedSearchKey = completedKey }
+        if let failedKey { self.failedSearchKey = failedKey }
+        guard !searching || !rows.isEmpty else { return }
+        let nextID = selectedID.flatMap { resultSnapshot.indexByID[$0] == nil ? nil : $0 } ?? rows.first?.id
+        guard selectedID != nextID else { return }
+        selectedID = nextID
     }
 
     private func performUndoDelete() {
@@ -666,11 +670,12 @@ struct ClipboardPanelView: View {
     }
 
     private func moveSelection(_ offset: Int) -> KeyPress.Result {
-        guard !filteredResults.isEmpty else { return .handled }
+        guard !resultSnapshot.rows.isEmpty else { return .handled }
         listNavigated = true
-        let index = filteredResults.firstIndex(where: { $0.id == selected?.id }) ?? 0
-        let next = min(max(index + offset, 0), filteredResults.count - 1)
-        selectedID = filteredResults[next].id
+        let index = selectedID.flatMap { resultSnapshot.indexByID[$0] } ?? 0
+        let next = min(max(index + offset, 0), resultSnapshot.rows.count - 1)
+        guard next != index else { return .handled }
+        selectedID = resultSnapshot.rows[next].id
         return .handled
     }
 
@@ -703,14 +708,20 @@ struct ClipboardPanelView: View {
     private func switchCategory(_ offset: Int) {
         let categories = ClipboardFilterCategory.allCases
         let index = categories.firstIndex(of: category) ?? 0
-        withAnimation(SaumMotion.adaptive(SaumMotion.snappy, reduceMotion: reduceMotion)) {
-            category = categories[(index + offset + categories.count) % categories.count]
+        let next = categories[(index + offset + categories.count) % categories.count]
+        guard next != category else { return }
+        suppressCategoryAnimation = true
+        var transaction = Transaction()
+        transaction.animation = nil
+        withTransaction(transaction) { category = next }
+        DispatchQueue.main.async {
+            suppressCategoryAnimation = false
         }
     }
 
     private func selectByIndex(_ index: Int) {
-        guard canActivateSearchResult, filteredResults.indices.contains(index) else { return }
-        let item = filteredResults[index]
+        guard canActivateSearchResult, resultSnapshot.rows.indices.contains(index) else { return }
+        let item = resultSnapshot.rows[index]
         selectedID = item.id
         onSelect(item, false)
     }

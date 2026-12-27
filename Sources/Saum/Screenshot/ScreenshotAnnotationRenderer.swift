@@ -161,6 +161,52 @@ enum ScreenshotAnnotationRenderer {
         return CGColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a)
     }
 
+    static func visibleBounds(for annotation: ScreenshotAnnotation, selectionSize: CGSize) -> CGRect {
+        let geometricBounds: CGRect
+        switch annotation.kind {
+        case .arrow:
+            let start = annotation.startPoint
+            let end = annotation.endPoint
+            let length = hypot(end.x - start.x, end.y - start.y)
+            let angle = atan2(end.y - start.y, end.x - start.x)
+            let headLength = min(max(12, annotation.lineWidth * 4.2), max(8, length * 0.65))
+            let spread: CGFloat = 0.44
+            let leftWing = CGPoint(
+                x: end.x - cos(angle - spread) * headLength,
+                y: end.y - sin(angle - spread) * headLength
+            )
+            let rightWing = CGPoint(
+                x: end.x - cos(angle + spread) * headLength,
+                y: end.y - sin(angle + spread) * headLength
+            )
+            geometricBounds = [start, end, leftWing, rightWing].reduce(CGRect.null) {
+                $0.union(CGRect(origin: $1, size: .zero))
+            }
+        case .ellipse, .rectangle:
+            geometricBounds = annotation.normalizedRect
+        case .pen, .mosaic:
+            let points = annotation.points.isEmpty ? [annotation.startPoint, annotation.endPoint] : annotation.points
+            let pointBounds = points.reduce(CGRect.null) {
+                $0.union(CGRect(origin: $1, size: .zero))
+            }
+            geometricBounds = annotation.kind == .mosaic && !annotation.points.isEmpty
+                ? pointBounds.insetBy(dx: -max(7, annotation.lineWidth * 2.25), dy: -max(7, annotation.lineWidth * 2.25))
+                : pointBounds
+        case .text:
+            geometricBounds = textBounds(for: annotation, selectionSize: selectionSize)
+        case .step:
+            geometricBounds = CGRect(
+                x: annotation.startPoint.x - 14, y: annotation.startPoint.y - 14, width: 28, height: 28
+            )
+        case .select, .eyedropper:
+            return .null
+        }
+        guard !geometricBounds.isNull else { return .null }
+        let margin = max(2, annotation.lineWidth * 0.5 + 2)
+        return geometricBounds.insetBy(dx: -margin, dy: -margin)
+            .intersection(CGRect(origin: .zero, size: selectionSize))
+    }
+
     static func appendPenSegments(_ points: [CGPoint], to path: CGMutablePath, startingAt startIndex: Int) {
         for index in startIndex ..< points.count {
             let control = points[index - 1]

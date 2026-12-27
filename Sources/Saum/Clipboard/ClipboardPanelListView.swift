@@ -2,13 +2,25 @@ import AppKit
 import SaumCore
 import SwiftUI
 
+struct ClipboardResultSnapshot: Equatable, Sendable {
+    let generation: UInt64
+    let rows: [ClipboardItem]
+    let indexByID: [UUID: Int]
+
+    init(generation: UInt64, rows: [ClipboardItem]) {
+        self.generation = generation
+        self.rows = rows
+        indexByID = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($0.element.id, $0.offset) })
+    }
+}
+
 /// Concentric list pane with 4pt inset row selection, uniform 28pt leading slots,
 /// double-click activation, and a shared context menu mirroring preview actions.
 @MainActor
 struct ClipboardPanelListView: View {
     let monitor: ClipboardMonitor
     let appState: AppState
-    let items: [ClipboardItem]
+    let snapshot: ClipboardResultSnapshot
     let query: String
     let isSearching: Bool
     let willAutoPaste: Bool
@@ -18,6 +30,8 @@ struct ClipboardPanelListView: View {
     let onSelect: (ClipboardItem, Bool) -> Void
     let onCopyOnly: (ClipboardItem) -> Void
     let onSendToDropShelf: (ClipboardItem) -> Void
+
+    private var items: [ClipboardItem] { snapshot.rows }
 
     var body: some View {
         Group {
@@ -44,7 +58,8 @@ struct ClipboardPanelListView: View {
                 }
             } else {
                 ScrollViewReader { proxy in
-                    List(Array(items.enumerated()), id: \.element.id) { index, item in
+                    List(items, id: \.id) { item in
+                        let index = snapshot.indexByID[item.id] ?? 0
                         let isSelected = (selectedID ?? items.first?.id) == item.id
                         ClipboardItemRowView(
                             monitor: monitor,
@@ -52,15 +67,17 @@ struct ClipboardPanelListView: View {
                             item: item,
                             index: index,
                             isSelected: isSelected,
-                            isHighContrast: isHighContrast
+                            isHighContrast: isHighContrast,
+                            language: appState.language
                         )
+                        .equatable()
                         .id(item.id)
                         .modifier(ClipboardDragModifier(item: item, monitor: monitor))
                         .listRowInsets(EdgeInsets(
                             top: 1,
-                            leading: ClipboardPanelMetrics.listInset,
+                            leading: ClipboardPanelMetrics.paneRadius - ClipboardPanelMetrics.rowRadius,
                             bottom: 2,
-                            trailing: ClipboardPanelMetrics.listInset
+                            trailing: ClipboardPanelMetrics.paneRadius - ClipboardPanelMetrics.rowRadius
                         ))
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
@@ -89,7 +106,7 @@ struct ClipboardPanelListView: View {
                     .contentMargins(.top, 3, for: .scrollContent)
                     .contentMargins(.bottom, 2, for: .scrollContent)
                     .onChange(of: selectedID) { _, nextID in
-                        if let nextID { proxy.scrollTo(nextID, anchor: .center) }
+                        if let nextID { proxy.scrollTo(nextID) }
                     }
                 }
             }
@@ -161,16 +178,21 @@ struct ClipboardPanelListView: View {
     }
 }
 
-@MainActor
-struct ClipboardItemRowView: View {
+struct ClipboardItemRowView: View, @MainActor Equatable {
     let monitor: ClipboardMonitor
     let appState: AppState
     let item: ClipboardItem
     let index: Int
     let isSelected: Bool
     let isHighContrast: Bool
+    let language: AppLanguage
     @Environment(\.displayScale) private var scale
     @Environment(\.colorScheme) private var scheme
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.item == rhs.item && lhs.index == rhs.index && lhs.isSelected == rhs.isSelected
+            && lhs.isHighContrast == rhs.isHighContrast && lhs.language.rawValue == rhs.language.rawValue
+    }
 
     var body: some View {
         let ink = Color(nsColor: .alternateSelectedControlTextColor)

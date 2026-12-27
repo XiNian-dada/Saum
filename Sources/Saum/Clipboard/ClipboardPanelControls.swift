@@ -7,7 +7,6 @@ enum ClipboardPanelMetrics {
     static let listWidth: CGFloat = 264
     static let paneRadius = SaumRadius.subcard
     static let rowRadius = SaumRadius.row
-    static let listInset: CGFloat = 4
     static let leadingSlot: CGFloat = 28
 
     // Small captions need more contrast than secondaryLabelColor on the light panel.
@@ -155,6 +154,7 @@ extension ClipboardColorParser {
 struct ClipboardFilterBar: View {
     let appState: AppState
     @Binding var selection: ClipboardFilterCategory
+    var suppressSelectionAnimation = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -183,7 +183,10 @@ struct ClipboardFilterBar: View {
                     }
                     .font(.subheadline.weight(isSelected ? .semibold : .regular))
                     .foregroundStyle(isSelected ? Color.primary : ClipboardPanelMetrics.detailText(highContrast: isHighContrast))
-                    .animation(reduceMotion ? nil : SaumMotion.quickFade, value: isSelected)
+                    .animation(
+                        reduceMotion || suppressSelectionAnimation ? nil : SaumMotion.quickFade,
+                        value: isSelected
+                    )
                     .frame(minWidth: 0, maxWidth: .infinity)
                     .padding(.vertical, 5)
                     .padding(.horizontal, 4)
@@ -208,7 +211,7 @@ struct ClipboardFilterBar: View {
                 selectedIndex: selectedIndex,
                 isDark: colorScheme == .dark,
                 highContrast: isHighContrast,
-                reduceMotion: reduceMotion
+                reduceMotion: reduceMotion || suppressSelectionAnimation
             )
             .allowsHitTesting(false)
         )
@@ -224,7 +227,7 @@ struct ClipboardFilterBar: View {
             Capsule()
                 .strokeBorder(
                     Color.primary.opacity(isHighContrast ? 0.36 : (colorScheme == .dark ? 0.08 : 0.09)),
-                    lineWidth: isHighContrast ? 1.0 : 0.5
+                    lineWidth: isHighContrast ? SaumStroke.increased : SaumStroke.hairline
                 )
         )
         .accessibilityElement(children: .contain)
@@ -257,7 +260,12 @@ struct ClipboardRecordingControl: View {
                     .frame(minHeight: 24)
                     .background(HoverHighlightBackdrop(isCapsule: true))
                     .background(reduceTransparency ? Color(nsColor: .controlBackgroundColor) : Color.primary.opacity(0.06), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Color.primary.opacity(contrast == .increased ? 0.5 : 0.12), lineWidth: 1))
+                    .overlay(
+                        Capsule().strokeBorder(
+                            Color.primary.opacity(contrast == .increased ? 0.5 : 0.12),
+                            lineWidth: SaumStroke.regular
+                        )
+                    )
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)

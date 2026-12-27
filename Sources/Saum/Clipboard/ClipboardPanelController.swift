@@ -67,6 +67,13 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
     private var previousApp: NSRunningApplication?
     private var activeSelectionToken: UUID?
     private var presentationGeneration: UInt64 = 0
+    private struct PendingPresentation {
+        let generation: UInt64
+        let fallbackAnchor: ClipboardPanelAnchor
+        let fallbackPoint: CGPoint
+    }
+    private var pendingPresentation: PendingPresentation?
+    private var anchorFallbackTask: Task<Void, Never>?
 
     init(monitor: ClipboardMonitor, appState: AppState) {
         self.monitor = monitor
@@ -76,7 +83,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
     var isVisible: Bool { panel?.isVisible == true }
 
     func toggle() {
-        if isVisible {
+        if isVisible || pendingPresentation != nil {
             close()
         } else {
             show()
@@ -85,14 +92,24 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
 
     func show() {
         presentationGeneration &+= 1
+        let generation = presentationGeneration
+        cancelPendingPresentation()
         activeSelectionToken = nil
         let frontmost = NSWorkspace.shared.frontmostApplication
+        let isSelfFrontmost = frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+        let frontmostPID = isSelfFrontmost ? nil : frontmost?.processIdentifier
         previousApp = frontmost
-        if previousApp?.processIdentifier == ProcessInfo.processInfo.processIdentifier {
+        if isSelfFrontmost {
             previousApp = nil
         }
         monitor.setPanelVisible(true)
-        let anchor = ClipboardCaretLocator.resolveAnchor(frontmostPID: frontmost?.processIdentifier)
+        let geometry = ClipboardCaretLocator.captureGeometry()
+        let deadline = DispatchTime.now().uptimeNanoseconds + 8_000_000
+        pendingPresentation = PendingPresentation(
+            generation: generation,
+            fallbackAnchor: geometry.fallbackAnchor,
+            fallbackPoint: geometry.pointer
+        )
         let target = panel ?? makePanel()
         panel = target
         let panelSize = ClipboardPanelMetrics.panelSize
@@ -111,14 +128,53 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
         hostingController.sizingOptions = []
         target.contentViewController = hostingController
         target.setContentSize(panelSize)
+        target.alphaValue = 0
 
-        let screen = Self.targetScreen(for: anchor)
-        let placement = screen.map {
-            ClipboardPanelPlacement.placement(
-                panelSize: panelSize,
-                anchor: anchor,
-                visibleFrame: $0.visibleFrame
+        anchorFallbackTask = Task { [weak self] in
+            let now = DispatchTime.now().uptimeNanoseconds
+            if deadline > now { try? await Task.sleep(nanoseconds: deadline - now) }
+            guard !Task.isCancelled, let self else { return }
+            self.presentIfCurrent(anchor: geometry.fallbackAnchor, generation: generation)
+        }
+        Task { [weak self] in
+            let anchor = await ClipboardCaretLocator.resolveTextAnchor(
+                frontmostPID: frontmostPID, geometry: geometry, deadline: deadline
             )
+            guard !Task.isCancelled, let self else { return }
+            self.presentIfCurrent(anchor: anchor ?? geometry.fallbackAnchor, generation: generation)
+        }
+    }
+
+    func close() {
+        presentationGeneration &+= 1
+        cancelPendingPresentation()
+        activeSelectionToken = nil
+        monitor.setPanelVisible(false)
+        guard let panel, panel.isVisible || panel.contentViewController != nil else { return }
+        panel.orderOut(nil)
+        panel.contentViewController = nil
+        previousApp = nil
+        onClose?()
+    }
+
+    private func cancelPendingPresentation() {
+        anchorFallbackTask?.cancel()
+        anchorFallbackTask = nil
+        pendingPresentation = nil
+    }
+
+    private func presentIfCurrent(anchor: ClipboardPanelAnchor, generation: UInt64) {
+        guard generation == presentationGeneration,
+              let pending = pendingPresentation, pending.generation == generation,
+              let target = panel else { return }
+        pendingPresentation = nil
+        anchorFallbackTask?.cancel()
+        anchorFallbackTask = nil
+
+        let panelSize = ClipboardPanelMetrics.panelSize
+        let screen = Self.targetScreen(for: anchor, fallbackPoint: pending.fallbackPoint)
+        let placement = screen.map {
+            ClipboardPanelPlacement.placement(panelSize: panelSize, anchor: anchor, visibleFrame: $0.visibleFrame)
         }
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if let placement {
@@ -132,27 +188,13 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
         target.alphaValue = reduceMotion ? 1 : 0
         target.orderFrontRegardless()
         target.makeKeyAndOrderFront(nil)
-        if !reduceMotion {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.16
-                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                target.animator().alphaValue = 1
-                if let placement {
-                    target.animator().setFrameOrigin(placement.origin)
-                }
-            }
+        guard !reduceMotion else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.16
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            target.animator().alphaValue = 1
+            if let placement { target.animator().setFrameOrigin(placement.origin) }
         }
-    }
-
-    func close() {
-        presentationGeneration &+= 1
-        activeSelectionToken = nil
-        monitor.setPanelVisible(false)
-        guard let panel, panel.isVisible || panel.contentViewController != nil else { return }
-        panel.orderOut(nil)
-        panel.contentViewController = nil
-        previousApp = nil
-        onClose?()
     }
 
     func releaseIdlePanel() {
@@ -263,7 +305,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
         }
     }
 
-    private static func targetScreen(for anchor: ClipboardPanelAnchor) -> NSScreen? {
+    private static func targetScreen(for anchor: ClipboardPanelAnchor, fallbackPoint: CGPoint) -> NSScreen? {
         let screens = NSScreen.screens
         if anchor.kind != .screenFallback {
             let center = CGPoint(x: anchor.rect.midX, y: anchor.rect.midY)
@@ -272,7 +314,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
                 return matched
             }
         }
-        return screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main ?? screens.first
+        return screens.first(where: { $0.frame.contains(fallbackPoint) }) ?? NSScreen.main ?? screens.first
     }
 
     private func makePanel() -> ClipboardFloatingPanel {
@@ -340,154 +382,177 @@ private final class ClipboardFloatingPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-@MainActor
+private struct ClipboardAnchorGeometry: Sendable {
+    let screenFrames: [CGRect]
+    let primaryScreenMaxY: CGFloat
+    let pointer: CGPoint
+    let fallbackAnchor: ClipboardPanelAnchor
+}
+
 private enum ClipboardCaretLocator {
     private static let textInputRoles: Set<String> = [
-        "AXTextField",
-        "AXSearchField",
-        "AXComboBox",
-        "AXTextArea"
+        "AXTextField", "AXSearchField", "AXComboBox", "AXTextArea"
     ]
+    private static let queue = DispatchQueue(label: "com.saum.clipboard.anchor", qos: .userInteractive)
 
-    static func resolveAnchor(frontmostPID: pid_t?) -> ClipboardPanelAnchor {
+    @MainActor
+    static func captureGeometry() -> ClipboardAnchorGeometry {
         let screens = NSScreen.screens
-        let screenFrames = screens.map(\.frame)
-        let primaryScreenMaxY = (screens.first(where: { $0.frame.origin == .zero }) ?? screens.first)?.frame.maxY ?? 0
-
-        if AXIsProcessTrusted(), let focused = focusedElement(frontmostPID: frontmostPID) {
-            AXUIElementSetMessagingTimeout(focused, 0.08)
-            if let caretRect = textCaretRect(
-                in: focused,
-                primaryScreenMaxY: primaryScreenMaxY,
-                screenFrames: screenFrames
-            ) {
-                return ClipboardPanelAnchor(rect: caretRect, kind: .textCaret)
-            }
-            if let role = AXElementHelpers.string(focused, kAXRoleAttribute),
-               textInputRoles.contains(role),
-               let axFrame = AXElementHelpers.frame(of: focused) {
-                let appKitFrame = ClipboardPanelPlacement.appKitRect(
-                    fromAccessibilityRect: axFrame,
-                    primaryScreenMaxY: primaryScreenMaxY
-                )
-                if ClipboardPanelPlacement.isUsableFocusedInputRect(appKitFrame, screenFrames: screenFrames) {
-                    return ClipboardPanelAnchor(rect: appKitFrame, kind: .focusedInput)
-                }
-            }
-        }
-
+        let frames = screens.map(\.frame)
         let pointer = NSEvent.mouseLocation
-        if screenFrames.contains(where: { $0.contains(pointer) }) {
-            let pointerRect = CGRect(x: pointer.x, y: pointer.y - 16, width: 1, height: 20)
-            return ClipboardPanelAnchor(rect: pointerRect, kind: .mousePointer)
-        }
-        return ClipboardPanelAnchor(rect: .zero, kind: .screenFallback)
-    }
-
-    private static func focusedElement(frontmostPID: pid_t?) -> AXUIElement? {
-        let systemWide = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(systemWide, 0.08)
-        if let element = AXElementHelpers.element(systemWide, kAXFocusedUIElementAttribute) {
-            return element
-        }
-        guard let frontmostPID, frontmostPID > 0 else { return nil }
-        let appElement = AXUIElementCreateApplication(frontmostPID)
-        AXUIElementSetMessagingTimeout(appElement, 0.08)
-        return AXElementHelpers.element(appElement, kAXFocusedUIElementAttribute)
-    }
-
-    private static func textCaretRect(
-        in element: AXUIElement,
-        primaryScreenMaxY: CGFloat,
-        screenFrames: [CGRect]
-    ) -> CGRect? {
-        if let axRect = boundsFromSelectedTextRange(in: element),
-           let caret = usableCaretRect(axRect, primaryScreenMaxY: primaryScreenMaxY, screenFrames: screenFrames) {
-            return caret
-        }
-        if let axRect = boundsFromSelectedTextMarkerRange(in: element),
-           let caret = usableCaretRect(axRect, primaryScreenMaxY: primaryScreenMaxY, screenFrames: screenFrames) {
-            return caret
-        }
-        return nil
-    }
-
-    private static func usableCaretRect(
-        _ accessibilityRect: CGRect,
-        primaryScreenMaxY: CGFloat,
-        screenFrames: [CGRect]
-    ) -> CGRect? {
-        let rect = ClipboardPanelPlacement.appKitRect(
-            fromAccessibilityRect: accessibilityRect,
-            primaryScreenMaxY: primaryScreenMaxY
+        let primaryMaxY = (screens.first(where: { $0.frame.origin == .zero }) ?? screens.first)?.frame.maxY ?? 0
+        return ClipboardAnchorGeometry(
+            screenFrames: frames,
+            primaryScreenMaxY: primaryMaxY,
+            pointer: pointer,
+            fallbackAnchor: fallbackAnchor(screenFrames: frames, pointer: pointer)
         )
-        return ClipboardPanelPlacement.isUsableCaretRect(rect, screenFrames: screenFrames) ? rect : nil
     }
 
-    private static func boundsFromSelectedTextRange(in element: AXUIElement) -> CGRect? {
-        var rangeRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(
-            element,
-            kAXSelectedTextRangeAttribute as CFString,
-            &rangeRef
-        ) == .success,
-              let rangeRef,
-              CFGetTypeID(rangeRef) == AXValueGetTypeID() else {
+    static func fallbackAnchor(screenFrames: [CGRect], pointer: CGPoint) -> ClipboardPanelAnchor {
+        guard screenFrames.contains(where: { $0.contains(pointer) }) else {
+            return ClipboardPanelAnchor(rect: .zero, kind: .screenFallback)
+        }
+        return ClipboardPanelAnchor(
+            rect: CGRect(x: pointer.x, y: pointer.y - 16, width: 1, height: 20),
+            kind: .mousePointer
+        )
+    }
+
+    static func resolveTextAnchor(
+        frontmostPID: pid_t?, geometry: ClipboardAnchorGeometry, deadline: UInt64
+    ) async -> ClipboardPanelAnchor? {
+        guard AXIsProcessTrusted(), let frontmostPID, frontmostPID > 0 else { return nil }
+        return await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: resolveTextAnchorOnQueue(
+                    frontmostPID: frontmostPID, geometry: geometry, deadline: deadline
+                ))
+            }
+        }
+    }
+
+    private static func resolveTextAnchorOnQueue(
+        frontmostPID: pid_t, geometry: ClipboardAnchorGeometry, deadline: UInt64
+    ) -> ClipboardPanelAnchor? {
+        let application = AXUIElementCreateApplication(frontmostPID)
+        guard let focused = elementAttribute(application, kAXFocusedUIElementAttribute as CFString, deadline: deadline) else {
             return nil
         }
+        if let axRect = boundsFromSelectedTextRange(in: focused, deadline: deadline),
+           let caret = usableCaretRect(axRect, geometry: geometry) {
+            return ClipboardPanelAnchor(rect: caret, kind: .textCaret)
+        }
+        if let axRect = boundsFromSelectedTextMarkerRange(in: focused, deadline: deadline),
+           let caret = usableCaretRect(axRect, geometry: geometry) {
+            return ClipboardPanelAnchor(rect: caret, kind: .textCaret)
+        }
+        guard let role = stringAttribute(focused, kAXRoleAttribute as CFString, deadline: deadline),
+              textInputRoles.contains(role),
+              let axFrame = frame(of: focused, deadline: deadline) else { return nil }
+        let appKitFrame = ClipboardPanelPlacement.appKitRect(
+            fromAccessibilityRect: axFrame, primaryScreenMaxY: geometry.primaryScreenMaxY
+        )
+        guard ClipboardPanelPlacement.isUsableFocusedInputRect(appKitFrame, screenFrames: geometry.screenFrames) else {
+            return nil
+        }
+        return ClipboardPanelAnchor(rect: appKitFrame, kind: .focusedInput)
+    }
+
+    private static func remainingTimeout(until deadline: UInt64) -> Float? {
+        let now = DispatchTime.now().uptimeNanoseconds
+        guard deadline > now else { return nil }
+        return max(0.000_001, Float(Double(deadline - now) / 1_000_000_000))
+    }
+
+    private static func attributeValue(
+        _ element: AXUIElement, _ attribute: CFString, deadline: UInt64
+    ) -> CFTypeRef? {
+        guard let timeout = remainingTimeout(until: deadline) else { return nil }
+        AXUIElementSetMessagingTimeout(element, timeout)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute, &value) == .success else { return nil }
+        return value
+    }
+
+    private static func elementAttribute(
+        _ element: AXUIElement, _ attribute: CFString, deadline: UInt64
+    ) -> AXUIElement? {
+        guard let value = attributeValue(element, attribute, deadline: deadline),
+              CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return unsafeDowncast(value, to: AXUIElement.self)
+    }
+
+    private static func stringAttribute(
+        _ element: AXUIElement, _ attribute: CFString, deadline: UInt64
+    ) -> String? {
+        attributeValue(element, attribute, deadline: deadline) as? String
+    }
+
+    private static func frame(of element: AXUIElement, deadline: UInt64) -> CGRect? {
+        guard let position = attributeValue(element, kAXPositionAttribute as CFString, deadline: deadline),
+              CFGetTypeID(position) == AXValueGetTypeID(),
+              let size = attributeValue(element, kAXSizeAttribute as CFString, deadline: deadline),
+              CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
+        var point = CGPoint.zero
+        var dimensions = CGSize.zero
+        guard AXValueGetValue(unsafeDowncast(position, to: AXValue.self), .cgPoint, &point),
+              AXValueGetValue(unsafeDowncast(size, to: AXValue.self), .cgSize, &dimensions) else { return nil }
+        return CGRect(origin: point, size: dimensions)
+    }
+
+    private static func usableCaretRect(_ accessibilityRect: CGRect, geometry: ClipboardAnchorGeometry) -> CGRect? {
+        let rect = ClipboardPanelPlacement.appKitRect(
+            fromAccessibilityRect: accessibilityRect, primaryScreenMaxY: geometry.primaryScreenMaxY
+        )
+        return ClipboardPanelPlacement.isUsableCaretRect(rect, screenFrames: geometry.screenFrames) ? rect : nil
+    }
+
+    private static func boundsFromSelectedTextRange(in element: AXUIElement, deadline: UInt64) -> CGRect? {
+        guard let value = attributeValue(element, kAXSelectedTextRangeAttribute as CFString, deadline: deadline),
+              CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
         var range = CFRange(location: 0, length: 0)
-        guard AXValueGetValue(rangeRef as! AXValue, .cfRange, &range) else {
-            return nil
-        }
-        if let direct = bounds(for: range, in: element), direct.height >= 1 {
-            return direct
-        }
-        // Some Cocoa/WebKit editors return an empty rect at end-of-line for length == 0. Probe the preceding glyph.
+        guard AXValueGetValue(unsafeDowncast(value, to: AXValue.self), .cfRange, &range) else { return nil }
+        if let direct = bounds(for: range, in: element, deadline: deadline), direct.height >= 1 { return direct }
         if range.length == 0, range.location > 0 {
             let previous = CFRange(location: range.location - 1, length: 1)
-            if let prevRect = bounds(for: previous, in: element), prevRect.height >= 1 {
-                return CGRect(x: prevRect.maxX, y: prevRect.minY, width: 1, height: prevRect.height)
+            if let previousRect = bounds(for: previous, in: element, deadline: deadline), previousRect.height >= 1 {
+                return CGRect(x: previousRect.maxX, y: previousRect.minY, width: 1, height: previousRect.height)
             }
         }
         return nil
     }
 
-    private static func bounds(for range: CFRange, in element: AXUIElement) -> CGRect? {
+    private static func bounds(for range: CFRange, in element: AXUIElement, deadline: UInt64) -> CGRect? {
         var mutableRange = range
         guard let parameter = AXValueCreate(.cfRange, &mutableRange) else { return nil }
-        return bounds(for: parameter, attribute: kAXBoundsForRangeParameterizedAttribute as CFString, in: element)
+        return bounds(
+            for: parameter, attribute: kAXBoundsForRangeParameterizedAttribute as CFString,
+            in: element, deadline: deadline
+        )
     }
 
-    private static func bounds(for parameter: CFTypeRef, attribute: CFString, in element: AXUIElement) -> CGRect? {
-        var boundsRef: CFTypeRef?
-        guard AXUIElementCopyParameterizedAttributeValue(
-            element,
-            attribute,
-            parameter,
-            &boundsRef
-        ) == .success,
-              let boundsRef,
-              CFGetTypeID(boundsRef) == AXValueGetTypeID() else {
-            return nil
-        }
+    private static func bounds(
+        for parameter: CFTypeRef, attribute: CFString, in element: AXUIElement, deadline: UInt64
+    ) -> CGRect? {
+        guard let timeout = remainingTimeout(until: deadline) else { return nil }
+        AXUIElementSetMessagingTimeout(element, timeout)
+        var value: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(element, attribute, parameter, &value) == .success,
+              let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
         var rect = CGRect.zero
-        return AXValueGetValue(boundsRef as! AXValue, .cgRect, &rect) ? rect : nil
+        return AXValueGetValue(unsafeDowncast(value, to: AXValue.self), .cgRect, &rect) ? rect : nil
     }
 
-    private static func boundsFromSelectedTextMarkerRange(in element: AXUIElement) -> CGRect? {
-        var markerRangeRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(
-            element,
-            "AXSelectedTextMarkerRange" as CFString,
-            &markerRangeRef
-        ) == .success,
-              let markerRange = markerRangeRef else {
+    private static func boundsFromSelectedTextMarkerRange(
+        in element: AXUIElement, deadline: UInt64
+    ) -> CGRect? {
+        guard let markerRange = attributeValue(element, "AXSelectedTextMarkerRange" as CFString, deadline: deadline) else {
             return nil
         }
         return bounds(
-            for: markerRange,
-            attribute: "AXBoundsForTextMarkerRange" as CFString,
-            in: element
+            for: markerRange, attribute: "AXBoundsForTextMarkerRange" as CFString,
+            in: element, deadline: deadline
         )
     }
 }

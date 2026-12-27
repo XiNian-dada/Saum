@@ -6,6 +6,33 @@ import SaumCore
 /// Troubleshooting: preserve marked-text routing before consuming Escape, Return, or editing shortcuts.
 @MainActor
 extension ScreenshotCanvasView {
+    func invalidateAnnotationChange(from old: ScreenshotAnnotation?, to new: ScreenshotAnnotation?) {
+        guard let selection = selectionRect else {
+            needsDisplay = true
+            return
+        }
+        let selectionSize = selection.size
+        var dirty = CGRect.null
+        for annotation in [old, new].compactMap({ $0 }) {
+            let bounds = ScreenshotAnnotationRenderer.visibleBounds(
+                for: annotation, selectionSize: selectionSize
+            )
+            if !bounds.isNull { dirty = dirty.union(bounds) }
+        }
+        guard !dirty.isNull else { return }
+        let canvasRect = dirty.insetBy(dx: -8, dy: -8)
+            .offsetBy(dx: selection.minX, dy: selection.minY)
+            .intersection(bounds)
+        if !canvasRect.isNull { setNeedsDisplay(canvasRect) }
+    }
+
+    private func annotationGeometryChanged(from old: ScreenshotAnnotation, to new: ScreenshotAnnotation) -> Bool {
+        guard old.kind == new.kind else { return true }
+        if old.points != new.points { return true }
+        if old.kind == .pen || (old.kind == .mosaic && !old.points.isEmpty) { return false }
+        return old.startPoint != new.startPoint || old.endPoint != new.endPoint || old.text != new.text
+    }
+
     func drawAnnotationSelection(in context: CGContext, selection: CGRect) {
         guard let selected = activeDraft ?? history.items.first(where: { $0.id == selectedAnnotationID }),
               selected.id == selectedAnnotationID else { return }
@@ -68,9 +95,11 @@ extension ScreenshotCanvasView {
 
     func dragSelectedAnnotation(to point: CGPoint) -> Bool {
         guard let initial = annotationDragInitial else { return false }
+        let previous = activeDraft ?? initial
         let moved = initial.translated(by: CGSize(width: point.x - dragOrigin.x, height: point.y - dragOrigin.y))
+        guard annotationGeometryChanged(from: previous, to: moved) else { return true }
         activeDraft = moved
-        needsDisplay = true
+        invalidateAnnotationChange(from: previous, to: moved)
         return true
     }
 
