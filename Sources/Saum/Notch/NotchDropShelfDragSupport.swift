@@ -1,6 +1,30 @@
 import AppKit
 import SwiftUI
 import SaumCore
+import UniformTypeIdentifiers
+
+func dropShelfFileIcon(at url: URL) -> CGImage? {
+    guard !Task.isCancelled else { return nil }
+    let icon = NSWorkspace.shared.icon(forFile: url.path)
+    var bounds = NSRect(x: 0, y: 0, width: 68, height: 68)
+    guard let bitmap = icon.cgImage(forProposedRect: &bounds, context: nil, hints: nil) else { return nil }
+    return makeSquareThumbnail(from: bitmap, pixelSide: 68, fillsBounds: false)
+}
+
+func makeSquareThumbnail(from image: CGImage, pixelSide: Int, fillsBounds: Bool = true) -> CGImage? {
+    let side = CGFloat(pixelSide)
+    let width = CGFloat(image.width)
+    let height = CGFloat(image.height)
+    guard width > 0, height > 0,
+          let context = CGContext(data: nil, width: pixelSide, height: pixelSide, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    let scale = fillsBounds ? max(side / width, side / height) : min(side / width, side / height)
+    let drawWidth = width * scale
+    let drawHeight = height * scale
+    context.interpolationQuality = .high
+    context.draw(image, in: CGRect(x: (side - drawWidth) * 0.5, y: (side - drawHeight) * 0.5, width: drawWidth, height: drawHeight))
+    return context.makeImage()
+}
 
 /// AppKit container view hosting the Notch SwiftUI hierarchy and receiving native macOS file drags
 /// directly over the notch peninsula with zero idle CPU overhead.
@@ -214,14 +238,13 @@ struct NotchNativeFileDragOverlay: NSViewRepresentable {
             let dragItems: [NSDraggingItem] = urls.enumerated().map { idx, url in
                 let item = NSDraggingItem(pasteboardWriter: url as NSURL)
                 let provided = idx < previewIcons.count ? previewIcons[idx] : nil
-                let icon = provided ?? NSWorkspace.shared.icon(forFile: url.path)
-                let img = (icon.copy() as? NSImage) ?? icon
-                img.size = NSSize(width: 36, height: 36)
+                let type = UTType(filenameExtension: url.pathExtension) ?? (url.hasDirectoryPath ? .folder : .item)
+                let icon = provided ?? NSWorkspace.shared.icon(for: type)
                 let stackSlot = Double(min(idx, visualCount - 1)) - centerIndex
                 let xSpread = urls.count > 1 ? CGFloat(stackSlot * 6.5) : 0
                 let yArc = urls.count > 1 ? CGFloat(-abs(stackSlot) * 2.4) : 0
                 let frame = NSRect(x: current.x - 18 + xSpread, y: current.y - 18 + yArc, width: 36, height: 36)
-                item.setDraggingFrame(frame, contents: img)
+                item.setDraggingFrame(frame, contents: icon)
                 return item
             }
             beginDraggingSession(with: dragItems, event: event, source: self)

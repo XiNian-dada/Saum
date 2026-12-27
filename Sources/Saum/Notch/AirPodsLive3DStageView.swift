@@ -519,7 +519,7 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
                   let view,
                   coordinator.loadGeneration == generation,
                   coordinator.pendingModel == model else { return }
-            let template = AirPodsSceneKitBuilder.loadTemplate(for: model)
+            guard let template = await AirPodsSceneKitBuilder.prepareTemplate(for: model) else { return }
             guard !Task.isCancelled,
                   coordinator.loadGeneration == generation,
                   coordinator.pendingModel == model else { return }

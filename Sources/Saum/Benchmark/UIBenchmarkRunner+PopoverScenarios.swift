@@ -165,8 +165,9 @@ extension UIBenchmarkRunner {
                             }
                             let beforeCount = preview.model.dropShelfItems.count
                             let pasted = preview.pasteFromClipboardToDropShelf(from: pb)
-                            let pastedItem = preview.model.dropShelfItems.first
                             let pastedTwice = preview.pasteFromClipboardToDropShelf(from: pb)
+                            await preview.waitForPendingDropShelfImagePastes()
+                            let pastedItem = preview.model.dropShelfItems.first
                             let dedupOK = pasted && pastedTwice && preview.model.dropShelfItems.count == beforeCount + 1
                             let stagedExists = pastedItem.map { FileManager.default.fileExists(atPath: $0.url.path) } ?? false
                             let hasThumb = pastedItem.map { preview.model.dropShelfThumbnailIDs.contains($0.id) } ?? false

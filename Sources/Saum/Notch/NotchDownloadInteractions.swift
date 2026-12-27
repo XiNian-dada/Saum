@@ -2,6 +2,18 @@ import AppKit
 import SwiftUI
 import SaumCore
 
+extension NotchType {
+    @MainActor
+    static func appKitCaption(in environment: EnvironmentValues, monospacedDigits: Bool = false) -> NSFont {
+        if #available(macOS 26, *) {
+            let font = monospacedDigits ? caption.monospacedDigit() : caption
+            return font.resolve(in: environment.fontResolutionContext).ctFont as NSFont
+        }
+        let size = NSFont.smallSystemFontSize
+        return monospacedDigits ? .monospacedDigitSystemFont(ofSize: size, weight: .medium) : .systemFont(ofSize: size, weight: .medium)
+    }
+}
+
 /// Architecture: Bridges SwiftUI download controls to native drag sessions and a compact selection menu.
 /// Geometry invariant: Native overlays consume the control's existing frame and never alter card sizing.
 /// Lifecycle invariant: Press state and outgoing-drag state reset on mouse-up or drag-session completion.
@@ -85,7 +97,6 @@ struct NotchDownloadPicker: NSViewRepresentable {
     func makeNSView(context: Context) -> PickerButton {
         let button = PickerButton()
         button.isBordered = false
-        button.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         button.contentTintColor = .secondaryLabelColor
         button.target = button
         button.action = #selector(PickerButton.openMenu)
@@ -93,6 +104,7 @@ struct NotchDownloadPicker: NSViewRepresentable {
     }
 
     func updateNSView(_ button: PickerButton, context: Context) {
+        button.font = NotchType.appKitCaption(in: context.environment, monospacedDigits: true)
         button.title = "+\(otherCount)"
         button.setAccessibilityLabel(accessibilityTitle)
         button.toolTip = accessibilityTitle

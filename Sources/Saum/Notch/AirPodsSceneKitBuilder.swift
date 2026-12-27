@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import SceneKit
 import SaumCore
+import os
 
 /// Architecture: assembles cached bundled rigs and their live lid, LED, and earbud-pose controls.
 /// Invariant: each model remains in the AirPodsCaseGlyph 54 × 28 frame and calibrated 176 × 112 camera stage.
@@ -218,10 +219,77 @@ final class AirPods3DSceneRig {
 }
 
 enum AirPodsSceneKitBuilder {
-    @MainActor private static var templateByModel: [AirPodsModel: DetachedRigComponents] = [:]
-    @MainActor private static var templateOrder: [AirPodsModel] = []
+    private static let templateByteLimit = 32 * 1024 * 1024
+    private static let templateCountLimit = 1
+    private static let stageLoader = DispatchQueue(label: "Saum.AirPodsStageLoader", qos: .utility)
+    @MainActor private static var templates: [(model: AirPodsModel, rig: DetachedRigComponents, bytes: Int)] = []
     @MainActor private static var activeStages: Set<ObjectIdentifier> = []
     @MainActor private static var idleRelease: Task<Void, Never>?
+
+    struct PreparedUSDZStage {
+        let scene: SCNScene
+        let pivot: SCNNode
+        let camera: SCNNode
+    }
+
+    static func prepareUSDZStage(at url: URL) async -> sending PreparedUSDZStage? {
+        await prepareStage { makeUSDZStage(at: url) }
+    }
+
+    @MainActor
+    static func prepareTemplate(for model: AirPodsModel) async -> DetachedRigComponents? {
+        guard !Task.isCancelled else { return nil }
+        scheduleIdleCacheRelease()
+        let environment = AirPodsSceneKitMaterials.studioEnvironmentImage()
+        return await prepareStage { buildDetachedComponents(for: model, environment: environment) }
+    }
+
+    private static func prepareStage<Stage>(_ prepare: @escaping @Sendable () -> Stage?) async -> sending Stage? {
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        let stage: Stage? = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                stageLoader.async {
+                    guard !cancelled.withLock({ $0 }) else {
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                    let stage = autoreleasepool(invoking: prepare)
+                    continuation.resume(returning: cancelled.withLock { $0 } ? nil : stage)
+                }
+            }
+        } onCancel: {
+            cancelled.withLock { $0 = true }
+        }
+        return Task.isCancelled ? nil : stage
+    }
+
+    private static func makeUSDZStage(at url: URL) -> PreparedUSDZStage? {
+        guard let loaded = try? SCNScene(url: url, options: [.checkConsistency: false]) else { return nil }
+        let container = SCNNode()
+        for child in loaded.rootNode.childNodes { container.addChildNode(child) }
+        let (minV, maxV) = container.boundingBox
+        let maxDim = max(0.001, max(maxV.x - minV.x, maxV.y - minV.y, maxV.z - minV.z))
+        let scale = CGFloat(2.1 / maxDim)
+        container.position = SCNVector3(-(minV.x + maxV.x) * 0.5, -(minV.y + maxV.y) * 0.5, -(minV.z + maxV.z) * 0.5)
+        let pivot = SCNNode()
+        pivot.scale = SCNVector3(scale, scale, scale)
+        pivot.eulerAngles = SCNVector3(0.14, -0.35, 0)
+        pivot.addChildNode(container)
+        let scene = SCNScene()
+        scene.rootNode.addChildNode(pivot)
+        AirPodsSceneKitMaterials.addLight(to: scene, type: .omni, intensity: 1100, position: SCNVector3(2.8, 3.2, 4.2))
+        AirPodsSceneKitMaterials.addLight(
+            to: scene, type: .omni, intensity: 650, position: SCNVector3(-3.0, 2.0, -2.5),
+            color: NSColor(srgbRed: 0.86, green: 0.92, blue: 1.0, alpha: 1)
+        )
+        AirPodsSceneKitMaterials.addLight(to: scene, type: .ambient, intensity: 340)
+        let camera = SCNNode()
+        camera.camera = SCNCamera()
+        camera.camera?.fieldOfView = 34
+        camera.position = SCNVector3(0, 0.12, 4.6)
+        scene.rootNode.addChildNode(camera)
+        return PreparedUSDZStage(scene: scene, pivot: pivot, camera: camera)
+    }
 
     struct DetachedRigComponents {
         let model: AirPodsModel
@@ -244,7 +312,6 @@ enum AirPodsSceneKitBuilder {
         let baseRootOffsetY: Float
     }
 
-    @MainActor
     private static func makeComponents(
         model: AirPodsModel,
         isOverEar: Bool,
@@ -349,7 +416,13 @@ enum AirPodsSceneKitBuilder {
 
     @MainActor
     static func unmountStage(_ view: NSView) {
-        guard activeStages.remove(ObjectIdentifier(view)) != nil, activeStages.isEmpty else { return }
+        guard activeStages.remove(ObjectIdentifier(view)) != nil else { return }
+        scheduleIdleCacheRelease()
+    }
+
+    @MainActor
+    private static func scheduleIdleCacheRelease() {
+        guard activeStages.isEmpty, idleRelease == nil else { return }
         // A preview and the live island can overlap or swap renderers during a handoff.
         idleRelease = Task {
             try? await Task.sleep(for: .seconds(4))
@@ -364,20 +437,19 @@ enum AirPodsSceneKitBuilder {
         guard activeStages.isEmpty else { return }
         idleRelease?.cancel()
         idleRelease = nil
-        templateByModel.removeAll(keepingCapacity: false)
-        templateOrder.removeAll(keepingCapacity: false)
+        templates.removeAll(keepingCapacity: false)
         AirPodsSceneKitMaterials.releaseIdleCaches()
         AirPodsAlphaVideoView.posterCache.removeAllObjects()
     }
 
     @MainActor
     static func hasCachedTemplate(for model: AirPodsModel) -> Bool {
-        templateByModel[model] != nil
+        templates.contains { $0.model == model }
     }
 
     @MainActor
     static func buildRig(for model: AirPodsModel) -> AirPods3DSceneRig {
-        if let template = templateByModel[model] {
+        if let template = templates.first(where: { $0.model == model })?.rig {
             return makeRig(from: cloneTemplate(template))
         }
         return makeRig(from: buildDetachedComponents(for: model))
@@ -390,11 +462,13 @@ enum AirPodsSceneKitBuilder {
 
     @MainActor
     static func cacheTemplate(_ template: DetachedRigComponents, for model: AirPodsModel) {
-        templateByModel[model] = template
-        templateOrder.removeAll { $0 == model }
-        templateOrder.append(model)
-        while templateOrder.count > 1 {
-            templateByModel[templateOrder.removeFirst()] = nil
+        let bytes = AirPodsSceneKitMaterials.estimatedTemplateBytes(template.scene, limit: templateByteLimit)
+        templates.removeAll { $0.model == model }
+        guard bytes <= templateByteLimit else { return }
+        templates.append((model, template, bytes))
+        scheduleIdleCacheRelease()
+        while templates.count > templateCountLimit || templates.reduce(0, { $0 + $1.bytes }) > templateByteLimit {
+            templates.removeFirst()
         }
     }
 
@@ -476,13 +550,17 @@ enum AirPodsSceneKitBuilder {
 
     @MainActor
     static func buildDetachedComponents(for model: AirPodsModel) -> DetachedRigComponents {
-        if let bundled = buildBundledDetachedComponents(for: model) {
+        scheduleIdleCacheRelease()
+        return buildDetachedComponents(for: model, environment: AirPodsSceneKitMaterials.studioEnvironmentImage())
+    }
+
+    private static func buildDetachedComponents(for model: AirPodsModel, environment: CGImage) -> DetachedRigComponents {
+        if let bundled = buildBundledDetachedComponents(for: model, environment: environment) {
             return bundled
         }
         return buildEmptyFallbackComponents(for: model)
     }
 
-    @MainActor
     private static func buildEmptyFallbackComponents(for model: AirPodsModel) -> DetachedRigComponents {
         return AirPodsSceneKitMaterials.withoutImplicitActions {
             let isSingleUnit = !model.hasChargingCase
@@ -509,8 +587,7 @@ enum AirPodsSceneKitBuilder {
         }
     }
 
-    @MainActor
-    private static func buildBundledDetachedComponents(for model: AirPodsModel) -> DetachedRigComponents? {
+    private static func buildBundledDetachedComponents(for model: AirPodsModel, environment: CGImage) -> DetachedRigComponents? {
         return AirPodsSceneKitMaterials.withoutImplicitActions {
             let cfg = bundledConfig(for: model)
             guard let url = bundledSceneURL(named: cfg.assetName),
@@ -522,7 +599,7 @@ enum AirPodsSceneKitBuilder {
             let isSingleUnit = !model.hasChargingCase
             let spec = AirPodsCaseSpec.spec(for: isSingleUnit ? .airPodsPro2 : model)
             let scene = SCNScene()
-            scene.lightingEnvironment.contents = AirPodsSceneKitMaterials.studioEnvironmentImage()
+            scene.lightingEnvironment.contents = environment
             scene.lightingEnvironment.intensity = 1.08
 
             let rootOffsetNode = SCNNode()

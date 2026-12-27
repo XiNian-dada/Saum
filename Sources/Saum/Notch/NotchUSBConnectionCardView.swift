@@ -20,6 +20,7 @@ extension EnvironmentValues {
 /// Troubleshooting: Check device kind, usbLayout, and usableWing before changing caption thresholds.
 
 struct NotchUSBConnectionCardView: View {
+    @Environment(\.self) private var environment
     let device: USBConnectionNotice
     let appState: AppState
     let model: NotchIslandModel
@@ -161,7 +162,8 @@ struct NotchUSBConnectionCardView: View {
             if let layout = model.usbLayout, layout.usesWings {
                 let usableWing = max(0, layout.wing - earRadius)
                 let badgeStrings = reservesStorageWidth ? [status, appState.t("notch.usb.state.connected"), appState.t("notch.usb.state.ready")] : [status]
-                let maxCaptionWidth = badgeStrings.map { ($0 as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium)]).width }.max() ?? 0
+                let captionFont = NotchType.appKitCaption(in: environment)
+                let maxCaptionWidth = badgeStrings.map { ($0 as NSString).size(withAttributes: [.font: captionFont]).width }.max() ?? 0
                 let showsWingCaption = device.kind != .ejected
                     && usableWing >= (16 + 4.5 + maxCaptionWidth * 0.85 + 12)
                 let glyphScale = min(1, max(0.55, (usableWing - 10) / 42))

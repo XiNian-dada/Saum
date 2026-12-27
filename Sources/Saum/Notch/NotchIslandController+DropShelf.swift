@@ -9,6 +9,8 @@ import SaumCore
 /// Troubleshooting: Check the work registry, staging directory, and protected paths before changing cleanup timing.
 
 extension NotchIslandController {
+    private static let dropShelfVisualByteLimit = 3 * 1024 * 1024
+
     static var clipboardStagingDirectory: URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("SaumDropShelfClipboard", isDirectory: true)
@@ -18,10 +20,10 @@ extension NotchIslandController {
         guard isSurfaceActive, isPreviewSurface || appState.prefs.notchDropShelfEnabled else { return }
         stopMirrorIfNeeded()
         resetRubberBandStretch(animated: false)
-        if !didPruneStaleClipboardStaging && !isPreviewSurface && !appState.suppressPreferencesPersistence {
-            didPruneStaleClipboardStaging = true
-            pruneStaleClipboardStagingFiles()
+        if claimDropShelfStartupCleanup() {
+            Task { [weak self] in await self?.pruneStaleClipboardStagingFiles() }
         }
+        scheduleDropShelfVisuals()
         let previousPhase = model.phase
         let previousWidth = model.currentWidth
         let previousHeight = model.currentHeight
@@ -151,106 +153,76 @@ extension NotchIslandController {
         let stagingDirectory = Self.clipboardStagingDirectory
         let language = appState.language
         let now = Date()
-        let owner = ObjectIdentifier(self)
-        if case .encoded = raw.format, raw.data.count <= 256 * 1024 {
-            DropShelfWorkRegistry.cancel(owner: owner, kind: .clipboardImage)
-            let prepared = prepareClipboardImage(raw, stagingDirectory: stagingDirectory, language: language, now: now)
-            return applyPreparedClipboardImage(prepared)
+        let kind: DropShelfWorkKind
+        if case .encoded = raw.format, raw.data.count <= 256 * 1024 { kind = .smallClipboardImage } else { kind = .clipboardImage }
+        enqueueDropShelfImage(kind: kind) {
+            prepareClipboardImage(raw, stagingDirectory: stagingDirectory, language: language, now: now)
         }
-        let taskID = UUID()
-        let task = Task.detached(priority: .utility) { [weak self] in
-            let prepared = prepareClipboardImage(raw, stagingDirectory: stagingDirectory, language: language, now: now)
-            await MainActor.run {
-                DropShelfWorkRegistry.remove(taskID)
-                guard let self, !Task.isCancelled, self.isSurfaceActive,
-                      self.isPreviewSurface || self.appState.prefs.notchDropShelfEnabled else {
-                    if let prepared { try? FileManager.default.removeItem(at: prepared.url) }
-                    return
-                }
-                _ = self.applyPreparedClipboardImage(prepared)
-            }
-        }
-        DropShelfWorkRegistry.register(task, id: taskID, owner: owner, kind: .clipboardImage)
         return true
     }
 
-    private func applyPreparedClipboardImage(_ prepared: PreparedClipboardImage?) -> Bool {
-        guard let prepared else {
-            showDropShelfTransientStatus(appState.t("notch.drop.paste_empty"))
-            return false
+    /// Waits for already-enqueued image pastes to publish their tiles and settle staged-file ownership.
+    func waitForPendingDropShelfImagePastes() async {
+        let tasks = DropShelfWorkRegistry.pendingImagePasteTasks(owner: ObjectIdentifier(self))
+        for task in tasks { await task.value }
+    }
+
+    private func enqueueDropShelfImage(kind: DropShelfWorkKind, prepare: @escaping @Sendable () -> PreparedClipboardImage?) {
+        let owner = ObjectIdentifier(self)
+        let taskID = UUID()
+        let cleanStaging = claimDropShelfStartupCleanup()
+        let task = Task.detached(priority: .utility) { [weak self] in
+            if cleanStaging { await self?.pruneStaleClipboardStagingFiles() }
+            let prepared = autoreleasepool(invoking: prepare)
+            let keep = await MainActor.run {
+                guard let self, !Task.isCancelled else { return false }
+                if kind.isImagePaste, (!self.isSurfaceActive || (!self.isPreviewSurface && !self.appState.prefs.notchDropShelfEnabled)) {
+                    return false
+                }
+                return self.applyPreparedDropShelfImage(prepared, isScreenshot: kind == .screenshotImage)
+            }
+            if let prepared { DropShelfClipboardStaging.finish(prepared.url, keep: keep) }
+            await DropShelfWorkRegistry.remove(taskID)
         }
-        guard let thumbnail = NSImage(data: prepared.thumbnailData) else {
-            try? FileManager.default.removeItem(at: prepared.url)
-            showDropShelfTransientStatus(appState.t("notch.drop.paste_empty"))
+        DropShelfWorkRegistry.register(task, id: taskID, owner: owner, kind: kind)
+    }
+
+    private func applyPreparedDropShelfImage(_ prepared: PreparedClipboardImage?, isScreenshot: Bool) -> Bool {
+        guard let prepared else {
+            if !isScreenshot { showDropShelfTransientStatus(appState.t("notch.drop.paste_empty")) }
             return false
         }
         if let existing = dropShelfQueue.existingItem(matchingContentHash: prepared.contentHash),
            FileManager.default.fileExists(atPath: existing.url.path) {
-            promoteDuplicateDropShelfItem(existing, stagedURL: prepared.url)
-            return true
+            _ = commitDropShelfItems([existing], duplicateHint: !isScreenshot, reveal: false, haptic: false, refreshExisting: true)
+            if isScreenshot {
+                model.dropShelfStatusMessage = nil
+                revealDropShelfAfterScreenshotIngestIfEnabled()
+                showDropShelfDuplicateHint()
+            }
+            return false
         }
         let item = NotchDropItem(
             url: prepared.url, fileName: prepared.fileName, isDirectory: false,
             fileSizeBytes: prepared.fileSizeBytes, addedAt: prepared.createdAt,
             isManagedTempFile: true, contentHash: prepared.contentHash
         )
-        installDropShelfThumbnail(thumbnail, for: item.id)
-        return commitDropShelfItems([item])
+        let added = commitDropShelfItems([item], reveal: !isScreenshot, haptic: !isScreenshot, thumbnail: prepared.thumbnail)
+        if isScreenshot && added { revealDropShelfAfterScreenshotIngestIfEnabled() }
+        return added
     }
 
-    private func promoteDuplicateDropShelfItem(
-        _ item: NotchDropItem, stagedURL: URL? = nil, duplicateHint: Bool = true
-    ) {
-        if let stagedURL { try? FileManager.default.removeItem(at: stagedURL) }
-        _ = commitDropShelfItems(
-            [item], duplicateHint: duplicateHint, reveal: false, haptic: false, refreshExisting: true
-        )
-    }
-
-    /// Stages a captured screenshot PNG into `$TMPDIR/SaumDropShelfClipboard`, pre-renders its Drop Shelf
-    /// thumbnail immediately, and reveals the Drop Shelf when Notch Island Drop Shelf is enabled.
+    /// Queues a captured screenshot for staging and reveals the shelf once its preview is ready.
     @discardableResult
     func ingestScreenshotData(_ pngData: Data, image: NSImage, at now: Date = Date()) -> Bool {
-        guard isValidClipboardImageSize(pngData),
-              image.size.width >= 1,
-              image.size.height >= 1 else {
-            return false
-        }
-
-        let hash = NotchDropClipboardPlanner.contentFingerprint(for: pngData)
-        if let existing = dropShelfQueue.existingItem(matchingContentHash: hash),
-           FileManager.default.fileExists(atPath: existing.url.path) {
-            promoteDuplicateDropShelfItem(existing, duplicateHint: false)
-            model.dropShelfStatusMessage = nil
-            revealDropShelfAfterScreenshotIngestIfEnabled()
-            showDropShelfDuplicateHint()
-            return true
-        }
-
-        let stagingDir = Self.clipboardStagingDirectory
+        guard isValidClipboardImageSize(pngData), image.size.width >= 1, image.size.height >= 1 else { return false }
+        let stagingDirectory = Self.clipboardStagingDirectory
         let stamp = DropShelfDateFormatting.screenshotTimestamp(now)
         let prefix = AppLanguage.resolveCode(for: appState.language) == "zh-Hans" ? "截图" : "Screenshot"
         let fileName = "\(prefix)_\(stamp).png"
-        let collisionName = "\(prefix)_\(stamp)_\(String(hash.prefix(6))).png"
-        guard let stagedFile = writeStagedFile(
-            pngData, directory: stagingDir, primaryName: fileName, collisionName: collisionName
-        ) else { return false }
-
-        let item = NotchDropItem(
-            url: stagedFile.url,
-            fileName: stagedFile.name,
-            isDirectory: false,
-            fileSizeBytes: Int64(pngData.count),
-            addedAt: now,
-            isManagedTempFile: true,
-            contentHash: hash
-        )
-
-        // Pre-render a crisp square preview thumbnail immediately so Frame 0 never flashes a generic icon.
-        installDropShelfThumbnail(Self.makeSquareThumbnail(from: image, pixelSide: 136), for: item.id)
-
-        _ = commitDropShelfItems([item], reveal: false, haptic: false)
-        revealDropShelfAfterScreenshotIngestIfEnabled()
+        enqueueDropShelfImage(kind: .screenshotImage) {
+            prepareDropShelfScreenshot(pngData, stagingDirectory: stagingDirectory, fileName: fileName, now: now)
+        }
         return true
     }
 
@@ -277,13 +249,14 @@ extension NotchIslandController {
     @discardableResult
     private func commitDropShelfItems(
         _ items: [NotchDropItem], duplicateHint: Bool = false, reveal: Bool = true,
-        haptic: Bool = true, refreshExisting: Bool = false
+        haptic: Bool = true, refreshExisting: Bool = false, thumbnail: CGImage? = nil
     ) -> Bool {
         let result = dropShelfQueue.addReturningEvicted(items)
         deleteManagedTempFiles(result.evicted)
         guard result.addedCount > 0 || refreshExisting else { return false }
         model.dropShelfStatusMessage = nil
         if haptic { performDropShelfHaptic() }
+        if let thumbnail, let item = items.first { installDropShelfVisual(thumbnail, for: item.id, isThumbnail: true) }
         syncDropShelfModel()
         if reveal {
             if model.phase == .dropShelf {
@@ -371,23 +344,6 @@ extension NotchIslandController {
         return nil
     }
 
-    static func makeSquareThumbnail(from image: NSImage, pixelSide: CGFloat) -> NSImage {
-        let side = max(34, pixelSide)
-        let targetSize = NSSize(width: side, height: side)
-        let src = image.size
-        return NSImage(size: targetSize, flipped: false) { _ in
-            NSGraphicsContext.current?.imageInterpolation = .high
-            if src.width > 0 && src.height > 0 {
-                let scale = max(side / src.width, side / src.height)
-                let drawW = src.width * scale
-                let drawH = src.height * scale
-                let rect = NSRect(x: (side - drawW) * 0.5, y: (side - drawH) * 0.5, width: drawW, height: drawH)
-                image.draw(in: rect, from: .zero, operation: .copy, fraction: 1.0)
-            }
-            return true
-        }
-    }
-
     func deleteManagedTempFiles(_ items: [NotchDropItem]) {
         guard !items.isEmpty else { return }
         let stagingDir = Self.clipboardStagingDirectory
@@ -398,103 +354,159 @@ extension NotchIslandController {
         }
     }
 
-    func pruneStaleClipboardStagingFiles() {
-        let stagingDir = Self.clipboardStagingDirectory
-        let activePaths = dropShelfProtectedPaths().union(DropShelfFileAccess.protectedPaths)
-        let cutoff = Date().addingTimeInterval(-6 * 3600)
-        Task.detached(priority: .utility) {
-            let fm = FileManager.default
-            guard let files = try? fm.contentsOfDirectory(
-                at: stagingDir,
-                includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
-                options: [.skipsHiddenFiles]
-            ) else { return }
-            for url in files {
-                let path = url.standardizedFileURL.path
-                guard !activePaths.contains(path), isManagedDropShelfFile(url, in: stagingDir) else {
-                    continue
-                }
-                let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey])
-                guard values?.isRegularFile == true else { continue }
-                if let modified = values?.contentModificationDate, modified < cutoff {
-                    try? fm.removeItem(at: url)
-                }
-            }
+    private func claimDropShelfStartupCleanup() -> Bool {
+        guard !didPruneStaleClipboardStaging, !isPreviewSurface, !appState.suppressPreferencesPersistence else { return false }
+        didPruneStaleClipboardStaging = true
+        return true
+    }
+
+    /// Safe to call repeatedly at startup or before termination. Pass zero to sweep unreferenced files of any age.
+    func pruneStaleClipboardStagingFiles(olderThan age: TimeInterval = 6 * 3600) async {
+        let directory = Self.clipboardStagingDirectory
+        let cutoff = Date().addingTimeInterval(-age)
+        let files = await Task.detached(priority: .utility) {
+            DropShelfClipboardStaging.staleFiles(in: directory, before: cutoff)
+        }.value
+        // Read queue, Undo and lease ownership after discovery. No actor suspension before the unlink checks.
+        var activePaths = dropShelfProtectedPaths().union(DropShelfFileAccess.protectedPaths)
+        if let settingsPreview { activePaths.formUnion(settingsPreview.dropShelfProtectedPaths()) }
+        for url in files where !activePaths.contains(url.standardizedFileURL.path) {
+            DropShelfClipboardStaging.removeIfStale(url, before: cutoff)
         }
     }
 
-
     private func dropShelfProtectedPaths() -> Set<String> {
-        NotchDropShelfRemovalPlan.protectedPaths(
-            active: dropShelfQueue.items,
-            undoSnapshot: model.dropShelfClearUndo.items
-        )
+        NotchDropShelfRemovalPlan.protectedPaths(active: dropShelfQueue.items, undoSnapshot: model.dropShelfClearUndo.items)
     }
 
-    private func installDropShelfThumbnail(_ image: NSImage, for id: UUID) {
-        model.dropShelfIcons[id] = image
-        model.dropShelfThumbnailIDs.insert(id)
+    private func installDropShelfVisual(_ bitmap: CGImage, for id: UUID, isThumbnail: Bool) {
+        let size = isThumbnail ? CGFloat(68) : CGFloat(34)
+        let scale = size / CGFloat(max(bitmap.width, bitmap.height))
+        model.dropShelfIcons[id] = NSImage(cgImage: bitmap, size: NSSize(width: CGFloat(bitmap.width) * scale, height: CGFloat(bitmap.height) * scale))
+        if isThumbnail { model.dropShelfThumbnailIDs.insert(id) }
+    }
+
+    private func enforceDropShelfVisualBudget() {
+        let undo = model.dropShelfClearUndo
+        let items = dropShelfQueue.items
+        let currentIDs = Set(items.map(\.id))
+        let leasedPaths = DropShelfFileAccess.protectedPaths
+        let keepsVisibleItems = NotchDropShelfOutgoingDragState.isDraggingOut || DropShelfTileActions.isPreviewing(in: panel)
+        let protectedIDs = Set((items + undo.items).compactMap { item in
+            leasedPaths.contains(item.canonicalPath) || (keepsVisibleItems && currentIDs.contains(item.id)) ? item.id : nil
+        })
+        let undoOrder = undo.items.reversed().map(\.id)
+        let queueOrder = items.reversed().map(\.id)
+        func estimatedBytes(_ image: NSImage) -> Int {
+            max(4096, image.representations.reduce(0) { bytes, rep in
+                if let bitmap = rep as? NSBitmapImageRep { return bytes + bitmap.bytesPerRow * bitmap.pixelsHigh }
+                return bytes + max(0, rep.pixelsWide) * max(0, rep.pixelsHigh) * 4
+            })
+        }
+        var bytes = (Array(model.dropShelfIcons.values) + Array(undo.icons.values)).reduce(0) { $0 + estimatedBytes($1) }
+        for evictProtected in [false, true] {
+            for id in undoOrder where bytes > Self.dropShelfVisualByteLimit && protectedIDs.contains(id) == evictProtected {
+                if let image = undo.icons.removeValue(forKey: id) {
+                    undo.thumbnailIDs.remove(id)
+                    bytes -= estimatedBytes(image)
+                }
+            }
+            for id in queueOrder where bytes > Self.dropShelfVisualByteLimit && protectedIDs.contains(id) == evictProtected {
+                if let image = model.dropShelfIcons.removeValue(forKey: id) {
+                    model.dropShelfThumbnailIDs.remove(id)
+                    bytes -= estimatedBytes(image)
+                }
+            }
+        }
     }
 
     func syncDropShelfModel() {
         let items = dropShelfQueue.items
         DropShelfFileAccess.keep(items.map(\.url))
-        var icons = model.dropShelfIcons
-        let validIDs = Set(items.map(\.id))
-        icons = icons.filter { validIDs.contains($0.key) }
-        let thumbIDs = model.dropShelfThumbnailIDs.intersection(validIDs)
-
-        for (id, task) in dropShelfThumbnailTasks where !validIDs.contains(id) {
-            task.cancel()
-            dropShelfThumbnailTasks.removeValue(forKey: id)
+        let urlsByID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0.url) })
+        let owner = ObjectIdentifier(self)
+        for (id, task) in dropShelfThumbnailTasks {
+            let request = DropShelfWorkRegistry.thumbnailRequest(for: id, owner: owner)
+            if urlsByID[id] == nil || request?.url != urlsByID[id] {
+                task.cancel()
+                dropShelfThumbnailTasks.removeValue(forKey: id)
+                DropShelfWorkRegistry.setThumbnailRequest(nil, for: id, owner: owner)
+            }
         }
-
-        for item in items where icons[item.id] == nil {
-            let icon = NSWorkspace.shared.icon(forFile: item.url.path)
-            let sized = (icon.copy() as? NSImage) ?? icon
-            sized.size = NSSize(width: 34, height: 34)
-            icons[item.id] = sized
-        }
-
         withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
             model.dropShelfItems = items
-            model.dropShelfIcons = icons
-            model.dropShelfThumbnailIDs = thumbIDs
+            model.dropShelfIcons = model.dropShelfIcons.filter { urlsByID[$0.key] != nil }
+            model.dropShelfThumbnailIDs.formIntersection(urlsByID.keys)
+            enforceDropShelfVisualBudget()
         }
+        scheduleDropShelfVisuals()
+    }
 
-        // On-demand native QuickLook thumbnail upgrade for stowed images/PDFs/videos (zero polling, auto-cancelled on removal).
-        guard !isPreviewSurface, !appState.suppressPreferencesPersistence else { return }
-        let scale = max(1.0, panel?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)
-        for item in items where !item.isDirectory && !thumbIDs.contains(item.id) && dropShelfThumbnailTasks[item.id] == nil {
-            guard FileManager.default.fileExists(atPath: item.url.path) else { continue }
-            let itemID = item.id
-            let fileURL = item.url
-            dropShelfThumbnailTasks[itemID] = Task { [weak self] in
-                let request = QLThumbnailGenerator.Request(
-                    fileAt: fileURL,
-                    size: CGSize(width: 68, height: 68),
-                    scale: scale,
-                    representationTypes: .thumbnail
-                )
-                let rep = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request)
-                guard !Task.isCancelled, let self else { return }
-                self.dropShelfThumbnailTasks.removeValue(forKey: itemID)
-                guard let rep, rep.type == .thumbnail,
-                      self.dropShelfQueue.items.contains(where: { $0.id == itemID }) else { return }
-                let img = rep.nsImage
-                let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                withAnimation(reduceMotion ? nil : SaumMotion.Notch.exit) {
-                    self.installDropShelfThumbnail(img, for: itemID)
+    private func scheduleDropShelfVisuals() {
+        let canUseQuickLook = !isPreviewSurface && !appState.suppressPreferencesPersistence
+        let scale = min(2.0, max(1.0, panel?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0))
+        for item in dropShelfQueue.items where dropShelfThumbnailTasks[item.id] == nil {
+            let needsIcon = model.dropShelfIcons[item.id] == nil
+            let needsThumbnail = canUseQuickLook && !item.isDirectory && !model.dropShelfThumbnailIDs.contains(item.id)
+            if needsIcon || needsThumbnail { scheduleDropShelfVisual(for: item, needsIcon: needsIcon, needsThumbnail: needsThumbnail, scale: scale) }
+        }
+    }
+
+    private func scheduleDropShelfVisual(for item: NotchDropItem, needsIcon: Bool, needsThumbnail: Bool, scale: CGFloat) {
+        let id = item.id
+        let fileURL = item.url
+        let owner = ObjectIdentifier(self)
+        let request = DropShelfThumbnailRequest(url: fileURL)
+        DropShelfWorkRegistry.setThumbnailRequest(request, for: id, owner: owner)
+        dropShelfThumbnailTasks[id] = Task { [weak self] in
+            defer {
+                if DropShelfWorkRegistry.thumbnailRequest(for: id, owner: owner)?.token == request.token {
+                    DropShelfWorkRegistry.setThumbnailRequest(nil, for: id, owner: owner)
+                    self?.dropShelfThumbnailTasks.removeValue(forKey: id)
                 }
             }
+            guard !Task.isCancelled else { return }
+            let lease = DropShelfFileAccess.retain([fileURL])
+            defer { DropShelfFileAccess.release(lease) }
+            let work = Task.detached(priority: .utility) {
+                autoreleasepool {
+                    let icon = needsIcon ? dropShelfFileIcon(at: fileURL) : nil
+                    let exists = needsThumbnail && !Task.isCancelled && FileManager.default.fileExists(atPath: fileURL.path)
+                    return (icon, exists)
+                }
+            }
+            let (icon, exists) = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+            if let icon { self?.applyDropShelfVisual(icon, for: item, request: request, isThumbnail: false) }
+            guard exists, !Task.isCancelled else { return }
+            let thumbnailRequest = QLThumbnailGenerator.Request(
+                fileAt: fileURL, size: CGSize(width: 68, height: 68), scale: scale, representationTypes: .thumbnail
+            )
+            let cancelRequest: @MainActor @Sendable () -> Void = { QLThumbnailGenerator.shared.cancel(thumbnailRequest) }
+            let rep = try? await withTaskCancellationHandler {
+                try await QLThumbnailGenerator.shared.generateBestRepresentation(for: thumbnailRequest)
+            } onCancel: {
+                Task { @MainActor in cancelRequest() }
+            }
+            guard let rep, rep.type == .thumbnail else { return }
+            self?.applyDropShelfVisual(rep.cgImage, for: item, request: request, isThumbnail: true)
+        }
+    }
+
+    private func applyDropShelfVisual(_ bitmap: CGImage, for item: NotchDropItem, request: DropShelfThumbnailRequest, isThumbnail: Bool) {
+        guard !Task.isCancelled, DropShelfWorkRegistry.thumbnailRequest(for: item.id, owner: ObjectIdentifier(self)) == request,
+              dropShelfQueue.items.contains(where: { $0.id == item.id && $0.url == request.url }) else { return }
+        let animation = isThumbnail && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? SaumMotion.Notch.exit : nil
+        withAnimation(animation) {
+            installDropShelfVisual(bitmap, for: item.id, isThumbnail: isThumbnail)
+            enforceDropShelfVisualBudget()
         }
     }
 
     func cancelDropShelfThumbnailTasks() {
-        DropShelfWorkRegistry.cancel(owner: ObjectIdentifier(self))
-        for task in dropShelfThumbnailTasks.values {
-            task.cancel()
-        }
+        let owner = ObjectIdentifier(self)
+        DropShelfWorkRegistry.cancel(owner: owner)
+        DropShelfWorkRegistry.clearThumbnailRequests(owner: owner)
+        for task in dropShelfThumbnailTasks.values { task.cancel() }
         dropShelfThumbnailTasks.removeAll(keepingCapacity: false)
     }
 
