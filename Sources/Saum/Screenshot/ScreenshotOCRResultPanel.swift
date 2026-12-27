@@ -350,3 +350,227 @@ private final class ScreenshotOCRPanel: NSPanel {
 
     override func cancelOperation(_ sender: Any?) { onDismiss?() }
 }
+
+/// A temporary input surface over the annotation canvas. The original toolbar stays clickable.
+@MainActor
+final class ScreenshotLiveTextSession: NSView {
+    var onExit: (() -> Void)?
+    var onCopy: ((String) -> Bool)?
+    var onFailure: ((String) -> Void)?
+    private let imageView = NSImageView()
+    private let language: AppLanguage
+    private let hud = ScreenshotHUDChrome.makeDarkHUDContainer(
+        cornerRadius: SaumRadius.subcard, blendingMode: .withinWindow, borderOpacity: 0.18
+    )
+    private let actions = ScreenshotHUDChrome.makeStack(
+        spacing: 6, edgeInsets: NSEdgeInsets(top: 5, left: 6, bottom: 5, right: 6)
+    )
+    private var liveText: ScreenshotLiveTextView?
+    private var result: ScreenshotRecognitionResult?
+    private var copyButton: ScreenshotPillButton?
+    private var copyFeedback: Task<Void, Never>?
+    private weak var toolbar: NSView?
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+
+    init(canvas: ScreenshotCanvasView, selection: CGRect, language: AppLanguage) {
+        self.language = language
+        super.init(frame: canvas.bounds)
+        toolbar = canvas.toolbarView
+        canvas.addSubview(self, positioned: .below, relativeTo: canvas.toolbarView)
+        imageView.imageScaling = .scaleAxesIndependently
+        imageView.frame = selection
+        addSubview(imageView)
+        addSubview(hud)
+        hud.contentContainer.addSubview(actions)
+        ScreenshotHUDChrome.pinToEdges(actions, of: hud.contentContainer, insets: NSEdgeInsets())
+        let status = ScreenshotHUDChrome.makeLabel(
+            L10n.string("screenshot.ocr.recognizing", language: language),
+            font: .systemFont(ofSize: 12, weight: .medium), alignment: .center
+        )
+        actions.addArrangedSubview(status)
+        let close = ScreenshotHUDChrome.makeIconButton(
+            symbol: "xmark", tooltip: L10n.string("screenshot.action.cancel", language: language),
+            target: self, action: #selector(exitMode)
+        )
+        actions.addArrangedSubview(close)
+        positionHUD()
+        window?.makeFirstResponder(self)
+        NSCursor.arrow.set()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func present(image: CGImage, screenRect: CGRect) {
+        guard let window, let canvas = superview else { return }
+        // Screen and window coordinates are bottom-up points. Only the canvas conversion
+        // flips Y. Both the session and canvas are flipped, and the raster is already .up.
+        let local = canvas.convert(window.convertFromScreen(screenRect), from: nil)
+        let rect = convert(local, from: canvas)
+        imageView.frame = rect
+        imageView.image = NSImage(cgImage: image, size: rect.size)
+        let liveText = ScreenshotLiveTextView(imageView: imageView)
+        self.liveText = liveText
+        liveText.start(image: image) { [weak self] result in
+            guard let self else { return }
+            guard let result, !result.combinedText.isEmpty else {
+                self.onFailure?(result == nil ? "screenshot.ocr.failed" : "screenshot.ocr.empty")
+                return
+            }
+            self.showActions(result)
+        }
+    }
+
+    func stop() {
+        copyFeedback?.cancel()
+        copyFeedback = nil
+        onCopy = nil
+        onFailure = nil
+        onExit = nil
+        liveText?.stop()
+        liveText = nil
+        imageView.image = nil
+        removeFromSuperview()
+    }
+
+    private func showActions(_ result: ScreenshotRecognitionResult) {
+        self.result = result
+        actions.arrangedSubviews.first?.removeFromSuperview()
+        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let copy = ScreenshotPillButton(
+            title: L10n.string("screenshot.ocr.copy_all", language: language),
+            symbolName: "doc.on.doc.fill", foregroundColor: contrast ? .black : .white,
+            backgroundColor: contrast ? .white : .controlAccentColor, cornerRadius: 12
+        )
+        let width = max(
+            copy.intrinsicContentSize.width,
+            copy.width(forTitle: L10n.string("footer.copied", language: language), symbol: "checkmark"),
+            copy.width(forTitle: L10n.string("clipboard.preview.copy_failed", language: language), symbol: "exclamationmark.triangle")
+        )
+        copy.widthAnchor.constraint(greaterThanOrEqualToConstant: width).isActive = true
+        copy.target = self
+        copy.action = #selector(copyAll)
+        actions.insertArrangedSubview(copy, at: 0)
+        copyButton = copy
+        if let url = result.firstURL {
+            let open = ScreenshotPillButton(
+                title: L10n.string("screenshot.ocr.open_url", language: language),
+                symbolName: "arrow.up.right.square", backgroundColor: .white.withAlphaComponent(contrast ? 0.20 : 0.10), cornerRadius: 12
+            )
+            open.toolTip = url.absoluteString
+            open.target = self
+            open.action = #selector(openURL)
+            actions.insertArrangedSubview(open, at: 1)
+        }
+        positionHUD()
+    }
+
+    private func positionHUD() {
+        hud.layoutSubtreeIfNeeded()
+        let insets = window?.screen?.safeAreaInsets ?? NSEdgeInsets()
+        let left = max(SaumSpace.section, insets.left + SaumSpace.md)
+        let top = max(SaumSpace.section, insets.top + SaumSpace.md)
+        let safe = CGRect(
+            x: left, y: top, width: max(0, bounds.width - left - max(SaumSpace.section, insets.right + SaumSpace.md)),
+            height: max(0, bounds.height - top - max(SaumSpace.section, insets.bottom + SaumSpace.md))
+        )
+        guard !safe.isEmpty else { return }
+        let toolbarRect = toolbar.flatMap { $0.isHidden ? nil : convert($0.bounds, from: $0) } ?? .zero
+        hud.frame = Self.hudFrame(size: hud.fittingSize, anchor: imageView.frame, safe: safe, toolbar: toolbarRect)
+    }
+
+    static func hudFrame(size: CGSize, anchor: CGRect, safe: CGRect, toolbar: CGRect) -> CGRect {
+        let width = min(safe.width, ceil(size.width))
+        let height = min(safe.height, ceil(size.height))
+        let x = min(max(safe.minX, floor(anchor.midX - width / 2)), safe.maxX - width)
+        let bottom = safe.maxY - height
+        let positions = [
+            anchor.maxY + 10, anchor.minY - height - 10,
+            toolbar.maxY + SaumSpace.md, toolbar.minY - height - SaumSpace.md, bottom, safe.minY
+        ]
+        let y = positions.first { y in
+            y >= safe.minY && y <= bottom && !CGRect(x: x, y: y, width: width, height: height).intersects(toolbar)
+        } ?? safe.minY
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+
+    @objc private func exitMode() { onExit?() }
+
+    @objc private func openURL() {
+        guard let url = result?.firstURL else { return }
+        if NSWorkspace.shared.open(url) { onExit?() }
+    }
+
+    @objc private func copyAll() {
+        if let text = result?.combinedText { copyText(text) }
+    }
+
+    private func copyText(_ text: String) {
+        guard !text.isEmpty, let onCopy else { return }
+        let copied = onCopy(text)
+        copyFeedback?.cancel()
+        copyButton?.title = L10n.string(copied ? "footer.copied" : "clipboard.preview.copy_failed", language: language)
+        copyButton?.setSymbol(copied ? "checkmark" : "exclamationmark.triangle")
+        positionHUD()
+        copyFeedback = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(900))
+            guard !Task.isCancelled, let self else { return }
+            self.copyButton?.title = L10n.string("screenshot.ocr.copy_all", language: self.language)
+            self.copyButton?.setSymbol("doc.on.doc.fill")
+            self.positionHUD()
+        }
+    }
+
+    func handleEvent(_ event: NSEvent) -> Bool {
+        if event.type == .leftMouseDown || event.type == .rightMouseDown {
+            if let toolbar, !toolbar.isHidden, toolbar.bounds.contains(toolbar.convert(event.locationInWindow, from: nil)) {
+                exitMode()
+            }
+            return false
+        }
+        guard event.type == .keyDown else { return false }
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if event.keyCode == 53 || (flags.isEmpty && key == "o") {
+            if !event.isARepeat { exitMode() }
+            return true
+        }
+        if flags == .command, key == "c" {
+            // Consume even while analyzing or when there is no selection. Never fall
+            // through to the canvas shortcut that replaces the clipboard with a PNG.
+            if let text = liveText?.selectedText, !text.isEmpty { copyText(text) }
+            return true
+        }
+        if flags == .command, key == "a" {
+            liveText?.selectAll()
+            return true
+        }
+        if flags.isEmpty, let number = Int(key), (1...8).contains(number),
+           let canvas = superview as? ScreenshotCanvasView {
+            exitMode()
+            return canvas.handleWindowKeyEquivalent(event)
+        }
+        return false
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === imageView ? self : hit
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if imageView.frame.contains(point) {
+            liveText?.clearSelection()
+        } else if !hud.frame.contains(point) {
+            exitMode()
+        }
+    }
+
+    override func mouseMoved(with event: NSEvent) {}
+    override func mouseDragged(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
+    override func rightMouseDown(with event: NSEvent) {}
+    override func keyDown(with event: NSEvent) { _ = handleEvent(event) }
+    override func cancelOperation(_ sender: Any?) { exitMode() }
+}

@@ -50,7 +50,7 @@ final class ScreenshotOverlayWindowController: NSObject {
     private var sessionGeneration: UInt64 = 0
     private var exportTask: Task<Void, Never>?
     private var ocrTask: Task<Void, Never>?
-    private var ocrGeneration: UInt64 = 0
+    private var liveText: ScreenshotLiveTextSession?
     private var feedbackTask: Task<Void, Never>?
     private var feedbackBanner: ScreenshotHUDSurfaceView?
     private var previousApp: NSRunningApplication?
@@ -181,7 +181,7 @@ final class ScreenshotOverlayWindowController: NSObject {
               !isSaving,
               !isColorPickDismissing,
               exportTask == nil,
-              ocrTask == nil,
+              liveText == nil,
               let nextSurface = surfacesByDisplayID[displayID] else {
             return
         }
@@ -240,12 +240,7 @@ final class ScreenshotOverlayWindowController: NSObject {
 
     func dismiss() {
         isColorPickDismissing = false
-        ocrGeneration &+= 1
-        ocrTask?.cancel()
-        ocrTask = nil
-        for surface in surfacesByDisplayID.values {
-            surface.canvas.setOCRBusy(false)
-        }
+        stopLiveText()
         feedbackTask?.cancel()
         feedbackTask = nil
         feedbackBanner?.removeFromSuperview()
@@ -257,6 +252,7 @@ final class ScreenshotOverlayWindowController: NSObject {
             surface.canvas.onActivateDisplay = nil
             surface.canvas.tearDown()
             surface.window.keyHandler = nil
+            surface.window.onNextEscape = nil
             ScreenshotHUDChrome.closePanel(surface.window)
         }
         surfacesByDisplayID.removeAll()
@@ -459,44 +455,62 @@ final class ScreenshotOverlayWindowController: NSObject {
     }
 
     func recognizeSelectionText() {
-        guard ocrTask == nil else { return }
-        canvasView?.commitActiveTextField()
+        guard liveText == nil, let canvas = canvasView, overlayWindow != nil,
+              canvas.activeDraft == nil, canvas.annotationDragInitial == nil,
+              canvas.activeResizeHandle == nil, !canvas.isCreatingSelection else { return }
+        canvas.commitActiveTextField()
         guard let request = exportRequest(needsPNG: false) else { return }
-        ocrGeneration &+= 1
-        let generation = ocrGeneration
-        let targetCanvas = canvasView
-        targetCanvas?.setOCRBusy(true)
-        showFeedbackBanner(L10n.string("screenshot.ocr.recognizing", language: language))
-
-        ocrTask = Task { @MainActor [weak self] in
+        feedbackTask?.cancel()
+        feedbackBanner?.removeFromSuperview()
+        feedbackBanner = nil
+        let session = ScreenshotLiveTextSession(canvas: canvas, selection: request.selection, language: language)
+        liveText = session
+        session.onCopy = { ScreenshotHUDChrome.writeTextToPasteboard($0) }
+        session.onExit = { [weak self] in self?.stopLiveText() }
+        session.onFailure = { [weak self] key in
             guard let self else { return }
-            defer {
-                if self.ocrGeneration == generation {
-                    self.ocrTask = nil
-                    targetCanvas?.setOCRBusy(false)
+            self.stopLiveText()
+            self.showTransientFeedback(L10n.string(key, language: self.language))
+        }
+        // Inactive displays also forward keyboard shortcuts to the active canvas.
+        for window in captureWindows {
+            window.liveTextHandler = { [weak self, weak session, weak window] event in
+                guard let session, event.type == .keyDown || session.window === window else { return false }
+                let handled = session.handleEvent(event)
+                if handled, event.type == .keyDown, event.keyCode == 53, !event.isARepeat {
+                    window?.onNextEscape = { [weak self] in self?.cancelOverlay() }
                 }
-            }
-            do {
-                let rendered = await Task.detached(priority: .userInitiated) { Self.renderExport(request) }.value
-                guard !Task.isCancelled, self.ocrGeneration == generation else { return }
-                guard let rendered else {
-                    self.showTransientFeedback(L10n.string("screenshot.ocr.failed", language: self.language))
-                    return
-                }
-                let result = try await ScreenshotOCRService.recognizeTextAndBarcodes(in: rendered.image)
-                guard !Task.isCancelled, self.ocrGeneration == generation else { return }
-                if result.combinedText.isEmpty {
-                    self.showTransientFeedback(L10n.string("screenshot.ocr.empty", language: self.language))
-                    return
-                }
-                guard let resultCallback = self.onOCRResult else { return }
-                self.dismiss()
-                resultCallback(result, rendered.screenRect)
-            } catch {
-                guard !Task.isCancelled, self.ocrGeneration == generation else { return }
-                self.showTransientFeedback(L10n.string("screenshot.ocr.failed", language: self.language))
+                return handled
             }
         }
+        ocrTask = Task { @MainActor [weak session] in
+            let render = Task.detached(priority: .userInitiated) { Self.renderExport(request) }
+            let rendered = await withTaskCancellationHandler {
+                await render.value
+            } onCancel: {
+                render.cancel()
+            }
+            guard !Task.isCancelled, let session else { return }
+            guard let rendered else {
+                session.onFailure?("screenshot.ocr.failed")
+                return
+            }
+            session.present(image: rendered.image, screenRect: rendered.screenRect)
+        }
+    }
+
+    private var captureWindows: [ScreenshotOverlayWindow] {
+        surfacesByDisplayID.values.map(\.window) + curtainWindows.compactMap { $0 as? ScreenshotOverlayWindow }
+    }
+
+    private func stopLiveText() {
+        guard let liveText else { return }
+        ocrTask?.cancel()
+        ocrTask = nil
+        for window in captureWindows { window.liveTextHandler = nil }
+        self.liveText = nil
+        liveText.stop()
+        overlayWindow?.makeFirstResponder(canvasView)
     }
 
     private func exportRequest(needsPNG: Bool) -> ScreenshotExportRequest? {
@@ -592,6 +606,7 @@ final class ScreenshotOverlayWindowController: NSObject {
     }
 
     nonisolated private static func renderExport(_ request: ScreenshotExportRequest) -> ScreenshotExportResult? {
+        guard !Task.isCancelled else { return nil }
         let imageBounds = CGRect(x: 0, y: 0, width: request.image.width, height: request.image.height)
         let rawPixelRect = ScreenRecordingConfiguration.pixelAlignedRect(
             request.selection,
@@ -615,20 +630,27 @@ final class ScreenshotOverlayWindowController: NSObject {
         ) else { return nil }
         context.draw(cropped, in: CGRect(x: 0, y: 0, width: width, height: height))
         context.saveGState()
-        context.translateBy(x: 0, y: CGFloat(height))
-        context.scaleBy(x: CGFloat(width) / request.selection.width, y: -CGFloat(height) / request.selection.height)
+        // Keep the fractional crop margins outside the annotation transform. Stretching to
+        // the outward-rounded pixel bounds can shift a mask by nearly a pixel at each edge.
+        let localCrop = CGRect(
+            x: request.selection.minX * request.scale - pixelRect.minX,
+            y: request.selection.minY * request.scaleY - pixelRect.minY,
+            width: request.selection.width * request.scale, height: request.selection.height * request.scaleY
+        )
+        context.translateBy(x: localCrop.minX, y: CGFloat(height) - localCrop.minY)
+        context.scaleBy(x: request.scale, y: -request.scaleY)
         var cache: [MosaicCacheKey: CGImage] = [:]
         ScreenshotAnnotationRenderer.draw(
             request.annotations,
             in: context,
             baseImage: cropped,
-            cropPixelRect: CGRect(x: 0, y: 0, width: width, height: height),
+            cropPixelRect: localCrop,
             selectionSize: request.selection.size,
             scale: request.scale,
             mosaicCache: &cache
         )
         context.restoreGState()
-        guard let rendered = context.makeImage() else { return nil }
+        guard !Task.isCancelled, let rendered = context.makeImage() else { return nil }
         let pngData = request.needsPNG
             ? ScreenshotImageEncoder.encode(rendered, type: UTType.png.identifier as CFString)
             : nil
@@ -661,6 +683,27 @@ final class ScreenshotOverlayWindowController: NSObject {
 @MainActor
 final class ScreenshotOverlayWindow: NSWindow {
     var keyHandler: ((NSEvent) -> Bool)?
+    var liveTextHandler: ((NSEvent) -> Bool)?
+    var onNextEscape: (() -> Void)?
+
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .keyDown, .leftMouseDown, .rightMouseDown:
+            if let onNextEscape {
+                if event.type == .keyDown, event.keyCode == 53 {
+                    if !event.isARepeat {
+                        self.onNextEscape = nil
+                        onNextEscape()
+                    }
+                    return
+                }
+                self.onNextEscape = nil
+            }
+            if liveTextHandler?(event) == true { return }
+        default: break
+        }
+        super.sendEvent(event)
+    }
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
@@ -670,7 +713,7 @@ final class ScreenshotOverlayWindow: NSWindow {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if let keyHandler, keyHandler(event) {
+        if let handler = liveTextHandler ?? keyHandler, handler(event) {
             return true
         }
         return super.performKeyEquivalent(with: event)

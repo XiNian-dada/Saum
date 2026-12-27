@@ -58,6 +58,7 @@ let package = Package(
                 .linkedFramework("Network"),
                 .linkedFramework("QuickLookThumbnailing"),
                 .linkedFramework("Vision"),
+                .linkedFramework("VisionKit"),
                 .linkedFramework("ServiceManagement"),
                 .linkedLibrary("sqlite3")
             ]

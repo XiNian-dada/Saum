@@ -1,5 +1,6 @@
 import AppKit
 import SaumCore
+import VisionKit
 
 /// Architecture: owns one movable reference panel and its temporary copy/zoom feedback tasks.
 /// Troubleshooting: zoom anchors use global AppKit bottom-left screen points, not flipped image-view points.
@@ -8,6 +9,7 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
     var onClose: (() -> Void)?
     private var panel: ScreenshotReferencePanel?
     private var image: NSImage?
+    private var liveText: ScreenshotLiveTextView?
     private var originalSize = NSSize.zero
     private var zoom: CGFloat = 1
     private var language: AppLanguage = .system
@@ -37,7 +39,23 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
             movableByWindowBackground: true
         )
         panel.delegate = self
-        panel.onCopy = { [weak self] in self?.copyImage() }
+        panel.onCopy = { [weak self] in
+            guard let self else { return }
+            guard let liveText = self.liveText, liveText.ownsCopyShortcut else {
+                self.copyImage()
+                return
+            }
+            let text = liveText.selectedText
+            guard !text.isEmpty else {
+                self.showFeedback(L10n.string("screenshot.ocr.copy_selected", language: self.language), symbol: "text.cursor")
+                return
+            }
+            let copied = ScreenshotHUDChrome.writeTextToPasteboard(text)
+            self.showFeedback(
+                L10n.string(copied ? "footer.copied" : "clipboard.preview.copy_failed", language: self.language),
+                symbol: copied ? "checkmark" : "exclamationmark.triangle"
+            )
+        }
         panel.onDismiss = { [weak self] in self?.close() }
         panel.onScroll = { [weak self] event in self?.scroll(event) }
         panel.onZoom = { [weak self] delta in self?.changeZoom(by: delta) }
@@ -51,6 +69,7 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
         view.onCopy = { [weak self] in self?.copyImage() }
         view.onSave = { [weak self] in self?.saveImage() }
         view.onClose = { [weak self] in self?.close() }
+        view.onResetZoom = panel.onResetZoom
         view.copyTitle = L10n.string("screenshot.pin.copy", language: language)
         view.saveTitle = L10n.string("screenshot.action.save", language: language)
         view.closeTitle = L10n.string("screenshot.pin.close", language: language)
@@ -119,6 +138,13 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
         feedbackView = feedback
         panel.contentView = view
         self.panel = panel
+        if let raster = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            let text = ScreenshotLiveTextView(imageView: view)
+            liveText = text
+            view.liveText = text
+            text.setMenuDelegate(view)
+            text.start(image: raster)
+        }
         panel.makeKeyAndOrderFront(nil)
     }
 
@@ -128,7 +154,10 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
               let pngData = NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:]) else {
             return
         }
-        ScreenshotHUDChrome.writeToPasteboard(pngData, type: .png)
+        guard ScreenshotHUDChrome.writeDataToPasteboard(pngData, type: .png) else {
+            showFeedback(L10n.string("clipboard.preview.copy_failed", language: language), symbol: "exclamationmark.triangle")
+            return
+        }
         copyFeedbackTask?.cancel()
         copyButton?.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold))
@@ -222,6 +251,8 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
     @objc func close() { panel?.close() }
 
     func windowWillClose(_ notification: Notification) {
+        liveText?.stop()
+        liveText = nil
         feedbackTask?.cancel()
         copyFeedbackTask?.cancel()
         feedbackTask = nil
@@ -274,7 +305,7 @@ final class ScreenshotReferencePanel: NSPanel {
             default: break
             }
         }
-        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+        if event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
            event.charactersIgnoringModifiers?.lowercased() == "c" {
             onCopy?()
             return true
@@ -287,17 +318,19 @@ final class ScreenshotReferencePanel: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .leftMouseDown, event.clickCount == 2 {
-            if let pinnedView = contentView as? ScreenshotPinnedImageView,
-               let controls = pinnedView.controls,
-               !controls.isHidden {
-                let pointInContent = pinnedView.convert(event.locationInWindow, from: nil)
-                if controls.frame.contains(pointInContent) {
-                    super.sendEvent(event)
+        if event.type == .leftMouseDown, let view = contentView as? ScreenshotPinnedImageView {
+            let point = view.convert(event.locationInWindow, from: nil)
+            let hitsControls = view.controls.map { !$0.isHidden && $0.frame.contains(point) } ?? false
+            if !hitsControls, view.liveText?.hitTest(point) == nil {
+                view.liveText?.clearSelection()
+                if event.clickCount == 2 {
+                    onDismiss?()
                     return
                 }
             }
-            onDismiss?()
+        }
+        if event.type == .magnify {
+            magnify(with: event)
             return
         }
         if event.type == .scrollWheel {
@@ -360,8 +393,10 @@ private final class ScreenshotPinFeedbackView: NSView {
 }
 
 @MainActor
-private final class ScreenshotPinnedImageView: NSImageView {
+private final class ScreenshotPinnedImageView: NSImageView, ImageAnalysisOverlayViewDelegate {
     weak var controls: NSView?
+    weak var liveText: ScreenshotLiveTextView?
+    var onResetZoom: (() -> Void)?
     var onCopy: (() -> Void)?
     var onSave: (() -> Void)?
     var onClose: (() -> Void)?
@@ -413,11 +448,29 @@ private final class ScreenshotPinnedImageView: NSImageView {
         let menu = NSMenu()
         menu.addItem(withTitle: copyTitle, action: #selector(copyImage), keyEquivalent: "")
         menu.addItem(withTitle: saveTitle, action: #selector(saveImage), keyEquivalent: "")
-        menu.addItem(.separator())
-        menu.addItem(withTitle: closeTitle, action: #selector(closePin), keyEquivalent: "")
         menu.items.forEach { $0.target = self }
+        appendPinActions(to: menu)
         return menu
     }
+
+    func overlayView(
+        _ overlayView: ImageAnalysisOverlayView, updatedMenuFor menu: NSMenu, for event: NSEvent, at point: CGPoint
+    ) -> NSMenu {
+        // Leave VisionKit's selection, Copy and data detector targets intact.
+        appendPinActions(to: menu)
+        return menu
+    }
+
+    private func appendPinActions(to menu: NSMenu) {
+        guard !menu.items.contains(where: { $0.target === self && $0.action == #selector(closePin) }) else { return }
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        let reset = menu.addItem(withTitle: 1.0.formatted(.percent), action: #selector(resetZoom), keyEquivalent: "0")
+        reset.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
+        reset.target = self
+        menu.addItem(withTitle: closeTitle, action: #selector(closePin), keyEquivalent: "").target = self
+    }
+
+    @objc private func resetZoom() { onResetZoom?() }
 
     @objc private func copyImage() { onCopy?() }
     @objc private func saveImage() { onSave?() }
