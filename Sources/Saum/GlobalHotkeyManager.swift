@@ -73,12 +73,13 @@ final class GlobalHotkeyManager {
     var onAction: ((GlobalHotkeyAction) -> Void)?
     private(set) var conflictedActions: Set<GlobalHotkeyAction> = []
 
-    private static let signature: OSType = 0x5359_5350 // 'SYSP'
+    private nonisolated static let signature: OSType = 0x5359_5350 // 'SYSP'
 
     private var eventHandlerRef: EventHandlerRef?
     private var hotKeyRefs: [GlobalHotkeyAction: EventHotKeyRef] = [:]
     private var lastBindings: [GlobalHotkeyAction: CustomHotkeyBinding] = [:]
     private let resources = CarbonHotKeyResources()
+    private nonisolated let generation = OSAllocatedUnfairLock<UInt64>(initialState: 0)
 
     deinit { resources.tearDown() }
 
@@ -141,6 +142,7 @@ final class GlobalHotkeyManager {
     }
 
     func stop() {
+        generation.withLock { $0 &+= 1 }
         conflictedActions.removeAll()
         lastBindings.removeAll()
         resources.tearDown()
@@ -148,7 +150,7 @@ final class GlobalHotkeyManager {
         eventHandlerRef = nil
     }
 
-    private static let carbonCallback: EventHandlerUPP = { _, eventRef, userData in
+    private nonisolated static let carbonCallback: EventHandlerUPP = { _, eventRef, userData in
         guard let userData,
               let hkID = CarbonHotKeyBridge.extractHotKeyID(from: eventRef),
               hkID.signature == GlobalHotkeyManager.signature,
@@ -156,8 +158,10 @@ final class GlobalHotkeyManager {
             return OSStatus(eventNotHandledErr)
         }
         let manager = Unmanaged<GlobalHotkeyManager>.fromOpaque(userData).takeUnretainedValue()
+        let generation = manager.generation.withLock { $0 }
         DispatchQueue.main.async { [weak manager] in
-            manager?.onAction?(action)
+            guard let manager, manager.generation.withLock({ $0 }) == generation else { return }
+            manager.onAction?(action)
         }
         return noErr
     }

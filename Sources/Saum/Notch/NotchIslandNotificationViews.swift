@@ -75,6 +75,9 @@ extension NotchIslandSurfaceView {
                         language: appState.language,
                         showDismiss: items.count >= 2,
                         hapticsEnabled: !previewMusic && !appState.suppressPreferencesPersistence,
+                        isCopyAllowedNow: {
+                            !model.notificationPrivacyMode && !(model.hideNotificationPreview && !model.isNotificationStackHovered)
+                        },
                         onOpen: { actions.send(.openNotification(row.item)) },
                         onDismiss: { actions.send(.dismissNotification(row.id)) }
                     )
@@ -155,6 +158,7 @@ struct NotchNotificationRowView: View {
     let language: AppLanguage
     let showDismiss: Bool
     let hapticsEnabled: Bool
+    let isCopyAllowedNow: () -> Bool
     let onOpen: () -> Void
     let onDismiss: () -> Void
 
@@ -213,7 +217,8 @@ struct NotchNotificationRowView: View {
                 if canCopySensitiveContent,
                    let code = NotchOTPExtractor.extract(from: item.displayHeadline + "\n" + item.displayBody) {
                     Button {
-                        guard !copied, canCopySensitiveContent else { return }
+                        guard isCopyAllowedNow() else { return }
+                        guard !copied else { return }
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(code, forType: .string)
                         performNotchHaptic(.alignment, enabled: hapticsEnabled)
@@ -264,7 +269,7 @@ struct NotchNotificationRowView: View {
         .contextMenu {
             if canCopySensitiveContent {
                 Button(L10n.string("notch.notif.copy_text", language: language)) {
-                    guard canCopySensitiveContent else { return }
+                    guard isCopyAllowedNow() else { return }
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(item.displayHeadline + "\n" + item.displayBody, forType: .string)
                 }

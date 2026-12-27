@@ -115,6 +115,7 @@ final class CleaningModeController {
             let window = CleaningShieldWindow(
                 contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false
             )
+            window.isFirst = index == 0
             window.isReleasedWhenClosed = false
             window.level = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()))
             window.backgroundColor = .black
@@ -122,20 +123,18 @@ final class CleaningModeController {
             window.hasShadow = false
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             window.setFrame(screen.frame, display: false)
-            window.contentView = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
-            window.contentView?.autoresizingMask = [.width, .height]
-            if index == 0 {
-                let hosting = NSHostingView(rootView: CleaningModeOverlayView(state: overlay))
-                hosting.frame = window.contentView?.bounds ?? .zero
-                hosting.autoresizingMask = [.width, .height]
-                window.contentView?.addSubview(hosting)
-                window.makeKeyAndOrderFront(nil)
-            } else {
-                window.orderFrontRegardless()
-            }
+            let content = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
+            content.autoresizingMask = [.width, .height]
+            let hosting = NSHostingView(rootView: CleaningModeOverlayView(state: overlay))
+            hosting.frame = content.bounds
+            hosting.autoresizingMask = [.width, .height]
+            content.addSubview(hosting)
+            window.contentView = content
             window.installExitHint(Self.exitHint(language: overlay.language))
             return window
         }
+        windows.dropFirst().forEach { $0.orderFrontRegardless() }
+        windows.first?.makeKeyAndOrderFront(nil)
         oldWindows.forEach { $0.close() }
         if windows.isEmpty { exit() }
     }
@@ -326,14 +325,21 @@ final class CleaningModeController {
 }
 
 private final class CleaningShieldWindow: NSWindow {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
+    var isFirst = false
+    override var canBecomeKey: Bool { isFirst }
+    override var canBecomeMain: Bool { isFirst }
 
     func installExitHint(_ text: String) {
         guard let contentView else { return }
         let label = NSTextField(labelWithString: text)
         label.alignment = .center
-        label.textColor = .white.withAlphaComponent(0.78)
+        label.textColor = NSColor(name: nil) { appearance in
+            let highContrast = appearance.bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua])
+            switch highContrast {
+            case .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua: return .white
+            default: return .white.withAlphaComponent(0.78)
+            }
+        }
         label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         label.maximumNumberOfLines = 0
         label.lineBreakMode = .byWordWrapping

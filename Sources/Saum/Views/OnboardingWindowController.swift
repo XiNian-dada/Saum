@@ -86,8 +86,11 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         super.init()
     }
 
-    func show(initialStep: OnboardingStep = .welcome, activateApp: Bool = true) {
+    func show(initialStep: OnboardingStep? = nil, activateApp: Bool = true) {
         if let existing = window {
+            if initialStep == .welcome { model.select(.welcome) }
+            model.refreshStatus(appState)
+            if let initialStep, initialStep != .welcome { model.select(initialStep) }
             existing.makeKeyAndOrderFront(nil)
             if activateApp { NSApp.activate(ignoringOtherApps: true) }
             return
@@ -95,7 +98,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
 
         model.select(.welcome)
         model.refreshStatus(appState)
-        model.select(initialStep)
+        if let initialStep { model.select(initialStep) }
 
         let contentSize = NSSize(width: 720, height: 648)
         let win = NSWindow(

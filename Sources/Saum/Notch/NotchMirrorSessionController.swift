@@ -25,6 +25,7 @@ final class NotchMirrorSessionController {
     private(set) var status: NotchMirrorStatus = .idle
     private(set) var activeSession: AVCaptureSession?
     var isMirrored = true
+    @ObservationIgnored private weak var previewLayer: AVCaptureVideoPreviewLayer?
     @ObservationIgnored private let captureQueue = DispatchQueue(
         label: "Saum.NotchMirror.capture",
         qos: .userInitiated
@@ -75,12 +76,28 @@ final class NotchMirrorSessionController {
         }
     }
 
+    func bindPreviewLayer(_ layer: AVCaptureVideoPreviewLayer, to session: AVCaptureSession) {
+        guard activeSession === session else { return }
+        if previewLayer !== layer {
+            if let previewLayer { unbindPreviewLayer(previewLayer) }
+            previewLayer = layer
+        }
+        if layer.session !== session { layer.session = session }
+    }
+
+    func unbindPreviewLayer(_ layer: AVCaptureVideoPreviewLayer) {
+        guard previewLayer === layer else { return }
+        previewLayer = nil
+        if layer.session != nil { layer.session = nil }
+    }
+
     func stop() {
         generation &+= 1
         permissionTask?.cancel()
         permissionTask = nil
         let run = captureRun
         captureRun = nil
+        if let previewLayer { unbindPreviewLayer(previewLayer) }
         run?.cancel()
         activeSession = nil
         status = .idle
@@ -120,8 +137,16 @@ final class NotchMirrorSessionController {
                 return
             }
             session.startRunning()
-            guard session.isRunning, !run.isCancelled else {
+            guard !run.isCancelled else {
                 Self.teardownSession(session)
+                return
+            }
+            guard session.isRunning else {
+                Self.teardownSession(session)
+                Task { @MainActor [weak self, run] in
+                    guard let self, self.generation == currentGeneration, self.captureRun === run, !run.isCancelled else { return }
+                    self.status = .failed
+                }
                 return
             }
             guard run.publish(session) else {
@@ -162,7 +187,7 @@ final class NotchMirrorSessionController {
     }
 
     private nonisolated static func teardownSession(_ session: AVCaptureSession) {
-        session.stopRunning()
+        if session.isRunning { session.stopRunning() }
         session.inputs.forEach(session.removeInput)
         session.outputs.forEach(session.removeOutput)
     }

@@ -21,6 +21,19 @@ private struct SettingsSearchGeneration: EnvironmentKey {
     static let defaultValue = 0
 }
 
+private struct SettingsSearchAnchor: PreferenceKey {
+    struct Marker: Equatable, Sendable {
+        let destination: String
+        let generation: Int
+    }
+
+    static let defaultValue: Marker? = nil
+
+    static func reduce(value: inout Marker?, nextValue: () -> Marker?) {
+        if let next = nextValue() { value = next }
+    }
+}
+
 private extension EnvironmentValues {
     var settingsSearchFocus: FocusState<String?>.Binding {
         get { self[SettingsSearchFocus.self] }
@@ -60,6 +73,7 @@ private struct SettingsSelectionBackground: View {
 
 private struct SettingsTarget: ViewModifier {
     @Environment(\.settingsHighlight) private var highlight
+    @Environment(\.settingsSearchGeneration) private var generation
     let key: String
 
     func body(content: Content) -> some View {
@@ -68,6 +82,7 @@ private struct SettingsTarget: ViewModifier {
                 SettingsSelectionBackground().padding(-SaumSpace.xs)
             }
         }
+        .preference(key: SettingsSearchAnchor.self, value: highlight == key ? .init(destination: key, generation: generation) : nil)
     }
 }
 
@@ -281,6 +296,7 @@ struct SearchableSettings<Content: View>: View {
     @State private var target: SettingsMatch?
     @FocusState private var focusedDestination: String?
     @State private var searchGeneration = 0
+    @State private var readyAnchor: SettingsSearchAnchor.Marker?
 
     var body: some View {
         let words = query.lowercased().split(whereSeparator: \.isWhitespace)
@@ -293,7 +309,12 @@ struct SearchableSettings<Content: View>: View {
         let prerequisite = active?.prerequisite(state)
         let destination = prerequisite ?? active?.id
         VStack(spacing: 0) {
-            SettingsSearchField(query: $query, placeholder: state.t("settings.search.placeholder"), register: registerSearch) { offset in
+            SettingsSearchField(
+                query: Binding(get: { query }, set: { updateQuery($0) }),
+                placeholder: state.t("settings.search.placeholder"),
+                register: registerSearch,
+                cancel: cancelSearch
+            ) { offset in
                 guard results.indices.contains(selected) else { return }
                 if offset == 0 {
                     navigate(to: results[selected])
@@ -312,7 +333,7 @@ struct SearchableSettings<Content: View>: View {
                     Text(state.f("settings.search.require_fmt", state.t(active.id), state.t(prerequisite)))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Button(state.t("common.cancel")) { target = nil }
+                    Button(state.t("common.cancel"), action: cancelNavigation)
                         .buttonStyle(.link)
                 }
                 .font(.subheadline)
@@ -329,6 +350,7 @@ struct SearchableSettings<Content: View>: View {
                     .opacity(searching ? 0 : 1)
                     .accessibilityHidden(searching)
                     .disabled(searching)
+                    .onPreferenceChange(SettingsSearchAnchor.self) { readyAnchor = $0 }
                     .task(id: state.selectedSettingsSection) {
                         await Task.yield()
                         guard !Task.isCancelled, target?.section != state.selectedSettingsSection else { return }
@@ -337,13 +359,19 @@ struct SearchableSettings<Content: View>: View {
                     .task(id: searchGeneration) {
                         guard let destination else { return }
                         let request = searchGeneration
-                        await Task.yield()
+                        let anchor = SettingsSearchAnchor.Marker(destination: destination, generation: request)
+                        for _ in 0..<24 {
+                            guard !Task.isCancelled, request == searchGeneration,
+                                  target?.section == state.selectedSettingsSection else { return }
+                            if readyAnchor == anchor { break }
+                            try? await Task.sleep(for: .milliseconds(16))
+                        }
                         guard !Task.isCancelled, request == searchGeneration,
-                              target?.section == state.selectedSettingsSection else { return }
+                              target?.section == state.selectedSettingsSection, readyAnchor == anchor else { return }
                         proxy.scrollTo(SettingsMatch.rowID(for: destination), anchor: .center)
                         await Task.yield()
                         guard !Task.isCancelled, request == searchGeneration,
-                              target?.section == state.selectedSettingsSection else { return }
+                              target?.section == state.selectedSettingsSection, readyAnchor == anchor else { return }
                         focusedDestination = destination
                         guard prerequisite == nil else { return }
                         try? await Task.sleep(for: .milliseconds(1450))
@@ -362,23 +390,37 @@ struct SearchableSettings<Content: View>: View {
             }
         }
         .animation(SaumMotion.adaptive(SaumMotion.smooth, reduceMotion: reduceMotion), value: prerequisite != nil)
-        .onChange(of: query) { _, text in
-            selected = 0
-            if !text.isEmpty {
-                target = nil
-                focusedDestination = nil
-            }
-        }
+        .onChange(of: query) { _, _ in selected = 0 }
         .onChange(of: state.selectedSettingsSection) { _, section in
             query = ""
-            if target?.section != section { target = nil }
+            if let target, target.section != section { cancelNavigation() }
         }
+    }
+
+    private func updateQuery(_ text: String) {
+        guard query != text else { return }
+        query = text
+        cancelNavigation()
+    }
+
+    private func cancelSearch() -> Bool {
+        guard !query.isEmpty || target != nil else { return false }
+        query = ""
+        cancelNavigation()
+        return true
+    }
+
+    private func cancelNavigation() {
+        searchGeneration &+= 1
+        target = nil
+        focusedDestination = nil
     }
 
     private func navigate(to result: SettingsMatch) {
         let destination = result.prerequisite(state) ?? result.id
         prepareDisclosure(destination)
         searchGeneration &+= 1
+        focusedDestination = nil
         query = ""
         target = result
         state.selectedSettingsSection = result.section
@@ -435,6 +477,7 @@ private struct SettingsSearchField: NSViewRepresentable {
     @Binding var query: String
     let placeholder: String
     let register: (NSSearchField) -> Void
+    let cancel: () -> Bool
     let select: (Int) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -477,12 +520,13 @@ private struct SettingsSearchField: NSViewRepresentable {
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
-            guard !parent.query.isEmpty, !textView.hasMarkedText() else { return false }
+            guard !textView.hasMarkedText() else { return false }
+            if command == #selector(NSResponder.cancelOperation(_:)) { return parent.cancel() }
+            guard !parent.query.isEmpty else { return false }
             switch command {
             case #selector(NSResponder.moveUp(_:)): parent.select(-1)
             case #selector(NSResponder.moveDown(_:)): parent.select(1)
             case #selector(NSResponder.insertNewline(_:)): parent.select(0)
-            case #selector(NSResponder.cancelOperation(_:)): parent.query = ""
             default: return false
             }
             return true

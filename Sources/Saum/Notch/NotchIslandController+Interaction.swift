@@ -664,21 +664,22 @@ extension NotchIslandController {
 
     func handleScrollGesture(deltaY: CGFloat, isContinuous: Bool) {
         guard isSurfaceActive else { return }
+        let now = CFAbsoluteTimeGetCurrent()
+        let canExpand = deltaY > 14 && [.collapsed, .hoverPeek, .focusHUD, .volumeHUD].contains(model.phase)
+        if canExpand, now < suppressHoverUntil { return }
         if !isPointerInsideIsland {
             let mouse = NSEvent.mouseLocation
             guard isPointInsideIsland(mouse, currentlyInside: false) else { return }
             isPointerInsideIsland = true
             syncPanelMousePassThrough()
         }
-        let now = CFAbsoluteTimeGetCurrent()
         let direction = deltaY > 0 ? 1 : -1
         if !isContinuous, lastScrollGestureAt != 0,
            lastScrollGestureAt.sign == (direction > 0 ? .plus : .minus),
            now - abs(lastScrollGestureAt) <= 0.35 {
             return
         }
-        if deltaY > 14 {
-            guard [.collapsed, .hoverPeek, .focusHUD, .volumeHUD].contains(model.phase) else { return }
+        if canExpand {
             if !isContinuous { lastScrollGestureAt = direction > 0 ? now : -now }
             performNotchHaptic(.alignment)
             expand()

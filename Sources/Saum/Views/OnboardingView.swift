@@ -60,12 +60,17 @@ struct OnboardingView: View {
         }
     }
 
-    @ViewBuilder
     private var stepEmblem: some View {
-        if model.currentStep != .permissions {
-            appIcon(size: 84, ready: model.currentStep == .ready && model.readyBadgePopped)
-                .animation(SaumMotion.adaptive(SaumMotion.quickFade, reduceMotion: reduceMotion), value: model.currentStep)
+        let height: CGFloat = 84
+        return ZStack {
+            if model.currentStep == .permissions {
+                permissionsEmblem.transition(.opacity)
+            } else {
+                appIcon(size: height, ready: model.currentStep == .ready && model.readyBadgePopped)
+                    .transition(.opacity)
+            }
         }
+        .frame(height: height)
     }
 
     private var onboardingWindowSurface: some View {
@@ -137,8 +142,6 @@ struct OnboardingView: View {
     private func permissionsPage(spacing: CGFloat) -> some View {
         VStack(spacing: spacing) {
             Spacer(minLength: 8)
-
-            permissionsEmblem
 
             pageHeading(title: state.t("onboarding.permissions.title"), subtitle: state.t("onboarding.permissions.subtitle"))
 

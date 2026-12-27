@@ -106,7 +106,7 @@ struct NotchMirrorView: View {
         switch controller.status {
         case .running:
             if let session = controller.activeSession {
-                NotchMirrorPreview(session: session, isMirrored: controller.isMirrored)
+                NotchMirrorPreview(controller: controller, session: session, isMirrored: controller.isMirrored)
             } else {
                 statusMessage("notch.mirror.failed", symbol: "video.slash")
             }
@@ -134,7 +134,10 @@ struct NotchMirrorView: View {
                     .foregroundStyle(NotchInk.secondary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, SaumSpace.content)
-                actionButton("notch.mirror.open_settings", action: controller.openCameraPrivacySettings)
+                HStack(spacing: SaumSpace.sm) {
+                    actionButton("notch.mirror.open_settings", action: controller.openCameraPrivacySettings)
+                    actionButton("notch.mirror.retry", action: { controller.start(isBenchMode: isBenchMode) })
+                }
             }
         case .noCamera, .failed, .idle:
             VStack(spacing: 7) {
@@ -178,25 +181,26 @@ struct NotchMirrorView: View {
     }
 }
 private struct NotchMirrorPreview: NSViewRepresentable {
+    let controller: NotchMirrorSessionController
     let session: AVCaptureSession
     let isMirrored: Bool
 
+    func makeCoordinator() -> NotchMirrorSessionController { controller }
+
     func makeNSView(context: Context) -> NotchMirrorPreviewView {
         let view = NotchMirrorPreviewView()
-        view.previewLayer.session = session
+        controller.bindPreviewLayer(view.previewLayer, to: session)
         view.isMirrored = isMirrored
         return view
     }
     func updateNSView(_ nsView: NotchMirrorPreviewView, context: Context) {
-        if nsView.previewLayer.session !== session {
-            nsView.previewLayer.session = session
-        }
+        controller.bindPreviewLayer(nsView.previewLayer, to: session)
         nsView.isMirrored = isMirrored
         nsView.updateMirroring()
     }
 
-    static func dismantleNSView(_ nsView: NotchMirrorPreviewView, coordinator: ()) {
-        nsView.previewLayer.session = nil
+    static func dismantleNSView(_ nsView: NotchMirrorPreviewView, coordinator: NotchMirrorSessionController) {
+        coordinator.unbindPreviewLayer(nsView.previewLayer)
     }
 }
 @MainActor
