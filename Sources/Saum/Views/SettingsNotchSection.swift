@@ -733,7 +733,7 @@ private struct SettingsNotchPreviewRowView: View, @MainActor Equatable {
             onTrigger(item.effect)
         } label: {
             Text(item.title)
-                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .buttonStyle(SettingsPreviewChipButtonStyle(isDisabled: isDisabled))
         .contentShape(.focusEffect, RoundedRectangle(cornerRadius: SaumRadius.chip, style: .continuous))

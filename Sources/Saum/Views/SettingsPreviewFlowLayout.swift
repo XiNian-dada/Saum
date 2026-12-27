@@ -4,8 +4,13 @@ import SwiftUI
 /// Performance: Layout computes positions in one pass and carries no persistent cache state.
 /// Troubleshooting: Inspect proposed width and subview ideal sizes when a chip wraps unexpectedly.
 struct SettingsPreviewFlowLayout: Layout {
-    var horizontalSpacing: CGFloat = 5
-    var verticalSpacing: CGFloat = 5
+    var horizontalSpacing: CGFloat = SaumSpace.sm
+    var verticalSpacing: CGFloat = SaumSpace.sm
+
+    private struct Placement {
+        let origin: CGPoint
+        let proposal: ProposedViewSize
+    }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         arrange(proposal: proposal, subviews: subviews).size
@@ -16,18 +21,20 @@ struct SettingsPreviewFlowLayout: Layout {
             proposal: ProposedViewSize(width: bounds.width, height: bounds.height),
             subviews: subviews
         )
-        for (subview, position) in zip(subviews, arrangement.positions) {
+        for (subview, placement) in zip(subviews, arrangement.placements) {
             subview.place(
-                at: CGPoint(x: bounds.minX + position.x, y: bounds.minY + position.y),
-                proposal: .unspecified
+                at: CGPoint(x: bounds.minX + placement.origin.x, y: bounds.minY + placement.origin.y),
+                proposal: placement.proposal
             )
         }
     }
 
-    private func arrange(proposal: ProposedViewSize, subviews: Subviews) -> (size: CGSize, positions: [CGPoint]) {
+    private func arrange(proposal: ProposedViewSize, subviews: Subviews) -> (size: CGSize, placements: [Placement]) {
         let maxWidth = proposal.width ?? .infinity
-        var positions: [CGPoint] = []
-        positions.reserveCapacity(subviews.count)
+        // SwiftUI can probe the minimum size with a zero-width proposal. Leave text measurement to a usable width.
+        guard maxWidth > 0 else { return (.zero, []) }
+        var placements: [Placement] = []
+        placements.reserveCapacity(subviews.count)
 
         var currentX: CGFloat = 0
         var currentY: CGFloat = 0
@@ -35,13 +42,16 @@ struct SettingsPreviewFlowLayout: Layout {
         var usedWidth: CGFloat = 0
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if currentX > 0 && currentX + size.width > maxWidth {
+            let idealSize = subview.sizeThatFits(.unspecified)
+            let needsWrapping = idealSize.width > maxWidth
+            let childProposal = needsWrapping ? ProposedViewSize(width: maxWidth, height: nil) : .unspecified
+            let size = needsWrapping ? subview.sizeThatFits(childProposal) : idealSize
+            if currentX > 0 && currentX + idealSize.width > maxWidth {
                 currentX = 0
                 currentY += lineHeight + verticalSpacing
                 lineHeight = 0
             }
-            positions.append(CGPoint(x: currentX, y: currentY))
+            placements.append(Placement(origin: CGPoint(x: currentX, y: currentY), proposal: childProposal))
             lineHeight = max(lineHeight, size.height)
             usedWidth = max(usedWidth, currentX + size.width)
             currentX += size.width + horizontalSpacing
@@ -49,7 +59,7 @@ struct SettingsPreviewFlowLayout: Layout {
 
         let totalHeight = subviews.isEmpty ? 0 : currentY + lineHeight
         let totalWidth = maxWidth.isFinite ? maxWidth : usedWidth
-        return (CGSize(width: totalWidth, height: totalHeight), positions)
+        return (CGSize(width: totalWidth, height: totalHeight), placements)
     }
 }
 
@@ -72,11 +82,13 @@ struct SettingsPreviewChipButtonStyle: ButtonStyle {
         configuration.label
             .font(.caption)
             .foregroundStyle(isDisabled ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, SaumSpace.md)
+            .padding(.vertical, SaumSpace.xs)
             .background(fillColor, in: shape)
             .overlay(
-                shape.strokeBorder(strokeColor, lineWidth: isHighContrast ? 1.0 : 0.5)
+                shape.strokeBorder(strokeColor, lineWidth: isHighContrast ? SaumStroke.increased : SaumStroke.hairline)
             )
             .opacity(isDisabled ? 0.65 : (configuration.isPressed ? 0.85 : 1.0))
             .contentShape(shape)

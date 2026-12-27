@@ -246,9 +246,9 @@ final class ScreenshotFlyInAnimator {
         imageLayer.contentsScale = backingScale
         ScreenshotHUDChrome.styleLayer(
             imageLayer,
-            cornerRadius: 6,
+            cornerRadius: SaumRadius.insetRow,
             borderColor: .white.withAlphaComponent(0.28),
-            borderWidth: 1,
+            borderWidth: SaumStroke.regular,
             masksToBounds: true
         )
 
@@ -326,7 +326,8 @@ final class ScreenshotFlyInAnimator {
                 width: startSize.width + (chaseSize.width - startSize.width) * easedShrink,
                 height: startSize.height + (chaseSize.height - startSize.height) * easedShrink
             )
-            var currentCorner: CGFloat = 6 + 4 * CGFloat(easedShrink)
+            var currentCorner = SaumRadius.insetRow
+                + (SaumRadius.tile - SaumRadius.insetRow) * CGFloat(easedShrink)
             var currentOpacity: Float = 1.0
             var currentBorderAlpha: CGFloat = 0.28
 
@@ -344,7 +345,7 @@ final class ScreenshotFlyInAnimator {
                     width: catchStartSize.width + (vanishSize.width - catchStartSize.width) * easedFade,
                     height: catchStartSize.height + (vanishSize.height - catchStartSize.height) * easedFade
                 )
-                currentCorner = 10 + 2 * CGFloat(easedFade)
+                currentCorner = SaumRadius.tile + 2 * CGFloat(easedFade)
                 currentOpacity = Float(max(0.0, 1.0 - easedFade))
                 currentBorderAlpha *= CGFloat(max(0.0, 1.0 - easedFade))
                 if fadeT >= 1.0 {
@@ -377,7 +378,7 @@ final class ScreenshotFlyInAnimator {
     }
 
     private func runReducedMotionFade(containerLayer: CALayer) {
-        let duration: CFTimeInterval = 0.14
+        let duration: CFTimeInterval = 0.15
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -411,7 +412,7 @@ final class ScreenshotFlyInAnimator {
         startSize: CGSize,
         endSize: CGSize
     ) {
-        let duration: CFTimeInterval = 0.32
+        let duration: CFTimeInterval = 0.30
         let timing = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
 
         let dx = endCenter.x - startCenter.x
@@ -436,7 +437,7 @@ final class ScreenshotFlyInAnimator {
         containerLayer.position = endCenter
         containerLayer.opacity = 1
         imageLayer.bounds = CGRect(origin: .zero, size: endSize)
-        imageLayer.cornerRadius = 10
+        imageLayer.cornerRadius = SaumRadius.tile
         CATransaction.commit()
 
         CATransaction.begin()
@@ -459,8 +460,8 @@ final class ScreenshotFlyInAnimator {
         boundsAnim.timingFunction = timing
 
         let cornerAnim = CABasicAnimation(keyPath: "cornerRadius")
-        cornerAnim.fromValue = CGFloat(6)
-        cornerAnim.toValue = CGFloat(10)
+        cornerAnim.fromValue = SaumRadius.insetRow
+        cornerAnim.toValue = SaumRadius.tile
         cornerAnim.duration = duration
         cornerAnim.timingFunction = timing
 

@@ -34,7 +34,7 @@ extension ScreenshotCanvasView {
                 cornerRadius: pillHeight * 0.5,
                 fillColor: NSColor(srgbRed: 0.08, green: 0.08, blue: 0.10, alpha: 0.84),
                 strokeColor: .white.withAlphaComponent(0.16),
-                lineWidth: 1,
+                lineWidth: SaumStroke.regular,
                 in: ctx
             )
     
@@ -67,11 +67,11 @@ extension ScreenshotCanvasView {
             ctx.saveGState()
             // Subtle outer contrast border + crisp 1.5pt white selection border.
             ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.42).cgColor)
-            ctx.setLineWidth(2.5)
+            ctx.setLineWidth(SaumStroke.ring)
             ctx.stroke(selection)
     
             ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.96).cgColor)
-            ctx.setLineWidth(1.5)
+            ctx.setLineWidth(SaumStroke.glyph)
             ctx.stroke(selection)
     
             // 8 resize handles (7x7 circular handles).
@@ -126,7 +126,7 @@ extension ScreenshotCanvasView {
                 cornerRadius: SaumRadius.insetRow,
                 fillColor: NSColor(srgbRed: 0.08, green: 0.08, blue: 0.10, alpha: 0.84),
                 strokeColor: .white.withAlphaComponent(0.14),
-                lineWidth: 1,
+                lineWidth: SaumStroke.regular,
                 in: ctx
             )
     
@@ -146,12 +146,7 @@ extension ScreenshotCanvasView {
         lineWidth: CGFloat,
         in context: CGContext
     ) {
-        let path = CGPath(
-            roundedRect: rect,
-            cornerWidth: cornerRadius,
-            cornerHeight: cornerRadius,
-            transform: nil
-        )
+        let path = continuousChromePath(in: rect, radius: cornerRadius)
         context.saveGState()
         context.setFillColor(fillColor.cgColor)
         context.addPath(path)
@@ -161,5 +156,99 @@ extension ScreenshotCanvasView {
         context.addPath(path)
         context.strokePath()
         context.restoreGState()
+    }
+
+    private func continuousChromePath(in rect: CGRect, radius: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        let normalizedRect = rect.standardized
+        let safeRect = CGRect(
+            x: normalizedRect.minX.isFinite ? normalizedRect.minX : 0,
+            y: normalizedRect.minY.isFinite ? normalizedRect.minY : 0,
+            width: normalizedRect.width.isFinite ? normalizedRect.width : 0,
+            height: normalizedRect.height.isFinite ? normalizedRect.height : 0
+        )
+        let maxLead: CGFloat = 1.528665
+        let maxRadius = min(
+            max(0, safeRect.width * 0.5 / maxLead),
+            max(0, safeRect.height * 0.5 / maxLead)
+        )
+        let r = min(max(0, radius.isFinite ? radius : 0), maxRadius)
+        guard r > 0 else {
+            path.addRect(safeRect)
+            return path
+        }
+        let lead = r * maxLead
+        let left = safeRect.minX
+        let right = safeRect.maxX
+        let top = safeRect.minY
+        let bottom = safeRect.maxY
+
+        path.move(to: CGPoint(x: left + lead, y: top))
+        path.addLine(to: CGPoint(x: right - lead, y: top))
+        path.addCurve(
+            to: CGPoint(x: right - 0.631494 * r, y: top + 0.074911 * r),
+            control1: CGPoint(x: right - 1.088493 * r, y: top),
+            control2: CGPoint(x: right - 0.868407 * r, y: top)
+        )
+        path.addCurve(
+            to: CGPoint(x: right - 0.074911 * r, y: top + 0.631494 * r),
+            control1: CGPoint(x: right - 0.372824 * r, y: top + 0.169060 * r),
+            control2: CGPoint(x: right - 0.169060 * r, y: top + 0.372824 * r)
+        )
+        path.addCurve(
+            to: CGPoint(x: right, y: top + lead),
+            control1: CGPoint(x: right, y: top + 0.868407 * r),
+            control2: CGPoint(x: right, y: top + 1.088493 * r)
+        )
+        path.addLine(to: CGPoint(x: right, y: bottom - lead))
+        path.addCurve(
+            to: CGPoint(x: right - 0.631494 * r, y: bottom - 0.074911 * r),
+            control1: CGPoint(x: right, y: bottom - 1.088493 * r),
+            control2: CGPoint(x: right, y: bottom - 0.868407 * r)
+        )
+        path.addCurve(
+            to: CGPoint(x: right - 0.074911 * r, y: bottom - 0.631494 * r),
+            control1: CGPoint(x: right - 0.372824 * r, y: bottom - 0.169060 * r),
+            control2: CGPoint(x: right - 0.169060 * r, y: bottom - 0.372824 * r)
+        )
+        path.addCurve(
+            to: CGPoint(x: right - lead, y: bottom),
+            control1: CGPoint(x: right - 0.868407 * r, y: bottom),
+            control2: CGPoint(x: right - 1.088493 * r, y: bottom)
+        )
+        path.addLine(to: CGPoint(x: left + lead, y: bottom))
+        path.addCurve(
+            to: CGPoint(x: left + 0.631494 * r, y: bottom - 0.074911 * r),
+            control1: CGPoint(x: left + 1.088493 * r, y: bottom),
+            control2: CGPoint(x: left + 0.868407 * r, y: bottom)
+        )
+        path.addCurve(
+            to: CGPoint(x: left + 0.074911 * r, y: bottom - 0.631494 * r),
+            control1: CGPoint(x: left + 0.372824 * r, y: bottom - 0.169060 * r),
+            control2: CGPoint(x: left + 0.169060 * r, y: bottom - 0.372824 * r)
+        )
+        path.addCurve(
+            to: CGPoint(x: left, y: bottom - lead),
+            control1: CGPoint(x: left, y: bottom - 0.868407 * r),
+            control2: CGPoint(x: left, y: bottom - 1.088493 * r)
+        )
+        path.addLine(to: CGPoint(x: left, y: top + lead))
+        path.addCurve(
+            to: CGPoint(x: left + 0.074911 * r, y: top + 0.631494 * r),
+            control1: CGPoint(x: left, y: top + 1.088493 * r),
+            control2: CGPoint(x: left, y: top + 0.868407 * r)
+        )
+        path.addCurve(
+            to: CGPoint(x: left + 0.631494 * r, y: top + 0.074911 * r),
+            control1: CGPoint(x: left + 0.169060 * r, y: top + 0.372824 * r),
+            control2: CGPoint(x: left + 0.372824 * r, y: top + 0.169060 * r)
+        )
+        path.addCurve(
+            to: CGPoint(x: left + lead, y: top),
+            control1: CGPoint(x: left + 0.868407 * r, y: top),
+            control2: CGPoint(x: left + 1.088493 * r, y: top)
+        )
+        path.closeSubpath()
+        return path
     }
 }

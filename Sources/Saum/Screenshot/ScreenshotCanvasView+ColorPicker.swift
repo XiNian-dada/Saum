@@ -103,7 +103,7 @@ extension ScreenshotCanvasView {
 
         let cell: CGFloat = 10
         let diameter = cell * 11
-        let capsuleGap: CGFloat = 8
+        let capsuleGap = SaumSpace.md
         let capsuleHeight: CGFloat = 46
         let totalStackHeight = diameter + capsuleGap + capsuleHeight
         let cursorOffset: CGFloat = 20
@@ -137,7 +137,7 @@ extension ScreenshotCanvasView {
 
         // Subtle pixel-grid hairlines keep individual pixels crisp over flat surfaces.
         context.setStrokeColor(NSColor.white.withAlphaComponent(0.10).cgColor)
-        context.setLineWidth(0.5)
+        context.setLineWidth(SaumStroke.hairline)
         for index in 1..<11 {
             let offset = CGFloat(index) * cell
             context.move(to: CGPoint(x: offset, y: 0))
@@ -154,8 +154,8 @@ extension ScreenshotCanvasView {
         context.setLineWidth(3.5)
         context.strokeEllipse(in: loupeRect.insetBy(dx: 1.5, dy: 1.5))
         context.setStrokeColor(NSColor.white.withAlphaComponent(0.92).cgColor)
-        context.setLineWidth(1.5)
-        context.strokeEllipse(in: loupeRect.insetBy(dx: 1.5, dy: 1.5))
+        context.setLineWidth(SaumStroke.glyph)
+        context.strokeEllipse(in: loupeRect.insetBy(dx: SaumStroke.glyph, dy: SaumStroke.glyph))
 
         let focusCell = CGRect(
             x: origin.x + 5 * cell,
@@ -164,7 +164,7 @@ extension ScreenshotCanvasView {
             height: cell
         )
         context.setStrokeColor(NSColor.black.withAlphaComponent(0.85).cgColor)
-        context.setLineWidth(2.5)
+        context.setLineWidth(SaumStroke.ring)
         context.stroke(focusCell.insetBy(dx: -0.5, dy: -0.5))
         context.setStrokeColor(NSColor.white.cgColor)
         context.setLineWidth(1.2)
@@ -212,7 +212,7 @@ extension ScreenshotCanvasView {
             cornerRadius: SaumRadius.subcard,
             fillColor: NSColor(srgbRed: 0.08, green: 0.09, blue: 0.11, alpha: 0.92),
             strokeColor: .white.withAlphaComponent(0.22),
-            lineWidth: 1,
+            lineWidth: SaumStroke.regular,
             in: context
         )
 
@@ -221,7 +221,7 @@ extension ScreenshotCanvasView {
         context.setFillColor(swatchColor.cgColor)
         context.fillEllipse(in: swatchRect)
         context.setStrokeColor(NSColor.white.withAlphaComponent(0.45).cgColor)
-        context.setLineWidth(1)
+        context.setLineWidth(SaumStroke.regular)
         context.strokeEllipse(in: swatchRect)
         context.restoreGState()
         // Flipped coordinates (+Y down): primary readout on top row, hint on bottom row.

@@ -28,7 +28,7 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         let screen = NSScreen.screens.first { $0.frame.intersects(anchor) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? anchor.insetBy(dx: -200, dy: -200)
         let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        let contentInset: CGFloat = 14
+        let contentInset = SaumSpace.content
         let textHeightAllowance: CGFloat = 100
         let textFont = NSFont.systemFont(ofSize: 13)
         let scrollerWidth = NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
@@ -64,7 +64,7 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         surface.frame = NSRect(origin: .zero, size: size)
         let content = surface.contentContainer
 
-        let header = ScreenshotHUDChrome.makeStack(alignment: .firstBaseline, spacing: 8)
+        let header = ScreenshotHUDChrome.makeStack(alignment: .firstBaseline, spacing: SaumSpace.md)
         let titleLabel = ScreenshotHUDChrome.makeLabel(
             L10n.string("screenshot.ocr.result", language: language),
             font: .systemFont(ofSize: 13, weight: .semibold)
@@ -133,7 +133,7 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         scroll.documentView = text
         content.addSubview(scroll)
 
-        let actions = ScreenshotHUDChrome.makeStack(spacing: 8)
+        let actions = ScreenshotHUDChrome.makeStack(spacing: SaumSpace.md)
         let actionHeight: CGFloat = 28
         let copyButton = ScreenshotPillButton(
             title: L10n.string("screenshot.ocr.copy_all", language: language),
@@ -178,12 +178,12 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
             actions.alignment = .leading
             availableOpenWidth = size.width - 2 * contentInset
         }
-        let controlInset: CGFloat = 8
+        let controlInset = SaumSpace.md
         content.addSubview(actions)
         NSLayoutConstraint.activate([
             header.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: contentInset),
             header.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
-            header.trailingAnchor.constraint(lessThanOrEqualTo: closeButton.leadingAnchor, constant: -8),
+            header.trailingAnchor.constraint(lessThanOrEqualTo: closeButton.leadingAnchor, constant: -SaumSpace.md),
             closeButton.topAnchor.constraint(equalTo: content.topAnchor, constant: controlInset),
             closeButton.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -controlInset),
             scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: contentInset),
@@ -386,11 +386,18 @@ final class ScreenshotLiveTextSession: NSView {
     var onFailure: ((String) -> Void)?
     private let imageView = NSImageView()
     private let language: AppLanguage
+    private static let actionHeight: CGFloat = 24
     private let hud = ScreenshotHUDChrome.makeDarkHUDContainer(
         cornerRadius: SaumRadius.subcard, blendingMode: .withinWindow, borderOpacity: 0.18
     )
     private let actions = ScreenshotHUDChrome.makeStack(
-        spacing: 6, edgeInsets: NSEdgeInsets(top: 5, left: 6, bottom: 5, right: 6)
+        spacing: SaumSpace.sm,
+        edgeInsets: NSEdgeInsets(
+            top: SaumSpace.xs + SaumSpace.xxs / 2,
+            left: SaumSpace.sm,
+            bottom: SaumSpace.xs + SaumSpace.xxs / 2,
+            right: SaumSpace.sm
+        )
     )
     private var liveText: ScreenshotLiveTextView?
     private var result: ScreenshotRecognitionResult?
@@ -464,10 +471,13 @@ final class ScreenshotLiveTextSession: NSView {
         self.result = result
         actions.arrangedSubviews.first?.removeFromSuperview()
         let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let actionHeight = Self.actionHeight
         let copy = ScreenshotPillButton(
             title: L10n.string("screenshot.ocr.copy_all", language: language),
             symbolName: "doc.on.doc.fill", foregroundColor: contrast ? .black : .white,
-            backgroundColor: contrast ? .white : .controlAccentColor, cornerRadius: 12
+            backgroundColor: contrast ? .white : .controlAccentColor,
+            cornerRadius: actionHeight / 2,
+            fixedHeight: actionHeight
         )
         let width = max(
             copy.intrinsicContentSize.width,
@@ -482,7 +492,10 @@ final class ScreenshotLiveTextSession: NSView {
         if let url = result.firstURL {
             let open = ScreenshotPillButton(
                 title: L10n.string("screenshot.ocr.open_url", language: language),
-                symbolName: "arrow.up.right.square", backgroundColor: .white.withAlphaComponent(contrast ? 0.20 : 0.10), cornerRadius: 12
+                symbolName: "arrow.up.right.square",
+                backgroundColor: .white.withAlphaComponent(contrast ? 0.20 : 0.10),
+                cornerRadius: actionHeight / 2,
+                fixedHeight: actionHeight
             )
             open.toolTip = url.absoluteString
             open.target = self
@@ -511,8 +524,9 @@ final class ScreenshotLiveTextSession: NSView {
         let height = min(safe.height, ceil(size.height))
         let x = min(max(safe.minX, floor(anchor.midX - width / 2)), safe.maxX - width)
         let bottom = safe.maxY - height
+        let placementGap = SaumSpace.md + SaumSpace.xxs
         let positions = [
-            anchor.maxY + 10, anchor.minY - height - 10,
+            anchor.maxY + placementGap, anchor.minY - height - placementGap,
             toolbar.maxY + SaumSpace.md, toolbar.minY - height - SaumSpace.md, bottom, safe.minY
         ]
         let y = positions.first { y in

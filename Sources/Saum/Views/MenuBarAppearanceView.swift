@@ -25,7 +25,7 @@ struct MenuBarAppearanceView: View {
                 }
                 .fixedSize(horizontal: true, vertical: false)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 2 * SaumSpace.md)
             .padding(.vertical, SaumSpace.md)
             .background { MenuBarPreviewSurface() }
             .frame(maxWidth: .infinity)
@@ -36,12 +36,15 @@ struct MenuBarAppearanceView: View {
             }.joined(separator: ", "))
             .settingsAnchor("settings.appearance.preview")
         } header: {
-            HStack {
+            HStack(alignment: .firstTextBaseline, spacing: SaumSpace.sm) {
                 Text(state.t("settings.appearance.preview"))
-                Spacer()
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
                 Text(state.t("settings.appearance.example"))
                     .font(.caption)
                     .foregroundStyle(contrast == .increased ? Color.primary : Color.secondary)
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
 
@@ -52,9 +55,10 @@ struct MenuBarAppearanceView: View {
                 }
             }
         } header: {
-            HStack {
+            HStack(spacing: SaumSpace.sm) {
                 Text(state.t("settings.appearance.icons"))
-                Spacer()
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
                 RestoreIconsButton(title: state.t("settings.appearance.reset")) {
                     state.prefs.menuBarIcons = .init()
                 }
@@ -104,11 +108,14 @@ struct MenuBarPreviewSurface: View {
     var body: some View {
         let strip = RoundedRectangle(cornerRadius: SaumRadius.tile, style: .continuous)
         let dark = colorScheme == .dark
-        let pixel = 1 / max(1, displayScale)
+        let pixel = SaumStroke.regular / max(1, displayScale)
         ZStack {
             if reduceTransparency || contrast == .increased {
                 strip.fill(Color(nsColor: .controlBackgroundColor))
-                strip.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.65 : 0.2), lineWidth: SaumStroke.regular)
+                strip.strokeBorder(
+                    Color.primary.opacity(contrast == .increased ? 0.65 : 0.2),
+                    lineWidth: contrast == .increased ? SaumStroke.increased : SaumStroke.regular
+                )
             } else {
                 strip.fill(.regularMaterial)
                 strip.fill(LinearGradient(
@@ -203,7 +210,7 @@ private struct IconMenu: NSViewRepresentable {
         // The battery symbol can exceed the widest fixed artwork (24 pt).
         let battery = MenuBarReading.example(for: .battery).item(icon: .battery)
         let batterySize = MenuBarRenderer.specimen(battery, scale: scale).size
-        let canvas = CGSize(width: max(24, ceil(batterySize.width)) + 6, height: max(20, ceil(batterySize.height)))
+        let canvas = CGSize(width: max(24, ceil(batterySize.width)) + SaumSpace.sm, height: max(20, ceil(batterySize.height)))
         for icon in metric.icons {
             control.addItem(withTitle: L10n.string(icon.titleKey, language: language))
             control.lastItem?.representedObject = icon.rawValue

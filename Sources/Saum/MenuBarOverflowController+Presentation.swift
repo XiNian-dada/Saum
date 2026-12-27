@@ -42,17 +42,29 @@ extension MenuBarOverflowController {
         let topOffset = (up < 0 ? -layer.anchorPoint.y : 1 - layer.anchorPoint.y) * layer.bounds.height
         var folded = CATransform3DMakeScale(scaleX, scaleY, 1)
         folded.m41 = (1 - scaleX) * (anchorX - pivotX)
-        folded.m42 = (1 - scaleY) * topOffset + (reduced ? 0 : up * 10)
+        folded.m42 = (1 - scaleY) * topOffset + (reduced ? 0 : up * (SaumSpace.md + SaumSpace.xxs))
 
-        let current = layer.presentation() ?? layer
-        let startTransform = firstShow ? folded : current.transform
-        let startOpacity = firstShow ? Float(0) : current.opacity
+        let animationKey = "shelfVisibility"
+        let now = layer.convertTime(CACurrentMediaTime(), from: nil)
+        let previous = layer.animation(forKey: animationKey) as? CAAnimationGroup
+        let elapsed = previous.map { max(0, now - $0.beginTime) } ?? 0
+        let active = previous.flatMap { elapsed < $0.duration ? $0.animations : nil }
+        let previousSpring = active?.first as? CASpringAnimation
+        let current = layer.presentation()
+        // A replacement before the first rendered frame resumes from the previous start values.
+        let unrenderedTransform = (previousSpring?.fromValue as? NSValue)?.caTransform3DValue
+        let unrenderedOpacity = (active?.last as? CABasicAnimation)?.fromValue as? Float
+        let startTransform = firstShow ? folded : (current?.transform ?? unrenderedTransform ?? layer.transform)
+        let startOpacity = firstShow ? 0 : (current?.opacity ?? unrenderedOpacity ?? layer.opacity)
         let endTransform = showing ? CATransform3DIdentity : folded
         let endOpacity: Float = showing ? 1 : 0
-        let transition = SaumMotion.shelfVisibility(
+        let scaleVelocity = !firstShow && !reduced && current != nil
+            ? shelfScaleVelocity(previousSpring, elapsed: elapsed) : 0
+        let transition = shelfVisibilityTransition(
             showing: showing, reduced: reduced, startOpacity: startOpacity, endOpacity: endOpacity,
-            startTransform: startTransform, endTransform: endTransform
+            startTransform: startTransform, endTransform: endTransform, scaleVelocity: scaleVelocity
         )
+        transition.beginTime = now
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -61,54 +73,57 @@ extension MenuBarOverflowController {
         }
         layer.transform = endTransform
         layer.opacity = endOpacity
-        layer.add(transition, forKey: "shelfVisibility")
+        layer.add(transition, forKey: animationKey)
         CATransaction.commit()
     }
-}
 
-private extension SaumMotion {
-    static func shelfVisibility(
+    private func shelfVisibilityTransition(
         showing: Bool, reduced: Bool, startOpacity: Float, endOpacity: Float,
-        startTransform: CATransform3D, endTransform: CATransform3D
+        startTransform: CATransform3D, endTransform: CATransform3D, scaleVelocity: CGFloat
     ) -> CAAnimationGroup {
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = startOpacity
         fade.toValue = endOpacity
+        // Use the shared 150 ms ease-out for the Core Animation Reduce Motion fade.
+        fade.duration = SaumMotion.hoverDuration(entering: reduced || showing)
+        fade.timingFunction = reduced || showing ? SaumMotion.hoverCurve : CAMediaTimingFunction(controlPoints: 0.36, 0.0, 0.78, 1.0)
 
         let transition = CAAnimationGroup()
+        transition.timingFunction = CAMediaTimingFunction(name: .linear)
         if reduced {
-            fade.duration = 0.15
-            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            transition.animations = [fade]
             transition.duration = fade.duration
-        } else if showing {
-            fade.duration = 0.15
-            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
-
-            let spring = CASpringAnimation(keyPath: "transform")
-            spring.fromValue = NSValue(caTransform3D: startTransform)
-            spring.toValue = NSValue(caTransform3D: endTransform)
-            spring.mass = 1.0
-            spring.stiffness = 380.0
-            spring.damping = 26.0
-            spring.initialVelocity = 0.0
-            spring.duration = spring.settlingDuration
-            // Play the complete spring within the panel transition instead of cutting off its last frames.
-            transition.duration = 0.28
-            spring.speed = Float(spring.duration / transition.duration)
-            transition.animations = [spring, fade]
-        } else {
-            let move = CABasicAnimation(keyPath: "transform")
-            move.fromValue = NSValue(caTransform3D: startTransform)
-            move.toValue = NSValue(caTransform3D: endTransform)
-            transition.duration = 0.18
-            move.duration = transition.duration
-            fade.duration = transition.duration
-            transition.animations = [move, fade]
-            transition.timingFunction = CAMediaTimingFunction(controlPoints: 0.36, 0.0, 0.78, 1.0)
+            transition.animations = [fade]
+            return transition
         }
 
+        // Use the panel entrance budget. The shared fade can finish while the geometry settles.
+        transition.duration = showing ? min(2 * fade.duration, 0.25) : fade.duration
+        let response = Spring(settlingDuration: transition.duration, dampingRatio: 1)
+        let move = CASpringAnimation(keyPath: "transform")
+        move.mass = response.mass
+        move.stiffness = response.stiffness
+        move.damping = response.damping
+        move.duration = transition.duration
+        move.timingFunction = transition.timingFunction
+        let scaleDelta = endTransform.m22 - startTransform.m22
+        if abs(scaleDelta) > CGFloat.ulpOfOne {
+            // A critical spring crosses the destination only if it starts toward it faster than its natural frequency.
+            move.initialVelocity = min(scaleVelocity / scaleDelta, sqrt(move.stiffness / move.mass))
+        }
+
+        move.fromValue = NSValue(caTransform3D: startTransform)
+        move.toValue = NSValue(caTransform3D: endTransform)
+        transition.animations = [move, fade]
         return transition
+    }
+
+    private func shelfScaleVelocity(_ animation: CASpringAnimation?, elapsed: CFTimeInterval) -> CGFloat {
+        guard let animation,
+              let from = (animation.fromValue as? NSValue)?.caTransform3DValue,
+              let to = (animation.toValue as? NSValue)?.caTransform3DValue else { return 0 }
+        let response = Spring(mass: animation.mass, stiffness: animation.stiffness, damping: animation.damping)
+        let velocity = response.velocity(target: 1.0, initialVelocity: animation.initialVelocity, time: elapsed)
+        return (to.m22 - from.m22) * velocity
     }
 }
 

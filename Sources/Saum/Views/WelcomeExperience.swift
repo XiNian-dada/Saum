@@ -27,7 +27,7 @@ struct WelcomeExperienceView: View {
     }
 
     var body: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: SaumSpace.section + SaumSpace.sm) {
             Picker(state.t("welcome.choose"), selection: $model.experience) {
                 ForEach(WelcomeExperience.allCases, id: \.self) { item in
                     Text(state.t(item.title)).tag(item)
@@ -62,7 +62,7 @@ struct WelcomeExperienceView: View {
     }
 
     private var monitor: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: SaumSpace.section + SaumSpace.sm) {
             VStack(spacing: SaumSpace.md) {
                 Text(state.t("welcome.current")).font(.headline)
                 if let image = model.statusImage {
@@ -77,27 +77,32 @@ struct WelcomeExperienceView: View {
                     note("welcome.wait")
                 }
             }
-            SurfaceCard(padding: 16) {
+            SurfaceCard(padding: 2 * SaumSpace.md) {
                 if state.prefs.menuBarDotOnly {
                     switchRow("settings.menubar.dot_only", isOn: $state.prefs.menuBarDotOnly)
                 } else {
-                    HStack(spacing: 16) {
-                        Toggle(state.t("settings.menubar.cpu"), isOn: $state.prefs.showMenuBarCPU)
-                            .frame(maxWidth: .infinity)
-                        Toggle(state.t("settings.menubar.memory"), isOn: $state.prefs.showMenuBarMemory)
-                            .frame(maxWidth: .infinity)
-                        Toggle(state.t("settings.menubar.network"), isOn: $state.prefs.showMenuBarNetwork)
-                            .frame(maxWidth: .infinity)
+                    HStack(spacing: 2 * SaumSpace.md) {
+                        monitorToggle("settings.menubar.cpu", isOn: $state.prefs.showMenuBarCPU)
+                        monitorToggle("settings.menubar.memory", isOn: $state.prefs.showMenuBarMemory)
+                        monitorToggle("settings.menubar.network", isOn: $state.prefs.showMenuBarNetwork)
                     }
                 }
             }
         }
     }
 
+    private func monitorToggle(_ key: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            Text(state.t(key))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
     private func menuBarPreview(_ image: NSImage) -> some View {
         ScrollView(.horizontal) {
             WelcomeStatusButton(image: image, label: state.t("notch.action.open_saum")) { model.openPanel?() }
-                .frame(width: max(52, image.size.width + 32), height: max(36, image.size.height + 14))
+                .frame(width: max(52, image.size.width + 4 * SaumSpace.md), height: max(36, image.size.height + SaumSpace.content))
                 .background { MenuBarPreviewSurface() }
                 .environment(\.colorScheme, model.statusIsDark ? .dark : .light)
                 // Leave the focus ring inside the scroll viewport even for a full-width status item.
@@ -110,20 +115,20 @@ struct WelcomeExperienceView: View {
 
     @ViewBuilder private var island: some View {
         if state.hasHardwareNotchScreen {
-            VStack(spacing: 20) {
-                VStack(spacing: 10) {
+            VStack(spacing: SaumSpace.section + SaumSpace.md) {
+                VStack(spacing: SaumSpace.md + SaumSpace.xxs) {
                     Text(state.t("welcome.island.try")).font(.headline)
                     ViewThatFits(in: .horizontal) {
                         previewButtons.controlSize(.large)
                         previewButtons.controlSize(.regular)
-                        VStack(spacing: 10) { previewActions }
+                        VStack(spacing: SaumSpace.md + SaumSpace.xxs) { previewActions }
                             .controlSize(.regular)
                     }
                     .padding(.horizontal, SaumSpace.sm)
                     .frame(minHeight: Self.previewHeight)
                     note("welcome.preview")
                 }
-                SurfaceCard(padding: 16) {
+                SurfaceCard(padding: 2 * SaumSpace.md) {
                     switchRow("settings.notch.enable", isOn: $state.prefs.notchIslandEnabled)
                 }
             }
@@ -134,8 +139,8 @@ struct WelcomeExperienceView: View {
     }
 
     private var previewButtons: some View {
-        HStack(spacing: 10) { previewActions }
-            .fixedSize()
+        HStack(spacing: SaumSpace.md + SaumSpace.xxs) { previewActions }
+            .fixedSize(horizontal: true, vertical: false)
     }
 
     @ViewBuilder private var previewActions: some View {
@@ -146,14 +151,19 @@ struct WelcomeExperienceView: View {
 
     private func sample(_ effect: NotchPreviewEffect, icon: String) -> some View {
         Button { state.onPreviewNotchEffect?(effect) } label: {
-            Label(state.t(effect.titleKey), systemImage: icon)
+            Label {
+                Text(state.t(effect.titleKey))
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: icon)
+            }
         }
     }
 
     private var shortcuts: some View {
-        VStack(spacing: 10) {
-            SurfaceCard(padding: 16) {
-                VStack(spacing: 8) {
+        VStack(spacing: SaumSpace.md + SaumSpace.xxs) {
+            SurfaceCard(padding: 2 * SaumSpace.md) {
+                VStack(spacing: SaumSpace.md) {
                     switchRow("settings.hotkeys.enable", isOn: $state.prefs.globalHotkeysEnabled)
                         .font(.headline)
                     Divider()
@@ -184,7 +194,7 @@ struct WelcomeExperienceView: View {
             HStack(spacing: 0) {
                 configuration.label
                     .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 12)
+                Spacer(minLength: SaumSpace.section)
                 configuration.content
                     .fixedSize(horizontal: true, vertical: false)
             }

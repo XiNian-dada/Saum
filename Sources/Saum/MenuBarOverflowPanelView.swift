@@ -342,7 +342,7 @@ struct OverflowShelfPanelView: View {
                 .frame(width: 26, height: 26)
                 .interactiveRow(cornerRadius: SaumRadius.subcard)
         }
-        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.94))
+        .buttonStyle(NotchTactileButtonStyle(pressScale: 0.96))
         .focused($focusedTool, equals: tool)
         .focusEffectDisabled()
         .overlay {
@@ -453,7 +453,7 @@ struct OverflowIconTile: View {
         .accessibilityHidden(true)
         .frame(width: tileWidth, height: 28)
         .contentShape(shape)
-        .scaleEffect(isPressed && !reduceMotion ? 0.94 : 1.0)
+        .scaleEffect(isPressed && !reduceMotion ? 0.96 : 1.0)
         .opacity(isPressed && !reduceMotion ? 0.82 : 1.0)
         .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: isPressed)
         .background {

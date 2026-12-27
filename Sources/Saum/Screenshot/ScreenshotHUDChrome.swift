@@ -7,14 +7,14 @@ import SaumCore
 @MainActor
 final class ScreenshotHUDSurfaceView: NSView {
     let contentContainer = NSView()
-
     private let isCapsule: Bool
-    private let hasContrastBorder: Bool
+    private var hasContrastBorder: Bool
+    private let requestedCornerRadius: CGFloat
+    private let blendingMode: NSVisualEffectView.BlendingMode
+    private let borderOpacity: CGFloat
     private weak var glassBackingView: NSView?
     private weak var fallbackVisualEffectView: NSVisualEffectView?
-
-    var surfaceBackingView: NSView? { glassBackingView ?? fallbackVisualEffectView }
-
+    var surfaceBackingView: NSView? { glassBackingView?.isHidden == false ? glassBackingView : fallbackVisualEffectView }
     init(
         frame: NSRect = .zero,
         cornerRadius: CGFloat = SaumRadius.card,
@@ -23,39 +23,15 @@ final class ScreenshotHUDSurfaceView: NSView {
         borderOpacity: CGFloat = 0.16
     ) {
         self.isCapsule = isCapsule
-        let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        self.requestedCornerRadius = cornerRadius
+        self.blendingMode = blendingMode
+        self.borderOpacity = borderOpacity
         let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         self.hasContrastBorder = increaseContrast
         super.init(frame: frame)
-
         appearance = NSAppearance(named: .darkAqua)
         contentContainer.translatesAutoresizingMaskIntoConstraints = false
-        let initialRadius = isCapsule && frame.height > 0 ? frame.height * 0.5 : cornerRadius
-
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *), !reduceTransparency {
-            let glass = NSGlassEffectView(frame: bounds)
-            glass.translatesAutoresizingMaskIntoConstraints = false
-            glass.style = .regular
-            glass.cornerRadius = initialRadius
-            glass.tintColor = NSColor(calibratedWhite: 0.08, alpha: 0.72)
-            glass.appearance = NSAppearance(named: .darkAqua)
-            glass.contentView = contentContainer
-            addSubview(glass)
-            ScreenshotHUDChrome.pinToEdges(glass, of: self)
-            glassBackingView = glass
-            if increaseContrast {
-                ScreenshotHUDChrome.styleLayer(
-                    self,
-                    cornerRadius: initialRadius,
-                    borderColor: .white.withAlphaComponent(0.36),
-                    borderWidth: SaumStroke.increased
-                )
-            }
-            return
-        }
-        #endif
-
+        let initialRadius = currentCornerRadius
         let visualEffect = NSVisualEffectView(frame: bounds)
         visualEffect.translatesAutoresizingMaskIntoConstraints = false
         ScreenshotHUDChrome.styleHUDSurface(
@@ -65,22 +41,41 @@ final class ScreenshotHUDSurfaceView: NSView {
             borderOpacity: borderOpacity,
             masksToBounds: true
         )
-        visualEffect.addSubview(contentContainer)
-        ScreenshotHUDChrome.pinToEdges(contentContainer, of: visualEffect)
         addSubview(visualEffect)
         ScreenshotHUDChrome.pinToEdges(visualEffect, of: self)
         fallbackVisualEffectView = visualEffect
+        addSubview(contentContainer)
+        ScreenshotHUDChrome.pinToEdges(contentContainer, of: self)
+        refreshSurfaceForAccessibilityOptions()
     }
-
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         preconditionFailure("init(coder:) has not been implemented")
     }
-
+    isolated deinit {
+        NSWorkspace.shared.notificationCenter.removeObserver(
+            self,
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil
+        )
+    }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let center = NSWorkspace.shared.notificationCenter
+        let name = NSWorkspace.accessibilityDisplayOptionsDidChangeNotification
+        center.removeObserver(self, name: name, object: nil)
+        if window != nil {
+            center.addObserver(self, selector: #selector(displayOptionsChanged(_:)), name: name, object: nil)
+        }
+        refreshSurfaceForAccessibilityOptions()
+    }
+    @objc private func displayOptionsChanged(_ notification: Notification) {
+        refreshSurfaceForAccessibilityOptions()
+    }
     override func layout() {
         super.layout()
         guard isCapsule, bounds.height > 0 else { return }
-        let radius = bounds.height * 0.5
+        let radius = currentCornerRadius
         #if compiler(>=6.2)
         if #available(macOS 26.0, *), let glass = glassBackingView as? NSGlassEffectView {
             if glass.cornerRadius != radius {
@@ -95,6 +90,63 @@ final class ScreenshotHUDSurfaceView: NSView {
             layer.cornerRadius = radius
         }
     }
+    private var currentCornerRadius: CGFloat { isCapsule && (frame.height > 0 || bounds.height > 0) ? max(frame.height, bounds.height) * 0.5 : requestedCornerRadius }
+    private func refreshSurfaceForAccessibilityOptions() {
+        let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        hasContrastBorder = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let radius = currentCornerRadius
+        #if compiler(>=6.2)
+        refreshGlassBackingView(reduceTransparency: reduceTransparency, cornerRadius: radius)
+        #endif
+        if let fallback = fallbackVisualEffectView {
+            ScreenshotHUDChrome.styleHUDSurface(
+                fallback,
+                cornerRadius: radius,
+                blendingMode: blendingMode,
+                borderOpacity: borderOpacity,
+                masksToBounds: true
+            )
+            #if compiler(>=6.2)
+            fallback.isHidden = glassBackingView != nil && !reduceTransparency
+            #endif
+        }
+        if hasContrastBorder {
+            ScreenshotHUDChrome.styleLayer(
+                self,
+                cornerRadius: radius,
+                borderColor: .white.withAlphaComponent(0.36),
+                borderWidth: SaumStroke.increased
+            )
+        } else {
+            layer?.borderWidth = 0
+            layer?.borderColor = nil
+        }
+    }
+    #if compiler(>=6.2)
+    private func refreshGlassBackingView(reduceTransparency: Bool, cornerRadius: CGFloat) {
+        guard #available(macOS 26.0, *) else { return }
+        if reduceTransparency {
+            glassBackingView?.removeFromSuperview()
+            glassBackingView = nil
+            return
+        }
+        let glass: NSGlassEffectView
+        if let existing = glassBackingView as? NSGlassEffectView {
+            glass = existing
+        } else {
+            glass = NSGlassEffectView(frame: bounds)
+            glass.translatesAutoresizingMaskIntoConstraints = false
+            glass.style = .regular
+            glass.tintColor = NSColor(calibratedWhite: 0.08, alpha: 0.72)
+            glass.appearance = NSAppearance(named: .darkAqua)
+            addSubview(glass, positioned: .below, relativeTo: contentContainer)
+            ScreenshotHUDChrome.pinToEdges(glass, of: self)
+            glassBackingView = glass
+        }
+        glass.cornerRadius = cornerRadius
+        glass.isHidden = false
+    }
+    #endif
 }
 
 /// Architecture: centralizes shared AppKit chrome while callers retain ownership of content and lifecycle.
@@ -275,8 +327,10 @@ enum ScreenshotHUDChrome {
     static func makeStack(
         orientation: NSUserInterfaceLayoutOrientation = .horizontal,
         alignment: NSLayoutConstraint.Attribute = .centerY,
-        spacing: CGFloat = 8,
-        edgeInsets: NSEdgeInsets = NSEdgeInsets()
+        spacing: CGFloat = SaumSpace.md,
+        edgeInsets: NSEdgeInsets = NSEdgeInsets(
+            top: SaumSpace.xxs, left: SaumSpace.xxs, bottom: SaumSpace.xxs, right: SaumSpace.xxs
+        )
     ) -> NSStackView {
         let stack = NSStackView()
         stack.orientation = orientation

@@ -5,16 +5,17 @@ import SaumCore
 
 struct SettingsClipboardSection: View {
     static let clearActionsID = "clipboardClearActions"
+    private static let excludedAppDetailsLimit = 64
 
     @Bindable var state: AppState
     @Environment(\.colorSchemeContrast) private var contrast
     @State private var confirmsClearAll = false
     @State private var confirmsClearUnpinned = false
-    @State private var excludedAppDetails: [String: ExcludedAppDetails?] = [:]
+    @State private var excludedAppDetails: [String: ExcludedAppDetails] = [:]
 
     private struct ExcludedAppDetails {
         let displayName: String
-        let icon: NSImage
+        let icon: NSImage?
     }
 
     private struct ResolvedExcludedApp: Sendable {
@@ -77,13 +78,13 @@ struct SettingsClipboardSection: View {
             }
             .settingsAnchor("settings.clipboard.store_images")
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: SaumSpace.xs) {
                 Toggle(isOn: setting(\.clipboardAutoPaste)) {
                     Text(state.t("settings.clipboard.auto_paste"))
                     Text(state.t("settings.clipboard.auto_paste.subtitle"))
                 }
                 if state.prefs.clipboardHistoryEnabled && state.prefs.clipboardAutoPaste && !ClipboardPanelController.canSynthesizePaste {
-                    HStack(spacing: 8) {
+                    HStack(spacing: SaumSpace.md) {
                         Label {
                             Text(state.t("settings.clipboard.auto_paste.needs_ax"))
                                 .foregroundStyle(.primary)
@@ -93,7 +94,7 @@ struct SettingsClipboardSection: View {
                                 .foregroundStyle(contrast == .increased ? Color.primary : SaumPalette.warning)
                         }
                         .font(.subheadline)
-                        Spacer(minLength: 8)
+                        Spacer(minLength: SaumSpace.md)
                         Button(state.t("settings.shelf.perm.authorize")) {
                             state.onRequestAccessibilityPermission?()
                         }
@@ -108,7 +109,8 @@ struct SettingsClipboardSection: View {
     }
 
     private var privacySection: some View {
-        Section {
+        let bundleIDs = state.prefs.clipboardExcludedBundleIDs
+        return Section {
             Toggle(isOn: setting(\.clipboardIgnoreConcealed)) {
                 Text(state.t("settings.clipboard.ignore_concealed"))
                 Text(state.t("settings.clipboard.ignore_concealed.subtitle"))
@@ -121,18 +123,18 @@ struct SettingsClipboardSection: View {
             }
             .settingsAnchor("settings.clipboard.skip_sensitive_patterns")
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: SaumSpace.md) {
                 HStack {
                     Text(state.t("settings.clipboard.excluded_apps"))
                     Spacer()
                     Button(state.t("settings.clipboard.choose_app"), action: chooseApp)
                 }
-                ForEach(state.prefs.clipboardExcludedBundleIDs, id: \.self) { identifier in
-                    let details = excludedAppDetails[identifier].flatMap { $0 }
+                ForEach(bundleIDs, id: \.self) { identifier in
+                    let details = excludedAppDetails[identifier]
                     let displayLabel = details?.displayName ?? identifier
-                    HStack(spacing: 8) {
-                        if let details {
-                            Image(nsImage: details.icon)
+                    HStack(spacing: SaumSpace.md) {
+                        if let icon = details?.icon {
+                            Image(nsImage: icon)
                                 .resizable()
                                 .interpolation(.high)
                                 .frame(width: 20, height: 20)
@@ -171,14 +173,14 @@ struct SettingsClipboardSection: View {
             Text(state.t("settings.clipboard.section.privacy"))
                 .settingsAnchor("settings.clipboard.section.privacy")
         }
-        .task(id: state.prefs.clipboardExcludedBundleIDs) {
-            await refreshExcludedAppDetails(for: state.prefs.clipboardExcludedBundleIDs)
+        .task(id: bundleIDs) {
+            await refreshExcludedAppDetails(for: bundleIDs)
         }
     }
 
     private var storageSection: some View {
         Section {
-            HStack(spacing: 8) {
+            HStack(spacing: SaumSpace.md) {
                 Button {
                     AppDelegate.sharedDelegate.clipboardPanelController?.show()
                 } label: {
@@ -201,7 +203,7 @@ struct SettingsClipboardSection: View {
                             keycap.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.55 : 0.14), lineWidth: SaumStroke.regular)
                         }
                 } else {
-                    HStack(spacing: 6) {
+                    HStack(spacing: SaumSpace.sm) {
                         Text(state.t("settings.clipboard.shortcut.unavailable"))
                             .foregroundStyle(contrast == .increased ? Color.primary : Color.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -215,7 +217,7 @@ struct SettingsClipboardSection: View {
             }
             .settingsAnchor("settings.clipboard.open_panel")
 
-            HStack(spacing: 8) {
+            HStack(spacing: SaumSpace.md) {
                 Spacer()
                 Button(role: .destructive) {
                     confirmsClearUnpinned = true
@@ -285,32 +287,42 @@ struct SettingsClipboardSection: View {
     }
 
     private func refreshExcludedAppDetails(for bundleIDs: [String]) async {
-        let identifiers = Set(bundleIDs)
+        guard !Task.isCancelled, bundleIDs == state.prefs.clipboardExcludedBundleIDs else { return }
+        // Entries outside the details cache still use their bundle identifier and the generic icon.
+        var identifiers: Set<String> = []
+        for identifier in bundleIDs {
+            identifiers.insert(identifier)
+            if identifiers.count == Self.excludedAppDetailsLimit { break }
+        }
         if excludedAppDetails.keys.contains(where: { !identifiers.contains($0) }) {
             excludedAppDetails = excludedAppDetails.filter { identifiers.contains($0.key) }
         }
-        let missing = Array(Set(bundleIDs.filter { excludedAppDetails[$0] == nil }))
+        let missing = identifiers.filter { excludedAppDetails[$0]?.icon == nil }
         guard !missing.isEmpty else { return }
 
-        let resolved = await Task.detached(priority: .utility) {
+        let worker = Task.detached(priority: .utility) {
             Self.resolveExcludedAppsOffMain(missing)
-        }.value
-        guard !Task.isCancelled else { return }
+        }
+        let resolved = await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+        guard !Task.isCancelled, bundleIDs == state.prefs.clipboardExcludedBundleIDs else { return }
 
-        let current = Set(state.prefs.clipboardExcludedBundleIDs)
-        var updated = excludedAppDetails.filter { current.contains($0.key) }
-        for item in resolved where current.contains(item.identifier) {
-            if let name = item.displayName, let cgImage = item.icon {
-                let image = NSImage(cgImage: cgImage, size: NSSize(width: 20, height: 20))
-                updated[item.identifier] = .some(ExcludedAppDetails(displayName: name, icon: image))
-            } else {
-                updated[item.identifier] = .some(nil)
+        var updated = excludedAppDetails
+        for item in resolved {
+            guard let name = item.displayName else {
+                updated.removeValue(forKey: item.identifier)
+                continue
             }
+            let icon = item.icon.map { NSImage(cgImage: $0, size: NSSize(width: 20, height: 20)) }
+            updated[item.identifier] = ExcludedAppDetails(displayName: name, icon: icon)
         }
         excludedAppDetails = updated
     }
 
-    nonisolated private static func resolveExcludedAppsOffMain(_ identifiers: [String]) -> [ResolvedExcludedApp] {
+    nonisolated private static func resolveExcludedAppsOffMain(_ identifiers: Set<String>) -> [ResolvedExcludedApp] {
         var results: [ResolvedExcludedApp] = []
         results.reserveCapacity(identifiers.count)
         for identifier in identifiers {
@@ -320,7 +332,10 @@ struct SettingsClipboardSection: View {
                 continue
             }
             let displayName = FileManager.default.displayName(atPath: url.path)
-            let icon = downsampleIcon(NSWorkspace.shared.icon(forFile: url.path))
+            if Task.isCancelled { break }
+            let source = NSWorkspace.shared.icon(forFile: url.path)
+            if Task.isCancelled { break }
+            let icon = downsampleIcon(source)
             results.append(ResolvedExcludedApp(identifier: identifier, displayName: displayName, icon: icon))
         }
         return results
