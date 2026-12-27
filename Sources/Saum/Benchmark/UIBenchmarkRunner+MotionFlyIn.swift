@@ -123,7 +123,11 @@ extension UIBenchmarkRunner {
             pointer.position = point
             CATransaction.commit()
         }
-        panel.orderFrontRegardless()
+        if uiBenchMode == .background {
+            panel.orderBack(nil)
+        } else {
+            panel.orderFrontRegardless()
+        }
         await motionPause(250)
         log("MOTION_FIXTURE fly-in synthetic=true pointer=controlled scenes=arc,cursor,fade")
         await recordMotion("fly-in", panel, [

@@ -142,13 +142,15 @@ extension UIBenchmarkRunner {
         }
         let config = capture.configuration
         if ["countdown", "pin", "ocr", "overflow", "recording-hud", "toolbar"].contains(name) {
-            await recordSparseWindow(name, capture.filter, config, steps, folder: captureDirectory)
+            await recordSparseWindow(
+                name, capture.filter, config, steps, folder: captureDirectory, targetFPS: capture.targetFPS
+            )
             return
         }
-        config.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(Int32(capture.targetFPS)))
         config.queueDepth = 5
         config.backgroundColor = motionCaptureMatteColor
-        let sampler = BenchFrameSampler(mode: uiBenchMode, source: .windowServer, targetFPS: 60)
+        let sampler = BenchFrameSampler(mode: uiBenchMode, source: .windowServer, targetFPS: capture.targetFPS)
         let stream = SCStream(filter: capture.filter, configuration: config, delegate: sampler)
         let samplerQueue = DispatchQueue(label: "SaumBench.FrameSampler.\(name)")
         let output = SCRecordingOutputConfiguration()
@@ -183,7 +185,6 @@ extension UIBenchmarkRunner {
                 try? stream.removeRecordingOutput(recording)
             }
         }
-        try? stream.addStreamOutput(sampler, type: .screen, sampleHandlerQueue: samplerQueue)
         let failuresBeforeRecording = assertionFailureCount
         // Each preview group ends at the disabled notch and can be played again from that state.
         // Interactive recordings have side effects, so a failed capture there stays a failure.
@@ -194,10 +195,13 @@ extension UIBenchmarkRunner {
             if FileManager.default.fileExists(atPath: output.outputURL.path) {
                 try FileManager.default.removeItem(at: output.outputURL)
             }
-            await recordSparseWindow(name, capture.filter, config, steps, folder: captureDirectory)
+            await recordSparseWindow(
+                name, capture.filter, config, steps, folder: captureDirectory, targetFPS: capture.targetFPS
+            )
             return true
         }
         do {
+            try stream.addStreamOutput(sampler, type: .screen, sampleHandlerQueue: samplerQueue)
             try stream.addRecordingOutput(recording)
             recordingOutputAdded = true
             try await captureOperation("start") { stream.startCapture(completionHandler: $0) }
@@ -220,6 +224,7 @@ extension UIBenchmarkRunner {
             }
             await motionPause(550)
             try await captureOperation("stop") { stream.stopCapture(completionHandler: $0) }
+            sampler.stopAndDrain()
             let result = await callbacks.next()
             guard result == "finished", recording.recordedDuration.seconds > 0 else {
                 if try await retryPreview(result) { return }
@@ -229,8 +234,9 @@ extension UIBenchmarkRunner {
             for event in previewEvents { log(event) }
             let summary = sampler.makeSummary()
             motionMetricSummaries[name] = summary
-            _ = try? sampler.writeMetrics(summary: summary, to: captureDirectory)
-            log("MOTION_SAVED \(name) duration=\(recording.recordedDuration.seconds)")
+            if writeMotionClipMetrics(name: name, summary: summary, sampler: sampler, folder: captureDirectory) {
+                log("MOTION_SAVED \(name) duration=\(recording.recordedDuration.seconds)")
+            }
         } catch {
             if recordingOutputAdded {
                 try? await captureOperation("stop") { stream.stopCapture(completionHandler: $0) }
@@ -240,16 +246,29 @@ extension UIBenchmarkRunner {
     }
 
     // SCRecordingOutput can fail to start on windows that redraw only a handful of times.
-    private func recordSparseWindow(_ name: String, _ filter: SCContentFilter, _ config: SCStreamConfiguration, _ steps: [MotionStep], folder: URL) async {
-        let sampler = BenchFrameSampler(mode: uiBenchMode, source: .windowServer, targetFPS: 60)
+    private func recordSparseWindow(
+        _ name: String,
+        _ filter: SCContentFilter,
+        _ config: SCStreamConfiguration,
+        _ steps: [MotionStep],
+        folder: URL,
+        targetFPS: Double
+    ) async {
+        let sampler = BenchFrameSampler(mode: uiBenchMode, source: .windowServer, targetFPS: targetFPS)
         var attempts = 0
         var successes = 0
+        var recordingSaved = false
+        var recordingDuration = 0.0
         defer {
+            sampler.stopAndDrain()
             let rate = Double(successes) / Double(max(1, attempts))
             log(String(format: "MOTION_SAMPLE_RATE %@ success=%d attempts=%d rate=%.3f", name, successes, attempts, rate))
             let summary = sampler.makeSummary()
             motionMetricSummaries[name] = summary
-            _ = try? sampler.writeMetrics(summary: summary, to: folder)
+            if recordingSaved,
+               writeMotionClipMetrics(name: name, summary: summary, sampler: sampler, folder: folder) {
+                log("MOTION_SAVED \(name) duration=\(recordingDuration)")
+            }
         }
         do {
             let writer = try AVAssetWriter(outputURL: folder.appendingPathComponent(name + ".mp4"), fileType: .mp4)
@@ -310,7 +329,8 @@ extension UIBenchmarkRunner {
             input.markAsFinished()
             await writer.finishWriting()
             guard writer.status == .completed else { throw CocoaError(.fileWriteUnknown) }
-            log("MOTION_SAVED \(name) duration=\(CACurrentMediaTime() - start)")
+            recordingDuration = CACurrentMediaTime() - start
+            recordingSaved = true
         } catch {
             recordAssertionFailure("motion \(name) \(error)")
         }
@@ -422,32 +442,60 @@ extension UIBenchmarkRunner {
 }
 
 extension UIBenchmarkRunner {
-    func windowCapture(for window: NSWindow?) async -> (filter: SCContentFilter, configuration: SCStreamConfiguration)? {
+    func windowCapture(for window: NSWindow?) async -> (
+        filter: SCContentFilter,
+        configuration: SCStreamConfiguration,
+        targetFPS: Double
+    )? {
         guard let window else { return nil }
         do {
             let target = try await benchmarkWindowHost.captureTarget(for: window)
-            return (target.filter, target.configuration)
+            return (target.filter, target.configuration, target.targetFPS)
         } catch {
             log("MOTION_CAPTURE_UNAVAILABLE window=\(window.windowNumber) reason=\(error.localizedDescription)")
             return nil
         }
     }
 
+    private func writeMotionClipMetrics(
+        name: String,
+        summary: BenchFrameSampler.Summary,
+        sampler: BenchFrameSampler,
+        folder: URL
+    ) -> Bool {
+        let destination = folder.appendingPathComponent("metrics").appendingPathComponent(name + ".json")
+        do {
+            _ = try sampler.writeMetrics(summary: summary, to: destination)
+            return true
+        } catch {
+            recordAssertionFailure("motion metrics \(name) \(error)")
+            return false
+        }
+    }
+
     private func writeMotionMetrics() {
-        guard let captureDirectory else { return }
+        guard let captureDirectory else {
+            recordAssertionFailure("motion metrics missing capture directory")
+            return
+        }
+        let targetFPS = motionMetricSummaries.values.map(\.targetFPS).max() ?? 60
         let report = MotionMetricsReport(
             schemaVersion: 1,
             mode: uiBenchMode,
             source: .windowServer,
-            targetFPS: 60,
+            targetFPS: targetFPS,
             intervals: motionMetricSummaries.values.flatMap(\.intervals),
             clips: motionMetricSummaries
         )
-        guard let data = try? JSONEncoder.prettySorted.encode(report) else { return }
         let path = captureDirectory.appendingPathComponent("motion-metrics.json")
-        try? FileManager.default.createDirectory(at: captureDirectory, withIntermediateDirectories: true)
-        try? data.write(to: path, options: .atomic)
-        log("MOTION_METRICS_SAVED \(path.path)")
+        do {
+            try FileManager.default.createDirectory(at: captureDirectory, withIntermediateDirectories: true)
+            let data = try JSONEncoder.prettySorted.encode(report)
+            try data.write(to: path, options: .atomic)
+            log("MOTION_METRICS_SAVED \(path.path)")
+        } catch {
+            recordAssertionFailure("motion metrics report \(error)")
+        }
     }
 }
 

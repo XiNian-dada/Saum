@@ -72,6 +72,32 @@ extension BatteryAndCurveTests {
         }
     }
 
+    func testFanCurveParametersClampAndFallbackForNonFiniteValues() {
+        XCTAssertEqual(
+            FanCurveController.normalizedParameters(startTempC: .nan, highTempC: .infinity, highPercent: -.infinity),
+            FanCurveController.Parameters(startTempC: 65, highTempC: 82, highPercent: 80)
+        )
+        XCTAssertEqual(
+            FanCurveController.normalizedParameters(startTempC: 20, highTempC: 40, highPercent: 10),
+            FanCurveController.Parameters(startTempC: 50, highTempC: 60, highPercent: 35)
+        )
+        XCTAssertEqual(
+            FanCurveController.normalizedParameters(startTempC: 90, highTempC: 140, highPercent: 120),
+            FanCurveController.Parameters(startTempC: 85, highTempC: 100, highPercent: 100)
+        )
+    }
+
+    func testFanCurveRecoveryAndEvaluationUseNormalizedParameters() {
+        XCTAssertEqual(FanCurveController.recoveryTempC(startTempC: .nan), 60)
+        XCTAssertEqual(
+            FanCurveController.evaluate(
+                tempC: 100, startTempC: .nan, highTempC: .nan, highPercent: .nan,
+                isCurrentlyManual: false, lastAppliedPercent: nil
+            ),
+            .setPercent(80)
+        )
+    }
+
     func testHighEnergyAppEvaluatorFiltersSystemServicesAndAppliesThreshold() {
         let windowServer = ProcessNode(
             entry: ProcessEntry(

@@ -4,8 +4,34 @@ import Foundation
 public enum FanCurveController {
     public static let coolDownHysteresisC: Double = 5.0
 
+    public struct Parameters: Sendable, Equatable {
+        public let startTempC: Double
+        public let highTempC: Double
+        public let highPercent: Double
+
+        public init(startTempC: Double, highTempC: Double, highPercent: Double) {
+            self.startTempC = startTempC
+            self.highTempC = highTempC
+            self.highPercent = highPercent
+        }
+    }
+
+    public static func normalizedParameters(
+        startTempC: Double,
+        highTempC: Double,
+        highPercent: Double
+    ) -> Parameters {
+        let start = startTempC.isFinite ? min(85, max(50, startTempC)) : 65
+        let minimumHigh = max(60, start + 5)
+        let rawHigh = highTempC.isFinite ? highTempC : 82
+        let high = min(100, max(minimumHigh, rawHigh))
+        let percent = highPercent.isFinite ? min(100, max(35, highPercent)) : 80
+        return Parameters(startTempC: start, highTempC: high, highPercent: percent)
+    }
+
     public static func recoveryTempC(startTempC: Double) -> Double {
-        startTempC - coolDownHysteresisC
+        let parameters = normalizedParameters(startTempC: startTempC, highTempC: 82, highPercent: 80)
+        return parameters.startTempC - coolDownHysteresisC
     }
 
     public enum Decision: Sendable, Equatable {
@@ -40,20 +66,24 @@ public enum FanCurveController {
         isCurrentlyManual: Bool,
         lastAppliedPercent: Double?
     ) -> Decision {
-        let clampedHigh = min(100.0, max(25.0, highPercent))
-        let coolCutoff = recoveryTempC(startTempC: startTempC)
+        let parameters = normalizedParameters(
+            startTempC: startTempC,
+            highTempC: highTempC,
+            highPercent: highPercent
+        )
+        let coolCutoff = parameters.startTempC - coolDownHysteresisC
 
-        if tempC < startTempC {
+        if tempC < parameters.startTempC {
             if isCurrentlyManual && tempC <= coolCutoff {
                 return .restoreAuto
             }
             return .keepCurrent
         }
 
-        let effectiveHighTempC = max(startTempC + 5.0, highTempC)
-        let t = min(1.0, max(0.0, (tempC - startTempC) / (effectiveHighTempC - startTempC)))
+        let t = min(1.0, max(0.0, (tempC - parameters.startTempC)
+            / (parameters.highTempC - parameters.startTempC)))
 
-        let targetPercent = min(100.0, max(25.0, 25.0 + (clampedHigh - 25.0) * t))
+        let targetPercent = 25.0 + (parameters.highPercent - 25.0) * t
         if !isCurrentlyManual {
             return .setPercent(targetPercent)
         }

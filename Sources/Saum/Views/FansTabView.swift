@@ -460,26 +460,25 @@ struct FansTabView: View {
                 } else if validRanges {
                     VStack(alignment: .leading, spacing: 10) {
                         Divider()
-                        let start = min(85, max(50, draftCurvePreferences.fanCurveStartTempC))
-                        let minimumHigh = max(60, start + 5)
-                        let high = min(100, max(minimumHigh, draftCurvePreferences.fanCurveHighTempC))
-                        let percent = min(100, max(35, draftCurvePreferences.fanCurveHighPercent))
-                        thermalCurve(start: start, high: high, percent: percent)
-                        let startLabel = state.f("fans.curve.start_temp_fmt", PopoverTemperatureFormatter.format(start))
-                        curveSlider(startLabel, parameter: curveParameterName(startLabel), spokenValue: PopoverTemperatureFormatter.format(start),
+                        let curve = FanCurveController.normalizedParameters(
+                            startTempC: draftCurvePreferences.fanCurveStartTempC, highTempC: draftCurvePreferences.fanCurveHighTempC,
+                            highPercent: draftCurvePreferences.fanCurveHighPercent)
+                        thermalCurve(start: curve.startTempC, high: curve.highTempC, percent: curve.highPercent)
+                        let startLabel = state.f("fans.curve.start_temp_fmt", PopoverTemperatureFormatter.format(curve.startTempC))
+                        curveSlider(startLabel, parameter: curveParameterName(startLabel), spokenValue: PopoverTemperatureFormatter.format(curve.startTempC),
                                     value: curveBinding(\.fanCurveStartTempC, range: 50...85, adjustsStart: true), range: 50...85)
-                        let highLabel = state.f("fans.curve.high_temp_fmt", PopoverTemperatureFormatter.format(high))
-                        curveSlider(highLabel, parameter: curveParameterName(highLabel), spokenValue: PopoverTemperatureFormatter.format(high),
-                                    value: curveBinding(\.fanCurveHighTempC, range: minimumHigh...100), range: minimumHigh...100)
-                        let percentLabel = state.f("fans.curve.high_pct_fmt", percent)
-                        curveSlider(percentLabel, parameter: curveParameterName(percentLabel), spokenValue: (Double(percent) / 100).formatted(.percent),
+                        let highLabel = state.f("fans.curve.high_temp_fmt", PopoverTemperatureFormatter.format(curve.highTempC))
+                        curveSlider(highLabel, parameter: curveParameterName(highLabel), spokenValue: PopoverTemperatureFormatter.format(curve.highTempC),
+                                    value: curveBinding(\.fanCurveHighTempC, range: max(60, curve.startTempC + 5)...100), range: max(60, curve.startTempC + 5)...100)
+                        let percentLabel = state.f("fans.curve.high_pct_fmt", curve.highPercent)
+                        curveSlider(percentLabel, parameter: curveParameterName(percentLabel), spokenValue: (curve.highPercent / 100).formatted(.percent),
                                     value: curveBinding(\.fanCurveHighPercent, range: 35...100), range: 35...100, step: 5)
                         if state.prefs.fanAutoCurveEnabled, hasPendingCurvePreferenceChanges {
                             Button(state.t("fans.control.apply"), action: { pendingChange = .curvePreferences(before: state.prefs, after: draftCurvePreferences) })
                                 .compactPillButton(.prominent)
                                 .disabled(controlsBusy)
                         }
-                        Text(state.f("fans.curve.hysteresis_note_fmt", PopoverTemperatureFormatter.format(FanCurveController.recoveryTempC(startTempC: start))))
+                        Text(state.f("fans.curve.hysteresis_note_fmt", PopoverTemperatureFormatter.format(FanCurveController.recoveryTempC(startTempC: curve.startTempC))))
                             .readableSecondaryNumericText()
                             .fixedSize(horizontal: false, vertical: true)
                     }

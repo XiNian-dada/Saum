@@ -19,8 +19,13 @@ struct SparklineView: View {
             if samples.count >= 2, let last = samples.last, maxValue.isFinite, maxValue > 0,
                size.width > 2 * inset, size.height > 2 * inset, samples.allSatisfy(\.value.isFinite) {
                 let rect = CGRect(origin: .zero, size: size).insetBy(dx: inset, dy: inset)
-                let plot = SparklinePlot(rect: rect, step: rect.width / CGFloat(samples.count - 1), maximum: maxValue)
                 let pixel = 1 / max(1, displayScale)
+                let plot = SparklinePlot(
+                    rect: rect,
+                    step: rect.width / CGFloat(samples.count - 1),
+                    maximum: maxValue,
+                    pixel: pixel
+                )
                 ZStack {
                     Canvas { context, _ in
                         let points = samples.enumerated().map { plot.point(at: $0.offset, value: $0.element.value) }
@@ -107,10 +112,12 @@ private struct SparklinePlot {
     let rect: CGRect
     let step: CGFloat
     let maximum: Double
+    let pixel: CGFloat
 
     func point(at index: Int, value: Double) -> CGPoint {
         let fraction = CGFloat(min(max(value / maximum, 0), 1))
-        return CGPoint(x: rect.minX + CGFloat(index) * step, y: rect.maxY - fraction * rect.height)
+        let raw = CGPoint(x: rect.minX + CGFloat(index) * step, y: rect.maxY - fraction * rect.height)
+        return alignedPlotPoint(raw, in: rect, pixel: pixel)
     }
 }
 
@@ -205,13 +212,11 @@ private struct SparklineInteractionLayer: View {
     }
 
     private func drawSelection(in context: inout GraphicsContext, at point: CGPoint, isLastSample: Bool) {
-        let x = alignedCoordinate(point.x, pixel: pixel)
-        let y = alignedCoordinate(point.y, pixel: pixel)
         var crosshair = Path()
-        crosshair.move(to: CGPoint(x: x, y: 0))
-        crosshair.addLine(to: CGPoint(x: x, y: size.height))
-        crosshair.move(to: CGPoint(x: plot.rect.minX, y: y))
-        crosshair.addLine(to: CGPoint(x: plot.rect.maxX, y: y))
+        crosshair.move(to: CGPoint(x: point.x, y: 0))
+        crosshair.addLine(to: CGPoint(x: point.x, y: size.height))
+        crosshair.move(to: CGPoint(x: plot.rect.minX, y: point.y))
+        crosshair.addLine(to: CGPoint(x: plot.rect.maxX, y: point.y))
 
         var guides = context
         if !isLastSample {
@@ -264,6 +269,21 @@ private struct SparklineInteractionLayer: View {
 
 private func alignedCoordinate(_ coordinate: CGFloat, pixel: CGFloat) -> CGFloat {
     (floor(coordinate / pixel) + 0.5) * pixel
+}
+
+private func alignedPlotPoint(_ point: CGPoint, in rect: CGRect, pixel: CGFloat) -> CGPoint {
+    let clamped = CGPoint(
+        x: min(max(point.x, rect.minX), rect.maxX),
+        y: min(max(point.y, rect.minY), rect.maxY)
+    )
+    let aligned = CGPoint(
+        x: alignedCoordinate(clamped.x, pixel: pixel),
+        y: alignedCoordinate(clamped.y, pixel: pixel)
+    )
+    return CGPoint(
+        x: min(max(aligned.x, rect.minX), rect.maxX),
+        y: min(max(aligned.y, rect.minY), rect.maxY)
+    )
 }
 
 private func beaconBounds(at point: CGPoint, radius: CGFloat) -> CGRect {

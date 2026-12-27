@@ -108,7 +108,12 @@ final class TabSlidingPillNSView: NSView {
         let indexChanged = self.selectedIndex != index
         let styleChanged = (self.isDark != isDark) || (self.highContrast != highContrast)
         let measuredFrame = selectedSlotFrame.flatMap { frame in
-            frame.width > 1 && frame.height > 1 && frame.width.isFinite && frame.height.isFinite && frame.midX.isFinite && frame.midY.isFinite ? frame : nil
+            let fullyInsideBounds = frame.minX >= bounds.minX && frame.maxX <= bounds.maxX
+                && frame.minY >= bounds.minY && frame.maxY <= bounds.maxY
+            let finite = frame.origin.x.isFinite && frame.origin.y.isFinite
+                && frame.width.isFinite && frame.height.isFinite
+                && frame.maxX.isFinite && frame.maxY.isFinite
+            return finite && frame.width > 1 && frame.height > 1 && fullyInsideBounds ? frame : nil
         }
         let frameChanged = self.selectedSlotFrame != measuredFrame
         let measurementChanged = (self.selectedSlotFrame == nil) != (measuredFrame == nil)

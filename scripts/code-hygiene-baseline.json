@@ -8,9 +8,7 @@
     "Sources/SaumCore/ProcessExitWatcher.swift": 1,
     "Tests/SaumCoreTests/BoundedFetchAndWeatherTests.swift": 1
   },
-  "nonisolated_unsafe": {
-    "Sources/Saum/Views/PowerFlowView.swift": 1
-  },
+  "nonisolated_unsafe": {},
   "semicolon_lines": {},
   "long_lines": {},
   "font_size_literal": {},

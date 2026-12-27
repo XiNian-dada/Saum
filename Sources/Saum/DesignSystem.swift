@@ -98,7 +98,8 @@ extension Color {
 
 private struct ReadableSecondaryTextStyle: ShapeStyle {
     func resolve(in environment: EnvironmentValues) -> Color {
-        environment.colorSchemeContrast == .increased ? .primary : .readableSecondary
+        if !environment.isEnabled { return Color(nsColor: .disabledControlTextColor) }
+        return environment.colorSchemeContrast == .increased ? Color.primary : Color.readableSecondary
     }
 }
 

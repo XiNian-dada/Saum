@@ -348,7 +348,7 @@ final class PowerConduitNSView: NSView {
         (upperPulseStrip.animation(forKey: "pulseFlow") != nil, lowerPulseStrip.animation(forKey: "pulseFlow") != nil)
     }
     private var lastBounds: CGRect = .zero
-    private nonisolated(unsafe) var windowObservers: [NSObjectProtocol] = []
+    private var windowObservers: [NSObjectProtocol] = []
 
     override var isFlipped: Bool { true }
 
@@ -364,7 +364,7 @@ final class PowerConduitNSView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    deinit {
+    isolated deinit {
         for token in windowObservers {
             NotificationCenter.default.removeObserver(token)
         }

@@ -15,7 +15,11 @@ extension UIBenchmarkRunner {
             panel.contentView = nil
             panel.close()
         }
-        panel.orderFrontRegardless()
+        if uiBenchMode == .background {
+            panel.orderBack(nil)
+        } else {
+            panel.orderFrontRegardless()
+        }
         await motionPause(300)
 
         var steps: [MotionStep] = []

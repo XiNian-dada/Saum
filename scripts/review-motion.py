@@ -116,22 +116,37 @@ def analyze(folder, log):
     plan = re.search(r"^MOTION_PLAN previews=(.+)$", log, re.M)
     if not plan:
         raise ValueError("Missing preview manifest")
-    metrics_path = folder / "motion-metrics.json"
-    if metrics_path.exists():
-        try:
-            metrics = json.loads(metrics_path.read_text())
-        except (OSError, json.JSONDecodeError) as error:
-            raise ValueError(f"Invalid motion-metrics.json: {error}") from error
-        if metrics.get("schemaVersion") != 1 or metrics.get("mode") != "background":
-            raise ValueError("motion-metrics.json must use schemaVersion=1 and background mode")
-        if not isinstance(metrics.get("intervals"), list):
-            raise ValueError("motion-metrics.json intervals must be an array")
     expected = plan[1].split(",")
     events = defaultdict(list)
     for clip, label, time in re.findall(r"^MOTION_EVENT ([\w-]+) ([\w-]+) t=([\d.]+)", log, re.M):
         events[clip].append((label, float(time)))
     recordings = re.findall(r"^MOTION_SAVED ([\w-]+) ", log, re.M)
     saved = set(recordings)
+    metrics_path = folder / "motion-metrics.json"
+    if not metrics_path.exists():
+        raise ValueError("Missing motion-metrics.json")
+    try:
+        metrics = json.loads(metrics_path.read_text())
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError(f"Invalid motion-metrics.json: {error}") from error
+    if metrics.get("schemaVersion") != 1 or metrics.get("mode") != "background":
+        raise ValueError("motion-metrics.json must use schemaVersion=1 and background mode")
+    if not isinstance(metrics.get("intervals"), list):
+        raise ValueError("motion-metrics.json intervals must be an array")
+    clips_metrics = metrics.get("clips")
+    if not isinstance(clips_metrics, dict):
+        raise ValueError("motion-metrics.json clips must be an object")
+    if set(clips_metrics) != saved:
+        raise ValueError("motion-metrics.json clips keys do not match MOTION_SAVED")
+    for name, summary in clips_metrics.items():
+        if not isinstance(summary, dict):
+            raise ValueError(f"motion-metrics.json clip {name} must be an object")
+        frame_count = summary.get("frameCount")
+        intervals = summary.get("intervals")
+        if isinstance(frame_count, bool) or not isinstance(frame_count, int) or frame_count <= 0:
+            raise ValueError(f"motion-metrics.json clip {name} must have frameCount > 0")
+        if not isinstance(intervals, list) or len(intervals) != frame_count - 1:
+            raise ValueError(f"motion-metrics.json clip {name} has invalid intervals")
     plans = re.findall(r"^MOTION_STEPS ([\w-]+) labels=([\w,-]+)$", log, re.M)
     has_manifest = bool(plans or saved.intersection(EXTRA_SECTIONS))
     sections = SECTIONS | EXTRA_SECTIONS if has_manifest else SECTIONS

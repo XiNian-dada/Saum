@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import CoreMedia
 import ScreenCaptureKit
 
 @MainActor
@@ -49,6 +50,7 @@ final class BenchWindowHost {
         let windowID: CGWindowID
         let filter: SCContentFilter
         let configuration: SCStreamConfiguration
+        let targetFPS: Double
     }
 
     let mode: UIBenchMode
@@ -136,8 +138,12 @@ final class BenchWindowHost {
             throw HostError.windowMissing(number)
         }
         let configuration = SCStreamConfiguration()
+        let targetFPS = maximumFramesPerSecond(for: window)
         configuration.width = max(1, Int((target.frame.width * window.backingScaleFactor).rounded()))
         configuration.height = max(1, Int((target.frame.height * window.backingScaleFactor).rounded()))
+        configuration.pixelFormat = kCVPixelFormatType_32BGRA
+        configuration.captureResolution = .best
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(Int32(targetFPS)))
         configuration.scalesToFit = true
         configuration.showsCursor = false
         configuration.ignoreShadowsSingleWindow = true
@@ -145,8 +151,15 @@ final class BenchWindowHost {
             window: window,
             windowID: windowID,
             filter: SCContentFilter(desktopIndependentWindow: target),
-            configuration: configuration
+            configuration: configuration,
+            targetFPS: targetFPS
         )
+    }
+
+    private func maximumFramesPerSecond(for window: NSWindow) -> Double {
+        let screen = window.screen ?? NSScreen.screens.first { $0.frame.intersects(window.frame) }
+        guard let framesPerSecond = screen?.maximumFramesPerSecond else { return 60 }
+        return framesPerSecond >= 120 ? 120 : 60
     }
 
     @discardableResult
