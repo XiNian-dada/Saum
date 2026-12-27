@@ -117,7 +117,7 @@
 "processes.children_fmt" = "%d 子进程";
 "processes.reveal_finder" = "在访达中显示";
 "processes.terminate" = "退出";
-"processes.force_quit" = "强制退出 (SIGKILL)";
+"processes.force_quit" = "强制退出";
 "processes.force_quit_short" = "强制退出";
 "processes.quitting" = "正在退出…";
 "processes.inspect_tree" = "查看进程血缘与命令行";
@@ -130,14 +130,14 @@
 "processes.inspector.executable" = "可执行文件";
 "processes.inspector.uptime_owner" = "运行 %@ · UID %u";
 "processes.confirm_term.title" = "确认终止进程？";
-"processes.confirm_term.action" = "向 %@ (%d) 发送 SIGTERM";
-"processes.confirm_term.message" = "将向当前用户进程 %@ (PID %d) 发送 SIGTERM 优雅终止。";
+"processes.confirm_term.action" = "请求停止 %@（%d）";
+"processes.confirm_term.message" = "Saum 将请求进程 %@（PID %d）停止。未保存的数据可能丢失。";
 "processes.confirm_quit_app.title" = "确认退出应用？";
 "processes.confirm_quit_app.action" = "优雅退出 %@ (%d)";
 "processes.confirm_quit_app.message" = "将请求应用 %@ (PID %d) 正常退出，以便保存未存文档。";
 "processes.confirm_sigkill.title" = "确认强制退出进程？";
-"processes.confirm_sigkill.action" = "强制退出 %@ (%d) (SIGKILL)";
-"processes.confirm_sigkill.message" = "进程 %@ (PID %d) 未响应优雅终止。发送 SIGKILL 将立即强制结束该进程，未保存的数据可能会丢失。";
+"processes.confirm_sigkill.action" = "强制退出 %@（%d）";
+"processes.confirm_sigkill.message" = "进程 %@（PID %d）仍在运行。强制退出会立即结束该进程，未保存的数据可能丢失。";
 
 "startup.issues_only" = "仅看异常";
 "startup.count_summary_fmt" = "%d 项 · %d 处异常";
@@ -269,10 +269,10 @@
 "common.expanded" = "已展开";
 "common.collapsed" = "已收起";
 
-"feedback.sigterm_fmt" = "已向 %@ (%d) 发送 SIGTERM。";
+"feedback.sigterm_fmt" = "已向 %@（%d）发出停止请求。";
 "feedback.app_quit_fmt" = "已请求应用 %@ (%d) 优雅退出。";
-"feedback.sigkill_fmt" = "已向 %@ (%d) 发送 SIGKILL 强制退出。";
-"feedback.process_still_running_fmt" = "进程 %@ (%d) 仍未退出，可在原位置使用强制退出 (SIGKILL)。";
+"feedback.sigkill_fmt" = "已向 %@（%d）发出强制退出请求。";
+"feedback.process_still_running_fmt" = "进程 %@（%d）仍在运行，可在此强制退出。";
 "feedback.process_watch_started_fmt" = "已监听 %@ (%d)，结束时将提醒。";
 "feedback.process_watch_cancelled_fmt" = "已取消对 %@ (%d) 的结束提醒。";
 "feedback.process_watch_already_exited_fmt" = "进程 %@ (%d) 已结束。";
@@ -307,8 +307,8 @@
 "error.permission.other_user_fmt" = "无权终止其他用户（UID %u）的进程。";
 "error.permission.refuse_pid_fmt" = "出于安全考虑，拒绝终止 PID %d。";
 "error.permission.daemon_readonly" = "系统级 LaunchDaemon 需 root 权限，此处仅支持只读查看。";
-"error.process.kill_failed_fmt" = "kill(%d, SIGTERM) 失败：%@。";
-"error.process.sigkill_failed_fmt" = "kill(%d, SIGKILL) 失败：%@。";
+"error.process.kill_failed_fmt" = "无法请求停止进程 %d。%@";
+"error.process.sigkill_failed_fmt" = "无法请求强制退出进程 %d。%@";
 "error.launchctl.enable_failed" = "launchctl enable 执行失败。";
 "error.launchctl.disable_failed" = "launchctl disable 执行失败。";
 "error.helper.not_found" = "未找到内置的 'saum-smc' 助手程序。";
@@ -513,7 +513,7 @@
 "fans.curve.start_temp_fmt" = "起转温度：%@";
 "fans.curve.high_temp_fmt" = "满档温度：%@";
 "fans.curve.high_pct_fmt" = "目标高档转速：%.0f%%";
-"fans.curve.hysteresis_note" = "温度回落至起转温度 - 5°C 以下自动恢复系统控制。";
+"fans.curve.hysteresis_note_fmt" = "温度回落至 %@ 及以下时自动恢复系统控制。";
 "fans.helper.upgrade" = "升级助手";
 "fans.helper.managing" = "正在更新硬件助手…";
 
@@ -568,7 +568,7 @@
 "feedback.alerts_restored_fmt" = "已恢复 %d 项告警提醒。";
 "feedback.alert_restored_all" = "已恢复全部被忽略或暂缓的告警。";
 
-"anomaly.advice.cpu" = "进程持续高占用 CPU，可能造成发热与掉电。可定位进程树排查，或发送 SIGTERM 终止；若为已知高负载任务可暂缓或忽略。";
+"anomaly.advice.cpu" = "进程持续高占用 CPU，可能造成发热与掉电。可定位进程树排查，或请求停止该进程；若为已知高负载任务可暂缓或忽略。";
 "anomaly.advice.mem_pressure" = "系统内存较紧张，可能导致应用卡顿。建议按内存排序排查高占用应用并关闭非必需项。";
 "anomaly.advice.mem_swap_normal" = "当前内存压力正常，系统已将不活跃数据移至交换内存；若无卡顿可暂缓提醒，或按内存排行检查高占用应用。";
 "anomaly.advice.disk_low" = "可用磁盘空间偏低会影响系统更新与交换内存，建议扫描开发缓存、清理大日志或打开系统储存设置。";
@@ -1641,10 +1641,10 @@
 "memory.reclaim.confirm.action" = "请求退出";
 "memory.reclaim.confirm.single_title_fmt" = "退出 %@？";
 "memory.reclaim.confirm.batch_title_fmt" = "退出 %d 个应用与进程？";
-"memory.reclaim.confirm.app_message_fmt" = "%@ 的内存足迹为 %@，包含已压缩和已换出的页面。Saum 会请求正常退出，让应用有机会提示保存文稿；若应用拒绝，可能继续发送 SIGTERM。请先检查未保存的工作。";
-"memory.reclaim.confirm.background_message_fmt" = "%@ 的内存足迹为 %@，包含已压缩和已换出的页面。Saum 会发送 SIGTERM，不会强制杀死进程；进程仍可能在未保存工作时退出。请确认可以安全停止后再继续。";
+"memory.reclaim.confirm.app_message_fmt" = "%@ 的内存足迹为 %@（含已压缩和已换出页面）。Saum 会先请求正常退出；若应用拒绝，可能发送停止请求。请先保存工作。";
+"memory.reclaim.confirm.background_message_fmt" = "%@ 的内存足迹为 %@（含已压缩和已换出页面）。Saum 会发送停止请求，不会强制结束进程；未保存的工作可能丢失。";
 "memory.reclaim.confirm.more_names_fmt" = "%@，…";
-"memory.reclaim.confirm.batch_message_fmt" = "所选项目：%@\n合计内存足迹：%@，包含已压缩和已换出的页面。\nSaum 会请求应用正常退出，并向后台进程发送 SIGTERM；拒绝正常退出的应用也可能收到 SIGTERM。请先检查未保存的工作。";
+"memory.reclaim.confirm.batch_message_fmt" = "所选项目：%@\n合计内存足迹：%@（含已压缩和已换出页面）。\n应用先请求正常退出；拒绝的应用与后台进程将收到停止请求。请先保存工作。";
 "error.memory.purge_unavailable" = "此系统未提供 macOS purge 命令。";
 
 "settings.search.placeholder" = "搜索设置";

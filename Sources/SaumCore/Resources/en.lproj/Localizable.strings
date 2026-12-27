@@ -117,7 +117,7 @@
 "processes.children_fmt" = "%d sub";
 "processes.reveal_finder" = "Reveal in Finder";
 "processes.terminate" = "Quit";
-"processes.force_quit" = "Force Quit (SIGKILL)";
+"processes.force_quit" = "Force Quit";
 "processes.force_quit_short" = "Force Quit";
 "processes.quitting" = "Quitting…";
 "processes.inspect_tree" = "Inspect hierarchy & command";
@@ -130,14 +130,14 @@
 "processes.inspector.executable" = "Executable";
 "processes.inspector.uptime_owner" = "Elapsed %@ · UID %u";
 "processes.confirm_term.title" = "Terminate process?";
-"processes.confirm_term.action" = "Send SIGTERM to %@ (%d)";
-"processes.confirm_term.message" = "Terminates user-owned process %@ (PID %d) gracefully with SIGTERM.";
+"processes.confirm_term.action" = "Request %@ (%d) to stop";
+"processes.confirm_term.message" = "Saum will ask %@ (PID %d) to stop. Unsaved work may be lost.";
 "processes.confirm_quit_app.title" = "Quit application?";
 "processes.confirm_quit_app.action" = "Quit %@ (%d)";
 "processes.confirm_quit_app.message" = "Requests %@ (PID %d) to quit gracefully so it can save open documents.";
 "processes.confirm_sigkill.title" = "Force quit process?";
-"processes.confirm_sigkill.action" = "Force Quit %@ (%d) (SIGKILL)";
-"processes.confirm_sigkill.message" = "%@ (PID %d) did not exit gracefully. Sending SIGKILL terminates it immediately and unsaved data may be lost.";
+"processes.confirm_sigkill.action" = "Force Quit %@ (%d)";
+"processes.confirm_sigkill.message" = "%@ (PID %d) is still running. Force quitting ends it immediately and may lose unsaved data.";
 
 "startup.issues_only" = "Issues Only";
 "startup.count_summary_fmt" = "%d items · Issues: %d";
@@ -269,10 +269,10 @@
 "common.expanded" = "Expanded";
 "common.collapsed" = "Collapsed";
 
-"feedback.sigterm_fmt" = "Sent SIGTERM to %@ (%d).";
+"feedback.sigterm_fmt" = "Requested %@ (%d) to stop.";
 "feedback.app_quit_fmt" = "Requested %@ (%d) to quit gracefully.";
-"feedback.sigkill_fmt" = "Sent SIGKILL to force quit %@ (%d).";
-"feedback.process_still_running_fmt" = "%@ (%d) is still running. You can Force Quit (SIGKILL) it in place.";
+"feedback.sigkill_fmt" = "Requested force quit for %@ (%d).";
+"feedback.process_still_running_fmt" = "%@ (%d) is still running. You can force quit it here.";
 "feedback.process_watch_started_fmt" = "Watching %@ (%d) — you'll be notified when it finishes.";
 "feedback.process_watch_cancelled_fmt" = "Stopped watching %@ (%d).";
 "feedback.process_watch_already_exited_fmt" = "%@ (%d) has already exited.";
@@ -307,8 +307,8 @@
 "error.permission.other_user_fmt" = "Cannot terminate process owned by another user (uid %u).";
 "error.permission.refuse_pid_fmt" = "Refusing to terminate PID %d.";
 "error.permission.daemon_readonly" = "System-wide LaunchDaemons require root privileges and are read-only here.";
-"error.process.kill_failed_fmt" = "kill(%d, SIGTERM) failed: %@.";
-"error.process.sigkill_failed_fmt" = "kill(%d, SIGKILL) failed: %@.";
+"error.process.kill_failed_fmt" = "Could not request termination for PID %d. %@";
+"error.process.sigkill_failed_fmt" = "Could not request force quit for PID %d. %@";
 "error.launchctl.enable_failed" = "launchctl enable failed.";
 "error.launchctl.disable_failed" = "launchctl disable failed.";
 "error.helper.not_found" = "Bundled 'saum-smc' helper executable was not found.";
@@ -513,7 +513,7 @@
 "fans.curve.start_temp_fmt" = "Ramp Start: %@";
 "fans.curve.high_temp_fmt" = "Max Target Temp: %@";
 "fans.curve.high_pct_fmt" = "Max Fan Speed: %.0f%%";
-"fans.curve.hysteresis_note" = "Restores Auto automatically below Start Temp - 5°C.";
+"fans.curve.hysteresis_note_fmt" = "Restores Auto automatically at or below %@.";
 "fans.helper.upgrade" = "Upgrade Helper";
 "fans.helper.managing" = "Updating the hardware helper…";
 
@@ -568,7 +568,7 @@
 "feedback.alerts_restored_fmt" = "Restored %d alerts.";
 "feedback.alert_restored_all" = "Restored all muted and snoozed alerts.";
 
-"anomaly.advice.cpu" = "Sustained high CPU can cause heat and battery drain. Inspect its process tree, terminate with SIGTERM, or snooze/ignore expected workloads.";
+"anomaly.advice.cpu" = "Sustained high CPU can cause heat and battery drain. Inspect its process tree, request that the process stop, or snooze/ignore expected workloads.";
 "anomaly.advice.mem_pressure" = "Memory is under pressure and may cause slowdowns. Sort processes by RAM to inspect and close heavy apps.";
 "anomaly.advice.mem_swap_normal" = "Memory pressure is currently normal while macOS holds inactive pages in swap. Inspect top RAM apps or snooze if performance feels smooth.";
 "anomaly.advice.disk_low" = "Low free disk space affects updates and swap. Scan dev caches, check large logs, or open Storage settings.";
@@ -1641,10 +1641,10 @@
 "memory.reclaim.confirm.action" = "Request Quit";
 "memory.reclaim.confirm.single_title_fmt" = "Quit %@?";
 "memory.reclaim.confirm.batch_title_fmt" = "Quit %d apps and processes?";
-"memory.reclaim.confirm.app_message_fmt" = "%@ has a footprint of %@, including compressed and swapped pages. Saum requests a normal quit so the app can offer to save documents. If it declines, SIGTERM may be sent. Review unsaved work first.";
-"memory.reclaim.confirm.background_message_fmt" = "%@ has a footprint of %@, including compressed and swapped pages. Saum sends SIGTERM, not a force kill. The process may exit without saving its work. Continue only if it is safe to stop.";
+"memory.reclaim.confirm.app_message_fmt" = "%@ uses %@ (incl. compressed/swap). Saum asks it to quit normally; if it declines, it may receive a stop request. Save work first.";
+"memory.reclaim.confirm.background_message_fmt" = "%@ uses %@ (incl. compressed/swap). Saum sends a stop request (not force quit); unsaved work may be lost.";
 "memory.reclaim.confirm.more_names_fmt" = "%@, …";
-"memory.reclaim.confirm.batch_message_fmt" = "Selected: %@\nCombined footprint: %@, including compressed and swapped pages.\nApps are asked to quit normally; background processes receive SIGTERM. Apps that decline a normal quit may also receive SIGTERM. Review unsaved work before continuing.";
+"memory.reclaim.confirm.batch_message_fmt" = "Selected: %@\nFootprint: %@ (incl. compressed/swap).\nApps quit normally; declining apps and background items get stop requests. Save work first.";
 "error.memory.purge_unavailable" = "The macOS purge command is unavailable on this system.";
 
 "settings.search.placeholder" = "Search Settings";

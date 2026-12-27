@@ -2,6 +2,12 @@ import Foundation
 
 /// Pure SoC temperature-to-fan-speed curve evaluator with cool-down hysteresis.
 public enum FanCurveController {
+    public static let coolDownHysteresisC: Double = 5.0
+
+    public static func recoveryTempC(startTempC: Double) -> Double {
+        startTempC - coolDownHysteresisC
+    }
+
     public enum Decision: Sendable, Equatable {
         case keepCurrent
         case restoreAuto
@@ -35,7 +41,7 @@ public enum FanCurveController {
         lastAppliedPercent: Double?
     ) -> Decision {
         let clampedHigh = min(100.0, max(25.0, highPercent))
-        let coolCutoff = startTempC - 5.0
+        let coolCutoff = recoveryTempC(startTempC: startTempC)
 
         if tempC < startTempC {
             if isCurrentlyManual && tempC <= coolCutoff {

@@ -479,7 +479,7 @@ struct FansTabView: View {
                                 .compactPillButton(.prominent)
                                 .disabled(controlsBusy)
                         }
-                        Text(state.t("fans.curve.hysteresis_note"))
+                        Text(state.f("fans.curve.hysteresis_note_fmt", PopoverTemperatureFormatter.format(FanCurveController.recoveryTempC(startTempC: start))))
                             .readableSecondaryNumericText()
                             .fixedSize(horizontal: false, vertical: true)
                     }
