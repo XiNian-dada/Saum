@@ -17,6 +17,7 @@ struct SettingsView: View {
     @State var weatherSearchTask: Task<Void, Never>?
     @State var isNotchPreviewExpanded = false
     @State var isShelfAdvancedExpanded = false
+    @State var isPermissionsExpanded = false
     @State private var cleaningAccessibilityGranted = CleaningModeController.hasAccessibilityPermission
     @State private var pendingHardwareChange: ManualHardwareChange?
 
@@ -49,6 +50,8 @@ struct SettingsView: View {
             state.scenePreferencesExpanded = true
         case "settings.notch.preview_menu":
             isNotchPreviewExpanded = true
+        case "settings.section.permissions":
+            isPermissionsExpanded = true
         default:
             break
         }
@@ -110,6 +113,8 @@ struct SettingsView: View {
             }
             .settingsAnchor("settings.general.onboarding")
         }
+
+        SettingsPermissionsSummarySection(state: state, isExpanded: $isPermissionsExpanded)
 
         updatesSection
 

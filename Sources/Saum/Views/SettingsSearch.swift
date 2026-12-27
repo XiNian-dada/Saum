@@ -117,6 +117,7 @@ private struct SettingsMatch: Identifiable {
         .init(.general, "settings.launch_at_login", "自启 开机启动 startup"),
         .init(.general, "settings.haptic_feedback", "触控板 震动 trackpad"),
         .init(.general, "settings.general.onboarding", labels: ["settings.general.replay_onboarding"]),
+        .init(.general, "settings.section.permissions", "权限 隐私 授权 permission privacy fda accessibility screen calendar location"),
         .init(.general, "settings.section.updates", "版本 version"),
         .init(.general, "settings.updates.check_now"),
         .init(.general, "settings.updates.channel", "测试版 beta"),
