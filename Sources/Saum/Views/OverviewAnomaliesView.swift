@@ -80,22 +80,33 @@ struct OverviewAnomaliesSection: View {
             let suppressed = uniqueSuppressedAnomalies(state.suppressedAnomalies)
             SurfaceCard(padding: SaumSpace.list) {
                 VStack(alignment: .leading, spacing: 6) {
-                    if !suppressed.isEmpty {
-                        HStack(spacing: 6) {
-                            Text(state.t("overview.alerts"))
-                                .font(.subheadline.weight(.semibold))
+                    HStack(spacing: SaumSpace.sm) {
+                        Image(systemName: primaryAnomaly.severity == .critical ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(OverviewGlyphInk(tint: SaumPalette.color(for: primaryAnomaly.severity)))
+                            .accessibilityHidden(true)
+
+                        Text(
+                            state.anomalies.count == 1
+                                ? state.t("overview.needs_attention_one")
+                                : state.f("overview.needs_attention_many_fmt", state.anomalies.count)
+                        )
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+
+                        if state.anomalies.count > 1 && !summaryBreakdown.isEmpty {
+                            Text("· \(summaryBreakdown)")
+                                .font(.subheadline.weight(.medium))
                                 .foregroundStyle(secondary)
+                                .monospacedDigit()
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
 
-                            if !summaryBreakdown.isEmpty {
-                                Text("· \(summaryBreakdown)")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(secondary)
-                                    .monospacedDigit()
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
+                        Spacer(minLength: 0)
 
-                            Spacer(minLength: 0)
-
+                        if !suppressed.isEmpty {
                             Button {
                                 withAnimation(reduceMotion ? nil : SaumMotion.snappy) {
                                     showSuppressed.toggle()
@@ -123,8 +134,8 @@ struct OverviewAnomaliesSection: View {
                             .fixedSize()
                             .accessibilityValue(state.t(showSuppressed ? "common.expanded" : "common.collapsed"))
                         }
-                        .padding(.horizontal, 4)
                     }
+                    .padding(.horizontal, SaumSpace.sm)
 
                     anomalyRow(
                         primaryAnomaly,

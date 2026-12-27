@@ -1725,3 +1725,7 @@
 "activity.snapshot_system_fmt" = "%@ · CPU %.1f%% · Memory %.1f%% · Pressure %@";
 "activity.snapshot_battery_fmt" = "Charge %d%% · Health %.1f%% · %d cycles";
 "report.copy_redacted" = "Copy Redacted Summary";
+"overview.status.checking" = "Running initial checks…";
+"overview.status.calm" = "Everything looks quiet";
+"overview.needs_attention_one" = "1 item needs attention";
+"overview.needs_attention_many_fmt" = "%d items need attention";

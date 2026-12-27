@@ -15,6 +15,9 @@ struct OverviewTabView: View {
             if !state.anomalies.isEmpty {
                 OverviewAnomaliesSection(state: state)
                     .transition(reduceMotion ? .opacity : .appleReveal)
+            } else {
+                OverviewStatusStrip(state: state, hasInitialAudit: hasInitialAudit)
+                    .transition(reduceMotion ? .opacity : .appleReveal)
             }
             OverviewPrimaryVitalsSection(state: state)
 

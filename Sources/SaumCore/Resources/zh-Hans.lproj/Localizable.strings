@@ -1725,3 +1725,7 @@
 "activity.snapshot_system_fmt" = "%@ · CPU %.1f%% · 内存 %.1f%% · 压力 %@";
 "activity.snapshot_battery_fmt" = "电量 %d%% · 健康度 %.1f%% · 循环 %d 次";
 "report.copy_redacted" = "复制脱敏摘要";
+"overview.status.checking" = "正在完成初始检查…";
+"overview.status.calm" = "运行平稳，暂无异常";
+"overview.needs_attention_one" = "1 项需要处理";
+"overview.needs_attention_many_fmt" = "%d 项需要处理";
