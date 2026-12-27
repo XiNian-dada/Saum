@@ -331,48 +331,68 @@ struct PopoverHeaderBar: View {
 struct PopoverBannersView: View {
     let state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     var body: some View {
         VStack(spacing: 0) {
             if let feedback = state.actionFeedback {
-                feedbackBanner(feedback, isError: state.actionFeedbackIsError)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 10)
-                    .transition(reduceMotion ? .opacity : .appleReveal)
+                feedbackBanner(feedback, severity: state.actionFeedbackSeverity)
+                    .padding(.horizontal, SaumSpace.content)
+                    .padding(.bottom, SaumSpace.sm)
+                    .transition(reduceMotion ? .opacity.animation(SaumMotion.reducedFade) : .appleReveal)
             }
 
             if state.showQuitFanGuard {
                 quitGuardBanner
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 10)
-                    .transition(reduceMotion ? .opacity : .appleReveal)
+                    .padding(.horizontal, SaumSpace.content)
+                    .padding(.bottom, SaumSpace.sm)
+                    .transition(reduceMotion ? .opacity.animation(SaumMotion.reducedFade) : .appleReveal)
             }
         }
         .clipped()
-        .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.actionFeedback)
+        .animation(reduceMotion ? SaumMotion.reducedFade : SaumMotion.smooth, value: state.actionFeedback)
     }
 
-    func feedbackBanner(_ text: String, isError: Bool) -> some View {
-        let accentColor: Color = isError ? SaumPalette.critical : SaumPalette.normal
+    func feedbackBanner(_ text: String, severity: ActionFeedbackSeverity) -> some View {
+        let accentColor: Color
+        let symbol: String
+        switch severity {
+        case .info:
+            accentColor = SaumPalette.info
+            symbol = "info.circle.fill"
+        case .success:
+            accentColor = SaumPalette.normal
+            symbol = "checkmark.circle.fill"
+        case .warning:
+            accentColor = SaumPalette.warning
+            symbol = "exclamationmark.triangle.fill"
+        case .error:
+            accentColor = SaumPalette.critical
+            symbol = "exclamationmark.octagon.fill"
+        }
 
-        return SurfaceCard(padding: 10, tint: accentColor) {
-            HStack(spacing: 8) {
-                Image(systemName: isError ? "exclamationmark.octagon.fill" : "checkmark.circle.fill")
+        let closeColor = colorSchemeContrast == .increased ? Color.primary : Color.readableSecondary
+        return SurfaceCard(padding: SaumSpace.md, tint: accentColor) {
+            HStack(spacing: SaumSpace.md) {
+                Image(systemName: symbol)
                     .font(.subheadline)
                     .foregroundStyle(accentColor)
+                    .accessibilityHidden(true)
                 Text(text)
                     .font(.callout)
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(text)
                 Spacer()
                 Button {
                     state.clearTransientActionFeedback()
                 } label: {
                     Image(systemName: "xmark")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.readableSecondary)
-                        .frame(width: 24, height: 24)
-                        .background(HoverHighlightBackdrop(isCapsule: true, hoverAlpha: 0.08))
+                        .foregroundStyle(closeColor)
+                        .frame(width: SaumSpace.section * 2, height: SaumSpace.section * 2)
+                        .background(HoverHighlightBackdrop(isCapsule: true, hoverAlpha: reduceTransparency ? 0.14 : 0.08))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

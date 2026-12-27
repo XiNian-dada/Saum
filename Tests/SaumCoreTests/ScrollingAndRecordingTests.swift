@@ -11,6 +11,12 @@ final class ScrollingAndRecordingTests: XCTestCase {
         XCTAssertFalse(ScreenRecordingStatus.finalizing.hasUnsavedRecording)
     }
 
+    func testRecordingConfigurationControlsSystemAudioCapture() {
+        XCTAssertTrue(ScreenRecordingConfiguration().capturesSystemAudio)
+        XCTAssertTrue(ScreenRecordingConfiguration(capturesSystemAudio: true).capturesSystemAudio)
+        XCTAssertFalse(ScreenRecordingConfiguration(capturesSystemAudio: false).capturesSystemAudio)
+    }
+
     func testPixelAlignmentUsesBackingPixelBoundariesBeforeEvenEncodingSize() {
         let selection = CGRect(x: 0.25, y: 1.25, width: 100.25, height: 50.25)
         let cropped = ScreenRecordingConfiguration.pixelAlignedRect(selection, scaleX: 2, scaleY: 2)

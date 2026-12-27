@@ -379,6 +379,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         screenshotCoordinator.startCapture(
             language: state.language,
             notchController: notchIslandController,
+            capturesSystemAudio: state.prefs.screenRecordingCapturesSystemAudio,
+            onSystemAudioPreferenceChanged: { [weak state] enabled in
+                state?.prefs.screenRecordingCapturesSystemAudio = enabled
+            },
             onPermissionDenied: { [weak self] in
                 guard let self, let state = self.appState else { return }
                 self.overflowController?.requestScreenRecordingPermission()

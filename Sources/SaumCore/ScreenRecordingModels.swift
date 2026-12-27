@@ -113,7 +113,13 @@ public struct ScreenRecordingRegion: Sendable, Equatable {
     }
 }
 
-public enum ScreenRecordingConfiguration: Sendable {
+public struct ScreenRecordingConfiguration: Sendable {
+    public let capturesSystemAudio: Bool
+
+    public init(capturesSystemAudio: Bool = true) {
+        self.capturesSystemAudio = capturesSystemAudio
+    }
+
     /// Returns a point-space rectangle whose edges map to complete backing pixels.
     /// Static screenshots, ScreenCaptureKit source rectangles, and recording HUD geometry
     /// all use this boundary before any encoder-only even-dimension adjustment.

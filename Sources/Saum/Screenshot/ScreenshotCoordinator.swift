@@ -65,6 +65,8 @@ final class ScreenshotCoordinator {
     func startCapture(
         language: AppLanguage,
         notchController: NotchIslandController?,
+        capturesSystemAudio: Bool? = nil,
+        onSystemAudioPreferenceChanged: ((Bool) -> Void)? = nil,
         onPermissionDenied: @escaping @MainActor () -> Void,
         onColorPicked: ((String, PickedPixelColor) -> Void)? = nil,
         onOCRRecognized: ((String) -> Void)? = nil
@@ -176,7 +178,13 @@ final class ScreenshotCoordinator {
                         }
                     }
                     self.activeRecordingHUD = hud
-                    hud.start(region: region, language: language)
+                    let initialAudio = capturesSystemAudio
+                        ?? notchController?.appState.prefs.screenRecordingCapturesSystemAudio
+                        ?? true
+                    hud.onSystemAudioPreferenceChanged = onSystemAudioPreferenceChanged ?? { [weak notchController] enabled in
+                        notchController?.appState.prefs.screenRecordingCapturesSystemAudio = enabled
+                    }
+                    hud.start(region: region, language: language, capturesSystemAudio: initialAudio)
                 }
                 overlay.onStartScrollingCapture = { [weak self] region in
                     guard let self else { return }
@@ -214,6 +222,8 @@ final class ScreenshotCoordinator {
                                 self?.startCapture(
                                     language: language,
                                     notchController: notchController,
+                                    capturesSystemAudio: capturesSystemAudio,
+                                    onSystemAudioPreferenceChanged: onSystemAudioPreferenceChanged,
                                     onPermissionDenied: onPermissionDenied,
                                     onColorPicked: onColorPicked,
                                     onOCRRecognized: onOCRRecognized

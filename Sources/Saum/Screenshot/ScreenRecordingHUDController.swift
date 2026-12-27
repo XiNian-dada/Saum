@@ -83,7 +83,7 @@ final class ScreenRecordingHUDController {
     var onRecordingSaved: ((URL) -> Void)?
     var onStowRecording: ((URL) -> Void)?
     var onFinished: (() -> Void)?
-
+    var onSystemAudioPreferenceChanged: ((Bool) -> Void)?
     var isActive: Bool {
         hudPanel != nil || session.status == .recording || session.status == .paused || session.status == .finalizing
     }
@@ -104,7 +104,11 @@ final class ScreenRecordingHUDController {
 
     private var activeRegion: ScreenRecordingRegion?
     private var language: AppLanguage = .system
-    private var captureAudio = true
+    private var capturesSystemAudio = UserPreferences.load().screenRecordingCapturesSystemAudio
+    private var isBenchmarkMode: Bool {
+        Bundle.main.bundleIdentifier == "com.leeinx.saum.benchmark"
+            || ProcessInfo.processInfo.arguments.contains { $0 == "--benchmark" || $0.hasPrefix("--ui-bench") || $0 == "--gpu-bench" }
+    }
     private var elapsedSeconds: TimeInterval = 0
     private var lastTickDate: Date?
 
@@ -116,11 +120,15 @@ final class ScreenRecordingHUDController {
     private var controls: [NSButton] = []
     private var savingLabel: NSTextField?
 
-    func start(region: ScreenRecordingRegion, language: AppLanguage, captureAudio: Bool = true) {
+    func start(
+        region: ScreenRecordingRegion,
+        language: AppLanguage,
+        capturesSystemAudio: Bool = UserPreferences.load().screenRecordingCapturesSystemAudio
+    ) {
         dismissToast()
         self.activeRegion = region
         self.language = language
-        self.captureAudio = captureAudio
+        self.capturesSystemAudio = capturesSystemAudio
         self.elapsedSeconds = 0
         self.lastTickDate = Date()
 
@@ -147,7 +155,10 @@ final class ScreenRecordingHUDController {
                     return
                 }
                 guard !Task.isCancelled else { return }
-                try await self.session.start(region: region, captureAudio: captureAudio)
+                try await self.session.start(
+                    region: region,
+                    configuration: ScreenRecordingConfiguration(capturesSystemAudio: self.capturesSystemAudio)
+                )
                 guard !Task.isCancelled, self.session.status == .recording else { return }
                 self.refreshAudioButton()
                 self.startElapsedTimer()
@@ -332,8 +343,8 @@ final class ScreenRecordingHUDController {
 
         let audioBtn = ScreenshotHUDChrome.addCircularIconButton(
             to: stack,
-            symbol: captureAudio ? "speaker.wave.2.fill" : "speaker.slash.fill",
-            titleKey: captureAudio ? "screenshot.recording.audio_on" : "screenshot.recording.audio_off",
+            symbol: capturesSystemAudio ? "speaker.wave.2" : "speaker.slash",
+            titleKey: capturesSystemAudio ? "screenshot.recording.audio_on" : "screenshot.recording.audio_off",
             language: language,
             diameter: 28,
             target: self,
@@ -359,7 +370,7 @@ final class ScreenRecordingHUDController {
         stack.addArrangedSubview(stopBtn)
 
         controls = [cancelBtn, audioBtn, pauseBtn, stopBtn]
-        for button in [audioBtn, pauseBtn, stopBtn] {
+        for button in [pauseBtn, stopBtn] {
             button.isEnabled = false
             button.alphaValue = 0.45
         }
@@ -604,6 +615,10 @@ final class ScreenRecordingHUDController {
     }
 
     private func refreshAudioButton() {
+        if session.status == .idle {
+            refreshAudioButton(available: true, active: capturesSystemAudio)
+            return
+        }
         refreshAudioButton(available: session.isAudioAvailable, active: session.isAudioAvailable && !session.isAudioMuted)
     }
 
@@ -611,7 +626,7 @@ final class ScreenRecordingHUDController {
         guard session.status != .finalizing, let audioBtn = audioButton else { return }
         audioBtn.isEnabled = available
         audioBtn.alphaValue = available ? 1.0 : 0.45
-        let symbol = active ? "speaker.wave.2.fill" : "speaker.slash.fill"
+        let symbol = active ? "speaker.wave.2" : "speaker.slash"
         let label = L10n.string(active ? "screenshot.recording.audio_on" : "screenshot.recording.audio_off", language: language)
         ScreenshotHUDChrome.updateIconButton(
             audioBtn,
@@ -622,6 +637,18 @@ final class ScreenRecordingHUDController {
     }
 
     @objc private func handleToggleAudio() {
+        if session.status == .idle {
+            capturesSystemAudio.toggle()
+            if let onSystemAudioPreferenceChanged {
+                onSystemAudioPreferenceChanged(capturesSystemAudio)
+            } else if !isBenchmarkMode {
+                var preferences = UserPreferences.load()
+                preferences.screenRecordingCapturesSystemAudio = capturesSystemAudio
+                preferences.save()
+            }
+            refreshAudioButton(available: true, active: capturesSystemAudio)
+            return
+        }
         guard session.status == .recording || session.status == .paused, session.isAudioAvailable else { return }
         session.setAudioMuted(!session.isAudioMuted)
         refreshAudioButton()

@@ -2,16 +2,74 @@ import AppKit
 import Foundation
 import SaumCore
 
+enum ActionFeedbackSeverity: Equatable {
+    case info
+    case success
+    case warning
+    case error
+
+    var isError: Bool { self == .error }
+}
+
+private enum ProcessTerminationObservation: Equatable {
+    case running
+    case exited
+    case identityChanged
+}
+
+@MainActor
+private enum ActionFeedbackSeverityStore {
+    final class Entry {
+        let message: String
+        let severity: ActionFeedbackSeverity
+
+        init(message: String, severity: ActionFeedbackSeverity) {
+            self.message = message
+            self.severity = severity
+        }
+    }
+
+    static let entries = NSMapTable<AppState, Entry>(
+        keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory
+    )
+
+    static func set(_ severity: ActionFeedbackSeverity, for state: AppState, message: String) {
+        entries.setObject(Entry(message: message, severity: severity), forKey: state)
+    }
+
+    static func severity(for state: AppState, message: String?) -> ActionFeedbackSeverity? {
+        guard let message, let entry = entries.object(forKey: state), entry.message == message else { return nil }
+        return entry.severity
+    }
+}
+
 /// Architecture: Coordinates process lifecycle, update, startup, and user actions from one main-actor state owner.
 /// Performance: Long-running process checks use cancellable tasks. AX, hardware, and display work stays out of this file.
 /// Troubleshooting: Missing action feedback usually means an early guard or a cancelled process watcher.
 extension AppState {
+    var actionFeedbackSeverity: ActionFeedbackSeverity {
+        ActionFeedbackSeverityStore.severity(for: self, message: actionFeedback)
+            ?? (actionFeedbackIsError ? .error : .success)
+    }
+
+    func setActionFeedback(_ message: String, severity: ActionFeedbackSeverity) {
+        ActionFeedbackSeverityStore.set(severity, for: self, message: message)
+        setActionFeedback(message, isError: severity.isError)
+    }
+
+    private func observeTerminationTarget(_ target: SystemActions.ProcessTerminationTarget) -> ProcessTerminationObservation {
+        guard let current = SystemActions.processTerminationTarget(pid: target.pid, name: target.name) else {
+            return .exited
+        }
+        return current == target ? .running : .identityChanged
+    }
+
     // MARK: - Actions
-    private func reportActionFailure(_ error: Error) { setActionFeedback(error.localizedDescription, isError: true) }
+    private func reportActionFailure(_ error: Error) { setActionFeedback(error.localizedDescription, severity: .error) }
 
     public func prepareProcessTermination(pid: Int32, name: String) -> SystemActions.ProcessTerminationTarget? {
         guard let target = SystemActions.processTerminationTarget(pid: pid, name: name) else {
-            setActionFeedback(t("error.process.identity_changed"), isError: true)
+            setActionFeedback(t("error.process.identity_changed"), severity: .error)
             return nil
         }
         return target
@@ -22,12 +80,13 @@ extension AppState {
         switch result {
         case .success(let method):
             let key = (method == .gracefulAppQuit) ? "feedback.app_quit_fmt" : "feedback.sigterm_fmt"
-            setActionFeedback(f(key, process.name, process.pid), isError: false)
+            setActionFeedback(f(key, process.name, process.pid), severity: .info)
             terminatingPIDs.insert(process.pid)
             forceKillEligibleTargetsByPID.removeValue(forKey: process.pid)
             terminationMonitorTasks[process.pid]?.cancel()
             nextTerminationMonitorToken &+= 1
             let monitorToken = nextTerminationMonitorToken
+            let requestedAt = Date()
             terminationMonitorTokens[process.pid] = monitorToken
             terminationMonitorTasks[process.pid] = Task { [weak self] in
                 guard let self else { return }
@@ -39,26 +98,42 @@ extension AppState {
                 }
 
                 try? await Task.sleep(for: .milliseconds(350))
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.terminationMonitorTokens[process.pid] == monitorToken else { return }
                 await self.requestFullProcessRefresh(force: true)
                 await self.refreshAuditsOnce()
+                guard self.terminationMonitorTokens[process.pid] == monitorToken else { return }
 
-                if !SystemActions.isProcessStillRunning(process) {
+                let firstObservation = self.observeTerminationTarget(process)
+                if firstObservation == .exited {
                     self.terminatingPIDs.remove(process.pid)
                     self.forceKillEligibleTargetsByPID.removeValue(forKey: process.pid)
+                    let elapsed = SaumFormat.duration(Date().timeIntervalSince(requestedAt), language: self.language)
+                    self.setActionFeedback(self.f("feedback.process_finished_fmt", process.name, elapsed), severity: .success)
+                    return
+                }
+                if firstObservation == .identityChanged {
+                    self.terminatingPIDs.remove(process.pid)
+                    self.forceKillEligibleTargetsByPID.removeValue(forKey: process.pid)
+                    self.setActionFeedback(self.t("error.process.identity_changed"), severity: .warning)
                     return
                 }
 
                 try? await Task.sleep(for: .milliseconds(2650))
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.terminationMonitorTokens[process.pid] == monitorToken else { return }
                 self.terminatingPIDs.remove(process.pid)
 
-                let stillRunning = SystemActions.isProcessStillRunning(process)
-                self.forceKillEligibleTargetsByPID[process.pid] = stillRunning ? process : nil
+                let observation = self.observeTerminationTarget(process)
+                self.forceKillEligibleTargetsByPID[process.pid] = observation == .running ? process : nil
                 await self.requestFullProcessRefresh(force: true)
                 await self.refreshAuditsOnce()
-                if stillRunning {
-                    self.setActionFeedback(self.f("feedback.process_still_running_fmt", process.name, process.pid), isError: true)
+                guard self.terminationMonitorTokens[process.pid] == monitorToken else { return }
+                if observation == .running {
+                    self.setActionFeedback(self.f("feedback.process_still_running_fmt", process.name, process.pid), severity: .error)
+                } else if observation == .exited {
+                    let elapsed = SaumFormat.duration(Date().timeIntervalSince(requestedAt), language: self.language)
+                    self.setActionFeedback(self.f("feedback.process_finished_fmt", process.name, elapsed), severity: .success)
+                } else {
+                    self.setActionFeedback(self.t("error.process.identity_changed"), severity: .warning)
                 }
             }
         case .failure(let error):
@@ -76,12 +151,32 @@ extension AppState {
         let result = SystemActions.forceTerminateUserProcess(process, language: language)
         switch result {
         case .success:
-            setActionFeedback(f("feedback.sigkill_fmt", process.name, process.pid), isError: false)
-            Task { [weak self] in
+            setActionFeedback(f("feedback.sigkill_fmt", process.name, process.pid), severity: .info)
+            let requestedAt = Date()
+            nextTerminationMonitorToken &+= 1
+            let monitorToken = nextTerminationMonitorToken
+            terminationMonitorTokens[process.pid] = monitorToken
+            terminationMonitorTasks[process.pid] = Task { [weak self] in
+                defer {
+                    if self?.terminationMonitorTokens[process.pid] == monitorToken {
+                        self?.terminationMonitorTokens.removeValue(forKey: process.pid)
+                        self?.terminationMonitorTasks.removeValue(forKey: process.pid)
+                    }
+                }
                 try? await Task.sleep(for: .milliseconds(300))
-                guard let self else { return }
+                guard let self, !Task.isCancelled, self.terminationMonitorTokens[process.pid] == monitorToken else { return }
                 await self.requestFullProcessRefresh(force: true)
                 await self.refreshAuditsOnce()
+                guard self.terminationMonitorTokens[process.pid] == monitorToken else { return }
+                switch self.observeTerminationTarget(process) {
+                case .running:
+                    self.setActionFeedback(self.f("feedback.process_still_running_fmt", process.name, process.pid), severity: .error)
+                case .exited:
+                    let elapsed = SaumFormat.duration(Date().timeIntervalSince(requestedAt), language: self.language)
+                    self.setActionFeedback(self.f("feedback.process_finished_fmt", process.name, elapsed), severity: .success)
+                case .identityChanged:
+                    self.setActionFeedback(self.t("error.process.identity_changed"), severity: .warning)
+                }
             }
         case .failure(let error):
             reportActionFailure(error)
@@ -132,18 +227,18 @@ extension AppState {
                 processStartedAt: identity.startedAt
             )
             watchedExitProcessesByPID[pid] = info
-            setActionFeedback(f("feedback.process_watch_started_fmt", name, pid), isError: false)
+            setActionFeedback(f("feedback.process_watch_started_fmt", name, pid), severity: .info)
         case .alreadyExited:
-            setActionFeedback(f("feedback.process_watch_already_exited_fmt", name, pid), isError: true)
+            setActionFeedback(f("feedback.process_watch_already_exited_fmt", name, pid), severity: .warning)
         case .permissionDenied, .failed:
-            setActionFeedback(f("feedback.process_watch_failed_fmt", name, pid), isError: true)
+            setActionFeedback(f("feedback.process_watch_failed_fmt", name, pid), severity: .error)
         }
     }
 
     public func cancelWatchProcessExit(pid: Int32) {
         guard let info = watchedExitProcessesByPID.removeValue(forKey: pid) else { return }
         processExitWatcher.cancel(token: info.id)
-        setActionFeedback(f("feedback.process_watch_cancelled_fmt", info.name, pid), isError: false)
+        setActionFeedback(f("feedback.process_watch_cancelled_fmt", info.name, pid), severity: .info)
     }
 
     func resolveActivatableParentApp(for pid: Int32) -> (pid: Int32, name: String)? {
@@ -176,7 +271,7 @@ extension AppState {
             appDisplayName: info.appDisplayName
         )
         let durText = SaumFormat.duration(elapsed, language: language)
-        setActionFeedback(f("feedback.process_finished_fmt", info.name, durText), isError: false)
+        setActionFeedback(f("feedback.process_finished_fmt", info.name, durText), severity: .success)
 
         if prefs.notchIslandEnabled && hasHardwareNotchScreen {
             onProcessExitCompleted?(notice)
@@ -332,7 +427,7 @@ extension AppState {
             switch result {
             case .success:
                 let key = targetEnabled ? "feedback.enabled_fmt" : "feedback.disabled_fmt"
-                setActionFeedback(f(key, item.label), isError: false)
+                setActionFeedback(f(key, item.label), severity: .success)
             case .failure(let error):
                 reportActionFailure(error)
             }

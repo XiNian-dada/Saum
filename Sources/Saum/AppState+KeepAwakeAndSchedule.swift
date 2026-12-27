@@ -20,7 +20,7 @@ extension AppState {
             telemetry: latestSampledBattery ?? battery,
             isActive: true
         ) else {
-            setActionFeedback(f("keep_awake.low_battery_blocked", KeepAwakePolicy.lowBatteryAutoReleasePercent), isError: true)
+            setActionFeedback(f("keep_awake.low_battery_blocked", KeepAwakePolicy.lowBatteryAutoReleasePercent), severity: .warning)
             return false
         }
         return true
@@ -29,7 +29,7 @@ extension AppState {
     private func activateKeepAwakeAssertion(kind: KeepAwakeAssertionKind, reason: String) -> Bool {
         guard keepAwakeAssertionsEnabled else { return true }
         guard keepAwakeAssertionManager.activate(kind: kind, reason: reason) else {
-            setActionFeedback(t("feedback.keep_awake_failed"), isError: true)
+            setActionFeedback(t("feedback.keep_awake_failed"), severity: .error)
             return false
         }
         return true
@@ -65,7 +65,7 @@ extension AppState {
         }
 
         let durText = SaumFormat.duration(clamped, language: language)
-        setActionFeedback(f("feedback.keep_awake_timed_fmt", durText), isError: false)
+        setActionFeedback(f("feedback.keep_awake_timed_fmt", durText), severity: .info)
     }
 
     public func startKeepAwakeIndefinitely() {
@@ -78,7 +78,7 @@ extension AppState {
         )
         keepAwakeState = state
         onKeepAwakeStateChanged?(state)
-        setActionFeedback(t("feedback.keep_awake_indefinite"), isError: false)
+        setActionFeedback(t("feedback.keep_awake_indefinite"), severity: .info)
     }
 
     public func startKeepAwakeUntilProcessExits(pid: Int32, name: String) {
@@ -97,10 +97,10 @@ extension AppState {
         case .watching(_, let id):
             identity = id
         case .alreadyExited:
-            setActionFeedback(f("feedback.process_watch_already_exited_fmt", name, pid), isError: true)
+            setActionFeedback(f("feedback.process_watch_already_exited_fmt", name, pid), severity: .warning)
             return
         case .permissionDenied, .failed:
-            setActionFeedback(f("feedback.process_watch_failed_fmt", name, pid), isError: true)
+            setActionFeedback(f("feedback.process_watch_failed_fmt", name, pid), severity: .error)
             return
         }
 
@@ -108,7 +108,7 @@ extension AppState {
             let reason = "Saum Keep Awake until \(name) (\(pid)) exits"
             guard keepAwakeAssertionManager.activate(kind: .preventSystemSleepOnly, reason: reason) else {
                 processExitWatcher.cancel(token: watchToken)
-                setActionFeedback(t("feedback.keep_awake_failed"), isError: true)
+                setActionFeedback(t("feedback.keep_awake_failed"), severity: .error)
                 return
             }
         }
@@ -128,7 +128,7 @@ extension AppState {
         )
         keepAwakeState = state
         onKeepAwakeStateChanged?(state)
-        setActionFeedback(f("feedback.keep_awake_process_fmt", name, pid), isError: false)
+        setActionFeedback(f("feedback.keep_awake_process_fmt", name, pid), severity: .info)
     }
 
     public func setKeepAwakePreventDisplaySleep(_ preventDisplaySleep: Bool) {
@@ -143,7 +143,7 @@ extension AppState {
             if keepAwakeAssertionsEnabled {
                 guard keepAwakeAssertionManager.activate(kind: kind, reason: "Saum Keep Awake") else {
                     prefs.keepAwakePreventDisplaySleep = previous
-                    setActionFeedback(t("feedback.keep_awake_failed"), isError: true)
+                    setActionFeedback(t("feedback.keep_awake_failed"), severity: .error)
                     return
                 }
             }
@@ -171,16 +171,16 @@ extension AppState {
 
         switch reason {
         case .manual:
-            setActionFeedback(t("feedback.keep_awake_stopped"), isError: false)
+            setActionFeedback(t("feedback.keep_awake_stopped"), severity: .success)
         case .timedCompleted:
-            setActionFeedback(t("feedback.keep_awake_completed"), isError: false)
+            setActionFeedback(t("feedback.keep_awake_completed"), severity: .success)
             emitKeepAwakeReleaseNotice(KeepAwakeReleaseNotice(reason: reason))
         case .lowBattery(let percent):
-            setActionFeedback(f("feedback.keep_awake_low_battery_fmt", percent), isError: true)
+            setActionFeedback(f("feedback.keep_awake_low_battery_fmt", percent), severity: .warning)
             emitKeepAwakeReleaseNotice(KeepAwakeReleaseNotice(reason: reason))
         case .processExited(let name, let elapsed, _, _):
             let durText = SaumFormat.duration(elapsed, language: language)
-            setActionFeedback(f("feedback.keep_awake_process_done_fmt", name, durText), isError: false)
+            setActionFeedback(f("feedback.keep_awake_process_done_fmt", name, durText), severity: .success)
             emitKeepAwakeReleaseNotice(KeepAwakeReleaseNotice(reason: reason))
         }
     }

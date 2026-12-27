@@ -66,7 +66,7 @@ final class ScreenRecordingSession {
     private var startGeneration: UInt64 = 0
     private var cancellationTask: Task<Void, Never>?
 
-    func start(region: ScreenRecordingRegion, captureAudio: Bool) async throws {
+    func start(region: ScreenRecordingRegion, configuration: ScreenRecordingConfiguration = .init()) async throws {
         guard status == .idle else { return }
         isAudioAvailable = false
         isAudioMuted = false
@@ -100,23 +100,25 @@ final class ScreenRecordingSession {
         let pixelWidth = Int(outputSize.width)
         let pixelHeight = Int(outputSize.height)
 
-        let config = SCStreamConfiguration()
-        config.sourceRect = sourceRect
-        config.width = pixelWidth
-        config.height = pixelHeight
-        config.minimumFrameInterval = CMTime(value: 1, timescale: 60)
-        config.queueDepth = 5
-        config.pixelFormat = kCVPixelFormatType_32BGRA
-        config.showsCursor = true
-        config.scalesToFit = true
-        config.excludesCurrentProcessAudio = true
-        config.sampleRate = 48_000
-        config.channelCount = 2
-
         let filter = screenshotContentFilter(content: content, display: display)
 
-        for actualCaptureAudio in captureAudio ? [true, false] : [false] {
+        for actualCaptureAudio in configuration.capturesSystemAudio ? [true, false] : [false] {
             guard !Task.isCancelled, startGeneration == generation else { return }
+            let config = SCStreamConfiguration()
+            config.sourceRect = sourceRect
+            config.width = pixelWidth
+            config.height = pixelHeight
+            config.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+            config.queueDepth = 5
+            config.pixelFormat = kCVPixelFormatType_32BGRA
+            config.showsCursor = true
+            config.scalesToFit = true
+            config.excludesCurrentProcessAudio = true
+            config.capturesAudio = actualCaptureAudio
+            if actualCaptureAudio {
+                config.sampleRate = 48_000
+                config.channelCount = 2
+            }
             let attemptID = UUID()
             var attemptPipeline: ScreenRecordingWriterPipeline?
             var attemptStream: SCStream?
@@ -136,7 +138,6 @@ final class ScreenRecordingSession {
                     }
                 )
                 attemptPipeline = pipeline
-                config.capturesAudio = actualCaptureAudio
                 let stream = SCStream(filter: filter, configuration: config, delegate: pipeline)
                 attemptStream = stream
                 try stream.addStreamOutput(pipeline, type: .screen, sampleHandlerQueue: pipeline.queue)
@@ -173,6 +174,13 @@ final class ScreenRecordingSession {
                 }
             }
         }
+    }
+
+    func start(region: ScreenRecordingRegion, captureAudio: Bool) async throws {
+        try await start(
+            region: region,
+            configuration: ScreenRecordingConfiguration(capturesSystemAudio: captureAudio)
+        )
     }
 
     func setAudioMuted(_ muted: Bool) {

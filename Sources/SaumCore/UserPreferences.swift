@@ -121,7 +121,9 @@ public struct UserPreferences: Codable, Sendable, Equatable {
     public var clipboardStoreImages: Bool = true
     public var clipboardAutoPaste: Bool = true
     public var clipboardIgnoreConcealed: Bool = true
+    public var clipboardSkipSensitivePatterns: Bool = false
     public var clipboardExcludedBundleIDs: [String] = []
+    public var screenRecordingCapturesSystemAudio: Bool = true
 
     // Menu Bar Shelf / Overflow management (Force Touch & Right-Click)
     public var menuBarShelfMode: MenuBarShelfMode = .yieldSpace
@@ -275,7 +277,9 @@ public struct UserPreferences: Codable, Sendable, Equatable {
         c.decodeLossy(&clipboardStoreImages, forKey: .clipboardStoreImages, diagnostics: diagnostics)
         c.decodeLossy(&clipboardAutoPaste, forKey: .clipboardAutoPaste, diagnostics: diagnostics)
         c.decodeLossy(&clipboardIgnoreConcealed, forKey: .clipboardIgnoreConcealed, diagnostics: diagnostics)
+        c.decodeLossy(&clipboardSkipSensitivePatterns, forKey: .clipboardSkipSensitivePatterns, diagnostics: diagnostics)
         c.decodeLossy(&clipboardExcludedBundleIDs, forKey: .clipboardExcludedBundleIDs, diagnostics: diagnostics)
+        c.decodeLossy(&screenRecordingCapturesSystemAudio, forKey: .screenRecordingCapturesSystemAudio, diagnostics: diagnostics)
 
         c.decodeLossy(&menuBarShelfMode, forKey: .menuBarShelfMode, diagnostics: diagnostics)
         c.decodeLossy(&menuBarLayoutStyle, forKey: .menuBarLayoutStyle, diagnostics: diagnostics)
