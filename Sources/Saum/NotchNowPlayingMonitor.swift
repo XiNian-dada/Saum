@@ -40,9 +40,7 @@ final class NotchNowPlayingMonitor {
             baselineTasks.removeAll()
             cancelEnrichment()
             cancelSeek()
-            windowlessTransportGeneration &+= 1
-            windowlessTransportTimeoutTask?.cancel()
-            windowlessTransportTimeoutTask = nil
+            cancelWindowlessTransport()
             for pid in Array(desktopObservers.keys) { removeDesktopObserver(pid) }
             lyricTimeline = nil
             onPollingStateChanged?()
@@ -126,8 +124,12 @@ final class NotchNowPlayingMonitor {
         }
     }
     var commandConfirmation: Task<Void, Never>?
-    var windowlessTransportTimeoutTask: Task<Void, Never>?
-    var windowlessTransportGeneration: UInt64 = 0
+    enum WindowlessTransportSampleState { case pending, timedOutWhileVisible }
+    var transportGeneration: [NowPlayingSource: UInt64] = [:]
+    var windowlessTransportTimeoutTasks: [NowPlayingSource: Task<Void, Never>] = [:]
+    var windowlessTransportSampleState: [NowPlayingSource: WindowlessTransportSampleState] = [:]
+    var windowlessTransportCommands: [NowPlayingSource: UInt64] = [:]
+    var windowlessQQReadGeneration: UInt64?
     var pendingCommands: [UUID: Task<Void, Never>] = [:]
     var latestCommandID: UUID?
     var mediaKeyMonitor: Any?
@@ -218,9 +220,7 @@ final class NotchNowPlayingMonitor {
             eventRefresh?.cancel()
             eventRefresh = nil
             cancelTransportTasks()
-            windowlessTransportGeneration &+= 1
-            windowlessTransportTimeoutTask?.cancel()
-            windowlessTransportTimeoutTask = nil
+            cancelWindowlessTransport()
             missingDesktopSince.removeAll()
         } else {
             sampleDesktopPlayers(refreshWindowlessQQ: true)
@@ -239,13 +239,14 @@ final class NotchNowPlayingMonitor {
         if refreshWindowlessQQ { desktopRead?.cancel() }
         // Commands, AX events and vitals samples supersede the next fallback deadline.
         cancelDesktopFallback()
-        let sessions = desktopSessions
+        let sessions = desktopSessions.filter { windowlessTransportCommands[$0.key] == nil }
+        let generations = transportGeneration
         let previousTracks = desktopSnapshots
         for pid in sessions.values { observeDesktopPlayer(pid) }
         let includeLyrics = shouldReadDesktopLyrics?() == true
         desktopRead = Task { [weak self, desktopReader, positionGate] in
-            if refreshWindowlessQQ, let pid = sessions[.qqMusic] {
-                await desktopReader.invalidateWindowlessQQSample(for: pid)
+            if let pid = sessions[.qqMusic] {
+                await self?.prepareWindowlessQQRead(pid: pid, generation: generations[.qqMusic], refresh: refreshWindowlessQQ)
             }
             guard !Task.isCancelled else { return }
             let readings = await desktopReader.readRetainingWindowlessQQ(
@@ -256,8 +257,10 @@ final class NotchNowPlayingMonitor {
             guard !Task.isCancelled, let self, isRunning, telemetryRunMode == .active, !isDisplayAsleep else { return }
             desktopRead = nil
             let wasPollingWindowlessQQ = pollsWindowlessQQ
-            windowlessDesktopSources = readings.windowlessSources.filter { sessions[$0] == desktopSessions[$0] }
             for source in [NowPlayingSource.qqMusic, .netEase] where sessions[source] != nil && sessions[source] == desktopSessions[source] {
+                guard transportGeneration[source] == generations[source] else { continue }
+                if readings.windowlessSources.contains(source) { windowlessDesktopSources.insert(source) }
+                else { windowlessDesktopSources.remove(source) }
                 guard self.positionGate.accepts(read: positionGate, for: source) else { continue }
                 let previous = desktopSnapshots[source]
                 let reading = readings.tracks[source]
@@ -272,12 +275,9 @@ final class NotchNowPlayingMonitor {
                     }
                     continue
                 }
+                let restoresTimedOutTrack = currentTrack == nil && windowlessTransportSampleState[source] == .timedOutWhileVisible
+                guard confirmWindowlessTransportSample(for: source, readings: readings) else { continue }
                 missingDesktopSince[source] = nil
-                if currentTrack?.source == source {
-                    windowlessTransportGeneration &+= 1
-                    windowlessTransportTimeoutTask?.cancel()
-                    windowlessTransportTimeoutTask = nil
-                }
                 desktopSnapshots[source] = reading
                 let changed = previous?.trackID != reading.trackID
                     || previous?.isPlaying != reading.isPlaying
@@ -334,7 +334,7 @@ final class NotchNowPlayingMonitor {
                 let correctedClock = isSameActive && reading.duration > 0
                     && (active?.duration != reading.duration || active?.usesLyricClock == true || calibration?.shouldSnap == true)
                 guard changed || correctedClock || provisionalElapsed != nil || (active == nil && reading.isPlaying) else { continue }
-                guard reading.isPlaying || currentTrack?.source == source else { continue }
+                guard reading.isPlaying || currentTrack?.source == source || restoresTimedOutTrack else { continue }
                 if let anchoredElapsed = cueElapsed ?? provisionalElapsed,
                    let lyricTimeline,
                    (!isSameActive || active?.duration == 0 || active?.usesLyricClock == true) {

@@ -70,6 +70,10 @@ extension NotchNowPlayingMonitor {
 
     private func removeDesktopSession(_ source: NowPlayingSource, pid: pid_t) {
         removeDesktopObserver(pid)
+        transportGeneration[source, default: 0] &+= 1
+        windowlessTransportCommands[source] = nil
+        windowlessTransportSampleState[source] = nil
+        windowlessTransportTimeoutTasks.removeValue(forKey: source)?.cancel()
         desktopSessions[source] = nil
         desktopSnapshots[source] = nil
         windowlessDesktopSources.remove(source)
@@ -80,8 +84,13 @@ extension NotchNowPlayingMonitor {
     }
 
 
-    private func invalidateWindowlessTrack(for source: NowPlayingSource) {
-        guard windowlessDesktopSources.contains(source) else { return }
+    @discardableResult
+    private func invalidateWindowlessTrack(for source: NowPlayingSource) -> UInt64? {
+        guard windowlessDesktopSources.contains(source) else { return nil }
+        let generation = (transportGeneration[source] ?? 0) &+ 1
+        transportGeneration[source] = generation
+        windowlessTransportTimeoutTasks.removeValue(forKey: source)?.cancel()
+        windowlessTransportSampleState[source] = .pending
         desktopSnapshots[source] = nil
         desktopClockCalibrator.reset(source: source)
         missingDesktopSince[source] = nil
@@ -92,36 +101,68 @@ extension NotchNowPlayingMonitor {
         cancelSeek()
         // Keep the card identity and collapsed chin geometry until the next confirmed snapshot.
         if currentTrack?.source == source {
+            scheduleWindowlessTransportTimeout(for: source, generation: generation, trackID: currentTrack?.trackID)
             let stale = currentTrack?.updating(snapshotDate: Date())
             if let stale {
                 currentTrack = stale
                 onTrackChanged?(stale, currentArtwork, currentTint)
             }
-            scheduleWindowlessTransportTimeout(for: source)
+        }
+        return generation
+    }
+
+    private func scheduleWindowlessTransportTimeout(for source: NowPlayingSource, generation: UInt64, trackID: String?) {
+        let expectedPID = desktopSessions[source]
+        windowlessTransportTimeoutTasks[source] = Task { [weak self] in
+            defer {
+                if !Task.isCancelled, self?.transportGeneration[source] == generation {
+                    self?.windowlessTransportTimeoutTasks[source] = nil
+                }
+            }
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled, let self, telemetryRunMode == .active,
+                  transportGeneration[source] == generation,
+                  desktopSessions[source] == expectedPID,
+                  desktopSnapshots[source] == nil,
+                  currentTrack?.source == source, currentTrack?.trackID == trackID else { return }
+            windowlessTransportSampleState[source] = .timedOutWhileVisible
+            clearTrackForTransport()
         }
     }
 
-    private func scheduleWindowlessTransportTimeout(for source: NowPlayingSource) {
-        windowlessTransportGeneration &+= 1
-        let generation = windowlessTransportGeneration
-        windowlessTransportTimeoutTask?.cancel()
-        let expectedPID = desktopSessions[source]
-        windowlessTransportTimeoutTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(5))
-            guard !Task.isCancelled, let self, telemetryRunMode == .active,
-                  windowlessTransportGeneration == generation,
-                  desktopSessions[source] == expectedPID,
-                  desktopSnapshots[source] == nil,
-                  currentTrack?.source == source else { return }
-            clearTrackForTransport()
-            windowlessTransportTimeoutTask = nil
+    func prepareWindowlessQQRead(pid: pid_t, generation: UInt64?, refresh: Bool) async {
+        guard !Task.isCancelled, desktopSessions[.qqMusic] == pid, transportGeneration[.qqMusic] == generation else { return }
+        let needsFreshSample = windowlessTransportSampleState[.qqMusic] != nil && windowlessQQReadGeneration != generation
+        guard refresh || needsFreshSample else { return }
+        // The reader also labels its cached snapshots as MediaRemote results. Flush once per transport generation.
+        await desktopReader.invalidateWindowlessQQSample(for: pid)
+        guard !Task.isCancelled, desktopSessions[.qqMusic] == pid, transportGeneration[.qqMusic] == generation else { return }
+        windowlessQQReadGeneration = generation
+    }
+
+    func confirmWindowlessTransportSample(for source: NowPlayingSource, readings: DesktopPlayerReadResult) -> Bool {
+        guard windowlessTransportSampleState[source] != nil else { return true }
+        if readings.windowlessSources.contains(source) {
+            guard source == .qqMusic, readings.mediaRemoteSources.contains(source),
+                  windowlessQQReadGeneration == transportGeneration[source] else { return false }
         }
+        windowlessTransportSampleState[source] = nil
+        windowlessTransportTimeoutTasks.removeValue(forKey: source)?.cancel()
+        return true
+    }
+
+    func cancelWindowlessTransport() {
+        for task in windowlessTransportTimeoutTasks.values { task.cancel() }
+        windowlessTransportTimeoutTasks.removeAll()
+        windowlessTransportSampleState.removeAll()
+        windowlessQQReadGeneration = nil
     }
 
     func cancelTransportTasks() {
         latestCommandID = nil
         for task in pendingCommands.values { task.cancel() }
         pendingCommands.removeAll()
+        windowlessTransportCommands.removeAll()
         commandConfirmation?.cancel()
         commandConfirmation = nil
     }
@@ -166,9 +207,7 @@ extension NotchNowPlayingMonitor {
         if let launchObserver { NSWorkspace.shared.notificationCenter.removeObserver(launchObserver) }
         launchObserver = nil
         cancelTransportTasks()
-        windowlessTransportGeneration &+= 1
-        windowlessTransportTimeoutTask?.cancel()
-        windowlessTransportTimeoutTask = nil
+        cancelWindowlessTransport()
         if let mediaKeyMonitor {
             NSEvent.removeMonitor(mediaKeyMonitor)
             self.mediaKeyMonitor = nil
@@ -269,14 +308,20 @@ extension NotchNowPlayingMonitor {
 
     private func desktopControl(_ command: DesktopPlayerCommand, track: NowPlayingTrack) {
         guard let pid = desktopSessions[track.source] else { return }
-        if command != .toggle { invalidateWindowlessTrack(for: track.source) }
+        let generation = command == .toggle ? nil : invalidateWindowlessTrack(for: track.source)
+        if let generation { windowlessTransportCommands[track.source] = generation }
         // Preserve consecutive presses, but only the newest command owns a confirmation timer.
         let id = UUID()
         latestCommandID = id
         commandConfirmation?.cancel()
         commandConfirmation = nil
         pendingCommands[id] = Task { [weak self, desktopReader] in
-            defer { self?.pendingCommands[id] = nil }
+            defer {
+                self?.pendingCommands[id] = nil
+                if let generation, self?.windowlessTransportCommands[track.source] == generation {
+                    self?.windowlessTransportCommands[track.source] = nil
+                }
+            }
             guard !Task.isCancelled else { return }
             if track.source == .qqMusic { await desktopReader.invalidateWindowlessQQSample(for: pid) }
             guard !Task.isCancelled, self?.desktopSessions[track.source] == pid else { return }

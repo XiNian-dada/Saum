@@ -127,16 +127,16 @@ public struct SongLyrics: Sendable, Equatable {
     }
 
     private struct LyricParseBudget {
-        static let maxTimeTagsPerRow = 64
+        static let maxTagsPerRow = 64
         static let maxParsedLines = 2_000
-        static let maxPlainBytesPerLine = 16_384
+        static let maxRowUTF8Bytes = 16_384
         static let maxExpandedUTF8Bytes = 512 * 1_024
 
         var expandedUTF8Bytes = 0
 
         mutating func accepts(text: String, repetitions: Int) -> Bool {
             let bytes = text.utf8.count
-            guard bytes <= Self.maxPlainBytesPerLine,
+            guard bytes <= Self.maxRowUTF8Bytes,
                   repetitions >= 0,
                   repetitions <= Self.maxParsedLines else { return false }
             let added = bytes.multipliedReportingOverflow(by: repetitions)
@@ -150,6 +150,11 @@ public struct SongLyrics: Sendable, Equatable {
         func acceptsFinalPlain(_ text: String) -> Bool {
             text.utf8.count <= Self.maxExpandedUTF8Bytes
         }
+    }
+
+    private static func strippingBOM(_ text: Substring) -> Substring {
+        guard text.unicodeScalars.first == "\u{FEFF}" else { return text }
+        return text[text.unicodeScalars.index(after: text.startIndex)...]
     }
 
     /// Converts Simplified Chinese lyrics to Traditional Chinese using full-line ICU phrase context
@@ -204,16 +209,20 @@ public struct SongLyrics: Sendable, Equatable {
         var timed: [Line] = []
         var offset: TimeInterval = 0
         var budget = LyricParseBudget()
-        for row in (synced ?? "").split(whereSeparator: \.isNewline).prefix(2000) {
+        let body = Self.strippingBOM((synced ?? "")[...])
+        for row in body.split(whereSeparator: \.isNewline).prefix(LyricParseBudget.maxParsedLines) {
+            guard row.utf8.count <= LyricParseBudget.maxRowUTF8Bytes else { return nil }
             var remainder = row[...]
             var times: [Double] = []
+            var tagCount = 0
             while remainder.first == "[", let end = remainder.firstIndex(of: "]") {
+                tagCount += 1
+                guard tagCount <= LyricParseBudget.maxTagsPerRow else { return nil }
                 let tag = remainder[remainder.index(after: remainder.startIndex)..<end]
                 remainder = remainder[remainder.index(after: end)...]
                 if tag.hasPrefix("offset:"), let ms = Double(tag.dropFirst(7)), ms.isFinite {
-                    offset = ms / 1000
+                    offset = min(60_000, max(-60_000, ms)) / 1000
                 } else {
-                    guard times.count < LyricParseBudget.maxTimeTagsPerRow else { return nil }
                     let parts = tag.split(separator: ":")
                     if parts.count == 2, let m = Int(parts[0]), (0...1440).contains(m),
                        let s = Double(parts[1]), (0..<60).contains(s) { times.append(Double(m * 60) + s) }
@@ -225,7 +234,7 @@ public struct SongLyrics: Sendable, Equatable {
             for time in times { timed.append(Line(time: time, text: text)) }
         }
         lines = timed.sorted { $0.time < $1.time }.map { Line(time: max(0, $0.time - offset), text: $0.text) }
-        let supplied = plain?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let supplied = Self.strippingBOM((plain ?? "")[...]).trimmingCharacters(in: .whitespacesAndNewlines)
         self.plain = supplied.isEmpty ? lines.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n") : supplied
         if self.plain.isEmpty || !budget.acceptsFinalPlain(self.plain) { return nil }
     }
@@ -233,8 +242,10 @@ public struct SongLyrics: Sendable, Equatable {
     /// YRC stores absolute millisecond onsets and durations for each sung syllable.
     public init?(wordTimed text: String) {
         var parsed: [Line] = []
-        for row in text.split(whereSeparator: \.isNewline).prefix(2000) where row.hasPrefix("[") {
-            guard let headerEnd = row.firstIndex(of: "]"), row.utf8.count <= 16_384 else { continue }
+        var budget = LyricParseBudget()
+        let body = Self.strippingBOM(text[...])
+        for row in body.split(whereSeparator: \.isNewline).prefix(LyricParseBudget.maxParsedLines) where row.hasPrefix("[") {
+            guard row.utf8.count <= LyricParseBudget.maxRowUTF8Bytes, let headerEnd = row.firstIndex(of: "]") else { continue }
             let header = row.dropFirst()[..<headerEnd].split(separator: ",")
             guard header.count == 2, let start = Int(header[0]), (0...86_400_000).contains(start) else { continue }
             var tail = row[row.index(after: headerEnd)...]
@@ -265,12 +276,14 @@ public struct SongLyrics: Sendable, Equatable {
             guard tail.isEmpty, !words.isEmpty else { continue }
             let lineText = words.map(\.text).joined()
             if !lineText.trimmingCharacters(in: .whitespaces).isEmpty {
+                guard budget.accepts(text: lineText, repetitions: 1) else { return nil }
                 parsed.append(Line(time: Double(start) / 1000, text: lineText, words: words))
             }
         }
         guard !parsed.isEmpty else { return nil }
         lines = parsed.sorted { $0.time < $1.time }
         plain = lines.map(\.text).joined(separator: "\n")
+        guard budget.acceptsFinalPlain(plain) else { return nil }
     }
 
     /// QRC puts absolute millisecond timestamps *after* each sung token in a multiline XML attribute.
@@ -291,11 +304,13 @@ public struct SongLyrics: Sendable, Equatable {
     package init?(qqXML xml: String) {
         guard let start = xml.range(of: "LyricContent=\""),
               let end = xml.range(of: "\"/>", range: start.upperBound..<xml.endIndex) else { return nil }
-        let body = xml[start.upperBound..<end.lowerBound]
+        let body = Self.strippingBOM(xml[start.upperBound..<end.lowerBound])
         let timing = /\((\d{1,8}),(\d{1,8})\)/
         var offset: TimeInterval = 0
         var parsed: [Line] = []
-        for row in body.split(whereSeparator: \.isNewline).prefix(2000) {
+        var budget = LyricParseBudget()
+        for row in body.split(whereSeparator: \.isNewline).prefix(LyricParseBudget.maxParsedLines) {
+            guard row.utf8.count <= LyricParseBudget.maxRowUTF8Bytes else { continue }
             if row.hasPrefix("[offset:"), let endBracket = row.firstIndex(of: "]") {
                 let rawTag = row[row.index(row.startIndex, offsetBy: 8)..<endBracket]
                 if let ms = Double(rawTag), ms.isFinite, (-60_000...60_000).contains(ms) {
@@ -303,7 +318,7 @@ public struct SongLyrics: Sendable, Equatable {
                 }
                 continue
             }
-            guard row.first == "[", row.utf8.count <= 16_384, let bracket = row.firstIndex(of: "]") else { continue }
+            guard row.first == "[", let bracket = row.firstIndex(of: "]") else { continue }
             let header = row.dropFirst()[..<bracket].split(separator: ",")
             guard header.count == 2, let ms = Int(header[0]), (0...86_400_000).contains(ms) else { continue }
             let content = row[row.index(after: bracket)...]
@@ -319,7 +334,9 @@ public struct SongLyrics: Sendable, Equatable {
                 cursor = match.range.upperBound
             }
             guard cursor == content.endIndex, !words.isEmpty else { continue }
-            parsed.append(Line(time: Double(ms) / 1000, text: words.map(\.text).joined(), words: words))
+            let lineText = words.map(\.text).joined()
+            guard budget.accepts(text: lineText, repetitions: 1) else { return nil }
+            parsed.append(Line(time: Double(ms) / 1000, text: lineText, words: words))
         }
         guard !parsed.isEmpty else { return nil }
         let shifted = parsed.map { line -> Line in
@@ -333,6 +350,7 @@ public struct SongLyrics: Sendable, Equatable {
         }
         lines = shifted.sorted { $0.time < $1.time }
         plain = lines.map(\.text).joined(separator: "\n")
+        guard budget.acceptsFinalPlain(plain) else { return nil }
     }
 
     public struct Frame: Sendable, Equatable {

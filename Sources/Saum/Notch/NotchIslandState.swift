@@ -313,11 +313,9 @@ final class NotchIslandModel {
     var hasCollapsedLyricContent: Bool {
         guard showCollapsedLyrics, let track = nowPlayingTrack else { return false }
         if track.liveLyric != nil { return true }
-        if track.duration > 1.0 {
-            let key = MusicRecordingKey(track)
-            if let loaded = nowPlayingLyrics, loaded.id == key, let lyrics = loaded.lyrics, !lyrics.lines.isEmpty {
-                return true
-            }
+        if let loaded = nowPlayingLyrics, loaded.id == MusicRecordingKey(track), let lyrics = loaded.lyrics {
+            if track.duration > 1.0, !lyrics.lines.isEmpty { return true }
+            if lyrics.plain.contains(where: { !$0.isWhitespace }) { return true }
         }
         return holdCollapsedLyricChin
     }

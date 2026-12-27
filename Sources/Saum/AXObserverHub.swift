@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import Foundation
 
@@ -26,13 +27,15 @@ final class AXObserverHub {
     private final class Entry {
         let observer: AXObserver
         let element: AXUIElement
+        let launchDate: Date?
         var notifications: Set<String>
         var registrations: [UUID: Registration] = [:]
         var generation: UInt64 = 0
 
-        init(observer: AXObserver, element: AXUIElement, notifications: Set<String>) {
+        init(observer: AXObserver, element: AXUIElement, launchDate: Date?, notifications: Set<String>) {
             self.observer = observer
             self.element = element
+            self.launchDate = launchDate
             self.notifications = notifications
         }
     }
@@ -45,8 +48,20 @@ final class AXObserverHub {
     private var entries: [pid_t: Entry] = [:]
     private var retries: [pid_t: RetryState] = [:]
     private var generations: [pid_t: UInt64] = [:]
+    private let eventTrackingMode = CFRunLoopMode(rawValue: RunLoop.Mode.eventTracking.rawValue as CFString)
 
-    private init() {}
+    private init() {
+        _ = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let application = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            let pid = application.processIdentifier
+            let launchDate = application.launchDate
+            Task { @MainActor [weak self] in
+                self?.applicationDidTerminate(pid: pid, launchDate: launchDate)
+            }
+        }
+    }
 
     func acquire(
         pid: pid_t,
@@ -57,24 +72,22 @@ final class AXObserverHub {
         guard pid > 0, AXIsProcessTrusted() else { return nil }
         let requested = Set(notifications)
         guard !requested.isEmpty else { return nil }
+        guard let application = NSRunningApplication(processIdentifier: pid), !application.isTerminated else { return nil }
+        let launchDate = application.launchDate
+        if let entry = entries[pid], entry.launchDate != launchDate {
+            removeEntry(for: pid)
+            retries.removeValue(forKey: pid)
+        }
         let now = Date()
         if let retry = retries[pid], retry.retryAt > now { return nil }
 
         if let entry = entries[pid] {
-            var registered = entry.notifications
-            for name in requested.subtracting(entry.notifications) {
-                let result = AXObserverAddNotification(
-                    entry.observer, entry.element, name as CFString, Unmanaged.passUnretained(self).toOpaque()
-                )
-                if result == .success || result == .notificationAlreadyRegistered {
-                    registered.insert(name)
-                }
-            }
-            guard requested.isSubset(of: registered) else {
+            let additional = requested.subtracting(entry.notifications)
+            guard register(additional, observer: entry.observer, element: entry.element) else {
                 noteFailure(for: pid)
                 return nil
             }
-            entry.notifications = registered
+            entry.notifications.formUnion(additional)
             retries.removeValue(forKey: pid)
             let id = UUID()
             entry.registrations[id] = Registration(owner: owner, notifications: requested, handler: handler)
@@ -99,25 +112,19 @@ final class AXObserverHub {
 
         let element = AXUIElementCreateApplication(pid)
         _ = AXUIElementSetMessagingTimeout(element, 1.0)
-        let context = Unmanaged.passUnretained(self).toOpaque()
-        var registered = Set<String>()
-        for name in requested {
-            let result = AXObserverAddNotification(observer, element, name as CFString, context)
-            if result == .success || result == .notificationAlreadyRegistered {
-                registered.insert(name)
-            }
-        }
-        guard registered == requested else {
+        guard register(requested, observer: observer, element: element) else {
             noteFailure(for: pid)
             return nil
         }
 
         let generation = (generations[pid] ?? 0) &+ 1
         generations[pid] = generation
-        let entry = Entry(observer: observer, element: element, notifications: registered)
+        let entry = Entry(observer: observer, element: element, launchDate: launchDate, notifications: requested)
         entry.generation = generation
-        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
         entries[pid] = entry
+        let source = AXObserverGetRunLoopSource(observer)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, eventTrackingMode)
         retries.removeValue(forKey: pid)
 
         let id = UUID()
@@ -130,11 +137,46 @@ final class AXObserverHub {
               entry.observer === lease.observer else { return }
         entry.registrations.removeValue(forKey: lease.id)
         guard entry.registrations.isEmpty else { return }
+        removeEntry(for: lease.pid)
+    }
+
+    private func register(_ notifications: Set<String>, observer: AXObserver, element: AXUIElement) -> Bool {
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        var added: [String] = []
+        for name in notifications {
+            switch AXObserverAddNotification(observer, element, name as CFString, context) {
+            case .success: added.append(name)
+            case .notificationAlreadyRegistered: continue
+            default:
+                for addedName in added {
+                    _ = AXObserverRemoveNotification(observer, element, addedName as CFString)
+                }
+                return false
+            }
+        }
+        return true
+    }
+
+    private func applicationDidTerminate(pid: pid_t, launchDate: Date?) {
+        if let entry = entries[pid] {
+            if let launchDate, let entryDate = entry.launchDate {
+                guard entryDate == launchDate else { return }
+            } else if let application = NSRunningApplication(processIdentifier: pid), !application.isTerminated {
+                return
+            }
+            removeEntry(for: pid)
+        }
+        retries.removeValue(forKey: pid)
+    }
+
+    private func removeEntry(for pid: pid_t) {
+        guard let entry = entries.removeValue(forKey: pid) else { return }
+        let source = AXObserverGetRunLoopSource(entry.observer)
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), source, eventTrackingMode)
         for name in entry.notifications {
             _ = AXObserverRemoveNotification(entry.observer, entry.element, name as CFString)
         }
-        CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(entry.observer), .commonModes)
-        entries.removeValue(forKey: lease.pid)
     }
 
     private func receive(observer: AXObserver, element: AXUIElement, notification: String) {
@@ -150,13 +192,8 @@ final class AXObserverHub {
             registration.handler(element, notification)
         }
         for id in stale { entry.registrations.removeValue(forKey: id) }
-        if entry.registrations.isEmpty {
-            guard let pid = entries.first(where: { $0.value === entry })?.key else { return }
-            let lease = Lease(
-                id: UUID(), pid: pid, generation: entry.generation,
-                observer: entry.observer, element: entry.element
-            )
-            release(lease)
+        if entry.registrations.isEmpty, let pid = entries.first(where: { $0.value === entry })?.key {
+            removeEntry(for: pid)
         }
     }
 

@@ -140,7 +140,7 @@ struct NotchTimedLyricLine: View {
     @Environment(\.displayScale) private var displayScale
 
     static func estimatedIsMultiline(words: [SongLyrics.Word], maxWidth: CGFloat = defaultMaxWidth) -> Bool {
-        LyricLineLayout.compute(words: words, maxWidth: max(120, maxWidth)).canvasHeight > 40
+        LyricLineLayout.compute(words: words, maxWidth: max(120, maxWidth)).renderPlan.visualRows.count > 1
     }
 
     private var shouldRunDisplayLink: Bool {
@@ -154,16 +154,12 @@ struct NotchTimedLyricLine: View {
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !shouldRunDisplayLink)) { timeline in
             let elapsed = scrub ?? track.estimatedElapsed(at: timeline.date)
             Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: false) { ctx, size in
-                let layout = abs(max(120, size.width - 8) - initialLayout.containerWidth) > 10
-                    ? NotchLyricLayoutCache.lyric(words: words, width: max(120, size.width))
-                    : initialLayout
-                drawLine(ctx: ctx, size: size, layout: layout, elapsed: elapsed, highlightColor: highlightColor)
+                drawLine(ctx: ctx, size: size, layout: initialLayout, elapsed: elapsed, highlightColor: highlightColor)
             }
             .frame(maxWidth: .infinity)
             .frame(height: initialLayout.canvasHeight)
+            .accessibilityHidden(true)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: words.map(\.text).joined()))
     }
 
     private func drawLine(ctx: GraphicsContext, size: CGSize, layout: LyricLineLayout, elapsed: TimeInterval, highlightColor: NSColor) {
@@ -181,10 +177,10 @@ struct NotchTimedLyricLine: View {
             reduceMotion: reduceMotion
         )
         if window.leadingEllipsis {
-            drawLyricEllipsis(ctx: ctx, size: size, y: 8, font: font)
+            drawLyricEllipsis(ctx: ctx, size: size, y: originYOffset + 6)
         }
         if window.trailingEllipsis {
-            drawLyricEllipsis(ctx: ctx, size: size, y: size.height - 8, font: font)
+            drawLyricEllipsis(ctx: ctx, size: size, y: originYOffset + layout.canvasHeight - 6)
         }
     }
 }
@@ -296,10 +292,10 @@ struct NotchCompactTimedLyricLine: View {
 }
 
 @MainActor
-private func drawLyricEllipsis(ctx: GraphicsContext, size: CGSize, y: CGFloat, font: NSFont) {
+private func drawLyricEllipsis(ctx: GraphicsContext, size: CGSize, y: CGFloat) {
     let resolved = ctx.resolve(
         Text(verbatim: "…")
-            .font(.system(size: font.pointSize, weight: .bold))
+            .font(NotchType.captionSemibold)
             .foregroundStyle(.white.opacity(0.66))
     )
     ctx.draw(resolved, at: CGPoint(x: size.width * 0.5, y: y), anchor: .center)
@@ -453,18 +449,22 @@ private func drawSyllable(
 ) {
     let cx = rect.midX
     let cy = rect.midY
+    let dimOpacity = 0.34
+    let lifts = !reduceMotion && motion.lift > 0.002
+    let scale = lifts ? 1.0 + sustainScaleFactor * CGFloat(max(0, motion.lift - 1.0)) : 1.0
+    let glyphScale = scale > 1.0005 ? scale : 1.0
 
-    var wordCtx = ctx
-    if !reduceMotion && motion.lift > 0.002 {
+    func positionGlyph(_ context: inout GraphicsContext) {
+        guard lifts else { return }
         let yLift = -liftPoints * CGFloat(motion.lift)
-        let sustainSwell = max(0, motion.lift - 1.0)
-        let scale = 1.0 + sustainScaleFactor * CGFloat(sustainSwell)
-        wordCtx.translateBy(x: cx, y: cy + yLift)
-        if scale > 1.0005 {
-            wordCtx.scaleBy(x: scale, y: scale)
+        context.translateBy(x: cx, y: cy + yLift)
+        if glyphScale > 1 {
+            context.scaleBy(x: glyphScale, y: glyphScale)
         }
-        wordCtx.translateBy(x: -cx, y: -cy)
+        context.translateBy(x: -cx, y: -cy)
     }
+    var wordCtx = ctx
+    positionGlyph(&wordCtx)
 
     guard let glyph = NotchLyricGlyphCache.images(
         text: word.text, font: font, color: highlightColor, scale: displayScale
@@ -474,7 +474,7 @@ private func drawSyllable(
             : .system(size: font.pointSize, weight: .semibold)
         let fallback = ctx.resolve(
             Text(verbatim: word.text).font(fallbackFont)
-                .foregroundStyle(motion.fill >= 0.999 ? Color(nsColor: highlightColor) : .white.opacity(0.34))
+                .foregroundStyle(motion.fill >= 0.999 ? Color(nsColor: highlightColor) : .white.opacity(dimOpacity))
         )
         ctx.draw(fallback, at: CGPoint(x: rect.minX, y: rect.midY), anchor: .leading)
         return
@@ -510,33 +510,31 @@ private func drawSyllable(
     let solidX = wave.waveX
     let fadeEndX = wave.waveX + aheadFeather
 
-    // 1. Strictly ahead of the wave front + subtle feather: pure dim glyph.
-    if rect.minX >= fadeEndX {
+    // Use the raster's transformed bounds to cover bearings and the syllable's swell.
+    if cx + (glyphRect.minX - cx) * glyphScale >= fadeEndX {
         drawDim()
         return
     }
 
-    // 2. Strictly behind the wave front (fully illuminated syllable).
-    if rect.maxX <= solidX {
-        let glowAmt = min(1.15, max(0, motion.glow))
-        let litOpacity = 0.95 + 0.05 * min(1, glowAmt)
+    let litOpacity = 0.95 + 0.05 * min(1, max(0, motion.glow))
+    if cx + (glyphRect.maxX - cx) * glyphScale <= solidX {
         drawLit(&wordCtx, litOpacity)
         return
     }
 
-    // 3. Straddling `[solidX, fadeEndX]` — covers BOTH the actively singing character AND the
-    //    leading edge of the upcoming character with one identical continuous gradient mask.
-    drawDim()
+    // An isolated layer per syllable interpolates its white glyph from lit to dim in one pass.
     let fullCanvasRect = CGRect(origin: .zero, size: size)
 
-    wordCtx.drawLayer { layer in
-        layer.draw(glyph.lit, in: glyphRect)
+    ctx.drawLayer { layer in
+        var glyphLayer = layer
+        positionGlyph(&glyphLayer)
+        glyphLayer.draw(glyph.lit, in: glyphRect)
 
         layer.blendMode = .destinationIn
         layer.fill(
             Path(fullCanvasRect),
             with: .linearGradient(
-                Gradient(colors: [.white, .clear]),
+                Gradient(colors: [.white.opacity(litOpacity), .white.opacity(dimOpacity)]),
                 startPoint: CGPoint(x: solidX, y: cy),
                 endPoint: CGPoint(x: fadeEndX, y: cy)
             )
@@ -575,8 +573,8 @@ private struct LyricLineLayout {
         let attrs: [NSAttributedString.Key: Any] = [.font: nsFont]
         let lineHeight = ceil(nsFont.ascender - nsFont.descender + max(0, nsFont.leading))
         let rowSpacing: CGFloat = 1.5
-        let topHeadroom: CGFloat = 7.0
-        let bottomPad: CGFloat = 7.0
+        let topHeadroom: CGFloat = 12
+        let bottomPad: CGFloat = 12
 
         var rows: [[(word: SongLyrics.Word, width: CGFloat, trimmedWidth: CGFloat)]] = [[]]
         var currentRowWidth: CGFloat = 0

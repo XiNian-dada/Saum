@@ -501,6 +501,11 @@ struct NotchCollapsedLyricStripView: View {
     var body: some View {
         let cue = track.liveLyric.flatMap { hasLyricText($0.text) ? $0 : nil }
         let frame = track.duration > 1.0 ? lyrics?.frame(at: currentElapsed, trackDuration: track.duration) : nil
+        let plain: String? = {
+            guard cue == nil, frame == nil, let lyrics else { return nil }
+            let firstLine = lyrics.plain.drop(while: \.isWhitespace).prefix { !$0.isNewline }
+            return firstLine.isEmpty ? nil : String(firstLine)
+        }()
         let stageID: String = {
             if let cue {
                 return "\(track.trackID):chin:cue:\(cue.index)"
@@ -510,7 +515,7 @@ struct NotchCollapsedLyricStripView: View {
                     ? "\(track.trackID):chin:gap:\(Int((frame.lineStart * 10).rounded()))"
                     : "\(track.trackID):chin:line:\(frame.activeIndex ?? -1)"
             }
-            return "\(track.trackID):chin:empty"
+            return "\(track.trackID):chin:\(plain == nil ? "empty" : "plain")"
         }()
 
         ZStack {
@@ -526,6 +531,8 @@ struct NotchCollapsedLyricStripView: View {
                         .id(stageID)
                         .transition(reduceMotion ? .opacity : .compactChinLyricLine)
                 }
+            } else if let plain {
+                compactLineContent(stageID: stageID, text: plain, words: [])
             } else {
                 // Held chin during a track skip while the next song's lyrics load: keep calm breathing dots
                 // instead of collapsing the chin or flashing an empty bar.
