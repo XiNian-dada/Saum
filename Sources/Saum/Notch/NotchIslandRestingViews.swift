@@ -231,6 +231,7 @@ extension NotchIslandSurfaceView {
                         let dotLabels = activeDots.map { $0.2 }
                         let dotDiameter = privacyDotDiameter
                         let ear = earRadius
+                        let shouldReduceMotion = reduceMotion
                         HStack(spacing: 3) {
                             ForEach(dotColors.indices, id: \.self) { index in
                                 let color = dotColors[index]
@@ -255,7 +256,7 @@ extension NotchIslandSurfaceView {
                             let fadeDistance: CGFloat = 8
                             let requiredWidth = privacyDotGroupWidth + rightOuterInset
                             let opacity = min(1, max(0, (visibleWingWidth - requiredWidth + fadeDistance) / fadeDistance))
-                            return content.offset(x: inwardShift).opacity(opacity)
+                            return content.offset(x: shouldReduceMotion ? 0 : inwardShift).opacity(opacity)
                         }
                     } else if model.showsCapsLockOnRightEar {
                         restingRightEarSymbol(
@@ -355,7 +356,8 @@ extension NotchIslandSurfaceView {
                 NotchCollapsedLyricStripView(
                     track: track,
                     lyrics: lyrics,
-                    reduceMotion: reduceMotion
+                    reduceMotion: reduceMotion,
+                    lyricsRevision: model.nowPlayingLyricsRevision
                 )
                 .scaleEffect((isHovering && !reduceMotion) ? 1.02 : 1.0, anchor: .center)
                 .offset(y: (isHovering && !reduceMotion) ? 2.0 : 0)

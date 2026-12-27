@@ -55,7 +55,7 @@ struct NotchMiniSpectrumView: View {
             )
             .animation(reduceMotion ? nil : SaumMotion.calmEase, value: isPlaying)
             .opacity(isPlaying ? 1 : 0.78)
-            .animation(SaumMotion.quickFade, value: isPlaying)
+            .animation(SaumMotion.adaptive(SaumMotion.quickFade, reduceMotion: reduceMotion), value: isPlaying)
         }
     }
 
@@ -213,6 +213,7 @@ struct NotchNowPlayingCardView: View {
     let hasHardwareNotch: Bool
     let earRadius: CGFloat
     let reduceMotion: Bool
+    var lyricsRevision: UInt64 = 0
     var matchedNamespace: Namespace.ID? = nil
     var isBenchMode: Bool = false
     var activeAudioOutputSymbol: String = "airplayaudio"
@@ -402,6 +403,7 @@ struct NotchNowPlayingCardView: View {
                                 track: track, lyrics: activeLyrics,
                                 externalScrubElapsed: dragScrubFraction.map { $0 * track.duration },
                                 language: language, canSeek: canSeek, reduceMotion: reduceMotion,
+                                lyricsRevision: lyricsRevision,
                                 onSeekToTime: { seconds in
                                     guard track.duration > 1 else { return }
                                     onSeek(min(max(seconds / track.duration, 0), 1))
@@ -536,10 +538,11 @@ private struct NotchTransportButton: View {
             .animation(SaumMotion.Notch.adaptive(SaumMotion.calmEase, reduceMotion: reduceMotion), value: kind)
             .frame(width: primary ? 34 : 36, height: 34)
             .keyframeAnimator(initialValue: CGFloat.zero, trigger: taps) { glyph, pulse in
+                let renderPulse = reduceMotion ? 0 : pulse
                 glyph
-                    .scaleEffect(reduceMotion ? 1 : 1 - pulse * 0.06)
-                    .offset(x: reduceMotion ? 0 : direction * 3.0 * pulse)
-                    .background(shape.fill(.white.opacity(0.18 * pulse)))
+                    .scaleEffect(1 - renderPulse * 0.06)
+                    .offset(x: direction * 3.0 * renderPulse)
+                    .background(shape.fill(.white.opacity(0.18 * renderPulse)))
             } keyframes: { _ in
                 CubicKeyframe(1, duration: 0.08)
                 CubicKeyframe(0, duration: 0.18)

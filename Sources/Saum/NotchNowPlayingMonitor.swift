@@ -23,7 +23,35 @@ final class NotchNowPlayingMonitor {
     }
 
     var shouldReadDesktopLyrics: (() -> Bool)?
-    private var lyricTimeline: (id: String, timeline: PlayerLyricTimeline)?
+    var lyricTimeline: (id: String, timeline: PlayerLyricTimeline)?
+    private(set) var telemetryRunMode: TelemetryRunMode = .suspended
+
+    func setTelemetryRunMode(_ mode: TelemetryRunMode) {
+        guard telemetryRunMode != mode else { return }
+        telemetryRunMode = mode
+        guard mode == .active else {
+            desktopRead?.cancel()
+            desktopRead = nil
+            desktopFallbackRetry?.cancel()
+            desktopFallbackRetry = nil
+            eventRefresh?.cancel()
+            eventRefresh = nil
+            for task in baselineTasks.values { task.cancel() }
+            baselineTasks.removeAll()
+            cancelEnrichment()
+            cancelSeek()
+            windowlessTransportGeneration &+= 1
+            windowlessTransportTimeoutTask?.cancel()
+            windowlessTransportTimeoutTask = nil
+            for pid in Array(desktopObservers.keys) { removeDesktopObserver(pid) }
+            lyricTimeline = nil
+            onPollingStateChanged?()
+            return
+        }
+        guard isRunning, !isDisplayAsleep else { return }
+        schedulePlaybackBaselines()
+        sampleDesktopPlayers(refreshWindowlessQQ: true)
+    }
 
     func setLyricTimeline(_ timeline: PlayerLyricTimeline, for id: String) {
         guard currentTrack?.trackID == id, shouldReadDesktopLyrics?() == true else { return }
@@ -98,11 +126,13 @@ final class NotchNowPlayingMonitor {
         }
     }
     var commandConfirmation: Task<Void, Never>?
+    var windowlessTransportTimeoutTask: Task<Void, Never>?
+    var windowlessTransportGeneration: UInt64 = 0
     var pendingCommands: [UUID: Task<Void, Never>] = [:]
     var latestCommandID: UUID?
     var mediaKeyMonitor: Any?
     var eventRefresh: Task<Void, Never>?
-    var desktopObservers: [pid_t: AXObserver] = [:]
+    var desktopObservers: [pid_t: AXObserverHub.Lease] = [:]
     var baselineTasks: [NowPlayingSource: Task<Void, Never>] = [:]
     var baselineGate = NowPlayingBaselineGate()
 
@@ -114,6 +144,31 @@ final class NotchNowPlayingMonitor {
         cfg.httpCookieAcceptPolicy = .never
         cfg.urlCredentialStorage = nil
         self.urlSession = URLSession(configuration: cfg)
+    }
+
+    func schedulePlaybackBaselines() {
+        guard telemetryRunMode == .active else { return }
+        for source in [NowPlayingSource.appleMusic, .spotify] {
+            guard NowPlayingBaselineGate.shouldQuery(
+                isPlayerRunning: !NSRunningApplication.runningApplications(
+                    withBundleIdentifier: source.bundleIdentifier
+                ).isEmpty
+            ) else { continue }
+            let generation = baselineGate.generation(for: source)
+            baselineTasks[source]?.cancel()
+            baselineTasks[source] = Task { [weak self] in
+                guard !Task.isCancelled else { return }
+                let outcome = await Self.queryPlaybackBaseline(source: source)
+                guard !Task.isCancelled, let self, isRunning, telemetryRunMode == .active,
+                      baselineGate.acceptsBaseline(for: source, capturedGeneration: generation) else { return }
+                self.baselineTasks[source] = nil
+                switch outcome {
+                case .track(let track): self.acceptTransportTrack(track)
+                case .stopped where self.currentTrack?.source == source: self.clearTrackForTransport()
+                case .stopped, .ignored: break
+                }
+            }
+        }
     }
 
     isolated deinit {
@@ -163,6 +218,9 @@ final class NotchNowPlayingMonitor {
             eventRefresh?.cancel()
             eventRefresh = nil
             cancelTransportTasks()
+            windowlessTransportGeneration &+= 1
+            windowlessTransportTimeoutTask?.cancel()
+            windowlessTransportTimeoutTask = nil
             missingDesktopSince.removeAll()
         } else {
             sampleDesktopPlayers(refreshWindowlessQQ: true)
@@ -176,7 +234,7 @@ final class NotchNowPlayingMonitor {
     }
 
     func sampleDesktopPlayers(refreshWindowlessQQ: Bool = false) {
-        guard isRunning, !isDisplayAsleep, !desktopSessions.isEmpty else { return }
+        guard telemetryRunMode == .active, isRunning, !isDisplayAsleep, !desktopSessions.isEmpty else { return }
         guard refreshWindowlessQQ || desktopRead == nil else { return }
         if refreshWindowlessQQ { desktopRead?.cancel() }
         // Commands, AX events and vitals samples supersede the next fallback deadline.
@@ -195,7 +253,7 @@ final class NotchNowPlayingMonitor {
                 includeLyrics: includeLyrics,
                 previousTracks: previousTracks
             )
-            guard !Task.isCancelled, let self, isRunning, !isDisplayAsleep else { return }
+            guard !Task.isCancelled, let self, isRunning, telemetryRunMode == .active, !isDisplayAsleep else { return }
             desktopRead = nil
             let wasPollingWindowlessQQ = pollsWindowlessQQ
             windowlessDesktopSources = readings.windowlessSources.filter { sessions[$0] == desktopSessions[$0] }
@@ -210,11 +268,16 @@ final class NotchNowPlayingMonitor {
                     if Date().timeIntervalSince(firstMiss) >= 5 {
                         desktopSnapshots[source] = nil
                         desktopClockCalibrator.reset(source: source)
-                        if currentTrack?.source == source { clearTrack() }
+                        if currentTrack?.source == source { clearTrackForTransport() }
                     }
                     continue
                 }
                 missingDesktopSince[source] = nil
+                if currentTrack?.source == source {
+                    windowlessTransportGeneration &+= 1
+                    windowlessTransportTimeoutTask?.cancel()
+                    windowlessTransportTimeoutTask = nil
+                }
                 desktopSnapshots[source] = reading
                 let changed = previous?.trackID != reading.trackID
                     || previous?.isPlaying != reading.isPlaying
@@ -366,7 +429,7 @@ final class NotchNowPlayingMonitor {
         }
     }
 
-    private func cancelSeek() {
+    func cancelSeek() {
         seekTask?.cancel()
         seekTask = nil
         positionGate.finishSeek()
@@ -509,6 +572,7 @@ final class NotchNowPlayingMonitor {
     }
 
     private func accept(_ track: NowPlayingTrack) {
+        guard telemetryRunMode == .active else { return }
         // A duplicate notification must not invalidate the snapshot used by an in-flight position read.
         if !track.source.usesAccessibility, let currentTrack, enrichment?.key == EnrichmentKey(track),
            Self.isClockProjection(track, of: currentTrack) { return }

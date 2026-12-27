@@ -269,6 +269,7 @@ final class NotchIslandController {
         bluetoothHIDMonitor.onNotice = { [weak self] notice in
             self?.receiveSystemEvent(.bluetooth(notice))
         }
+        bindTelemetryRunModeIfNeeded()
         nowPlayingMonitor.onTrackChanged = { [weak self] track, artwork, tint in
             self?.handleNowPlayingUpdate(track: track, artwork: artwork, tint: tint)
         }
@@ -591,6 +592,7 @@ final class NotchIslandController {
             && settingsPreview?.model.hasCollapsedLyricContent != true {
             NotchLyricGlyphCache.clear()
             NotchLyricLayoutCache.clear()
+            Task { await NotchLyrics.shared.clearCaches() }
         }
         if model.phase != .notificationStack {
             notificationMonitor.trimIdleCaches()

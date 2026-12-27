@@ -28,6 +28,7 @@ final class NotchNotificationMonitor {
 
     // MARK: Scheme A (AXObserver) state
     var axObserver: AXObserver?
+    var axLease: AXObserverHub.Lease?
     var axAppElement: AXUIElement?
     var watchedNCPID: pid_t = 0
     var workspaceLaunchObserver: NSObjectProtocol?
@@ -195,40 +196,25 @@ final class NotchNotificationMonitor {
 
     func attachAXObserver(toPID pid: pid_t) {
         onAXSubscriptionChanged?(false)
-        if let oldObserver = axObserver {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(oldObserver), .commonModes)
-            axObserver = nil
-        }
+        if let oldLease = axLease { AXObserverHub.shared.release(oldLease) }
+        axLease = nil
+        axObserver = nil
         axAppElement = nil
         watchedNCPID = 0
 
         guard pid > 0, AXIsProcessTrusted() else { return }
 
-        let callback: AXObserverCallback = { observer, element, notification, refcon in
-            guard let refcon else { return }
-            let monitor = Unmanaged<NotchNotificationMonitor>.fromOpaque(refcon).takeUnretainedValue()
-            let notifName = notification as String
-            let capturedElement = element
-            MainActor.assumeIsolated {
-                guard monitor.axObserver === observer else { return }
-                monitor.handleAXEvent(element: capturedElement, notification: notifName)
-            }
-        }
-
-        var observer: AXObserver?
-        let createErr = AXObserverCreate(pid, callback, &observer)
-        guard createErr == .success, let observer else { return }
-
-        let appEl = AXUIElementCreateApplication(pid)
-        let selfPtr = Unmanaged.passUnretained(self).toOpaque()
         let names = [kAXWindowCreatedNotification, kAXCreatedNotification, kAXLayoutChangedNotification]
-        let registered = names.map { AXObserverAddNotification(observer, appEl, $0 as CFString, selfPtr) }
-            .contains { $0 == .success || $0 == .notificationAlreadyRegistered }
-        guard registered else { return }
-
-        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
-        axObserver = observer
-        axAppElement = appEl
+        let handler: AXObserverHub.Handler = { [weak self] element, notification in
+            guard let self, self.watchedNCPID == pid else { return }
+            self.handleAXEvent(element: element, notification: notification)
+        }
+        guard let lease = AXObserverHub.shared.acquire(
+            pid: pid, notifications: names, owner: self, handler: handler
+        ) else { return }
+        axLease = lease
+        axObserver = lease.observer
+        axAppElement = lease.element
         watchedNCPID = pid
         onAXSubscriptionChanged?(true)
     }
@@ -249,15 +235,9 @@ final class NotchNotificationMonitor {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
             workspaceLaunchObserver = nil
         }
-        if let observer = axObserver {
-            if let appEl = axAppElement {
-                for name in [kAXWindowCreatedNotification, kAXCreatedNotification, kAXLayoutChangedNotification] {
-                    _ = AXObserverRemoveNotification(observer, appEl, name as CFString)
-                }
-            }
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
-            axObserver = nil
-        }
+        if let lease = axLease { AXObserverHub.shared.release(lease) }
+        axLease = nil
+        axObserver = nil
         axAppElement = nil
         watchedNCPID = 0
     }

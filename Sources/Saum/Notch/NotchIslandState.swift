@@ -242,6 +242,7 @@ final class NotchIslandModel {
     var nowPlayingAccentColor: NSColor = NSColor(red: 0.98, green: 0.30, blue: 0.44, alpha: 1.0)
     var nowPlayingSkipDirection: Int = 1
     var nowPlayingLyrics: (id: MusicRecordingKey, lyrics: SongLyrics?)?
+    var nowPlayingLyricsRevision: UInt64 = 0
     var nowPlayingLyricsFailed = false
     var holdCollapsedLyricChin = false
     var benchLyrics: SongLyrics?
@@ -655,10 +656,25 @@ final class NotchIslandModel {
     func clearNowPlayingPresentation(resetAccentColor: Bool = false) {
         nowPlayingTrack = nil
         nowPlayingArtwork = nil
-        nowPlayingLyrics = nil
+        setNowPlayingLyrics(nil)
         nowPlayingLyricsFailed = false
         if resetAccentColor {
             nowPlayingAccentColor = NSColor(red: 0.98, green: 0.30, blue: 0.44, alpha: 1.0)
         }
+    }
+
+    func setNowPlayingLyrics(
+        _ value: (id: MusicRecordingKey, lyrics: SongLyrics?)?,
+        forceRevision: Bool = false
+    ) {
+        let changed: Bool
+        switch (nowPlayingLyrics, value) {
+        case (nil, nil): changed = false
+        case let (current?, next?): changed = current.id != next.id || current.lyrics != next.lyrics
+        default: changed = true
+        }
+        guard changed || forceRevision else { return }
+        nowPlayingLyrics = value
+        nowPlayingLyricsRevision &+= 1
     }
 }

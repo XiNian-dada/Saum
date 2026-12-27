@@ -99,6 +99,7 @@ private struct LyricRailItem: Identifiable {
 }
 private struct LyricSyncTaskKey: Equatable {
     let trackID: String
+    let lyricsRevision: UInt64
     let snapshot: Date
     let elapsed: TimeInterval
     let isPlaying: Bool
@@ -145,6 +146,7 @@ struct NotchAppleMusicLyricsStage: View {
     let language: AppLanguage
     let canSeek: Bool
     let reduceMotion: Bool
+    var lyricsRevision: UInt64 = 0
     var availableWidth: CGFloat? = nil
     let onSeekToTime: (TimeInterval) -> Void
     @State private var syncNow = Date()
@@ -160,7 +162,7 @@ struct NotchAppleMusicLyricsStage: View {
 
     private var railAnimation: Animation {
         if externalScrubElapsed != nil { return SaumMotion.quickFade }
-        return SaumMotion.Notch.adaptive(SaumMotion.Notch.lyricRail, reduceMotion: reduceMotion)
+        return SaumMotion.adaptive(SaumMotion.Notch.lyricRail, reduceMotion: reduceMotion)
     }
 
     private var currentElapsed: TimeInterval {
@@ -211,6 +213,7 @@ struct NotchAppleMusicLyricsStage: View {
         .mask(lyricVerticalMask(top: 0.06, bottom: 0.93))
         .task(id: LyricSyncTaskKey(
             trackID: track.trackID,
+            lyricsRevision: lyricsRevision,
             snapshot: track.snapshotDate, elapsed: track.elapsedAtSnapshot, isPlaying: track.isPlaying,
             playbackRate: track.playbackRate, duration: track.duration,
             hasWords: lyrics?.lines.first?.words.isEmpty == false, lineCount: lyrics?.lines.count ?? 0
@@ -382,7 +385,7 @@ private struct NotchRailLyricRow: View {
         rowBody(isActive: isActive, interactive: interactive, seekTime: seekTime)
             .scaleEffect(targetScale, anchor: .center)
             .opacity(targetOpacity)
-            .animation(SaumMotion.quickFade, value: highlighted)
+            .animation(SaumMotion.adaptive(SaumMotion.quickFade, reduceMotion: reduceMotion), value: highlighted)
             .animation(SaumMotion.Notch.adaptive(SaumMotion.Notch.morph, reduceMotion: reduceMotion), value: isPaused)
             .offset(y: CGFloat(item.slot) * slotStride)
             .allowsHitTesting(true)
@@ -485,6 +488,7 @@ struct NotchCollapsedLyricStripView: View {
     let track: NowPlayingTrack
     let lyrics: SongLyrics?
     let reduceMotion: Bool
+    var lyricsRevision: UInt64 = 0
 
     @State private var syncNow = Date()
 
@@ -537,6 +541,7 @@ struct NotchCollapsedLyricStripView: View {
         .mask(lyricVerticalMask(top: 0.12, bottom: 0.86))
         .task(id: LyricSyncTaskKey(
             trackID: track.trackID,
+            lyricsRevision: lyricsRevision,
             snapshot: track.snapshotDate,
             elapsed: track.elapsedAtSnapshot,
             isPlaying: track.isPlaying,

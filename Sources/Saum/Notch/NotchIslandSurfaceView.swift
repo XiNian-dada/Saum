@@ -29,7 +29,7 @@ struct NotchIslandSurfaceView: View {
 
     var earRadius: CGFloat { model.currentEarRadius }
 
-    var bottomRadius: CGFloat {
+    private var baseBottomRadius: CGFloat {
         switch model.phase {
         case .expanded, .dropShelf, .nowPlaying, .mirror: return 24
         case .airPodsShowcase: return model.airPodsShowcaseMorphing ? 17 : 24
@@ -51,6 +51,13 @@ struct NotchIslandSurfaceView: View {
             if model.showsNowPlayingArtworkOnLeftEar { return 13 }
             return 11
         }
+    }
+
+    var bottomRadius: CGFloat {
+        let base = baseBottomRadius
+        let freeHeight = base / 0.88
+        let ringBlend: CGFloat = model.hasScheduleBadge || model.hasTimerBadge || model.hasKeepAwakeBadge ? 1 : 0
+        return resolvedBottomRadius(freeHeight: freeHeight, ringBlend: ringBlend, displayScale: displayScale)
     }
     var elevation: NotchElevation {
         switch model.phase {
@@ -101,7 +108,7 @@ struct NotchIslandSurfaceView: View {
                                     startPoint: .top,
                                     endPoint: .bottom
                                 ),
-                                lineWidth: 1.0
+                                lineWidth: SaumStroke.regular
                             )
                             .allowsHitTesting(false)
                     )
@@ -200,6 +207,7 @@ struct NotchIslandSurfaceView: View {
                             language: appState.language,
                             notchWidth: model.notchWidth,
                             hasHardwareNotch: model.hasHardwareNotch,
+                            earRadius: earRadius,
                             totalWidth: width,
                             totalHeight: height,
                             reduceMotion: reduceMotion
@@ -278,6 +286,7 @@ struct NotchIslandSurfaceView: View {
                             hasHardwareNotch: model.hasHardwareNotch,
                             earRadius: earRadius,
                             reduceMotion: reduceMotion,
+                            lyricsRevision: model.nowPlayingLyricsRevision,
                             matchedNamespace: reduceMotion ? nil : nowPlayingNamespace,
                             isBenchMode: previewMusic || isBenchMode,
                             activeAudioOutputSymbol: activeOutputSymbol,

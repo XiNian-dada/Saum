@@ -126,6 +126,32 @@ public struct SongLyrics: Sendable, Equatable {
         return remaining.isEmpty ? remapped : nil
     }
 
+    private struct LyricParseBudget {
+        static let maxTimeTagsPerRow = 64
+        static let maxParsedLines = 2_000
+        static let maxPlainBytesPerLine = 16_384
+        static let maxExpandedUTF8Bytes = 512 * 1_024
+
+        var expandedUTF8Bytes = 0
+
+        mutating func accepts(text: String, repetitions: Int) -> Bool {
+            let bytes = text.utf8.count
+            guard bytes <= Self.maxPlainBytesPerLine,
+                  repetitions >= 0,
+                  repetitions <= Self.maxParsedLines else { return false }
+            let added = bytes.multipliedReportingOverflow(by: repetitions)
+            guard !added.overflow else { return false }
+            let total = expandedUTF8Bytes.addingReportingOverflow(added.partialValue)
+            guard !total.overflow, total.partialValue <= Self.maxExpandedUTF8Bytes else { return false }
+            expandedUTF8Bytes = total.partialValue
+            return true
+        }
+
+        func acceptsFinalPlain(_ text: String) -> Bool {
+            text.utf8.count <= Self.maxExpandedUTF8Bytes
+        }
+    }
+
     /// Converts Simplified Chinese lyrics to Traditional Chinese using full-line ICU phrase context
     /// while preserving exact per-word millisecond timing boundaries.
     public func convertingToTraditionalChinese() -> SongLyrics {
@@ -177,6 +203,7 @@ public struct SongLyrics: Sendable, Equatable {
     public init?(synced: String?, plain: String?) {
         var timed: [Line] = []
         var offset: TimeInterval = 0
+        var budget = LyricParseBudget()
         for row in (synced ?? "").split(whereSeparator: \.isNewline).prefix(2000) {
             var remainder = row[...]
             var times: [Double] = []
@@ -186,18 +213,21 @@ public struct SongLyrics: Sendable, Equatable {
                 if tag.hasPrefix("offset:"), let ms = Double(tag.dropFirst(7)), ms.isFinite {
                     offset = ms / 1000
                 } else {
+                    guard times.count < LyricParseBudget.maxTimeTagsPerRow else { return nil }
                     let parts = tag.split(separator: ":")
                     if parts.count == 2, let m = Int(parts[0]), (0...1440).contains(m),
                        let s = Double(parts[1]), (0..<60).contains(s) { times.append(Double(m * 60) + s) }
                 }
             }
             let text = remainder.trimmingCharacters(in: .whitespaces)
+            guard budget.accepts(text: text, repetitions: times.count),
+                  timed.count + times.count <= LyricParseBudget.maxParsedLines else { return nil }
             for time in times { timed.append(Line(time: time, text: text)) }
         }
         lines = timed.sorted { $0.time < $1.time }.map { Line(time: max(0, $0.time - offset), text: $0.text) }
         let supplied = plain?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.plain = supplied.isEmpty ? lines.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n") : supplied
-        if self.plain.isEmpty { return nil }
+        if self.plain.isEmpty || !budget.acceptsFinalPlain(self.plain) { return nil }
     }
 
     /// YRC stores absolute millisecond onsets and durations for each sung syllable.

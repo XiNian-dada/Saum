@@ -25,21 +25,7 @@ extension NotchNowPlayingMonitor {
             self?.handleObserverNotification(source: .spotify, userInfo: note.userInfo)
         }
 
-        for source in [NowPlayingSource.appleMusic, .spotify] {
-            guard NowPlayingBaselineGate.shouldQuery(isPlayerRunning: !NSRunningApplication.runningApplications(withBundleIdentifier: source.bundleIdentifier).isEmpty) else { continue }
-            let generation = baselineGate.generation(for: source)
-            baselineTasks[source] = Task { [weak self] in
-                guard !Task.isCancelled else { return }
-                let outcome = await Self.queryPlaybackBaseline(source: source)
-                guard !Task.isCancelled, let self, isRunning, baselineGate.acceptsBaseline(for: source, capturedGeneration: generation) else { return }
-                self.baselineTasks[source] = nil
-                switch outcome {
-                case .track(let track): self.acceptTransportTrack(track)
-                case .stopped where self.currentTrack?.source == source: self.clearTrackForTransport()
-                case .stopped, .ignored: break
-                }
-            }
-        }
+        schedulePlaybackBaselines()
 
         for source in [NowPlayingSource.qqMusic, .netEase] {
             desktopSessions[source] = NSRunningApplication.runningApplications(withBundleIdentifier: source.bundleIdentifier).first?.processIdentifier
@@ -99,11 +85,37 @@ extension NotchNowPlayingMonitor {
         desktopSnapshots[source] = nil
         desktopClockCalibrator.reset(source: source)
         missingDesktopSince[source] = nil
-        // A suspended read may still hold the old track and project it again after a skip.
         desktopRead?.cancel()
         desktopRead = nil
         cancelDesktopFallback()
-        if currentTrack?.source == source { clearTrackForTransport() }
+        lyricTimeline = nil
+        cancelSeek()
+        // Keep the card identity and collapsed chin geometry until the next confirmed snapshot.
+        if currentTrack?.source == source {
+            let stale = currentTrack?.updating(snapshotDate: Date())
+            if let stale {
+                currentTrack = stale
+                onTrackChanged?(stale, currentArtwork, currentTint)
+            }
+            scheduleWindowlessTransportTimeout(for: source)
+        }
+    }
+
+    private func scheduleWindowlessTransportTimeout(for source: NowPlayingSource) {
+        windowlessTransportGeneration &+= 1
+        let generation = windowlessTransportGeneration
+        windowlessTransportTimeoutTask?.cancel()
+        let expectedPID = desktopSessions[source]
+        windowlessTransportTimeoutTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled, let self, telemetryRunMode == .active,
+                  windowlessTransportGeneration == generation,
+                  desktopSessions[source] == expectedPID,
+                  desktopSnapshots[source] == nil,
+                  currentTrack?.source == source else { return }
+            clearTrackForTransport()
+            windowlessTransportTimeoutTask = nil
+        }
     }
 
     func cancelTransportTasks() {
@@ -154,6 +166,9 @@ extension NotchNowPlayingMonitor {
         if let launchObserver { NSWorkspace.shared.notificationCenter.removeObserver(launchObserver) }
         launchObserver = nil
         cancelTransportTasks()
+        windowlessTransportGeneration &+= 1
+        windowlessTransportTimeoutTask?.cancel()
+        windowlessTransportTimeoutTask = nil
         if let mediaKeyMonitor {
             NSEvent.removeMonitor(mediaKeyMonitor)
             self.mediaKeyMonitor = nil
@@ -173,36 +188,25 @@ extension NotchNowPlayingMonitor {
     }
 
     func observeDesktopPlayer(_ pid: pid_t) {
-        guard desktopObservers[pid] == nil, AXIsProcessTrusted() else { return }
-        let callback: AXObserverCallback = { _, _, _, context in
-            guard let context else { return }
-            MainActor.assumeIsolated {
-                let monitor = Unmanaged<NotchNowPlayingMonitor>.fromOpaque(context).takeUnretainedValue()
-                guard monitor.isRunning, !monitor.isDisplayAsleep, monitor.eventRefresh == nil else { return }
-                monitor.eventRefresh = Task { [weak monitor] in
-                    try? await Task.sleep(for: .milliseconds(45))
-                    guard !Task.isCancelled, let monitor else { return }
-                    monitor.eventRefresh = nil
-                    monitor.sampleDesktopPlayers()
-                }
+        guard desktopObservers[pid] == nil, AXIsProcessTrusted(), telemetryRunMode == .active else { return }
+        let names = [kAXValueChangedNotification, kAXTitleChangedNotification, kAXWindowCreatedNotification]
+        let handler: AXObserverHub.Handler = { [weak self] _, _ in
+            guard let self, self.isRunning, !self.isDisplayAsleep, self.eventRefresh == nil else { return }
+            self.eventRefresh = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(45))
+                guard !Task.isCancelled, let self else { return }
+                self.eventRefresh = nil
+                self.sampleDesktopPlayers()
             }
         }
-        var observer: AXObserver?
-        guard AXObserverCreate(pid, callback, &observer) == .success, let observer else { return }
-        let root = AXUIElementCreateApplication(pid)
-        let context = Unmanaged.passUnretained(self).toOpaque()
-        let registered = [kAXValueChangedNotification, kAXTitleChangedNotification, kAXWindowCreatedNotification].map {
-            AXObserverAddNotification(observer, root, $0 as CFString, context)
-        }
-        guard registered.contains(.success) else { return }
-        desktopObservers[pid] = observer
-        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        guard let lease = AXObserverHub.shared.acquire(
+            pid: pid, notifications: names, owner: self, handler: handler
+        ) else { return }
+        desktopObservers[pid] = lease
     }
 
     func removeDesktopObserver(_ pid: pid_t) {
-        if let observer = desktopObservers.removeValue(forKey: pid) {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
-        }
+        if let lease = desktopObservers.removeValue(forKey: pid) { AXObserverHub.shared.release(lease) }
     }
 
     /// Observes hardware media keys (F7/F8/F9) via public AppKit `.systemDefined` global monitoring

@@ -4,7 +4,43 @@ import SwiftUI
 import SaumCore
 import UniformTypeIdentifiers
 
+@MainActor
+private enum NotchTelemetryBindingRegistry {
+    static let controllers = NSMapTable<AnyObject, NSNumber>(
+        keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory
+    )
+}
+
 extension NotchIslandController {
+    func bindTelemetryRunModeIfNeeded() {
+        guard !isPreviewSurface, NotchTelemetryBindingRegistry.controllers.object(forKey: self) == nil else { return }
+        NotchTelemetryBindingRegistry.controllers.setObject(1, forKey: self)
+        let previous = appState.onTelemetryRunModeChanged
+        appState.onTelemetryRunModeChanged = { [weak self] mode, generation in
+            previous?(mode, generation)
+            self?.handleTelemetryRunModeChanged(mode, generation: generation)
+        }
+        nowPlayingMonitor.setTelemetryRunMode(appState.telemetryRunMode)
+    }
+
+    private func handleTelemetryRunModeChanged(_ mode: TelemetryRunMode, generation: UInt64) {
+        _ = generation
+        nowPlayingMonitor.setTelemetryRunMode(mode)
+        guard mode == .active else {
+            lyricsLoadTask?.cancel()
+            lyricsLoadTask = nil
+            lyricsLoadingKey = nil
+            rawNowPlayingLyrics = nil
+            model.setNowPlayingLyrics(nil)
+            model.nowPlayingLyricsFailed = false
+            NotchLyricLayoutCache.clear()
+            syncNowPlayingTick()
+            return
+        }
+        syncNowPlayingLyricsIfNeeded()
+        syncNowPlayingTick()
+    }
+
     // MARK: - Direct Tap Dispatch & Sanctioned Now Playing Card
 
     func handleDirectNotchTap() {
@@ -43,6 +79,7 @@ extension NotchIslandController {
     }
 
     func handleNowPlayingUpdate(track: NowPlayingTrack?, artwork: NSImage?, tint: NSColor?) {
+        bindTelemetryRunModeIfNeeded()
         guard isSurfaceActive else { return }
         guard let track else {
             dismissNowPlayingAndClearTrack()
@@ -70,9 +107,9 @@ extension NotchIslandController {
                 // so the peninsula never retracts and re-expands on F9 / Next / Previous.
                 self.model.holdCollapsedLyricChin = wasHoldingChin
                 self.model.nowPlayingLyricsFailed = false
-                if self.model.nowPlayingLyrics?.id != MusicRecordingKey(track) {
-                    self.model.nowPlayingLyrics = nil
-                }
+                let matchingLyrics = self.model.nowPlayingLyrics?.id == MusicRecordingKey(track)
+                    ? self.model.nowPlayingLyrics : nil
+                self.model.setNowPlayingLyrics(matchingLyrics, forceRevision: true)
             }
             self.model.clockTick = Date()
         }
@@ -88,7 +125,7 @@ extension NotchIslandController {
             rawNowPlayingLyrics = nil
         }
         if updateQQMusicLyricPreference(for: track), let raw = rawNowPlayingLyrics {
-            model.nowPlayingLyrics = (raw.id, displayedLyrics(raw.lyrics, for: track))
+            model.setNowPlayingLyrics((raw.id, displayedLyrics(raw.lyrics, for: track)))
         }
         syncNowPlayingLyricsIfNeeded()
         syncNowPlayingTick()
@@ -144,7 +181,8 @@ extension NotchIslandController {
     }
 
     private var nowPlayingTickInterval: Duration? {
-        guard isSurfaceActive, !nowPlayingMonitor.isDisplayAsleep, let track = model.nowPlayingTrack else { return nil }
+        guard appState.telemetryRunMode == .active,
+              isSurfaceActive, !nowPlayingMonitor.isDisplayAsleep, let track = model.nowPlayingTrack else { return nil }
         if model.phase == .nowPlaying {
             if track.source.usesAccessibility {
                 // The expanded clock still advances locally when the monitor owns windowless sampling.
@@ -159,6 +197,7 @@ extension NotchIslandController {
     }
 
     func syncNowPlayingTick() {
+        bindTelemetryRunModeIfNeeded()
         if nowPlayingMonitor.onPollingStateChanged == nil {
             nowPlayingMonitor.onPollingStateChanged = { [weak self] in self?.syncNowPlayingTick() }
         }
@@ -274,6 +313,16 @@ extension NotchIslandController {
     /// Loads timed lyrics once per recording whenever either the expanded lyrics stage or the
     /// collapsed chin lyric strip needs them, sharing the result across both surfaces with zero duplicate requests.
     func syncNowPlayingLyricsIfNeeded() {
+        bindTelemetryRunModeIfNeeded()
+        guard appState.telemetryRunMode == .active else {
+            lyricsLoadTask?.cancel()
+            lyricsLoadTask = nil
+            lyricsLoadingKey = nil
+            rawNowPlayingLyrics = nil
+            model.setNowPlayingLyrics(nil)
+            model.nowPlayingLyricsFailed = false
+            return
+        }
         if !appState.suppressPreferencesPersistence && !isPreviewSurface {
             qqPrefersTraditionalLyrics = UserDefaults.standard.bool(forKey: Self.qqTraditionalLyricsKey)
         }
@@ -282,7 +331,7 @@ extension NotchIslandController {
             lyricsLoadTask = nil
             lyricsLoadingKey = nil
             rawNowPlayingLyrics = nil
-            model.nowPlayingLyrics = nil
+            model.setNowPlayingLyrics(nil)
             model.nowPlayingLyricsFailed = false
             return
         }
@@ -386,12 +435,12 @@ extension NotchIslandController {
         if shouldAnimateChin {
             withAnimation(notchAnimation(SaumMotion.Notch.morph)) {
                 model.nowPlayingLyricsFailed = failed
-                model.nowPlayingLyrics = displayedEntry
+                model.setNowPlayingLyrics(displayedEntry)
                 if shouldReleaseHold { model.holdCollapsedLyricChin = false }
             }
         } else {
             model.nowPlayingLyricsFailed = failed
-            model.nowPlayingLyrics = displayedEntry
+            model.setNowPlayingLyrics(displayedEntry)
             if shouldReleaseHold { model.holdCollapsedLyricChin = false }
         }
         syncPanelMousePassThrough()
