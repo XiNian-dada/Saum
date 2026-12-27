@@ -37,7 +37,10 @@ enum DropShelfWorkRegistry {
     private static var thumbnailRequests: [ObjectIdentifier: [UUID: DropShelfThumbnailRequest]] = [:]
 
     static func register(_ task: Task<Void, Never>, id: UUID, owner: ObjectIdentifier, kind: DropShelfWorkKind) {
-        if kind.isImagePaste { cancel(owner: owner, kind: .clipboardImage) }
+        if kind.isImagePaste {
+            cancel(owner: owner, kind: .clipboardImage)
+            cancel(owner: owner, kind: .smallClipboardImage)
+        }
         entries[id] = (owner, kind, task)
     }
 

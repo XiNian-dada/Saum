@@ -3,6 +3,21 @@ import QuickLookThumbnailing
 import SwiftUI
 import SaumCore
 
+private actor DropShelfTimeoutGate<Value: Sendable> {
+    private var resolved = false
+    private let continuation: CheckedContinuation<Value?, Never>
+
+    init(_ continuation: CheckedContinuation<Value?, Never>) {
+        self.continuation = continuation
+    }
+
+    func resolve(_ value: Value?) {
+        guard !resolved else { return }
+        resolved = true
+        continuation.resume(returning: value)
+    }
+}
+
 /// Architecture: Coordinates Drop Shelf ingestion, thumbnail work, presentation, and staging cleanup.
 /// Geometry invariant: Ingest only changes model content. Island geometry remains owned by the surface controller.
 /// Lifecycle invariant: Detached work is registered by owner and cancelled when the controller or item disappears.
@@ -162,9 +177,21 @@ extension NotchIslandController {
     }
 
     /// Waits for already-enqueued image pastes to publish their tiles and settle staged-file ownership.
-    func waitForPendingDropShelfImagePastes() async {
+    func waitForPendingDropShelfImagePastes(timeout: Duration = .seconds(1.5)) async {
         let tasks = DropShelfWorkRegistry.pendingImagePasteTasks(owner: ObjectIdentifier(self))
-        for task in tasks { await task.value }
+        guard !tasks.isEmpty else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void?, Never>) in
+            let gate = DropShelfTimeoutGate(continuation)
+            Task { @MainActor in
+                for task in tasks { await task.value }
+                await gate.resolve(())
+            }
+            Task {
+                try? await Task.sleep(for: timeout)
+                tasks.forEach { $0.cancel() }
+                await gate.resolve(nil)
+            }
+        }
     }
 
     private func enqueueDropShelfImage(kind: DropShelfWorkKind, prepare: @escaping @Sendable () -> PreparedClipboardImage?) {
@@ -256,8 +283,14 @@ extension NotchIslandController {
         guard result.addedCount > 0 || refreshExisting else { return false }
         model.dropShelfStatusMessage = nil
         if haptic { performDropShelfHaptic() }
-        if let thumbnail, let item = items.first { installDropShelfVisual(thumbnail, for: item.id, isThumbnail: true) }
-        syncDropShelfModel()
+        let protectedID: UUID?
+        if let thumbnail, let item = items.first {
+            installDropShelfVisual(thumbnail, for: item.id, isThumbnail: true)
+            protectedID = item.id
+        } else {
+            protectedID = nil
+        }
+        syncDropShelfModel(protecting: protectedID)
         if reveal {
             if model.phase == .dropShelf {
                 revealDropShelfAfterIngest()
@@ -361,17 +394,42 @@ extension NotchIslandController {
     }
 
     /// Safe to call repeatedly at startup or before termination. Pass zero to sweep unreferenced files of any age.
-    func pruneStaleClipboardStagingFiles(olderThan age: TimeInterval = 6 * 3600) async {
+    func pruneStaleClipboardStagingFiles(
+        olderThan age: TimeInterval = 6 * 3600, timeout: Duration = .seconds(1.5)
+    ) async {
         let directory = Self.clipboardStagingDirectory
         let cutoff = Date().addingTimeInterval(-age)
-        let files = await Task.detached(priority: .utility) {
-            DropShelfClipboardStaging.staleFiles(in: directory, before: cutoff)
-        }.value
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        let discoveryTimeout = ContinuousClock.now.duration(to: deadline)
+        let files = await withCheckedContinuation { (continuation: CheckedContinuation<[URL]?, Never>) in
+            let gate = DropShelfTimeoutGate(continuation)
+            Task.detached(priority: .utility) {
+                await gate.resolve(DropShelfClipboardStaging.staleFiles(in: directory, before: cutoff))
+            }
+            Task {
+                try? await Task.sleep(for: discoveryTimeout)
+                await gate.resolve(nil)
+            }
+        }
+        guard let files, ContinuousClock.now < deadline else { return }
         // Read queue, Undo and lease ownership after discovery. No actor suspension before the unlink checks.
         var activePaths = dropShelfProtectedPaths().union(DropShelfFileAccess.protectedPaths)
         if let settingsPreview { activePaths.formUnion(settingsPreview.dropShelfProtectedPaths()) }
-        for url in files where !activePaths.contains(url.standardizedFileURL.path) {
-            DropShelfClipboardStaging.removeIfStale(url, before: cutoff)
+        let deletionTimeout = ContinuousClock.now.duration(to: deadline)
+        let protectedPaths = activePaths
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void?, Never>) in
+            let gate = DropShelfTimeoutGate(continuation)
+            Task.detached(priority: .utility) {
+                for url in files where !protectedPaths.contains(url.standardizedFileURL.path) {
+                    guard !Task.isCancelled, ContinuousClock.now < deadline else { break }
+                    DropShelfClipboardStaging.removeIfStale(url, before: cutoff)
+                }
+                await gate.resolve(())
+            }
+            Task {
+                try? await Task.sleep(for: deletionTimeout)
+                await gate.resolve(nil)
+            }
         }
     }
 
@@ -386,15 +444,16 @@ extension NotchIslandController {
         if isThumbnail { model.dropShelfThumbnailIDs.insert(id) }
     }
 
-    private func enforceDropShelfVisualBudget() {
+    private func enforceDropShelfVisualBudget(protecting protectedID: UUID? = nil) {
         let undo = model.dropShelfClearUndo
         let items = dropShelfQueue.items
         let currentIDs = Set(items.map(\.id))
         let leasedPaths = DropShelfFileAccess.protectedPaths
         let keepsVisibleItems = NotchDropShelfOutgoingDragState.isDraggingOut || DropShelfTileActions.isPreviewing(in: panel)
-        let protectedIDs = Set((items + undo.items).compactMap { item in
+        var protectedIDs = Set((items + undo.items).compactMap { item in
             leasedPaths.contains(item.canonicalPath) || (keepsVisibleItems && currentIDs.contains(item.id)) ? item.id : nil
         })
+        if let protectedID { protectedIDs.insert(protectedID) }
         let undoOrder = undo.items.reversed().map(\.id)
         let queueOrder = items.reversed().map(\.id)
         func estimatedBytes(_ image: NSImage) -> Int {
@@ -420,12 +479,12 @@ extension NotchIslandController {
         }
     }
 
-    func syncDropShelfModel() {
+    func syncDropShelfModel(protecting protectedID: UUID? = nil) {
         let items = dropShelfQueue.items
         DropShelfFileAccess.keep(items.map(\.url))
         let urlsByID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0.url) })
         let owner = ObjectIdentifier(self)
-        for (id, task) in dropShelfThumbnailTasks {
+        for (id, task) in Array(dropShelfThumbnailTasks) {
             let request = DropShelfWorkRegistry.thumbnailRequest(for: id, owner: owner)
             if urlsByID[id] == nil || request?.url != urlsByID[id] {
                 task.cancel()
@@ -437,7 +496,7 @@ extension NotchIslandController {
             model.dropShelfItems = items
             model.dropShelfIcons = model.dropShelfIcons.filter { urlsByID[$0.key] != nil }
             model.dropShelfThumbnailIDs.formIntersection(urlsByID.keys)
-            enforceDropShelfVisualBudget()
+            enforceDropShelfVisualBudget(protecting: protectedID)
         }
         scheduleDropShelfVisuals()
     }
@@ -498,7 +557,7 @@ extension NotchIslandController {
         let animation = isThumbnail && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? SaumMotion.Notch.exit : nil
         withAnimation(animation) {
             installDropShelfVisual(bitmap, for: item.id, isThumbnail: isThumbnail)
-            enforceDropShelfVisualBudget()
+            enforceDropShelfVisualBudget(protecting: item.id)
         }
     }
 

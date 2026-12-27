@@ -52,6 +52,7 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
 
         var isAligningToFront = false
         var hasAlignedToFront = false
+        var alignmentToken = UUID()
         var turnComplete = false
         var poseComplete = false
         var isOpening = false
@@ -72,6 +73,34 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
             poseTimer = nil
             alignTimer?.invalidate()
             alignTimer = nil
+        }
+
+        func invalidateAlignment() {
+            alignmentToken = UUID()
+            isAligningToFront = false
+            alignTimer?.invalidate()
+            alignTimer = nil
+        }
+
+        func finishAlignment(token: UUID? = nil, generation: Int? = nil) {
+            guard (token == nil || token == alignmentToken),
+                  (generation == nil || generation == loadGeneration),
+                  latestAlignToFront,
+                  !hasAlignedToFront else { return }
+
+            stopTimers()
+            turnComplete = true
+            poseComplete = true
+            isAligningToFront = false
+            hasAlignedToFront = true
+            applyImmediatePose(
+                lidOpen: goalLidOpen, leftLift: goalLeftLift, rightLift: goalRightLift,
+                pivotAngles: SCNVector3Zero
+            )
+            progressStore?.frontProgress = 1.0
+            progressStore?.poseProgress = 1.0
+            sceneView?.isPlaying = false
+            onAlignedToFront?()
         }
 
         private func applyImmediatePose(
@@ -183,6 +212,9 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
             alignTimer = nil
 
             isAligningToFront = true
+            alignmentToken = UUID()
+            let token = alignmentToken
+            let alignmentGeneration = loadGeneration
             turnComplete = false
             poseComplete = false
             hasStartedLift = false
@@ -192,9 +224,7 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
             guard let pivot = rig?.pivotNode else {
                 progressStore?.frontProgress = 1.0
                 progressStore?.poseProgress = 1.0
-                isAligningToFront = false
-                hasAlignedToFront = true
-                onAlignedToFront?()
+                finishAlignment(token: token, generation: alignmentGeneration)
                 return
             }
 
@@ -231,10 +261,7 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
                 )
                 progressStore?.frontProgress = 1.0
                 progressStore?.poseProgress = 1.0
-                isAligningToFront = false
-                hasAlignedToFront = true
-                sceneView?.isPlaying = false
-                onAlignedToFront?()
+                finishAlignment(token: token, generation: alignmentGeneration)
                 return
             }
 
@@ -242,9 +269,14 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
             sceneView?.isPlaying = true
             let timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    guard let self, self.isAligningToFront, let rig = self.rig else {
-                        self?.alignTimer?.invalidate()
-                        self?.alignTimer = nil
+                    guard let self else { return }
+                    guard self.isAligningToFront, let rig = self.rig,
+                          self.alignmentToken == token,
+                          self.loadGeneration == alignmentGeneration else {
+                        if self.alignmentToken == token {
+                            self.alignTimer?.invalidate()
+                            self.alignTimer = nil
+                        }
                         return
                     }
                     let now = ContinuousClock.now
@@ -309,20 +341,7 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
 
                     let retargetDone = !self.hasMidFlightPoseRetarget || poseUnit >= 1.0
                     if seq.readyForWingShrink && seq.turnProgress >= 1.0 && seq.liftProgress >= 1.0 && retargetDone {
-                        self.alignTimer?.invalidate()
-                        self.alignTimer = nil
-                        self.turnComplete = true
-                        self.poseComplete = true
-                        self.isAligningToFront = false
-                        self.hasAlignedToFront = true
-                        self.applyImmediatePose(
-                            lidOpen: self.goalLidOpen, leftLift: self.goalLeftLift, rightLift: self.goalRightLift,
-                            pivotAngles: SCNVector3Zero
-                        )
-                        self.progressStore?.frontProgress = 1.0
-                        self.progressStore?.poseProgress = 1.0
-                        self.sceneView?.isPlaying = false
-                        self.onAlignedToFront?()
+                        self.finishAlignment(token: token, generation: alignmentGeneration)
                     }
                 }
             }
@@ -387,8 +406,7 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
 
         if reduceMotion {
             coord.stopTimers()
-            coord.isAligningToFront = false
-            coord.hasAlignedToFront = false
+            coord.invalidateAlignment()
             coord.rig?.pivotNode.removeAllActions()
             if let rig = coord.rig { rig.pivotNode.eulerAngles = alignToFront ? SCNVector3Zero : rig.showcaseAngles }
             coord.snapPose(
@@ -397,6 +415,11 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
                 rightLift: targetPose.rightLifted ? 1 : 0
             )
             nsView.isPlaying = false
+            if alignToFront {
+                coord.finishAlignment()
+            } else {
+                coord.hasAlignedToFront = false
+            }
             return
         }
 
@@ -411,7 +434,7 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
         } else {
             if coord.isAligningToFront || coord.hasAlignedToFront {
                 coord.stopTimers()
-                coord.isAligningToFront = false
+                coord.invalidateAlignment()
                 coord.hasAlignedToFront = false
                 if let rig = coord.rig { rig.pivotNode.eulerAngles = rig.showcaseAngles }
             }
@@ -434,6 +457,7 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
     static func dismantleNSView(_ nsView: SCNView, coordinator: Coordinator) {
         AirPodsSceneKitBuilder.unmountStage(nsView)
         coordinator.stopTimers()
+        coordinator.invalidateAlignment()
         coordinator.isAligningToFront = false
         coordinator.hasAlignedToFront = false
         coordinator.onAlignedToFront = nil
@@ -452,6 +476,7 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
 
     func installRig(into view: SCNView, coordinator: Coordinator) {
         coordinator.stopTimers()
+        coordinator.invalidateAlignment()
         coordinator.isAligningToFront = false
         coordinator.hasAlignedToFront = false
         coordinator.isOpening = false
@@ -492,11 +517,14 @@ struct AirPodsLive3DStageView: NSViewRepresentable {
         }
         if coordinator.latestAlignToFront && !coordinator.latestReduceMotion {
             coordinator.beginFrontAlignment(with: coordinator.latestTargetPose)
+        } else if coordinator.latestAlignToFront {
+            coordinator.finishAlignment()
         }
     }
 
     private func requestRigLoad(into view: SCNView, coordinator: Coordinator) {
         coordinator.loadGeneration &+= 1
+        coordinator.invalidateAlignment()
         let generation = coordinator.loadGeneration
         coordinator.loadTask?.cancel()
         coordinator.loadTask = nil

@@ -179,7 +179,8 @@ extension AppDelegate {
                     return
                 }
                 await self.screenshotCoordinator.cleanupRecordingForTermination()
-                await self.notchIslandController?.pruneStaleClipboardStagingFiles(olderThan: 0)
+                await self.notchIslandController?.waitForPendingDropShelfImagePastes()
+                await self.notchIslandController?.pruneStaleClipboardStagingFiles(olderThan: 0, timeout: .seconds(1.5))
                 sender.reply(toApplicationShouldTerminate: true)
             }
             return .terminateLater
@@ -198,7 +199,8 @@ extension AppDelegate {
                 return
             }
             await self.screenshotCoordinator.cleanupRecordingForTermination()
-            await self.notchIslandController?.pruneStaleClipboardStagingFiles(olderThan: 0)
+            await self.notchIslandController?.waitForPendingDropShelfImagePastes()
+            await self.notchIslandController?.pruneStaleClipboardStagingFiles(olderThan: 0, timeout: .seconds(1.5))
             Self.scheduleTerminationTimer(after: 0.01) { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self else { return }

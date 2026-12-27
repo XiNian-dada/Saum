@@ -165,7 +165,7 @@ struct NotchUSBConnectionCardView: View {
                 let captionFont = NotchType.appKitCaption(in: environment)
                 let maxCaptionWidth = badgeStrings.map { ($0 as NSString).size(withAttributes: [.font: captionFont]).width }.max() ?? 0
                 let showsWingCaption = device.kind != .ejected
-                    && usableWing >= (16 + 4.5 + maxCaptionWidth * 0.85 + 12)
+                    && usableWing >= (16 + 4.5 + maxCaptionWidth + 12)
                 let glyphScale = min(1, max(0.55, (usableWing - 10) / 42))
                 NotchWingLayout(wing: usableWing, cutout: model.notchWidth, height: model.notchHeight) {
                     glyph

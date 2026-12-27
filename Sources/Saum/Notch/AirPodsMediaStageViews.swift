@@ -293,13 +293,13 @@ struct AirPodsAlphaVideoView: NSViewRepresentable {
             }
         }
 
-        coordinator.durationTask = Task { @MainActor in
+        coordinator.durationTask = Task { @MainActor [weak coordinator] in
             let asset = AVURLAsset(url: targetURL)
             if let duration = try? await asset.load(.duration),
                !Task.isCancelled,
                duration.seconds.isFinite,
                duration.seconds > 0.2 {
-                coordinator.assetDuration = duration.seconds
+                coordinator?.assetDuration = duration.seconds
             }
         }
 
