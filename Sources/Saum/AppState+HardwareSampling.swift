@@ -209,8 +209,8 @@ extension AppState {
                                   pressure: sampled.memoryPressure,
                                   watts: plan.smcOptions.contains(.systemPower) || plan.smcOptions.contains(.batteryTempAndPower) ? sampled.systemPowerW : nil,
                                   temperature: plan.smcOptions.contains(.socTemp) ? sampled.socPeakTempC : nil,
-                                  diskReadBytesPerSec: closedLightweight ? nil : sampled.diskReadBytesPerSec,
-                                  diskWriteBytesPerSec: closedLightweight ? nil : sampled.diskWriteBytesPerSec,
+                                  diskReadBytesPerSec: sampled.diskReadBytesPerSec,
+                                  diskWriteBytesPerSec: sampled.diskWriteBytesPerSec,
                                   netRxBytesPerSec: networkSampled ? sampled.netRxBytesPerSec : nil,
                                   netTxBytesPerSec: networkSampled ? sampled.netTxBytesPerSec : nil)
             internalCPUHistory.append(TrendSample(timestamp: sampled.timestamp, value: sampled.cpuTotalPercent))

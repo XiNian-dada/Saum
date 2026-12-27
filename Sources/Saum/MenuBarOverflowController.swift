@@ -73,11 +73,19 @@ final class MenuBarOverflowController {
     var idleTask: Task<Void, Never>?
     var idleReclaimTask: Task<Void, Never>?
     var yieldVisibilityTask: Task<Void, Never>?
-    var nativeInterfaceCachedState: Bool?
+    private var nativeInterfaceState: Bool?
+    var nativeInterfaceCachedState: Bool? {
+        get {
+            guard let deadline = nativeInterfaceWatchDeadline, ContinuousClock.now < deadline else { return nil }
+            return nativeInterfaceState
+        }
+        set { nativeInterfaceState = newValue }
+    }
     var nativeInterfaceWatch: OverflowNativeWatch? {
         didSet { if oldValue != nil, nativeInterfaceWatch == nil { finishActivationIfIdle() } }
     }
     var nativeInterfaceWatchGeneration: UInt64 = 0
+    private var nativeInterfaceWatchDeadline: ContinuousClock.Instant?
     var activationGeneration: UInt64 = 0
     var isResolvingMenu = false
     var queuedMenuClick: (@MainActor () -> Void)?
@@ -303,13 +311,11 @@ final class MenuBarOverflowController {
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled, let self, let panel, self.panel === panel, self.isShown,
                   !panel.frame.contains(self.pointerLocation()), self.inlineMenu == nil, self.forwardingTask == nil else { return }
-            // A third-party menu tracks input in its owner's process. Look up just that
-            // interface once per grace period and restart the delay after it disappears.
+            // The native watch owns the grace period and its deadline.
             if self.nativeInterfaceCachedState == true {
                 self.resetIdleCountdown()
                 return
             }
-            self.nativeInterfaceCachedState = nil
             self.close()
         }
     }
@@ -317,20 +323,21 @@ final class MenuBarOverflowController {
     func rememberNativeWindow(_ id: CGWindowID, pid: pid_t) {
         if Self.normalAppWindowIDs(for: pid).contains(id) {
             cancelNativeInterfaceWatch()
-            nativeInterfaceCachedState = nil
             if !isSettingsPreview, forwardingReveal == nil {
                 close()
             }
             return
         }
-        nativeInterfaceCachedState = true
         startNativeInterfaceCompletionWatch(
             target: OverflowNativeTarget(ownerPIDs: [pid], interface: .window(id))
         )
     }
 
     func startNativeInterfaceCompletionWatch(target: OverflowNativeTarget) {
-        guard isShown && !isSettingsPreview else { return }
+        guard isShown && !isSettingsPreview else {
+            if nativeInterfaceWatch == nil { nativeInterfaceCachedState = nil }
+            return
+        }
         let initialMouseDownCount = CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown)
         let baselineNormalWindows = Set(target.ownerPIDs.flatMap { Self.normalAppWindowIDs(for: $0) })
         watchNativeInterface(
@@ -344,18 +351,16 @@ final class MenuBarOverflowController {
                     initialMouseDownCount: initialMouseDownCount
                 )
             },
-            didExpire: { [weak self] in
-                self?.nativeInterfaceCachedState = true
-                self?.resetIdleCountdown()
-            }
+            didExpire: { [weak self] in self?.resetIdleCountdown() }
         )
     }
 
     func cancelNativeInterfaceWatch() {
         nativeInterfaceWatchGeneration &+= 1
+        nativeInterfaceCachedState = nil
+        nativeInterfaceWatchDeadline = nil
         nativeInterfaceWatch?.stop()
         nativeInterfaceWatch = nil
-        nativeInterfaceCachedState = nil
     }
 
     func watchNativeInterface(
@@ -369,9 +374,10 @@ final class MenuBarOverflowController {
         let generation = nativeInterfaceWatchGeneration
         let watch = OverflowNativeWatch()
         nativeInterfaceWatch = watch
+        nativeInterfaceWatchDeadline = deadline
         nativeInterfaceCachedState = true
         watch.start(target: target, deadline: deadline, baselineNormalWindows: baselineNormalWindows) { [weak self] reason in
-            guard let self, self.finishNativeWatch(reason: reason, generation: generation) else { return }
+            guard let self, self.finishNativeWatch(generation: generation) else { return }
             switch reason {
             case .openedNormalWindow: didClose(true)
             case .closed, .terminated: didClose(false)
@@ -380,12 +386,9 @@ final class MenuBarOverflowController {
         }
     }
 
-    @discardableResult
-    func finishNativeWatch(reason: OverflowNativeWatch.Reason, generation: UInt64) -> Bool {
+    private func finishNativeWatch(generation: UInt64) -> Bool {
         guard nativeInterfaceWatchGeneration == generation else { return false }
-        if case .closed = reason { nativeInterfaceCachedState = false }
-        nativeInterfaceWatch?.stop()
-        nativeInterfaceWatch = nil
+        cancelNativeInterfaceWatch()
         return true
     }
 

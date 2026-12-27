@@ -116,6 +116,9 @@ public final class AppState {
                 commitGuard.noteDisplayInputChanged()
                 scheduleProcessDisplayDerivation(debounceMs: 0)
             }
+            if prefs.fanAutoCurveEnabled != oldValue.fanAutoCurveEnabled || prefs.chargeLimitEnabled != oldValue.chargeLimitEnabled {
+                reconcileTelemetryMode()
+            }
         }
     }
 

@@ -73,53 +73,37 @@ public enum MenuBarOverflowPlanner {
         barrierFrame.minY.isFinite && mainFrame.minY.isFinite && abs(barrierFrame.minY - mainFrame.minY) <= 8.0
     }
 
-    /// Classifies the barrier against the primary item without trusting `NSScreen` for an off-screen window.
-    /// Display IDs win when both are reliable. Geometry is used only when it can identify one unambiguous strip.
+    /// Resolves each item against current display geometry and validates any reported display ID.
+    /// The last confirmed display ID is retained as a caller argument for compatibility.
     public static func barrierPlacement(
         mainFrame: CGRect,
         barrierFrame: CGRect,
         mainDisplayID: CGDirectDisplayID?,
         barrierDisplayID: CGDirectDisplayID?,
         displayFrames: [CGDirectDisplayID: CGRect],
-        lastConfirmedDisplayID: CGDirectDisplayID?
+        lastConfirmedDisplayID _: CGDirectDisplayID? = nil
     ) -> BarrierPlacement {
-        guard finiteMenuBarFrame(mainFrame), finiteMenuBarFrame(barrierFrame) else { return .unresolved }
-        if let mainDisplayID, let barrierDisplayID, mainDisplayID != 0, barrierDisplayID != 0 {
-            return mainDisplayID == barrierDisplayID && areOnSameMenuBarStrip(
-                barrierFrame: barrierFrame, mainFrame: mainFrame
-            ) ? .sameStrip : .differentDisplay
+        guard mainFrame.width > 0, finiteMenuBarFrame(mainFrame), finiteMenuBarFrame(barrierFrame) else { return .unresolved }
+        func displayID(at point: CGPoint, reportedID: CGDirectDisplayID?) -> CGDirectDisplayID? {
+            let matches = displayFrames.filter { id, frame in
+                id != 0 && finiteMenuBarFrame(frame) && frame.contains(point)
+            }
+            guard matches.count == 1, let id = matches.first?.key else { return nil }
+            if let reportedID, reportedID != 0, reportedID != id { return nil }
+            return id
         }
 
-        let sameY = areOnSameMenuBarStrip(barrierFrame: barrierFrame, mainFrame: mainFrame)
-        guard sameY else { return .unresolved }
-        let mainCandidates = displayFrames.filter { _, frame in
-            finiteMenuBarFrame(frame) && frame.contains(CGPoint(x: mainFrame.midX, y: mainFrame.midY))
-        }.map(\.key)
-        if mainCandidates.count == 1 {
-            let mainID = mainCandidates[0]
-            if let barrierDisplayID, barrierDisplayID != 0 {
-                return barrierDisplayID == mainID ? .sameStrip : .differentDisplay
-            }
-            if let lastConfirmedDisplayID, lastConfirmedDisplayID != mainID {
-                return .differentDisplay
-            }
-            return .sameStrip
-        }
-        if let lastConfirmedDisplayID,
-           let mainFrameForLast = displayFrames[lastConfirmedDisplayID],
-           finiteMenuBarFrame(mainFrameForLast),
-           mainFrameForLast.contains(CGPoint(x: mainFrame.midX, y: mainFrame.midY)) {
-            let otherCandidates = displayFrames.filter { id, frame in
-                id != lastConfirmedDisplayID && finiteMenuBarFrame(frame)
-                    && frame.contains(CGPoint(x: barrierFrame.midX, y: barrierFrame.midY))
-            }
-            return otherCandidates.isEmpty ? .sameStrip : .differentDisplay
-        }
-        return .unresolved
+        let mainAnchor = CGPoint(x: mainFrame.midX, y: mainFrame.midY)
+        // A collapsed barrier extends left. Its trailing edge stays next to the other status items.
+        let barrierAnchor = CGPoint(x: barrierFrame.maxX - min(1, barrierFrame.width / 2), y: barrierFrame.midY)
+        guard let mainID = displayID(at: mainAnchor, reportedID: mainDisplayID),
+              let barrierID = displayID(at: barrierAnchor, reportedID: barrierDisplayID) else { return .unresolved }
+        guard mainID == barrierID else { return .differentDisplay }
+        return areOnSameMenuBarStrip(barrierFrame: barrierFrame, mainFrame: mainFrame) ? .sameStrip : .unresolved
     }
 
     private static func finiteMenuBarFrame(_ frame: CGRect) -> Bool {
-        !frame.isNull && !frame.isEmpty
+        !frame.isNull && frame.height > 0
             && [frame.minX, frame.minY, frame.maxX, frame.maxY].allSatisfy(\.isFinite)
     }
 

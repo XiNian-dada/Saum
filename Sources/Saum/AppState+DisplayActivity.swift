@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import Observation
 import SaumCore
 
 @MainActor
@@ -14,7 +15,9 @@ private final class DisplayActivityStorage {
     var telemetryRunMode: TelemetryRunMode = .suspended
     var telemetryGeneration: UInt64 = 0
     var observerGroups: [ObserverGroup] = []
+    var keepAwakeObservationID: UUID?
     var onTelemetryRunModeChanged: ((TelemetryRunMode, UInt64) -> Void)?
+    var telemetryRunModeObservers: [UUID: @MainActor (TelemetryRunMode, UInt64) -> Void] = [:]
 }
 
 @MainActor
@@ -45,18 +48,25 @@ extension AppState {
         set { displayActivityStorage.onTelemetryRunModeChanged = newValue }
     }
 
+    @discardableResult
+    public func addTelemetryRunModeObserver(_ observer: @escaping @MainActor (TelemetryRunMode, UInt64) -> Void) -> UUID {
+        let id = UUID()
+        displayActivityStorage.telemetryRunModeObservers[id] = observer
+        return id
+    }
+
+    public func removeTelemetryRunModeObserver(_ id: UUID) {
+        displayActivityStorage.telemetryRunModeObservers.removeValue(forKey: id)
+    }
+
     func startLoops() {
         registerDisplayActivityObservers()
-        refreshDisplayActivity(reason: "startup")
-        reconcileTelemetryMode()
+        refreshDisplayActivity()
     }
 
     func registerDisplayActivityObservers() {
         let storage = displayActivityStorage
-        if storage.observerGroups.isEmpty == false {
-            guard sleepWakeObservers.isEmpty else { return }
-            unregisterDisplayActivityObservers()
-        }
+        guard storage.observerGroups.isEmpty else { return }
 
         let workspace = NSWorkspace.shared.notificationCenter
         let workspaceNames: [Notification.Name] = [
@@ -88,7 +98,7 @@ extension AppState {
 
         let screenTokens = [NSApplication.didChangeScreenParametersNotification].map { name in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refreshDisplayActivity(reason: "screen-parameters") }
+                MainActor.assumeIsolated { self?.handleDisplayActivityNotification(name) }
             }
         }
         storage.observerGroups = [
@@ -97,6 +107,9 @@ extension AppState {
             .init(center: NotificationCenter.default, tokens: screenTokens)
         ]
         sleepWakeObservers = workspaceTokens
+        let observationID = UUID()
+        storage.keepAwakeObservationID = observationID
+        observeKeepAwakeForDisplayActivity(id: observationID)
     }
 
     func unregisterDisplayActivityObservers() {
@@ -106,20 +119,54 @@ extension AppState {
         }
         storage.observerGroups.removeAll(keepingCapacity: false)
         sleepWakeObservers.removeAll(keepingCapacity: false)
+        storage.keepAwakeObservationID = nil
+        reconcileTelemetryMode()
     }
 
-    func refreshDisplayActivity(reason: String) {
-        updateDisplayActivity(reason: reason) { _ in }
+    private func observeKeepAwakeForDisplayActivity(id: UUID) {
+        withObservationTracking {
+            _ = keepAwakeState
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, displayActivityStorage.keepAwakeObservationID == id else { return }
+                observeKeepAwakeForDisplayActivity(id: id)
+                reconcileTelemetryMode()
+            }
+        }
     }
 
-    private func updateDisplayActivity(
-        reason: String,
-        mutate: (inout DisplayActivityState) -> Void
-    ) {
+    private func refreshDisplayActivity(notification name: Notification.Name? = nil) {
         let storage = displayActivityStorage
         var next = storage.state
-        mutate(&next)
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        if let onConsole = Self.sessionFlag(session?[kCGSessionOnConsoleKey as String]) {
+            next.sessionActive = onConsole
+        } else if name == NSWorkspace.sessionDidBecomeActiveNotification {
+            next.sessionActive = true
+        } else if name == NSWorkspace.sessionDidResignActiveNotification {
+            next.sessionActive = false
+        }
+        if let locked = Self.sessionFlag(session?["CGSSessionScreenIsLocked"]) {
+            next.sessionLocked = locked
+        } else if name == Notification.Name("com.apple.screenIsLocked") {
+            next.sessionLocked = true
+        } else if name == Notification.Name("com.apple.screenIsUnlocked"), next.sessionActive {
+            next.sessionLocked = false
+        }
+        if name == Notification.Name("com.apple.screensaver.didstart") {
+            next.screenSaverActive = true
+        } else if name == Notification.Name("com.apple.screensaver.didstop") {
+            next.screenSaverActive = false
+        }
+
         let awakeDisplays = Self.awakeDisplayIDs()
+        let displayWoke = !awakeDisplays.isEmpty
+            && (name == NSWorkspace.screensDidWakeNotification || next.awakeDisplayIDs.isEmpty)
+        if name == NSWorkspace.willSleepNotification {
+            next.systemSleeping = true
+        } else if name == NSWorkspace.didWakeNotification || displayWoke {
+            next.systemSleeping = false
+        }
         let displaysChanged = awakeDisplays != next.awakeDisplayIDs
         next.awakeDisplayIDs = awakeDisplays
         if displaysChanged { next.displayEpoch &+= 1 }
@@ -138,7 +185,7 @@ extension AppState {
 
     func reconcileTelemetryMode() {
         let storage = displayActivityStorage
-        let next = DisplayActivityPolicy.resolveMode(
+        let next: TelemetryRunMode = storage.observerGroups.isEmpty ? .suspended : DisplayActivityPolicy.resolveMode(
             state: storage.state, hasHardwareSafetyConsumer: requiresSleepHardwareSafetyCheck
         )
         guard next != storage.telemetryRunMode else { return }
@@ -155,7 +202,13 @@ extension AppState {
             rescheduleProcessLoop()
             rescheduleAuditLoop()
         }
-        storage.onTelemetryRunModeChanged?(next, storage.telemetryGeneration)
+        let generation = storage.telemetryGeneration
+        let observerIDs = Array(storage.telemetryRunModeObservers.keys)
+        storage.onTelemetryRunModeChanged?(next, generation)
+        for id in observerIDs {
+            guard storage.telemetryGeneration == generation else { return }
+            storage.telemetryRunModeObservers[id]?(next, generation)
+        }
     }
 
     private func cancelProcessAndAuditLoops() {
@@ -179,27 +232,15 @@ extension AppState {
     }
 
     private func handleDisplayActivityNotification(_ name: Notification.Name) {
-        updateDisplayActivity(reason: name.rawValue) { state in
-            switch name {
-            case NSWorkspace.willSleepNotification:
-                state.systemSleeping = true
-            case NSWorkspace.didWakeNotification:
-                state.systemSleeping = false
-            case NSWorkspace.sessionDidBecomeActiveNotification:
-                state.sessionActive = true
-            case NSWorkspace.sessionDidResignActiveNotification:
-                state.sessionActive = false
-            case Notification.Name("com.apple.screenIsLocked"):
-                state.sessionLocked = true
-            case Notification.Name("com.apple.screenIsUnlocked"):
-                state.sessionLocked = false
-            case Notification.Name("com.apple.screensaver.didstart"):
-                state.screenSaverActive = true
-            case Notification.Name("com.apple.screensaver.didstop"):
-                state.screenSaverActive = false
-            default:
-                break
-            }
+        guard !displayActivityStorage.observerGroups.isEmpty else { return }
+        refreshDisplayActivity(notification: name)
+    }
+
+    private static func sessionFlag(_ value: Any?) -> Bool? {
+        switch (value as? NSNumber)?.doubleValue {
+        case 0: return false
+        case 1: return true
+        default: return nil
         }
     }
 

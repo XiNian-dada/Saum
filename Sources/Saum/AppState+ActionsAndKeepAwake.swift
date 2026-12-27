@@ -280,13 +280,6 @@ extension AppState {
         }
     }
 
-    func unregisterSleepWakeObservers() {
-        guard !sleepWakeObservers.isEmpty else { return }
-        let center = NSWorkspace.shared.notificationCenter
-        for observer in sleepWakeObservers { center.removeObserver(observer) }
-        sleepWakeObservers.removeAll()
-    }
-
     public func shutdownBackgroundResources() {
         updateCheckTask?.cancel()
         updateCheckTask = nil
@@ -300,7 +293,7 @@ extension AppState {
         fanRefreshTask?.cancel()
         fanRefreshTask = nil
         invalidateHardwareSampleGeneration()
-        unregisterSleepWakeObservers()
+        unregisterDisplayActivityObservers()
         watchedExitProcessesByPID.removeAll(keepingCapacity: false)
         stopKeepAwake(reason: .manual, silent: true)
         processExitWatcher.cancelAll()

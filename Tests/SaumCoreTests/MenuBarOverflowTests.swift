@@ -23,6 +23,53 @@ final class MenuBarOverflowTests: XCTestCase {
         ))
     }
 
+    func testBarrierPlacementSeparatesSideBySideDisplaysAtTheSameHeight() {
+        let displays: [CGDirectDisplayID: CGRect] = [
+            1: CGRect(x: 0, y: 0, width: 1000, height: 800),
+            2: CGRect(x: 1000, y: 0, width: 1000, height: 800)
+        ]
+        let main = CGRect(x: 1800, y: 775, width: 50, height: 25)
+        let barrier = CGRect(x: 900, y: 775, width: 22, height: 25)
+        XCTAssertEqual(MenuBarOverflowPlanner.barrierPlacement(
+            mainFrame: main, barrierFrame: barrier, mainDisplayID: 2, barrierDisplayID: nil,
+            displayFrames: displays, lastConfirmedDisplayID: 2
+        ), .differentDisplay)
+    }
+
+    func testBarrierPlacementUsesCurrentGeometryAfterMainDisplaySwitch() {
+        let displays: [CGDirectDisplayID: CGRect] = [
+            1: CGRect(x: -1000, y: 0, width: 1000, height: 800),
+            2: CGRect(x: 0, y: 0, width: 1000, height: 800)
+        ]
+        let main = CGRect(x: 800, y: 775, width: 50, height: 25)
+        let oldBarrier = CGRect(x: -100, y: 775, width: 22, height: 25)
+        XCTAssertEqual(MenuBarOverflowPlanner.barrierPlacement(
+            mainFrame: main, barrierFrame: oldBarrier, mainDisplayID: 1, barrierDisplayID: 1,
+            displayFrames: displays, lastConfirmedDisplayID: 1
+        ), .unresolved)
+        XCTAssertEqual(MenuBarOverflowPlanner.barrierPlacement(
+            mainFrame: main, barrierFrame: oldBarrier.offsetBy(dx: 800, dy: 0), mainDisplayID: 2, barrierDisplayID: nil,
+            displayFrames: displays, lastConfirmedDisplayID: 1
+        ), .sameStrip)
+    }
+
+    func testBarrierPlacementWithNoScreenRequiresOneGeometryMatchPerItem() {
+        let screen = CGRect(x: 0, y: 0, width: 1000, height: 800)
+        let main = CGRect(x: 800, y: 775, width: 50, height: 25)
+        let barrier = CGRect(x: -1400, y: 775, width: 2100, height: 25)
+        XCTAssertEqual(MenuBarOverflowPlanner.barrierPlacement(
+            mainFrame: main, barrierFrame: barrier, mainDisplayID: nil, barrierDisplayID: nil, displayFrames: [1: screen]
+        ), .sameStrip)
+        XCTAssertEqual(MenuBarOverflowPlanner.barrierPlacement(
+            mainFrame: main, barrierFrame: barrier.offsetBy(dx: -800, dy: 0), mainDisplayID: 1, barrierDisplayID: nil,
+            displayFrames: [1: screen], lastConfirmedDisplayID: 1
+        ), .unresolved)
+        XCTAssertEqual(MenuBarOverflowPlanner.barrierPlacement(
+            mainFrame: main, barrierFrame: barrier, mainDisplayID: 1, barrierDisplayID: nil,
+            displayFrames: [1: screen, 2: screen], lastConfirmedDisplayID: 1
+        ), .unresolved)
+    }
+
     func testYieldVisibilityTracksOnlyOffscreenOverflowItems() {
         let visible = StatusBarWindowSnapshot(
             windowID: 1, ownerPID: 10, ownerName: "Visible",

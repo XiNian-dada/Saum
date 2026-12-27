@@ -441,27 +441,37 @@ extension AppDelegate {
             return
         }
 
-        // Note: Do NOT compare `barrierWin.screen != mainWin.screen` — an offscreen barrier window
-        // (pushed past x < 0 when expanded or displaced) reports `screen == nil` in AppKit while
-        // still sharing the exact same `minY` menu bar strip as `mainWin`.
-        if !MenuBarOverflowPlanner.areOnSameMenuBarStrip(barrierFrame: barrierWin.frame, mainFrame: mainWin.frame) {
-            if state.hideBarrierPlacedSafely { state.hideBarrierPlacedSafely = false }
-            barrierLayoutSettleTask?.cancel()
-            barrierLayoutSettleTask = nil
-            if allowSettleRetry {
-                barrierLayoutSettleTask = Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .milliseconds(100))
-                    guard !Task.isCancelled else { return }
-                    self?.barrierLayoutSettleTask = nil
-                    self?.updateHideBarrierLayout(allowSettleRetry: false)
-                }
+        func displayID(for screen: NSScreen?) -> CGDirectDisplayID? {
+            (screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+        }
+        var displayFrames: [CGDirectDisplayID: CGRect] = [:]
+        for screen in NSScreen.screens {
+            if let id = displayID(for: screen) { displayFrames[id] = screen.frame }
+        }
+        let placement = MenuBarOverflowPlanner.barrierPlacement(
+            mainFrame: mainWin.frame, barrierFrame: barrierWin.frame,
+            mainDisplayID: displayID(for: mainWin.screen), barrierDisplayID: displayID(for: barrierWin.screen),
+            displayFrames: displayFrames
+        )
+        barrierLayoutSettleTask?.cancel()
+        barrierLayoutSettleTask = nil
+        if placement != .sameStrip, state.hideBarrierPlacedSafely {
+            state.hideBarrierPlacedSafely = false
+        }
+        if placement != .sameStrip, allowSettleRetry {
+            barrierLayoutSettleTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled else { return }
+                self?.barrierLayoutSettleTask = nil
+                self?.updateHideBarrierLayout(allowSettleRetry: false)
             }
             return
         }
-        barrierLayoutSettleTask?.cancel()
-        barrierLayoutSettleTask = nil
+        guard placement != .unresolved else { return }
 
-        let safeLeft = MenuBarOverflowPlanner.canSafelyCollapseBarrier(barrierMinX: barrierWin.frame.minX, mainItemMinX: mainWin.frame.minX)
+        let safeLeft = placement == .sameStrip && MenuBarOverflowPlanner.canSafelyCollapseBarrier(
+            barrierMinX: barrierWin.frame.minX, mainItemMinX: mainWin.frame.minX
+        )
         if state.hideBarrierPlacedSafely != safeLeft {
             state.hideBarrierPlacedSafely = safeLeft
         }

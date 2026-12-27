@@ -49,16 +49,6 @@ extension AppState {
         lastFanTargetsSampleAt = now
 
         let batteryFreshlySampled = applySampledBattery(read.battery, forcePublish: false)
-        if case .transientError = read.battery {
-            await stopForcedDischargeForInvalidTelemetryIfNeeded()
-            guard !Task.isCancelled,
-                  telemetryGeneration == generation,
-                  batterySampling.generation == batteryGeneration,
-                  fanRefreshGeneration == fanGeneration else { return }
-        } else {
-            lastSmartBatterySampleAt = now
-        }
-
         if let fans = read.selective.fans {
             applySampledFans(fans, forcePublish: false)
         }
@@ -67,13 +57,17 @@ extension AppState {
               batterySampling.generation == batteryGeneration,
               fanRefreshGeneration == fanGeneration else { return }
 
-        if batteryFreshlySampled {
-            await enforceBatteryPolicyIfNeeded(telemetry: latestSampledBattery)
+        switch read.battery {
+        case .transientError:
+            await stopForcedDischargeForInvalidTelemetryIfNeeded()
+        default:
+            lastSmartBatterySampleAt = now
+            if batteryFreshlySampled {
+                await enforceBatteryPolicyIfNeeded(telemetry: latestSampledBattery)
+            }
         }
-        guard !Task.isCancelled,
-              telemetryGeneration == generation,
-              batterySampling.generation == batteryGeneration,
-              fanRefreshGeneration == fanGeneration else { return }
+        // Battery commands invalidate sampling generations, even when fan control is still needed.
+        guard !Task.isCancelled, telemetryGeneration == generation else { return }
         await enforceFanCurveIfNeeded(
             sampledTempC: read.selective.thermalPower.socPeakTempC,
             currentFans: latestSampledFans,
