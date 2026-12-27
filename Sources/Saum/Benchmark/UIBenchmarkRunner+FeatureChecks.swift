@@ -162,23 +162,17 @@ extension UIBenchmarkRunner {
         try? await Task.sleep(for: .milliseconds(500))
         guard await waitForShelfScan(hooks), let view = hooks.overflowPanelViewProvider(), let window = view.window else { return (false, "missing shelf or unfinished scan") }
 
-        var filter: SCContentFilter?
-        if captureDirectory != nil, CGPreflightScreenCaptureAccess(),
-           let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true),
-           let target = content.windows.first(where: { $0.windowID == UInt32(window.windowNumber) }) {
-            filter = SCContentFilter(desktopIndependentWindow: target)
-        }
+        let capture = captureDirectory == nil ? nil : await windowCapture(for: window)
         func captureFrame(_ name: String) async {
-            guard let filter, let dir = captureDirectory else { return }
-            let config = SCStreamConfiguration()
-            config.width = Int((window.frame.width * window.backingScaleFactor).rounded())
-            config.height = Int((window.frame.height * window.backingScaleFactor).rounded())
-            config.ignoreShadowsSingleWindow = true
-            config.showsCursor = false
-            guard let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config),
+            guard let capture, let dir = captureDirectory else { return }
+            guard let image = try? await SCScreenshotManager.captureImage(
+                contentFilter: capture.filter,
+                configuration: capture.configuration
+            ),
                   let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             try? png.write(to: dir.appendingPathComponent(name + ".png"))
+            log("CAPTURE_SAVED_WINDOW_SERVER \(name).png source=\(BenchWindowHost.CaptureSource.windowServer.rawValue)")
         }
         hooks.toggleOverflowBar()
         guard let (alpha, scale) = await sampleShelfDismissal(view) else { return (false, "toggle skipped visible exit") }

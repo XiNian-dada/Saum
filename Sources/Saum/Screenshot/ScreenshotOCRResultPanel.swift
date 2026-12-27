@@ -16,8 +16,15 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
     private var language: AppLanguage = .system
 
     @discardableResult
-    func present(result: ScreenshotRecognitionResult, near anchor: NSRect, language: AppLanguage, forBenchmark: Bool = false) -> NSTextView {
+    func present(
+        result: ScreenshotRecognitionResult,
+        near anchor: NSRect,
+        language: AppLanguage,
+        forBenchmark: Bool = false,
+        benchmarkWindowHost: BenchWindowHost? = nil
+    ) -> NSTextView {
         self.language = language
+        let effectiveBenchmarkHost = benchmarkWindowHost ?? backgroundBenchmarkHostIfNeeded(forBenchmark: forBenchmark)
         let screen = NSScreen.screens.first { $0.frame.intersects(anchor) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? anchor.insetBy(dx: -200, dy: -200)
         let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
@@ -37,8 +44,14 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
             y: min(max(visible.minY + 12, anchor.minY - size.height - 12), visible.maxY - size.height - 12)
         )
         let panel = ScreenshotOCRPanel(contentRect: NSRect(origin: origin, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        if effectiveBenchmarkHost?.mode == .background {
+            panel.styleMask = [.borderless, .nonactivatingPanel]
+            panel.level = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue - 1)
+            panel.collectionBehavior = [.stationary, .ignoresCycle]
+        } else {
+            panel.level = .floating
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        }
         panel.isReleasedWhenClosed = false
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -193,8 +206,14 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         updateOpenButton(for: result.firstURL)
         if forBenchmark {
             panel.ignoresMouseEvents = true
-            panel.orderFrontRegardless()
-            panel.makeFirstResponder(text)
+            if let effectiveBenchmarkHost {
+                let placement: BenchWindowHost.Placement = effectiveBenchmarkHost.mode == .background
+                    ? .background(anchorWindowNumber: nil) : .interactive
+                effectiveBenchmarkHost.present(panel, placement: placement)
+            } else {
+                panel.orderFrontRegardless()
+                panel.makeFirstResponder(text)
+            }
             return text
         }
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
@@ -209,6 +228,14 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(text)
         return text
+    }
+
+    private func backgroundBenchmarkHostIfNeeded(forBenchmark: Bool) -> BenchWindowHost? {
+        guard forBenchmark, AppDelegate.benchArgument != nil,
+              (try? UIBenchMode.parse(arguments: CommandLine.arguments)) == .background else {
+            return nil
+        }
+        return BenchWindowHost(mode: .background)
     }
 
     func textDidChange(_ notification: Notification) {

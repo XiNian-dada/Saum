@@ -68,12 +68,15 @@ extension UIBenchmarkRunner {
         let language = appState.language
         let appearance = NSApp.appearance
         var displayAssertion: IOPMAssertionID = 0
-        let displayAcquired = IOPMAssertionCreateWithName(
-            kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
-            IOPMAssertionLevel(kIOPMAssertionLevelOn),
-            "Saum motion_audit screen capture" as CFString,
-            &displayAssertion
-        )
+        var displayAcquired: IOReturn = kIOReturnNotFound
+        if uiBenchMode == .interactive {
+            displayAcquired = IOPMAssertionCreateWithName(
+                kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+                IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                "Saum motion_audit screen capture" as CFString,
+                &displayAssertion
+            )
+        }
         defer {
             if displayAcquired == kIOReturnSuccess { IOPMAssertionRelease(displayAssertion) }
             appState.prefs = prefs
@@ -123,6 +126,7 @@ extension UIBenchmarkRunner {
         await motionMobile()
         await motionAccessibility()
         await motionPreviews()
+        writeMotionMetrics()
         log("MOTION_END failures=\(assertionFailureCount)")
     }
 
@@ -144,7 +148,9 @@ extension UIBenchmarkRunner {
         config.minimumFrameInterval = CMTime(value: 1, timescale: 60)
         config.queueDepth = 5
         config.backgroundColor = motionCaptureMatteColor
-        let stream = SCStream(filter: capture.filter, configuration: config, delegate: nil)
+        let sampler = BenchFrameSampler(mode: uiBenchMode, source: .windowServer, targetFPS: 60)
+        let stream = SCStream(filter: capture.filter, configuration: config, delegate: sampler)
+        let samplerQueue = DispatchQueue(label: "SaumBench.FrameSampler.\(name)")
         let output = SCRecordingOutputConfiguration()
         output.outputURL = captureDirectory.appendingPathComponent(name + ".mp4")
         output.outputFileType = .mp4
@@ -177,6 +183,7 @@ extension UIBenchmarkRunner {
                 try? stream.removeRecordingOutput(recording)
             }
         }
+        try? stream.addStreamOutput(sampler, type: .screen, sampleHandlerQueue: samplerQueue)
         let failuresBeforeRecording = assertionFailureCount
         // Each preview group ends at the disabled notch and can be played again from that state.
         // Interactive recordings have side effects, so a failed capture there stays a failure.
@@ -207,6 +214,7 @@ extension UIBenchmarkRunner {
                 await motionPause(step.delay)
                 let start = CACurrentMediaTime()
                 step.perform()
+                sampler.recordEvent(step.label, at: (start - origin) * 1000)
                 let event = "MOTION_EVENT \(name) \(step.label) t=\(start - origin) cost=\(CACurrentMediaTime() - start)"
                 if name.hasPrefix("preview-") { previewEvents.append(event) } else { log(event) }
             }
@@ -219,6 +227,9 @@ extension UIBenchmarkRunner {
                 return
             }
             for event in previewEvents { log(event) }
+            let summary = sampler.makeSummary()
+            motionMetricSummaries[name] = summary
+            _ = try? sampler.writeMetrics(summary: summary, to: captureDirectory)
             log("MOTION_SAVED \(name) duration=\(recording.recordedDuration.seconds)")
         } catch {
             if recordingOutputAdded {
@@ -230,6 +241,16 @@ extension UIBenchmarkRunner {
 
     // SCRecordingOutput can fail to start on windows that redraw only a handful of times.
     private func recordSparseWindow(_ name: String, _ filter: SCContentFilter, _ config: SCStreamConfiguration, _ steps: [MotionStep], folder: URL) async {
+        let sampler = BenchFrameSampler(mode: uiBenchMode, source: .windowServer, targetFPS: 60)
+        var attempts = 0
+        var successes = 0
+        defer {
+            let rate = Double(successes) / Double(max(1, attempts))
+            log(String(format: "MOTION_SAMPLE_RATE %@ success=%d attempts=%d rate=%.3f", name, successes, attempts, rate))
+            let summary = sampler.makeSummary()
+            motionMetricSummaries[name] = summary
+            _ = try? sampler.writeMetrics(summary: summary, to: folder)
+        }
         do {
             let writer = try AVAssetWriter(outputURL: folder.appendingPathComponent(name + ".mp4"), fileType: .mp4)
             let width = config.width
@@ -251,8 +272,11 @@ extension UIBenchmarkRunner {
             var hasFirstFrame = false
             func sample(until end: Double) async throws {
                 while CACurrentMediaTime() < end {
+                    attempts += 1
                     let frame = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+                    successes += 1
                     let timestamp = hasFirstFrame ? CMTime(seconds: CACurrentMediaTime() - start, preferredTimescale: 600) : .zero
+                    sampler.recordSyntheticFrame(at: timestamp, nonBlank: frame.width > 1 && frame.height > 1)
                     var pixel: CVPixelBuffer?
                     guard let pool = adapter.pixelBufferPool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pixel) == kCVReturnSuccess,
                           let pixel else { throw CocoaError(.fileWriteUnknown) }
@@ -278,6 +302,7 @@ extension UIBenchmarkRunner {
             }
             for step in steps {
                 try await sample(until: CACurrentMediaTime() + Double(step.delay) / 1000)
+                sampler.recordEvent(step.label, at: (CACurrentMediaTime() - start) * 1000)
                 log("MOTION_EVENT \(name) \(step.label) t=\(CACurrentMediaTime() - start)")
                 step.perform()
             }
@@ -292,18 +317,12 @@ extension UIBenchmarkRunner {
     }
 
     func motionPanel<V: View>(_ view: V, width: CGFloat, height: CGFloat) -> NSPanel {
-        let panel = NSPanel(contentRect: NSRect(x: 240, y: 240, width: width, height: height),
-                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.isReleasedWhenClosed = false
-        panel.hidesOnDeactivate = false
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.ignoresMouseEvents = true
-        panel.level = .floating
-        // A desktop transition can move a floating panel out of its recording.
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        let panel = benchmarkWindowHost.makePanel(
+            contentRect: NSRect(x: 240, y: 240, width: width, height: height),
+            backgroundColor: .clear
+        )
         panel.contentView = makeAuditHostingView(view, size: NSSize(width: width, height: height), appearance: nil)
-        panel.orderFrontRegardless()
+        benchmarkWindowHost.present(panel)
         return panel
     }
 
@@ -404,24 +423,39 @@ extension UIBenchmarkRunner {
 
 extension UIBenchmarkRunner {
     func windowCapture(for window: NSWindow?) async -> (filter: SCContentFilter, configuration: SCStreamConfiguration)? {
-        guard let window, window.isVisible,
-              let windowID = CGWindowID(exactly: window.windowNumber), windowID != kCGNullWindowID else { return nil }
-        let content: SCShareableContent?
-        if #available(macOS 14.4, *) {
-            content = try? await SCShareableContent.currentProcess
-        } else {
-            guard CGPreflightScreenCaptureAccess() else { return nil }
-            content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        guard let window else { return nil }
+        do {
+            let target = try await benchmarkWindowHost.captureTarget(for: window)
+            return (target.filter, target.configuration)
+        } catch {
+            log("MOTION_CAPTURE_UNAVAILABLE window=\(window.windowNumber) reason=\(error.localizedDescription)")
+            return nil
         }
-        // Countdown and HUD panels can be closed or replaced during enumeration.
-        guard window.isVisible, window.windowNumber == Int(windowID),
-              let target = content?.windows.first(where: { $0.windowID == windowID }) else { return nil }
-        let configuration = SCStreamConfiguration()
-        configuration.width = max(1, Int((target.frame.width * window.backingScaleFactor).rounded()))
-        configuration.height = max(1, Int((target.frame.height * window.backingScaleFactor).rounded()))
-        configuration.scalesToFit = true
-        configuration.showsCursor = false
-        configuration.ignoreShadowsSingleWindow = true
-        return (SCContentFilter(desktopIndependentWindow: target), configuration)
     }
+
+    private func writeMotionMetrics() {
+        guard let captureDirectory else { return }
+        let report = MotionMetricsReport(
+            schemaVersion: 1,
+            mode: uiBenchMode,
+            source: .windowServer,
+            targetFPS: 60,
+            intervals: motionMetricSummaries.values.flatMap(\.intervals),
+            clips: motionMetricSummaries
+        )
+        guard let data = try? JSONEncoder.prettySorted.encode(report) else { return }
+        let path = captureDirectory.appendingPathComponent("motion-metrics.json")
+        try? FileManager.default.createDirectory(at: captureDirectory, withIntermediateDirectories: true)
+        try? data.write(to: path, options: .atomic)
+        log("MOTION_METRICS_SAVED \(path.path)")
+    }
+}
+
+private struct MotionMetricsReport: Codable {
+    let schemaVersion: Int
+    let mode: UIBenchMode
+    let source: BenchWindowHost.CaptureSource
+    let targetFPS: Double
+    let intervals: [Double]
+    let clips: [String: BenchFrameSampler.Summary]
 }

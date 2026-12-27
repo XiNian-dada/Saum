@@ -93,10 +93,13 @@ final class UIBenchmarkRunner {
 
     let appState: AppState
     let popoverProvider: () -> NSPopover?
+    let uiBenchMode: UIBenchMode
+    let benchmarkWindowHost: BenchWindowHost
 
     var currentPopoverRootView: NSView? { popoverProvider()?.contentViewController?.view }
     var currentPopoverWindow: NSWindow? { currentPopoverRootView?.window }
     let openAction: () -> Void
+    let prepareBackgroundAction: () -> Void
     let closeAction: () -> Void
     let reclaimAction: () async -> Void
     let beforeExit: () async -> Void
@@ -104,6 +107,7 @@ final class UIBenchmarkRunner {
     let captureDirectory: URL?
     var recordedMetrics: [PhaseMetric] = []
     var scenarioResults: [BenchmarkGate.ScenarioResult] = []
+    var motionMetricSummaries: [String: BenchFrameSampler.Summary] = [:]
 
     var exitStatus: Int32 = 0
     private(set) var assertionFailureCount: Int = 0
@@ -118,15 +122,21 @@ final class UIBenchmarkRunner {
         appState: AppState,
         popoverProvider: @escaping () -> NSPopover?,
         openAction: @escaping () -> Void,
+        prepareBackgroundAction: @escaping () -> Void = {},
         closeAction: @escaping () -> Void,
         reclaimAction: @escaping () async -> Void,
         beforeExit: @escaping () async -> Void = {},
         featureHooks: FeatureHooks? = nil,
-        captureDirectory: URL? = nil
+        captureDirectory: URL? = nil,
+        uiBenchMode: UIBenchMode = .background,
+        benchmarkWindowHost: BenchWindowHost? = nil
     ) {
         self.appState = appState
         self.popoverProvider = popoverProvider
+        self.uiBenchMode = uiBenchMode
+        self.benchmarkWindowHost = benchmarkWindowHost ?? BenchWindowHost(mode: uiBenchMode)
         self.openAction = openAction
+        self.prepareBackgroundAction = prepareBackgroundAction
         self.closeAction = closeAction
         self.reclaimAction = reclaimAction
         self.beforeExit = beforeExit
@@ -139,6 +149,14 @@ final class UIBenchmarkRunner {
         return filter == name
     }
 
+    func openBenchmarkSurface() {
+        if uiBenchMode == .background {
+            prepareBackgroundAction()
+        } else {
+            openAction()
+        }
+    }
+
     func run(filter: String?) async {
         let pid = getpid()
         exitStatus = 0
@@ -146,12 +164,15 @@ final class UIBenchmarkRunner {
             log("UI_BENCH_ERROR code=unknown_filter filter=\(filter ?? "<nil>") allowed=\(BenchmarkGate.knownFilters.sorted().joined(separator: ","))")
             exit(2)
         }
-        log("UI_BENCH_START pid=\(pid) filter=\(filter ?? "all")")
+        log("UI_BENCH_START pid=\(pid) filter=\(filter ?? "all") mode=\(uiBenchMode.rawValue)")
         if filter == "motion_audit" || filter == "full_surface_audit" { appState.motionBindings = MotionBindings() }
 
         // Open popover and let live async AppState samplers populate the host's actual process snapshot.
         try? await Task.sleep(for: .milliseconds(200))
-        openAction()
+        openBenchmarkSurface()
+        if uiBenchMode == .background, let window = currentPopoverWindow {
+            checkBenchmark(benchmarkWindowHost.assertBackgroundInvariants(window), "background popover violated window invariants")
+        }
         let dataReady = await waitUntilDataReady(timeout: 5.0)
         try? await Task.sleep(for: .milliseconds(400))
         checkBenchmark(!appState.hardwareControlEnabled && appState.lastHelperCheckAt == nil,

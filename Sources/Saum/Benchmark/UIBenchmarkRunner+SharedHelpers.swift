@@ -108,15 +108,13 @@ extension UIBenchmarkRunner {
     }
 
     func motionFixturePanel(_ contentView: NSView, size: NSSize, background: NSColor) -> NSPanel {
-        let panel = NSPanel(contentRect: NSRect(origin: NSPoint(x: 240, y: 240), size: size),
-                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.isReleasedWhenClosed = false
-        panel.isOpaque = true
-        panel.backgroundColor = background
+        let panel = benchmarkWindowHost.makePanel(
+            contentRect: NSRect(origin: NSPoint(x: 240, y: 240), size: size),
+            backgroundColor: background
+        )
         panel.hasShadow = false
-        panel.ignoresMouseEvents = true
-        panel.level = .floating
         panel.contentView = contentView
+        benchmarkWindowHost.present(panel)
         return panel
     }
 

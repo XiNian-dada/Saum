@@ -6,6 +6,11 @@ import ScreenCaptureKit
 import SwiftUI
 import SaumCore
 
+struct BenchBitmap {
+    let bitmap: NSBitmapImageRep
+    let source: BenchWindowHost.CaptureSource
+}
+
 /// Captures deterministic benchmark surfaces. Diagnose missing frames through
 /// `CAPTURE_*` logs and confirm Screen Capture access before changing fallbacks.
 extension UIBenchmarkRunner {
@@ -48,12 +53,21 @@ extension UIBenchmarkRunner {
 
     func capturePanelSnapshot(_ view: NSView?, filename: String, grayscaleFilename: String? = nil) {
         guard let view else { return }
-        captureCompositedSnapshot(view, filename: filename, background: nil, grayscaleFilename: grayscaleFilename)
+        captureCompositedSnapshot(
+            view,
+            filename: filename,
+            background: nil,
+            grayscaleFilename: grayscaleFilename,
+            source: .appKitFallback
+        )
     }
 
     func captureWindowBitmap(
-        _ window: NSWindow, fallbackView: NSView, filter: SCContentFilter?
-    ) async -> (bitmap: NSBitmapImageRep, windowServer: Bool)? {
+        _ window: NSWindow,
+        fallbackView: NSView,
+        filter: SCContentFilter?,
+        requireWindowServer: Bool = false
+    ) async -> BenchBitmap? {
         if let filter {
             let configuration = SCStreamConfiguration()
             configuration.width = Int((window.frame.width * window.backingScaleFactor).rounded())
@@ -63,13 +77,17 @@ extension UIBenchmarkRunner {
             if let image = try? await SCScreenshotManager.captureImage(
                 contentFilter: filter, configuration: configuration
             ) {
-                return (NSBitmapImageRep(cgImage: image), true)
+                return BenchBitmap(bitmap: NSBitmapImageRep(cgImage: image), source: .windowServer)
             }
+        }
+        if requireWindowServer {
+            log("CAPTURE_WINDOW_SERVER_REQUIRED window=\(window.windowNumber)")
+            return nil
         }
         fallbackView.layoutSubtreeIfNeeded()
         guard let bitmap = fallbackView.bitmapImageRepForCachingDisplay(in: fallbackView.bounds) else { return nil }
         fallbackView.cacheDisplay(in: fallbackView.bounds, to: bitmap)
-        return (bitmap, false)
+        return BenchBitmap(bitmap: bitmap, source: .appKitFallback)
     }
 
     func captureAuditPopoverSnapshot(
@@ -125,33 +143,50 @@ extension UIBenchmarkRunner {
     }
 
     func captureWindowSnapshot(
-        _ window: NSWindow, filename: String, fallbackBackground: NSColor? = nil, grayscaleFilename: String? = nil
+        _ window: NSWindow,
+        filename: String,
+        fallbackBackground: NSColor? = nil,
+        grayscaleFilename: String? = nil,
+        requireWindowServer: Bool = false
     ) async {
         guard captureDirectory != nil, let view = window.contentView else { return }
         prepareBenchmarkCapture(view)
-        if let image = await captureWindowServerImage(window) {
+        let filter = await windowCapture(for: window)?.filter
+        if let frame = await captureWindowBitmap(
+            window,
+            fallbackView: view,
+            filter: filter,
+            requireWindowServer: requireWindowServer
+        ) {
             // Bound temporary TIFF/PNG data to this frame, even in a long capture sequence.
             let saved = autoreleasepool {
-                let rep = NSBitmapImageRep(cgImage: image)
-                let size = NSSize(width: image.width, height: image.height)
-                guard saveBitmap(rep, name: filename, event: "CAPTURE_SAVED_WINDOW_SERVER", size: size, canRetryWithAppKit: true) else { return false }
+                let rep = frame.bitmap
+                let size = NSSize(width: rep.pixelsWide, height: rep.pixelsHigh)
+                let event = frame.source == .windowServer
+                    ? "CAPTURE_SAVED_WINDOW_SERVER" : "CAPTURE_SAVED_APPKIT_FALLBACK"
+                guard saveBitmap(rep, name: filename, event: event, size: size, canRetryWithAppKit: true) else { return false }
                 guard let grayscaleFilename else { return true }
                 guard let gray = rep.converting(to: .genericGray, renderingIntent: .perceptual) else { return false }
                 return saveBitmap(gray, name: grayscaleFilename, event: "CAPTURE_SAVED_GRAY", canRetryWithAppKit: true)
             }
             if saved { return }
         }
+        if requireWindowServer {
+            recordAssertionFailure("WindowServer capture unavailable name=\(filename)")
+            return
+        }
         log("CAPTURE_APPKIT_FALLBACK \(filename)")
-        captureCompositedSnapshot(view, filename: filename, background: fallbackBackground, grayscaleFilename: grayscaleFilename)
+        captureCompositedSnapshot(
+            view,
+            filename: filename,
+            background: fallbackBackground,
+            grayscaleFilename: grayscaleFilename,
+            source: .appKitFallback
+        )
     }
 
     func tabDeck(in view: NSView) -> AppKitTabDeckNSView? {
         benchmarkView(AppKitTabDeckNSView.self, in: view)
-    }
-
-    func captureWindowServerImage(_ window: NSWindow) async -> CGImage? {
-        guard let capture = await windowCapture(for: window) else { return nil }
-        return try? await SCScreenshotManager.captureImage(contentFilter: capture.filter, configuration: capture.configuration)
     }
 
     func captureCompositedSnapshot(
@@ -159,7 +194,8 @@ extension UIBenchmarkRunner {
         filename: String,
         background: NSColor?,
         grayscaleFilename: String? = nil,
-        expectedSize: NSSize? = nil
+        expectedSize: NSSize? = nil,
+        source: BenchWindowHost.CaptureSource? = nil
     ) {
         guard captureDirectory != nil else { return }
         autoreleasepool {
@@ -196,7 +232,8 @@ extension UIBenchmarkRunner {
                 finalRep = rawRep
             }
 
-            saveBitmap(finalRep, name: filename, size: bounds.size)
+            let event = source == .appKitFallback ? "CAPTURE_SAVED_APPKIT_FALLBACK" : "CAPTURE_SAVED"
+            saveBitmap(finalRep, name: filename, event: event, size: bounds.size)
 
             guard let grayName = grayscaleFilename else { return }
             guard let grayRep = finalRep.converting(to: .genericGray, renderingIntent: .perceptual) else {
@@ -232,7 +269,7 @@ extension UIBenchmarkRunner {
     }
 
     func captureViewSnapshot(_ view: NSView, filename: String) {
-        captureCompositedSnapshot(view, filename: filename, background: nil)
+        captureCompositedSnapshot(view, filename: filename, background: nil, source: .appKitFallback)
     }
 
     /// Captures deterministic 25fps frame sequences of Notch Island animations for README showcase GIFs.

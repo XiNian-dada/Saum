@@ -19,7 +19,12 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
     private var feedbackTask: Task<Void, Never>?
     private var copyFeedbackTask: Task<Void, Never>?
 
-    func present(image: NSImage, at rect: NSRect, language: AppLanguage) {
+    func present(
+        image: NSImage,
+        at rect: NSRect,
+        language: AppLanguage,
+        benchmarkWindowHost: BenchWindowHost? = nil
+    ) {
         self.image = image
         self.language = language
         zoom = 1
@@ -32,12 +37,19 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
             width: originalSize.width, height: originalSize.height
         )
         let panel = ScreenshotReferencePanel(contentRect: pinRect, styleMask: [.borderless], backing: .buffered, defer: false)
-        ScreenshotHUDChrome.configureWindow(
-            panel,
-            level: .floating,
-            collectionBehavior: [.canJoinAllSpaces, .fullScreenAuxiliary],
-            movableByWindowBackground: true
-        )
+        if benchmarkWindowHost?.mode == .background {
+            panel.styleMask = [.borderless, .nonactivatingPanel]
+            panel.ignoresMouseEvents = true
+            panel.level = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue - 1)
+            panel.collectionBehavior = [.stationary, .ignoresCycle]
+        } else {
+            ScreenshotHUDChrome.configureWindow(
+                panel,
+                level: .floating,
+                collectionBehavior: [.canJoinAllSpaces, .fullScreenAuxiliary],
+                movableByWindowBackground: true
+            )
+        }
         panel.delegate = self
         panel.onCopy = { [weak self] in
             guard let self else { return }
@@ -145,7 +157,13 @@ final class ScreenshotPinWindowController: NSObject, NSWindowDelegate {
             text.setMenuDelegate(view)
             text.start(image: raster)
         }
-        panel.makeKeyAndOrderFront(nil)
+        if let benchmarkWindowHost {
+            let placement: BenchWindowHost.Placement = benchmarkWindowHost.mode == .background
+                ? .background(anchorWindowNumber: nil) : .interactive
+            benchmarkWindowHost.present(panel, placement: placement)
+        } else {
+            panel.makeKeyAndOrderFront(nil)
+        }
     }
 
     @objc private func copyImage() {

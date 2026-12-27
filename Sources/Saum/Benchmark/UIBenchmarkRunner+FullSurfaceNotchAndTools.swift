@@ -256,23 +256,19 @@ extension UIBenchmarkRunner {
             try? await Task.sleep(for: .milliseconds(80))
         }
 
-        let windowImage = await captureWindowServerImage(window)
-        if !sceneViews.isEmpty, windowImage == nil {
+        let filter = await windowCapture(for: window)?.filter
+        let captured = await captureWindowBitmap(window, fallbackView: view, filter: filter, requireWindowServer: false)
+        if !sceneViews.isEmpty, captured?.source != .windowServer {
             recordAssertionFailure("SceneKit notch capture requires WindowServer image name=\(name)")
         }
-        let raw: NSBitmapImageRep
-        if let windowImage {
-            raw = NSBitmapImageRep(cgImage: windowImage)
-            log("NOTCH_CAPTURE_SOURCE window_server name=\(name)")
-        } else {
-            guard let fallback = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
-                recordAssertionFailure("Notch capture bitmap unavailable name=\(name)")
-                return
-            }
-            view.cacheDisplay(in: view.bounds, to: fallback)
-            raw = fallback
-            log("NOTCH_CAPTURE_SOURCE appkit_fallback name=\(name)")
+        guard let captured else {
+            recordAssertionFailure("Notch capture bitmap unavailable name=\(name)")
+            return
         }
+        let raw = captured.bitmap
+        log(captured.source == .windowServer
+            ? "NOTCH_CAPTURE_SOURCE window_server name=\(name)"
+            : "NOTCH_CAPTURE_SOURCE appkit_fallback name=\(name)")
         guard raw.pixelsWide > 1, raw.pixelsHigh > 1,
               let output = makeBitmap(width: CGFloat(raw.pixelsWide), height: CGFloat(raw.pixelsHigh)) else {
             recordAssertionFailure("Notch capture bitmap is empty name=\(name)")

@@ -56,12 +56,13 @@ extension UIBenchmarkRunner {
             filter = SCContentFilter(desktopIndependentWindow: target)
         }
         @discardableResult
-        func capture(_ name: String, sample: Bool = false) async -> (bitmap: NSBitmapImageRep, windowServer: Bool)? {
+        func capture(_ name: String, sample: Bool = false) async -> BenchBitmap? {
             guard captureDirectory != nil || sample else { return nil }
             let filename = "audio_resident_\(name).png"
             guard let frame = await captureWindowBitmap(window, fallbackView: view, filter: filter) else { return nil }
             if captureDirectory != nil {
-                let event = frame.windowServer ? "CAPTURE_SAVED_WINDOW_SERVER" : "CAPTURE_SAVED"
+                let event = frame.source == .windowServer
+                    ? "CAPTURE_SAVED_WINDOW_SERVER" : "CAPTURE_SAVED_APPKIT_FALLBACK"
                 let size = NSSize(width: frame.bitmap.pixelsWide, height: frame.bitmap.pixelsHigh)
                 saveBitmap(frame.bitmap, name: filename, event: event, size: size)
             }
@@ -108,7 +109,7 @@ extension UIBenchmarkRunner {
             let actualLidOpen = shellHeight >= 18.5
             let verified = (leftLifted == nil || actualLeft == leftLifted) && (rightLifted == nil || actualRight == rightLifted)
                 && actualLidOpen == lidOpen && bodyLight >= 0.60
-            let source = frame.windowServer ? "window-server" : "hosted-view"
+            let source = frame.source.rawValue
             log(String(format: "AUDIO_PLACEMENT %@ source=%@ left=%@ (%.2f) right=%@ (%.2f) lidOpen=%@ height=%.2f body=%.2f verified=%@",
                        name, source, String(actualLeft), leftLight, String(actualRight), rightLight,
                        String(actualLidOpen), shellHeight, bodyLight, String(verified)))

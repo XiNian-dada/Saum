@@ -27,7 +27,13 @@ extension UIBenchmarkRunner {
 
         let panel = ScreenshotOCRResultPanel()
         let result = ScreenshotRecognitionResult(text: "Saum\nCPU 42%\nMemory pressure normal", barcodes: [])
-        let text = panel.present(result: result, near: NSRect(x: 300, y: 300, width: 20, height: 20), language: .zhHans, forBenchmark: true)
+        let text = panel.present(
+            result: result,
+            near: NSRect(x: 300, y: 300, width: 20, height: 20),
+            language: .zhHans,
+            forBenchmark: true,
+            benchmarkWindowHost: benchmarkWindowHost
+        )
         await motionPause(260)
         if let window = text.window, window.isVisible, text.string == result.combinedText {
             await recordMotion("ocr", window, [
@@ -44,7 +50,7 @@ extension UIBenchmarkRunner {
         let countdown = ScreenRecordingCountdown()
         let (window, number) = countdown.makePanel(in: NSRect(x: 320, y: 320, width: 420, height: 320), language: .zhHans)
         number.title = "3"
-        window.orderFrontRegardless()
+        benchmarkWindowHost.present(window)
         await motionPause(220)
         await recordMotion("countdown", window, [(700, "two", { number.title = "2" }), (700, "one", { number.title = "1" })])
         window.close()
@@ -77,7 +83,12 @@ extension UIBenchmarkRunner {
     private func motionPin() async {
         let pin = ScreenshotPinWindowController()
         let image = NotchNowPlayingArtworkFactory.previewCover(variant: 0).image
-        pin.present(image: image, at: NSRect(x: 320, y: 320, width: 300, height: 300), language: .zhHans)
+        pin.present(
+            image: image,
+            at: NSRect(x: 320, y: 320, width: 300, height: 300),
+            language: .zhHans,
+            benchmarkWindowHost: benchmarkWindowHost
+        )
         defer { pin.close() }
         await motionPause(250)
         guard let panel = NSApp.windows.compactMap({ $0 as? ScreenshotReferencePanel }).first(where: { $0.isVisible }),

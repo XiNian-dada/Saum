@@ -75,7 +75,7 @@ extension UIBenchmarkRunner {
     func runExtraTabsAndReclaimScenarios(filter: String?) async {
         if shouldRun(filter: filter, "all_tabs_interactive") {
             let restorePrefs = benchmarkRestoration(appState, \.prefs)
-            openAction()
+            openBenchmarkSurface()
             await measure("12_startup_ports_fans_battery_stress") {
                 // Startup tab: filter toggle + focus expand + hover sweep
                 await selectBenchmarkTab(.startup, settlingFor: 300)
@@ -213,8 +213,16 @@ extension UIBenchmarkRunner {
         } else if filter == "gif_music_airpods" {
             await recordScenario("gif_music_airpods") { await runGifMusicAndAirPods() }
         } else if filter == "pointer_tracking" {
-            // Explicit opt-in only: this scenario moves the system pointer.
-            await recordScenario("pointer_tracking") { await runPointerTracking() }
+            if uiBenchMode == .background {
+                scenarioResults.append(.init(
+                    name: "pointer_tracking",
+                    status: .skipped,
+                    reason: "requires_interactive_mode"
+                ))
+                log("UI_BENCH_SKIPPED pointer_tracking reason=requires_interactive_mode")
+            } else {
+                await recordScenario("pointer_tracking") { await runPointerTracking() }
+            }
         } else if filter == "settings_reclaim" {
             await recordScenario("settings_reclaim") { await runSettingsReclaim() }
         } else if filter == "airpods_reclaim" {
@@ -341,6 +349,10 @@ extension UIBenchmarkRunner {
     }
 
     private func runPointerTracking() async {
+        guard uiBenchMode == .interactive else {
+            log("UI_BENCH_SKIPPED pointer_tracking reason=requires_interactive_mode")
+            return
+        }
         guard let hooks = featureHooks, appState.hasHardwareNotchScreen else {
             recordAssertionFailure("pointer tracking needs a hardware notch and window hooks")
             return
@@ -406,7 +418,7 @@ extension UIBenchmarkRunner {
         for round in 1...6 {
             let before = currentRUsage()
             if round > 1 {
-                openAction()
+                openBenchmarkSurface()
                 await waitUntilDataReady(timeout: 5)
             }
             try? await Task.sleep(for: .milliseconds(400))

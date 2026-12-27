@@ -153,7 +153,7 @@ extension UIBenchmarkRunner {
 
     private func checkClipboardDismissal(_ monitor: ClipboardMonitor, reason: String, trigger: (NSWindow) -> Void) async {
         // The production controller requests key focus. Only exercise it with explicit interactive opt-in.
-        let interactive = CommandLine.arguments.contains("--ui-bench-mode=interactive")
+        let interactive = uiBenchMode == .interactive
         let controller = interactive ? ClipboardPanelController(monitor: monitor, appState: appState) : nil
         let background = interactive ? nil : ClipboardMotionPanel(monitor: monitor, appState: appState)
         defer {

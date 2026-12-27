@@ -51,7 +51,14 @@ extension UIBenchmarkRunner {
         }
 
         // 10. Menu Bar Shelf: Force-Touch yield width reduction, hide barrier lifecycle, and Bartender-style bar
-        if shouldRun(filter: filter, "menubar_shelf"), let hooks = featureHooks {
+        if shouldRun(filter: filter, "menubar_shelf"), uiBenchMode == .background {
+            scenarioResults.append(.init(
+                name: "10_menubar_shelf_yield_and_bar",
+                status: .skipped,
+                reason: "requires_interactive_mode"
+            ))
+            log("UI_BENCH_SKIPPED 10_menubar_shelf_yield_and_bar reason=requires_interactive_mode")
+        } else if shouldRun(filter: filter, "menubar_shelf"), let hooks = featureHooks {
             let savedPrefs = appState.prefs
             var fallbackVerified = false
             var toggleVerified = true

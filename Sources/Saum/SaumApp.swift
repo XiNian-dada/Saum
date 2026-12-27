@@ -104,6 +104,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         let benchArg = Self.benchArgument
         isBenchMode = (benchArg != nil)
+        let benchMode: UIBenchMode
+        do {
+            benchMode = try UIBenchMode.parse(arguments: CommandLine.arguments)
+        } catch {
+            FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
+            exit(64)
+        }
         if !isBenchMode {
             UserPreferences.migrateLegacyDefaultsIfNeeded()
             installTerminationSignalHandlers()
@@ -132,7 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         startStatusBarObservation()
 
         if let benchArg {
-            launchBenchmark(benchArg: benchArg, state: state, notch: notch)
+            launchBenchmark(benchArg: benchArg, state: state, notch: notch, mode: benchMode)
         } else {
             if OnboardingStepPlanner.shouldPresentOnLaunch(
                 hasCompletedOnboarding: state.prefs.hasCompletedOnboarding,

@@ -44,8 +44,23 @@ def capture(folder):
         raise SystemExit("Choose a new or empty output directory.")
     if not BENCH.exists():
         raise SystemExit("Build dist/SaumBench.app with ./scripts/build-app.sh --benchmark first.")
-    result = subprocess.run([str(BENCH), "--ui-bench=motion_audit", f"--ui-bench-capture={folder}"],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    command = [
+        str(BENCH), "--ui-bench=motion_audit", f"--ui-bench-capture={folder}",
+        "--ui-bench-mode=background",
+    ]
+    try:
+        result = subprocess.run(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=900,
+        )
+    except subprocess.TimeoutExpired as error:
+        output = error.stdout or ""
+        if isinstance(output, bytes):
+            output = output.decode(errors="replace")
+        raise SystemExit("Motion recording timed out after 900 seconds.\n" + output)
     if not folder.is_dir():
         raise SystemExit(result.stdout)
     log = folder / "motion.log"
@@ -101,6 +116,16 @@ def analyze(folder, log):
     plan = re.search(r"^MOTION_PLAN previews=(.+)$", log, re.M)
     if not plan:
         raise ValueError("Missing preview manifest")
+    metrics_path = folder / "motion-metrics.json"
+    if metrics_path.exists():
+        try:
+            metrics = json.loads(metrics_path.read_text())
+        except (OSError, json.JSONDecodeError) as error:
+            raise ValueError(f"Invalid motion-metrics.json: {error}") from error
+        if metrics.get("schemaVersion") != 1 or metrics.get("mode") != "background":
+            raise ValueError("motion-metrics.json must use schemaVersion=1 and background mode")
+        if not isinstance(metrics.get("intervals"), list):
+            raise ValueError("motion-metrics.json intervals must be an array")
     expected = plan[1].split(",")
     events = defaultdict(list)
     for clip, label, time in re.findall(r"^MOTION_EVENT ([\w-]+) ([\w-]+) t=([\d.]+)", log, re.M):

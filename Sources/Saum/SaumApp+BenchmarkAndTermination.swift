@@ -4,26 +4,38 @@ import Foundation
 import SaumCore
 
 extension AppDelegate {
-    func launchBenchmark(benchArg: String, state: AppState, notch: NotchIslandController) {
+    func launchBenchmark(benchArg: String, state: AppState, notch: NotchIslandController, mode: UIBenchMode) {
         let filter: String? = benchArg.hasPrefix("--ui-bench=")
             ? String(benchArg.dropFirst("--ui-bench=".count))
             : nil
         let captureDir: URL? = CommandLine.arguments
             .first(where: { $0.hasPrefix("--ui-bench-capture=") })
             .map { URL(fileURLWithPath: String($0.dropFirst("--ui-bench-capture=".count))) }
+        let windowHost = BenchWindowHost(mode: mode)
         Task { @MainActor [weak self] in
             guard let self else { return }
             let featureHooks = makeBenchmarkFeatureHooks(notch: notch)
             let runner = UIBenchmarkRunner(
                 appState: state,
                 popoverProvider: { [weak self] in self?.popover },
-                openAction: { [weak self] in self?.openPopoverProgrammatically() },
+                openAction: { [weak self, windowHost] in
+                    guard let self else { return }
+                    if mode == .background {
+                        self.prepareBackgroundBenchmarkSurface(state: state, host: windowHost)
+                    } else {
+                        self.openPopoverProgrammatically()
+                    }
+                },
+                prepareBackgroundAction: { [weak self, windowHost] in
+                    self?.prepareBackgroundBenchmarkSurface(state: state, host: windowHost)
+                },
                 closeAction: { [weak self] in
-                    guard let pop = self?.popover else { return }
+                    guard let self, let pop = self.popover else { return }
                     let animates = pop.animates
                     pop.animates = false
                     pop.close()
                     pop.animates = animates
+                    if mode == .background { windowHost.closeAll() }
                 },
                 reclaimAction: { [weak self] in await self?.performIdleMemoryReclaimNow() },
                 beforeExit: { [weak self] in
@@ -39,14 +51,47 @@ extension AppDelegate {
                         NSStatusBar.system.removeStatusItem(main)
                         self.statusItem = nil
                     }
+                    windowHost.closeAll()
                     // Allow macOS 26 Control Center a brief beat to purge throwaway SaumBench proxy windows before POSIX exit.
                     try? await Task.sleep(for: .milliseconds(80))
                 },
                 featureHooks: featureHooks,
-                captureDirectory: captureDir
+                captureDirectory: captureDir,
+                uiBenchMode: mode,
+                benchmarkWindowHost: windowHost
             )
             await runner.run(filter: filter)
         }
+    }
+
+    private func prepareBackgroundBenchmarkSurface(state: AppState, host: BenchWindowHost) {
+        guard modeIsBackground(host) else { return }
+        let pop = ensurePopover()
+        statusItem?.isVisible = false
+        barrierStatusItem?.isVisible = false
+        if pop.isShown { return }
+        if pop.contentViewController == nil {
+            pop.contentViewController = makePopoverContentController(state: state)
+        }
+        let anchor = host.makePanel(
+            contentRect: NSRect(x: 240, y: 240, width: 2, height: 2),
+            placement: .background(anchorWindowNumber: nil)
+        )
+        let anchorView = NSView(frame: NSRect(x: 0, y: 0, width: 2, height: 2))
+        anchor.contentView = anchorView
+        host.present(anchor, placement: .background(anchorWindowNumber: nil))
+        pop.show(relativeTo: anchorView.bounds, of: anchorView, preferredEdge: .maxY)
+        if let popoverWindow = pop.contentViewController?.view.window {
+            host.configureExistingWindow(
+                popoverWindow,
+                placement: .background(anchorWindowNumber: anchor.windowNumber)
+            )
+            _ = host.assertBackgroundInvariants(popoverWindow)
+        }
+    }
+
+    private func modeIsBackground(_ host: BenchWindowHost) -> Bool {
+        host.mode == .background
     }
 
     private func makeBenchmarkFeatureHooks(notch: NotchIslandController) -> UIBenchmarkRunner.FeatureHooks {
@@ -58,7 +103,7 @@ extension AppDelegate {
             shelfScanFinished: { [weak self] in self?.overflowController?.shelfScanFinishedForBench == true },
             setShelfBenchPointer: { [weak self] point in
                 guard let shelf = self?.overflowController else { return }
-                shelf.pointerLocation = { point ?? NSEvent.mouseLocation }
+                shelf.pointerLocation = { point ?? .zero }
                 shelf.resetIdleCountdown()
             },
             verifyUnavailableOverflowTarget: { [weak self] in

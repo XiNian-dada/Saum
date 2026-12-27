@@ -51,18 +51,32 @@ extension UIBenchmarkRunner {
         let level = window.level
         var currentHover: HoverBackdropNSView?
 
-        // The recording follows the live popover. Keep it on screen across Space
-        // changes just like the other motion panels, without changing daily windows.
-        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        window.level = .floating
+        // Background captures stay below normal windows and never join another Space.
+        if uiBenchMode == .background {
+            benchmarkWindowHost.configureExistingWindow(
+                window,
+                placement: .background(anchorWindowNumber: nil)
+            )
+            checkBenchmark(benchmarkWindowHost.assertBackgroundInvariants(window), "dashboard window violated background invariants")
+        } else {
+            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            window.level = .floating
+        }
         // These gates keep the existing loops alive while preventing fixture replacement.
         // Overview has no full-process consumer with top groups hidden. No sampling is invoked here.
         state.isSamplingVitals = true
         state.isSamplingProcesses = true
         state.motionBindings?.pausesAudits = true
         defer {
-            window.level = level
-            window.collectionBehavior = behavior
+            if uiBenchMode == .background {
+                benchmarkWindowHost.configureExistingWindow(
+                    window,
+                    placement: .background(anchorWindowNumber: nil)
+                )
+            } else {
+                window.level = level
+                window.collectionBehavior = behavior
+            }
             if let event = makeMouseEvent(window: window, type: .mouseMoved, point: .zero) {
                 currentHover?.mouseExited(with: event)
             }
