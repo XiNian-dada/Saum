@@ -378,6 +378,7 @@ final class ScreenshotFlyInAnimator {
     }
 
     private func runReducedMotionFade(containerLayer: CALayer) {
+        notifyCompletion()
         let duration: CFTimeInterval = 0.15
 
         CATransaction.begin()

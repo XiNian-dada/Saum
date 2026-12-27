@@ -59,7 +59,8 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
     var inlineToast: NSTextField?
     var inlineToastTask: Task<Void, Never>?
     var steppedColorPoint: CGPoint?
-    var previousEyedropperDirtyRect: CGRect?
+    private(set) var eyedropperOverlay: EyedropperOverlay?
+    private var previousEyedropperDirtyRect: CGRect?
     var colorScrollDelta: CGFloat = 0
     var hoveredWindowRect: CGRect?
     var history = ScreenshotAnnotationHistory()
@@ -76,7 +77,16 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
 
     var annotations: [ScreenshotAnnotation] { history.items }
 
-    var currentTool: ScreenshotToolKind = .select
+    var currentTool: ScreenshotToolKind = .select {
+        didSet {
+            if currentTool == .eyedropper, oldValue != .eyedropper {
+                invalidateEyedropper(at: currentMouseViewPoint())
+            } else if currentTool != .eyedropper, oldValue == .eyedropper {
+                steppedColorPoint = nil
+                invalidateEyedropper(at: nil)
+            }
+        }
+    }
     var currentColor: ScreenshotColorPreset = .red
     var currentStrokeWidth: ScreenshotStrokeWidth = .medium
     var colorFormat: PickedColorFormat = .hex
@@ -156,8 +166,6 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
             }
             if currentTool == .eyedropper {
                 currentTool = .select
-                previousEyedropperDirtyRect = nil
-                steppedColorPoint = nil
                 needsDisplay = true
             }
         } else if selectionRect == nil {
@@ -309,15 +317,29 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
 
     // MARK: - Mouse & Keyboard Interaction
 
-    private func invalidateEyedropper(at point: CGPoint) {
-        let rect = CGRect(x: point.x - 44, y: point.y - 44, width: 88, height: 88)
-        setNeedsDisplay(previousEyedropperDirtyRect.map { $0.union(rect) } ?? rect)
+    func invalidateEyedropper(at point: CGPoint?) {
+        eyedropperOverlay = point.flatMap { makeEyedropperOverlay(at: $0) }
+        let rect = eyedropperOverlay.map {
+            $0.loupeRect.union($0.capsuleRect).insetBy(dx: -2, dy: -2).intersection(bounds)
+        }
+        let dirty = (previousEyedropperDirtyRect ?? .null).union(rect ?? .null).intersection(bounds)
         previousEyedropperDirtyRect = rect
+        if !dirty.isEmpty { setNeedsDisplay(dirty) }
     }
 
     override func mouseEntered(with event: NSEvent) {
         if !showsHintPill && selectionRect == nil {
             onActivateDisplay?()
+        }
+        if currentTool == .eyedropper {
+            invalidateEyedropper(at: convert(event.locationInWindow, from: nil))
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if currentTool == .eyedropper {
+            steppedColorPoint = nil
+            invalidateEyedropper(at: nil)
         }
     }
 
@@ -328,15 +350,12 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
         guard showsHintPill else { return }
         steppedColorPoint = nil
         let point = convert(event.locationInWindow, from: nil)
+        if currentTool == .eyedropper { invalidateEyedropper(at: point) }
         if !toolbarView.isHidden && toolbarView.frame.contains(point) {
-            if currentTool == .eyedropper {
-                invalidateEyedropper(at: point)
-            }
             NSCursor.arrow.set()
             return
         }
         if currentTool == .eyedropper {
-            invalidateEyedropper(at: point)
             NSCursor.crosshair.set()
             return
         }
@@ -444,7 +463,7 @@ final class ScreenshotCanvasView: NSView, NSTextFieldDelegate {
     override func mouseDragged(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         if currentTool == .eyedropper {
-            needsDisplay = true
+            invalidateEyedropper(at: steppedColorPoint ?? point)
             return
         }
 

@@ -6,6 +6,16 @@ import SaumCore
 /// Troubleshooting: cursor warping converts from view-local top-left points to Quartz screen coordinates.
 @MainActor
 extension ScreenshotCanvasView {
+    struct EyedropperOverlay {
+        static let cell: CGFloat = 10
+        let point: CGPoint
+        let color: PickedPixelColor
+        let loupeRect: CGRect
+        let capsuleRect: CGRect
+        let labelText: NSAttributedString
+        let hintText: NSAttributedString
+    }
+
     func handleColorPickerKey(_ event: NSEvent) -> Bool {
         guard activeTextField == nil else { return false }
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
@@ -35,7 +45,7 @@ extension ScreenshotCanvasView {
                 x: capture.screen.frame.minX + point.x,
                 y: primaryTop - capture.screen.frame.maxY + point.y
             ))
-            needsDisplay = true
+            invalidateEyedropper(at: point)
             return true
         }
         if event.keyCode == 36 || event.keyCode == 76 || key == "c" {
@@ -53,7 +63,7 @@ extension ScreenshotCanvasView {
         } else {
             colorFormat = colorFormat.next
         }
-        needsDisplay = true
+        invalidateEyedropper(at: eyedropperOverlay?.point)
     }
 
     func cycleColorFormat(for event: NSEvent) {
@@ -82,17 +92,58 @@ extension ScreenshotCanvasView {
         }
     }
 
-    func drawColorPicker(in context: CGContext) {
-        guard currentTool == .eyedropper else { return }
-        let point = steppedColorPoint ?? currentMouseViewPoint()
-        guard toolbarView.isHidden || !toolbarView.frame.contains(point) else { return }
-        guard bounds.width > 0, bounds.height > 0,
+    func makeEyedropperOverlay(at point: CGPoint) -> EyedropperOverlay? {
+        guard bounds.width > 24, bounds.contains(point), toolbarView.isHidden || !toolbarView.frame.contains(point),
               let color = PixelColorSampler.sample(
                   from: capture.image,
                   atViewPoint: point,
                   viewSize: bounds.size
-              ) else { return }
+              ) else { return nil }
 
+        let diameter = EyedropperOverlay.cell * 11
+        let capsuleGap = SaumSpace.md
+        let capsuleHeight: CGFloat = 46
+        let totalStackHeight = diameter + capsuleGap + capsuleHeight
+        let cursorOffset: CGFloat = 20
+        let margin: CGFloat = 12
+
+        let preferredX = point.x + cursorOffset
+        let loupeX = preferredX + diameter + margin <= bounds.maxX
+            ? preferredX
+            : max(bounds.minX + margin, point.x - diameter - cursorOffset)
+        let preferredY = point.y + cursorOffset
+        let loupeY = preferredY + totalStackHeight + margin <= bounds.maxY
+            ? preferredY
+            : max(bounds.minY + margin, point.y - cursorOffset - totalStackHeight)
+        let loupeRect = CGRect(x: loupeX, y: loupeY, width: diameter, height: diameter)
+
+        let formatLabel = L10n.string(colorFormat.labelKey, language: language)
+        let readout = "\(formatLabel)  \(color.formatted(as: colorFormat))"
+        let labelText = NSAttributedString(
+            string: readout,
+            attributes: [
+                .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .semibold),
+                .foregroundColor: NSColor.white
+            ]
+        )
+        let hintText = NSAttributedString(
+            string: L10n.string("screenshot.color.hint", language: language),
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 10, weight: .regular),
+                .foregroundColor: NSColor.white.withAlphaComponent(0.68)
+            ]
+        )
+        let capsuleWidth = min(bounds.width - 2 * margin, ceil(max(labelText.size().width, hintText.size().width)) + 48)
+        let capsuleX = min(max(bounds.minX + margin, loupeRect.midX - capsuleWidth * 0.5), bounds.maxX - capsuleWidth - margin)
+        let capsuleY = min(bounds.maxY - capsuleHeight - margin, loupeRect.maxY + capsuleGap)
+        let capsuleRect = CGRect(x: capsuleX, y: capsuleY, width: capsuleWidth, height: capsuleHeight)
+        return EyedropperOverlay(point: point, color: color, loupeRect: loupeRect, capsuleRect: capsuleRect, labelText: labelText, hintText: hintText)
+    }
+
+    func drawColorPicker(in context: CGContext) {
+        guard let overlay = eyedropperOverlay else { return }
+        let point = overlay.point
+        guard toolbarView.isHidden || !toolbarView.frame.contains(point) else { return }
         let centerPixelX = Int(min(max(point.x / bounds.width, 0), 1) * CGFloat(capture.image.width))
         let centerPixelY = Int(min(max(point.y / bounds.height, 0), 1) * CGFloat(capture.image.height))
         let grid = PixelColorSampler.sampleGrid(
@@ -101,22 +152,10 @@ extension ScreenshotCanvasView {
             centerPixelY: min(centerPixelY, max(0, capture.image.height - 1))
         )
 
-        let cell: CGFloat = 10
-        let diameter = cell * 11
-        let capsuleGap = SaumSpace.md
-        let capsuleHeight: CGFloat = 46
-        let totalStackHeight = diameter + capsuleGap + capsuleHeight
-        let cursorOffset: CGFloat = 20
-
-        let preferredX = point.x + cursorOffset
-        let loupeX = preferredX + diameter + 12 <= bounds.maxX
-            ? preferredX
-            : max(12, point.x - diameter - cursorOffset)
-        let preferredY = point.y + cursorOffset
-        let loupeY = preferredY + totalStackHeight + 12 <= bounds.maxY
-            ? preferredY
-            : max(12, point.y - cursorOffset - totalStackHeight)
-        let origin = CGPoint(x: loupeX, y: loupeY)
+        let cell = EyedropperOverlay.cell
+        let loupeRect = overlay.loupeRect
+        let origin = loupeRect.origin
+        let diameter = loupeRect.width
         let circle = CGRect(x: 0, y: 0, width: diameter, height: diameter)
 
         context.saveGState()
@@ -148,7 +187,6 @@ extension ScreenshotCanvasView {
         context.strokePath()
         context.restoreGState()
 
-        let loupeRect = circle.offsetBy(dx: origin.x, dy: origin.y)
         context.saveGState()
         context.setStrokeColor(NSColor.black.withAlphaComponent(0.55).cgColor)
         context.setLineWidth(3.5)
@@ -171,41 +209,14 @@ extension ScreenshotCanvasView {
         context.stroke(focusCell.insetBy(dx: 0.5, dy: 0.5))
         context.restoreGState()
 
-        drawColorReadoutCapsule(color: color, loupeRect: loupeRect, in: context)
+        drawColorReadoutCapsule(overlay, in: context)
     }
 
-    private func drawColorReadoutCapsule(
-        color: PickedPixelColor,
-        loupeRect: CGRect,
-        in context: CGContext
-    ) {
-        let formatLabel = L10n.string(colorFormat.labelKey, language: language)
-        let readout = "\(formatLabel)  \(color.formatted(as: colorFormat))"
-        let labelText = NSAttributedString(
-            string: readout,
-            attributes: [
-                .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .semibold),
-                .foregroundColor: NSColor.white
-            ]
-        )
-        let hintText = NSAttributedString(
-            string: L10n.string("screenshot.color.hint", language: language),
-            attributes: [
-                .font: NSFont.systemFont(ofSize: 10, weight: .regular),
-                .foregroundColor: NSColor.white.withAlphaComponent(0.68)
-            ]
-        )
-
-        let labelSize = labelText.size()
-        let hintSize = hintText.size()
-        let capsuleWidth = min(bounds.width - 24, ceil(max(labelSize.width, hintSize.width)) + 48)
-        let capsuleHeight: CGFloat = 46
-        let capsuleX = min(
-            max(12, loupeRect.midX - capsuleWidth * 0.5),
-            max(12, bounds.width - capsuleWidth - 12)
-        )
-        let capsuleY = min(bounds.height - capsuleHeight - 12, loupeRect.maxY + 8)
-        let capsuleRect = CGRect(x: capsuleX, y: capsuleY, width: capsuleWidth, height: capsuleHeight)
+    private func drawColorReadoutCapsule(_ overlay: EyedropperOverlay, in context: CGContext) {
+        let capsuleRect = overlay.capsuleRect
+        let capsuleX = capsuleRect.minX
+        let capsuleY = capsuleRect.minY
+        let color = overlay.color
         context.saveGState()
         drawRoundedChromeRect(
             capsuleRect,
@@ -216,6 +227,7 @@ extension ScreenshotCanvasView {
             in: context
         )
 
+        context.clip(to: capsuleRect)
         let swatchRect = CGRect(x: capsuleX + 11, y: capsuleY + 15, width: 16, height: 16)
         let swatchColor = self.color(color.r, color.g, color.b)
         context.setFillColor(swatchColor.cgColor)
@@ -223,10 +235,10 @@ extension ScreenshotCanvasView {
         context.setStrokeColor(NSColor.white.withAlphaComponent(0.45).cgColor)
         context.setLineWidth(SaumStroke.regular)
         context.strokeEllipse(in: swatchRect)
-        context.restoreGState()
         // Flipped coordinates (+Y down): primary readout on top row, hint on bottom row.
-        labelText.draw(at: CGPoint(x: capsuleX + 34, y: capsuleY + 7))
-        hintText.draw(at: CGPoint(x: capsuleX + 34, y: capsuleY + 25))
+        overlay.labelText.draw(at: CGPoint(x: capsuleX + 34, y: capsuleY + 7))
+        overlay.hintText.draw(at: CGPoint(x: capsuleX + 34, y: capsuleY + 25))
+        context.restoreGState()
     }
 
     private func color(_ red: UInt8, _ green: UInt8, _ blue: UInt8) -> NSColor {
@@ -237,5 +249,6 @@ extension ScreenshotCanvasView {
         colorFormat = .hex
         colorScrollDelta = 0
         steppedColorPoint = nil
+        invalidateEyedropper(at: nil)
     }
 }

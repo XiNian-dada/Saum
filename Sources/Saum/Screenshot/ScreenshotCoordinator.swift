@@ -181,8 +181,14 @@ final class ScreenshotCoordinator {
                     let initialAudio = capturesSystemAudio
                         ?? notchController?.appState.prefs.screenRecordingCapturesSystemAudio
                         ?? true
-                    hud.onSystemAudioPreferenceChanged = onSystemAudioPreferenceChanged ?? { [weak notchController] enabled in
-                        notchController?.appState.prefs.screenRecordingCapturesSystemAudio = enabled
+                    if let onSystemAudioPreferenceChanged {
+                        hud.onSystemAudioPreferenceChanged = onSystemAudioPreferenceChanged
+                    } else if let notchController {
+                        hud.onSystemAudioPreferenceChanged = { [weak notchController] enabled in
+                            notchController?.appState.prefs.screenRecordingCapturesSystemAudio = enabled
+                        }
+                    } else {
+                        hud.onSystemAudioPreferenceChanged = nil
                     }
                     hud.start(region: region, language: language, capturesSystemAudio: initialAudio)
                 }

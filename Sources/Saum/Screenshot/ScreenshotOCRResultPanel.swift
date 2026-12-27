@@ -23,6 +23,14 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         forBenchmark: Bool = false,
         benchmarkWindowHost: BenchWindowHost? = nil
     ) -> NSTextView {
+        if let previousPanel = panel {
+            let previousOnClose = onClose
+            onClose = nil
+            previousPanel.delegate = nil
+            clearPresentation()
+            previousPanel.close()
+            previousOnClose?()
+        }
         self.language = language
         let effectiveBenchmarkHost = benchmarkWindowHost ?? backgroundBenchmarkHostIfNeeded(forBenchmark: forBenchmark)
         let screen = NSScreen.screens.first { $0.frame.intersects(anchor) } ?? NSScreen.main
@@ -172,11 +180,12 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         let copyWidth = copyWidths.max() ?? copyButton.intrinsicContentSize.width
         copyButton.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         copyButton.widthAnchor.constraint(greaterThanOrEqualToConstant: copyWidth).isActive = true
-        availableOpenWidth = size.width - 2 * contentInset - actions.spacing - copyWidth
+        let actionsContentWidth = size.width - 2 * contentInset - actions.edgeInsets.left - actions.edgeInsets.right
+        availableOpenWidth = actionsContentWidth - actions.spacing - copyWidth
         if openButton.intrinsicContentSize.width > availableOpenWidth {
             actions.orientation = .vertical
             actions.alignment = .leading
-            availableOpenWidth = size.width - 2 * contentInset
+            availableOpenWidth = actionsContentWidth
         }
         let controlInset = SaumSpace.md
         content.addSubview(actions)
@@ -330,6 +339,15 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
     @objc func close() { panel?.close() }
 
     func windowWillClose(_ notification: Notification) {
+        guard let closingWindow = notification.object as? NSWindow, closingWindow === panel else { return }
+        let callback = onClose
+        onClose = nil
+        closingWindow.delegate = nil
+        clearPresentation()
+        callback?()
+    }
+
+    private func clearPresentation() {
         copyFeedbackTask?.cancel()
         copyFeedbackTask = nil
         if let localMonitor { NSEvent.removeMonitor(localMonitor) }
@@ -338,15 +356,11 @@ final class ScreenshotOCRResultPanel: NSObject, NSWindowDelegate, NSTextViewDele
         globalMonitor = nil
         textView?.delegate = nil
         panel?.contentView = nil
-        panel?.delegate = nil
         panel = nil
         textView = nil
         countLabel = nil
         copyButton = nil
         openButton = nil
-        let callback = onClose
-        onClose = nil
-        callback?()
     }
 }
 

@@ -344,6 +344,7 @@ enum ScreenshotAnnotationRenderer {
         } else if let path, pts.count >= 3, let last = pts.last {
             ctx.addPath(path)
             ctx.addLine(to: last)
+            ctx.strokePath()
         } else {
             let strokePath = CGMutablePath()
             strokePath.move(to: first)

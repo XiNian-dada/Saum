@@ -14,7 +14,8 @@ final class ScreenshotHUDSurfaceView: NSView {
     private let borderOpacity: CGFloat
     private weak var glassBackingView: NSView?
     private weak var fallbackVisualEffectView: NSVisualEffectView?
-    var surfaceBackingView: NSView? { glassBackingView?.isHidden == false ? glassBackingView : fallbackVisualEffectView }
+    // Keep toolbar layout animations on the same backing once glass has been installed.
+    var surfaceBackingView: NSView? { glassBackingView ?? fallbackVisualEffectView }
     init(
         frame: NSRect = .zero,
         cornerRadius: CGFloat = SaumRadius.card,
@@ -125,15 +126,11 @@ final class ScreenshotHUDSurfaceView: NSView {
     #if compiler(>=6.2)
     private func refreshGlassBackingView(reduceTransparency: Bool, cornerRadius: CGFloat) {
         guard #available(macOS 26.0, *) else { return }
-        if reduceTransparency {
-            glassBackingView?.removeFromSuperview()
-            glassBackingView = nil
-            return
-        }
         let glass: NSGlassEffectView
         if let existing = glassBackingView as? NSGlassEffectView {
             glass = existing
         } else {
+            guard !reduceTransparency else { return }
             glass = NSGlassEffectView(frame: bounds)
             glass.translatesAutoresizingMaskIntoConstraints = false
             glass.style = .regular
@@ -144,7 +141,7 @@ final class ScreenshotHUDSurfaceView: NSView {
             glassBackingView = glass
         }
         glass.cornerRadius = cornerRadius
-        glass.isHidden = false
+        glass.isHidden = reduceTransparency
     }
     #endif
 }
