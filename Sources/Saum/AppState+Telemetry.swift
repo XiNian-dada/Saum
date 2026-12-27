@@ -6,28 +6,25 @@ import ServiceManagement
 import SaumCore
 extension AppState {
     // MARK: - Private Polling & Enforcement
-    func startLoops() {
-        registerSleepWakeObservers()
-        rescheduleVitalsLoop(warmUp: true)
-        rescheduleProcessLoop()
-        rescheduleAuditLoop()
-    }
-
     func rescheduleAuditLoop() {
         auditTask?.cancel()
+        guard telemetryRunMode == .active else {
+            auditTask = nil
+            return
+        }
         auditTask = Task { [weak self] in
-            guard let self else { return }
+            guard let self, self.telemetryRunMode == .active else { return }
             if !self.hasAttemptedInitialAudit && self.lastAuditAt == nil {
                 // Stagger initial audit 1.5s after launch so startup never stacks vitals + processes + audits simultaneously.
                 try? await Task.sleep(for: .milliseconds(1500))
                 guard !Task.isCancelled else { return }
                 self.hasAttemptedInitialAudit = true
                 self.lastAuditLoopAttemptAt = Date()
-                if !self.isDisplaySleeping { await self.refreshAuditsOnce() }
+                if self.telemetryRunMode == .active && !self.isDisplaySleeping { await self.refreshAuditsOnce() }
             } else {
                 self.hasAttemptedInitialAudit = true
             }
-            while !Task.isCancelled {
+            while !Task.isCancelled && self.telemetryRunMode == .active {
                 let cadence: TimeInterval = self.isPopoverOpen ? 180 : 600
                 let anchor = [self.lastAuditAt, self.lastAuditLoopAttemptAt].compactMap { $0 }.max()
                 let sleepSeconds: TimeInterval = anchor.map { max(1.5, cadence - Date().timeIntervalSince($0)) } ?? cadence
@@ -39,20 +36,23 @@ extension AppState {
                     continue
                 }
                 self.lastAuditLoopAttemptAt = Date()
-                if !self.isDisplaySleeping { await self.refreshAuditsOnce() }
+                if self.telemetryRunMode == .active && !self.isDisplaySleeping { await self.refreshAuditsOnce() }
             }
         }
     }
     func rescheduleProcessLoop(afterWake: Bool = false) {
         processTask?.cancel()
-        guard !isDisplaySleeping else { return }
+        guard telemetryRunMode == .active, !isDisplaySleeping else {
+            processTask = nil
+            return
+        }
         let earliestSample = afterWake ? Date() : Date.distantPast
         processTask = Task { [weak self] in
-            guard let self, !self.isDisplaySleeping else { return }
+            guard let self, self.telemetryRunMode == .active, !self.isDisplaySleeping else { return }
             if self.isPopoverOpen {
                 let entranceDelay = afterWake || self.processTreeRoots.isEmpty ? 0.22 : max(0.36, self.fullProcessDelay(cadence: 5))
                 try? await Task.sleep(for: .seconds(entranceDelay))
-                while !Task.isCancelled && self.isPopoverOpen && !self.isDisplaySleeping {
+                while !Task.isCancelled && self.telemetryRunMode == .active && self.isPopoverOpen && !self.isDisplaySleeping {
                     let cadence: TimeInterval = self.selectedTab == .processes ? 4 : 6
                     if self.hasActiveFullProcessConsumer {
                         // A tab or explicit refresh may have completed while the periodic loop slept.
@@ -72,11 +72,13 @@ extension AppState {
             } else {
                 // Background closed state: lightweight zero-fork `proc_pid_rusage` check
                 // stays responsive to hot processes while reducing idle scans.
-                while !Task.isCancelled && !self.isPopoverOpen && !self.isDisplaySleeping {
+                while !Task.isCancelled && self.telemetryRunMode == .active && !self.isPopoverOpen && !self.isDisplaySleeping {
                     let interval: Duration = self.backgroundUserProcesses.isEmpty ? .seconds(12) : .seconds(8)
                     try? await Task.sleep(for: interval)
                     guard !Task.isCancelled && !self.isPopoverOpen else { break }
-                    if !self.isDisplaySleeping { await self.refreshLightweightProcessesOnce() }
+                    if self.telemetryRunMode == .active && !self.isDisplaySleeping {
+                        await self.refreshLightweightProcessesOnce()
+                    }
                 }
             }
         }
@@ -89,38 +91,6 @@ extension AppState {
     var requiresSleepHardwareSafetyCheck: Bool {
         hardwareControlEnabled && (prefs.fanAutoCurveEnabled || hasManualFans || prefs.chargeLimitEnabled
             || isTopUpActive || isDischargeActive || hasActiveBatteryOverride || keepAwakeState != nil)
-    }
-    private func registerSleepWakeObservers() {
-        guard sleepWakeObservers.isEmpty else { return }
-        isDisplaySleeping = CGDisplayIsAsleep(CGMainDisplayID()) != 0
-        let center = NSWorkspace.shared.notificationCenter
-        let events: [(Notification.Name, Bool)] = [(NSWorkspace.screensDidSleepNotification, false),
-            (NSWorkspace.willSleepNotification, false), (NSWorkspace.screensDidWakeNotification, true),
-            (NSWorkspace.didWakeNotification, true)]
-        sleepWakeObservers = events.map { name, wake in center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                if name == NSWorkspace.didWakeNotification && CGDisplayIsAsleep(CGMainDisplayID()) != 0 { return }
-                self?.handleDisplaySleepChange(isWake: wake)
-            }
-        } }
-    }
-
-    private func handleDisplaySleepChange(isWake: Bool) {
-        let sleeping = !isWake
-        guard isDisplaySleeping != sleeping else { return }
-        isDisplaySleeping = sleeping
-        guard isWake else {
-            processTask?.cancel()
-            pendingTabRefreshTask?.cancel()
-            pendingVitalsRefreshTask?.cancel()
-            pendingVitalsRefresh = false
-            inFlightFullProcessTask?.cancel()
-            inFlightFullProcessTask = nil
-            return
-        }
-        guard vitalsTask?.isCancelled == false else { return }
-        rescheduleVitalsLoop(warmUp: false)
-        rescheduleProcessLoop(afterWake: true)
     }
     func batteryDecision(
         for battery: BatteryTelemetry, limitEnabled: Bool, topUp: Bool? = nil
@@ -307,14 +277,15 @@ extension AppState {
     }
 
     func scheduleFullProcessRefreshIfStale(delayMs: Int) {
-        guard !isDisplaySleeping, motionBindings?.pausesForegroundTelemetry != true else { return }
+        guard telemetryRunMode == .active, !isDisplaySleeping,
+              motionBindings?.pausesForegroundTelemetry != true else { return }
         if selectedTab == .battery { recomputeHighEnergyApps() }
         guard fullProcessDelay(cadence: 5.5) == 0 else { return }
 
         pendingTabRefreshTask?.cancel()
         pendingTabRefreshTask = Task { [weak self] in
             if delayMs > 0 { try? await Task.sleep(for: .milliseconds(delayMs)) }
-            guard !Task.isCancelled, let self, !self.isDisplaySleeping,
+            guard !Task.isCancelled, let self, self.telemetryRunMode == .active, !self.isDisplaySleeping,
                   self.motionBindings?.pausesForegroundTelemetry != true,
                   self.hasActiveFullProcessConsumer, self.fullProcessDelay(cadence: 5) == 0 else { return }
             await self.requestFullProcessRefresh(force: false)
@@ -322,7 +293,7 @@ extension AppState {
     }
 
     func requestFullProcessRefresh(force: Bool, bypassPopoverGuard: Bool = false) async {
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, telemetryRunMode == .active else { return }
         if !bypassPopoverGuard && (isDisplaySleeping || !isPopoverOpen || motionBindings?.pausesForegroundTelemetry == true) { return }
         if !force && !bypassPopoverGuard && !processTreeRoots.isEmpty && isProcessSearchActivelyEditing { return }
         if !force, let inFlight = inFlightFullProcessTask {
@@ -343,7 +314,8 @@ extension AppState {
                 }
             }
 
-            guard !Task.isCancelled, bypassPopoverGuard || !self.isDisplaySleeping else { return }
+            guard !Task.isCancelled, self.telemetryRunMode == .active,
+                  bypassPopoverGuard || !self.isDisplaySleeping else { return }
             let outcome = await self.processMonitor.sampleFullProcessesOutcome()
             guard !Task.isCancelled,
                   bypassPopoverGuard || self.motionBindings?.pausesForegroundTelemetry != true else { return }
@@ -429,7 +401,8 @@ extension AppState {
     }
 
     func refreshLightweightProcessesOnce() async {
-        guard !Task.isCancelled, !isDisplaySleeping, !isPopoverOpen, motionBindings?.pausesForegroundTelemetry != true,
+        guard !Task.isCancelled, telemetryRunMode == .active, !isDisplaySleeping, !isPopoverOpen,
+              motionBindings?.pausesForegroundTelemetry != true,
               !isSamplingProcesses, inFlightFullProcessTask == nil else { return }
         let requestID = inFlightFullProcessRequestID
         isSamplingProcesses = true
@@ -438,7 +411,8 @@ extension AppState {
         }
 
         let light = await processMonitor.sampleLightweightUserProcesses()
-        guard !Task.isCancelled, !isDisplaySleeping, !isPopoverOpen, requestID == inFlightFullProcessRequestID,
+        guard !Task.isCancelled, telemetryRunMode == .active, !isDisplaySleeping, !isPopoverOpen,
+              requestID == inFlightFullProcessRequestID,
               motionBindings?.pausesForegroundTelemetry != true else { return }
         self.backgroundUserProcesses = light
         self.backgroundProcessSnapshot = .sampled(light, Date())

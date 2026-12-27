@@ -158,8 +158,12 @@ extension AppDelegate {
                 if state.prefs.showMenuBarPowerWatts, let watts = v.systemPowerW { append(.power(watts)) }
                 if state.prefs.showMenuBarTemp, let degrees = v.socPeakTempC { append(.temperature(degrees)) }
             }
-            if state.prefs.showMenuBarFanRPM, let fan = state.fans.first {
-                append(.fan(rpm: fan.actualRPM, maximum: fan.maxRPM, manual: state.hasManualFans))
+            if state.prefs.showMenuBarFanRPM, let fan = state.fans.first,
+               let fanItem = fanMenuBarItem(
+                   fan, manual: state.hasManualFans, icon: state.prefs.menuBarIcons[.fan]
+               ) {
+                items.append(fanItem)
+                readouts.append("\(state.t(MenuBarMetric.fan.titleKey)) \(fanItem.text) \(state.t("overview.fans_rpm_suffix"))")
             }
             if state.prefs.showMenuBarNetwork, let v {
                 append(.network(rxBytesPerSec: v.netRxBytesPerSec, txBytesPerSec: v.netTxBytesPerSec))

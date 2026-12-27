@@ -7,16 +7,16 @@ import SaumCore
 extension AppState {
     // Keep the battery sequence independent of fan-only refreshes and scoped to the owning state.
     @MainActor
-    private final class BatterySamplingState {
+    final class BatterySamplingState {
         var generation: UInt64 = 0
         var chargingRestorePending = false
     }
 
-    private static let batterySamplingStates = NSMapTable<AppState, BatterySamplingState>(
+    static let batterySamplingStates = NSMapTable<AppState, BatterySamplingState>(
         keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory
     )
 
-    private var batterySampling: BatterySamplingState {
+    var batterySampling: BatterySamplingState {
         if let current = Self.batterySamplingStates.object(forKey: self) { return current }
         let current = BatterySamplingState()
         Self.batterySamplingStates.setObject(current, forKey: self)
@@ -81,7 +81,7 @@ extension AppState {
         }
     }
     func refreshVitalsOnce() async {
-        guard motionBindings?.pausesForegroundTelemetry != true else { return }
+        guard telemetryRunMode == .active, motionBindings?.pausesForegroundTelemetry != true else { return }
         guard !isSamplingVitals else {
             if isPopoverOpen {
                 pendingVitalsRefresh = true
@@ -91,7 +91,8 @@ extension AppState {
         isSamplingVitals = true
         defer { isSamplingVitals = false }
         repeat {
-            guard !Task.isCancelled, motionBindings?.pausesForegroundTelemetry != true else { return }
+            guard telemetryRunMode == .active, !Task.isCancelled,
+                  motionBindings?.pausesForegroundTelemetry != true else { return }
             pendingVitalsRefresh = false
             onMusicSamplingTick?()
             let plan = currentVitalsProbePlan
@@ -135,7 +136,7 @@ extension AppState {
                     }
                     return (selective, mergedThermal, bat)
                 }.value
-                guard !Task.isCancelled else { return }
+                guard telemetryRunMode == .active, !Task.isCancelled else { return }
 
                 sampled = await vitalsSampler.sample(
                     preloadedThermalPower: hw.1,
@@ -144,7 +145,8 @@ extension AppState {
                     includeGPU: prefs.showMenuBarGPU && !prefs.menuBarDotOnly,
                     includeNetwork: prefs.showMenuBarNetwork && !prefs.menuBarDotOnly
                 )
-                guard !Task.isCancelled, motionBindings?.pausesForegroundTelemetry != true else { return }
+                guard telemetryRunMode == .active, !Task.isCancelled,
+                      motionBindings?.pausesForegroundTelemetry != true else { return }
                 if smcOptions.contains(.socTemp) {
                     lastHardwareSMCSampleAt = now
                 }
@@ -189,7 +191,8 @@ extension AppState {
                     includeGPU: prefs.showMenuBarGPU && !prefs.menuBarDotOnly,
                     includeNetwork: prefs.showMenuBarNetwork && !prefs.menuBarDotOnly
                 )
-                guard !Task.isCancelled, motionBindings?.pausesForegroundTelemetry != true else { return }
+                guard telemetryRunMode == .active, !Task.isCancelled,
+                      motionBindings?.pausesForegroundTelemetry != true else { return }
             }
             lastVitalsSampleAt = now
             if !closedLightweight {
@@ -226,7 +229,8 @@ extension AppState {
                 await enforceFanCurveIfNeeded(sampledTempC: sampled.socPeakTempC, currentFans: latestSampledFans, at: now)
             }
             recomputeTelemetryAnomalies()
-        } while pendingVitalsRefresh && isPopoverOpen && motionBindings?.pausesForegroundTelemetry != true && !Task.isCancelled
+        } while telemetryRunMode == .active && pendingVitalsRefresh && isPopoverOpen
+            && motionBindings?.pausesForegroundTelemetry != true && !Task.isCancelled
     }
     @discardableResult
     func applySampledBattery(_ result: BatteryReadResult, forcePublish: Bool) -> Bool {
@@ -283,15 +287,26 @@ extension AppState {
             && lhs.timeRemainingMinutes == rhs.timeRemainingMinutes
     }
     func applySampledFans(_ sampled: [FanInfo], forcePublish: Bool) {
+        let previousFans = self.fans
+        let previousManual = self.hasManualFans
         latestSampledFans = sampled
         let manual = sampled.contains { $0.mode == .manual }
         if self.hasManualFans != manual {
             self.hasManualFans = manual
+            reconcileTelemetryMode()
         }
-        if forcePublish || shouldPublishClosedFans(from: self.fans, to: sampled) {
-            if !fansEquivalentAtWholeRPM(self.fans, sampled) {
-                self.fans = sampled
-            }
+        let icon = prefs.menuBarIcons[.fan]
+        let previousItem = previousFans.first.flatMap {
+            fanMenuBarItem($0, manual: previousManual, icon: icon)
+        }
+        let nextItem = sampled.first.flatMap {
+            fanMenuBarItem($0, manual: manual, icon: icon)
+        }
+        let signatureChanged = previousManual != manual || previousItem != nextItem
+        let wholeRPMChanged = !fansEquivalentAtWholeRPM(previousFans, sampled)
+        let publicationAllowed = forcePublish || shouldPublishClosedFans(from: previousFans, to: sampled)
+        if publicationAllowed && (signatureChanged || (forcePublish && wholeRPMChanged)) {
+            self.fans = sampled
         }
     }
     private func fansEquivalentAtWholeRPM(_ lhs: [FanInfo], _ rhs: [FanInfo]) -> Bool {
@@ -310,6 +325,7 @@ extension AppState {
         let active = isDischargeActive || chargingRestorePending || (latestSampledBattery?.isAdapterInhibitedSMC == true)
         if hasActiveBatteryOverride != active {
             hasActiveBatteryOverride = active
+            reconcileTelemetryMode()
         }
     }
     func shouldPublishClosedBattery(from prev: BatteryTelemetry?, to next: BatteryTelemetry?) -> Bool {
@@ -322,8 +338,16 @@ extension AppState {
     }
     func shouldPublishClosedFans(from prev: [FanInfo], to next: [FanInfo]) -> Bool {
         guard !prefs.menuBarDotOnly && prefs.showMenuBarFanRPM else { return false }
-        guard let p0 = prev.first, let n0 = next.first else { return prev.isEmpty != next.isEmpty }
-        return Int(p0.actualRPM.rounded()) != Int(n0.actualRPM.rounded()) || p0.mode != n0.mode
+        let icon = prefs.menuBarIcons[.fan]
+        let previousManual = prev.contains { $0.mode == .manual }
+        let nextManual = next.contains { $0.mode == .manual }
+        let previousItem = prev.first.flatMap {
+            fanMenuBarItem($0, manual: previousManual, icon: icon)
+        }
+        let nextItem = next.first.flatMap {
+            fanMenuBarItem($0, manual: nextManual, icon: icon)
+        }
+        return previousManual != nextManual || previousItem != nextItem
     }
     func refreshFansOnly() {
         let smc = self.smcClient

@@ -183,3 +183,12 @@ enum MenuBarReading {
         return .init(metric: metric, mark: mark, format: format, overlaySymbol: overlay, symbolTone: tone, text: text)
     }
 }
+
+func fanMenuBarItem(
+    _ fan: FanInfo,
+    manual: Bool,
+    icon: MenuBarIcon
+) -> MenuBarRenderer.MetricItem? {
+    guard fan.actualRPM.isFinite, fan.maxRPM.isFinite else { return nil }
+    return MenuBarReading.fan(rpm: fan.actualRPM, maximum: fan.maxRPM, manual: manual).item(icon: icon)
+}
