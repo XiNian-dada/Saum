@@ -1,6 +1,6 @@
 # AGENTS.md — Saum 项目级工程与设计规范
 
-本文件定义了 **Saum**（*The Edge, refined.* — 原生 macOS 灵动半岛、顶栏收纳与系统脉搏监控工具）的长期架构准则、Apple Design 视觉标准、性能/内存红线及本地交付流程。
+本文件定义了 **Saum**（*The Edge, refined.* — 原生 macOS 灵动半岛、顶栏收纳与系统脉搏监控工具）的长期架构准则、Apple Design 视觉标准、性能/内存红线及本地交付流程。详细的 Apple 级性能预算、UI/动效细则与无打扰离屏 UI 测试架构见 [APPLE-DESIGN-AND-PERFORMANCE.md](APPLE-DESIGN-AND-PERFORMANCE.md)。
 
 ---
 
