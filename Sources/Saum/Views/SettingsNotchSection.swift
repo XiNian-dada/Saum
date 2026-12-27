@@ -86,7 +86,7 @@ extension SettingsView {
             notchHeader("settings.notch.section.core", samples: [.hover, .expand, .schedule, .dropShelf])
                 .settingsAnchor("settings.notch.section.core")
         }
-        .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.notchIslandEnabled)
+        .animation(SaumMotion.adaptive(SaumMotion.smooth, reduceMotion: reduceMotion), value: state.prefs.notchIslandEnabled)
 
         if state.prefs.notchIslandEnabled {
             Section {
@@ -164,7 +164,7 @@ extension SettingsView {
                 ])
                 .settingsAnchor("settings.notch.group.peripherals")
             }
-            .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.notchAirPodsCaseOpenPopup)
+            .animation(SaumMotion.adaptive(SaumMotion.smooth, reduceMotion: reduceMotion), value: state.prefs.notchAirPodsCaseOpenPopup)
 
             Section {
                 Toggle(state.t("settings.notch.downloads"), isOn: $state.prefs.notchShowDownloads)
@@ -216,7 +216,7 @@ extension SettingsView {
             } header: {
                 notchHeader("settings.notch.section.music", samples: [.nowPlaying])
             }
-            .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.notchShowNowPlaying)
+            .animation(SaumMotion.adaptive(SaumMotion.smooth, reduceMotion: reduceMotion), value: state.prefs.notchShowNowPlaying)
 
             Section(state.t("settings.notch.section.weather")) {
                 Toggle(
@@ -236,9 +236,9 @@ extension SettingsView {
             .onChange(of: state.prefs.notchShowWeatherGreeting) { _, enabled in
                 if !enabled { cancelWeatherCitySearch() }
             }
-            .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.notchShowWeatherGreeting)
-            .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.weatherLocationMode)
-            .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.weatherGreetingCadence)
+            .animation(SaumMotion.adaptive(SaumMotion.smooth, reduceMotion: reduceMotion), value: state.prefs.notchShowWeatherGreeting)
+            .animation(SaumMotion.adaptive(SaumMotion.smooth, reduceMotion: reduceMotion), value: state.prefs.weatherLocationMode)
+            .animation(SaumMotion.adaptive(SaumMotion.smooth, reduceMotion: reduceMotion), value: state.prefs.weatherGreetingCadence)
 
             Section {
                 Picker(
@@ -291,7 +291,7 @@ extension SettingsView {
                     Text(notchNotificationModeDescription)
                 }
             }
-            .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.notchNotificationMode)
+            .animation(SaumMotion.adaptive(SaumMotion.smooth, reduceMotion: reduceMotion), value: state.prefs.notchNotificationMode)
 
             if hasVisibleNotchPermissions {
                 let needsNotifAX = (state.prefs.notchNotificationMode == .accessibilityBanner)

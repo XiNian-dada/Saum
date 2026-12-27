@@ -13,6 +13,35 @@ private extension EnvironmentValues {
     }
 }
 
+private struct SettingsSearchFocus: EnvironmentKey {
+    static var defaultValue: FocusState<String?>.Binding { FocusState<String?>().projectedValue }
+}
+
+private struct SettingsSearchGeneration: EnvironmentKey {
+    static let defaultValue = 0
+}
+
+private extension EnvironmentValues {
+    var settingsSearchFocus: FocusState<String?>.Binding {
+        get { self[SettingsSearchFocus.self] }
+        set { self[SettingsSearchFocus.self] = newValue }
+    }
+
+    var settingsSearchGeneration: Int {
+        get { self[SettingsSearchGeneration.self] }
+        set { self[SettingsSearchGeneration.self] = newValue }
+    }
+}
+
+private struct SettingsSearchFocusModifier: ViewModifier {
+    @Environment(\.settingsSearchFocus) private var focus
+    let id: String?
+
+    func body(content: Content) -> some View {
+        content.focused(focus, equals: id)
+    }
+}
+
 private struct SettingsSelectionBackground: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -21,7 +50,7 @@ private struct SettingsSelectionBackground: View {
         shape.fill(Color.accentColor.opacity(0.13))
             .overlay {
                 if contrast == .increased {
-                    shape.strokeBorder(.primary, lineWidth: 1)
+                    shape.strokeBorder(.primary, lineWidth: SaumStroke.increased)
                 }
             }
             .allowsHitTesting(false)
@@ -36,7 +65,7 @@ private struct SettingsTarget: ViewModifier {
     func body(content: Content) -> some View {
         content.background {
             if highlight == key {
-                SettingsSelectionBackground().padding(-4)
+                SettingsSelectionBackground().padding(-SaumSpace.xs)
             }
         }
     }
@@ -44,7 +73,13 @@ private struct SettingsTarget: ViewModifier {
 
 extension View {
     func settingsAnchor(_ key: String) -> some View {
-        modifier(SettingsTarget(key: key)).id(key)
+        modifier(SettingsTarget(key: key))
+            .settingsSearchFocus(key)
+            .id(key)
+    }
+
+    func settingsSearchFocus(_ id: String?) -> some View {
+        modifier(SettingsSearchFocusModifier(id: id))
     }
 }
 
@@ -238,11 +273,14 @@ struct SearchableSettings<Content: View>: View {
     let state: AppState
     let registerSearch: (NSSearchField) -> Void
     let restoreScroll: () -> Void
+    let prepareDisclosure: (String) -> Void
     @ViewBuilder let content: () -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
     @State private var selected = 0
     @State private var target: SettingsMatch?
+    @FocusState private var focusedDestination: String?
+    @State private var searchGeneration = 0
 
     var body: some View {
         let words = query.lowercased().split(whereSeparator: \.isWhitespace)
@@ -265,7 +303,7 @@ struct SearchableSettings<Content: View>: View {
             }
             .padding(.horizontal, 20)
             .padding(.top, 10)
-            .padding(.bottom, 8)
+            .padding(.bottom, SaumSpace.md)
 
             Divider()
 
@@ -279,13 +317,15 @@ struct SearchableSettings<Content: View>: View {
                 }
                 .font(.subheadline)
                 .padding(.horizontal, 20)
-                .padding(.top, 8)
+                .padding(.top, SaumSpace.md)
                 .transition(reduceMotion ? .opacity : .appleReveal)
             }
 
             ScrollViewReader { proxy in
                 content()
                     .environment(\.settingsHighlight, destination)
+                    .environment(\.settingsSearchFocus, $focusedDestination)
+                    .environment(\.settingsSearchGeneration, searchGeneration)
                     .opacity(searching ? 0 : 1)
                     .accessibilityHidden(searching)
                     .disabled(searching)
@@ -294,15 +334,21 @@ struct SearchableSettings<Content: View>: View {
                         guard !Task.isCancelled, target?.section != state.selectedSettingsSection else { return }
                         restoreScroll()
                     }
-                    .task(id: destination) {
+                    .task(id: searchGeneration) {
                         guard let destination else { return }
+                        let request = searchGeneration
                         await Task.yield()
-                        guard !Task.isCancelled else { return }
+                        guard !Task.isCancelled, request == searchGeneration,
+                              target?.section == state.selectedSettingsSection else { return }
                         proxy.scrollTo(SettingsMatch.rowID(for: destination), anchor: .center)
+                        await Task.yield()
+                        guard !Task.isCancelled, request == searchGeneration,
+                              target?.section == state.selectedSettingsSection else { return }
+                        focusedDestination = destination
                         guard prerequisite == nil else { return }
                         try? await Task.sleep(for: .milliseconds(1450))
-                        guard !Task.isCancelled else { return }
-                        withAnimation(reduceMotion ? nil : SaumMotion.gentle) { target = nil }
+                        guard !Task.isCancelled, request == searchGeneration else { return }
+                        withAnimation(SaumMotion.adaptive(SaumMotion.gentle, reduceMotion: reduceMotion)) { target = nil }
                     }
             }
             .overlay {
@@ -315,10 +361,13 @@ struct SearchableSettings<Content: View>: View {
                 }
             }
         }
-        .animation(reduceMotion ? nil : SaumMotion.smooth, value: prerequisite != nil)
+        .animation(SaumMotion.adaptive(SaumMotion.smooth, reduceMotion: reduceMotion), value: prerequisite != nil)
         .onChange(of: query) { _, text in
             selected = 0
-            if !text.isEmpty { target = nil }
+            if !text.isEmpty {
+                target = nil
+                focusedDestination = nil
+            }
         }
         .onChange(of: state.selectedSettingsSection) { _, section in
             query = ""
@@ -327,6 +376,9 @@ struct SearchableSettings<Content: View>: View {
     }
 
     private func navigate(to result: SettingsMatch) {
+        let destination = result.prerequisite(state) ?? result.id
+        prepareDisclosure(destination)
+        searchGeneration &+= 1
         query = ""
         target = result
         state.selectedSettingsSection = result.section
@@ -358,7 +410,7 @@ struct SearchableSettings<Content: View>: View {
                                     .accessibilityHidden(true)
                             }
                             .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
+                            .padding(.vertical, SaumSpace.md)
                             .frame(minHeight: 34)
                             .background {
                                 if index == selected { SettingsSelectionBackground() }

@@ -70,7 +70,7 @@ struct OnboardingNavigationChrome<Content: View>: View {
             .frame(height: 18)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: state.f("onboarding.progress.step_fmt", currentStepIndex + 1, steps.count, stepTitle)))
-            .animation(reduceMotion ? nil : SaumMotion.gentle, value: model.currentStep)
+            .animation(SaumMotion.adaptive(SaumMotion.gentle, reduceMotion: reduceMotion), value: model.currentStep)
 
             HStack {
                 Spacer()

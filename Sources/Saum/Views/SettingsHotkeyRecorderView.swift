@@ -134,6 +134,7 @@ private struct ShortcutRecorderControl: NSViewRepresentable {
 final class ShortcutRecorderButton: NSButton {
     var badge = ""
     var prompt = ""
+    private weak var observedWindow: NSWindow?
     var recording = false {
         didSet {
             guard recording != oldValue else { return }
@@ -144,6 +145,14 @@ final class ShortcutRecorderButton: NSButton {
     var onBinding: ((CustomHotkeyBinding?) -> Void)?
     var onRecordingChanged: ((Bool) -> Void)?
 
+    deinit {
+        if let observedWindow {
+            NotificationCenter.default.removeObserver(
+                self, name: NSWindow.didResignKeyNotification, object: observedWindow
+            )
+        }
+    }
+
     override var acceptsFirstResponder: Bool { isEnabled }
 
     func refreshPresentation() {
@@ -153,8 +162,26 @@ final class ShortcutRecorderButton: NSButton {
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if let observedWindow {
+            NotificationCenter.default.removeObserver(
+                self, name: NSWindow.didResignKeyNotification, object: observedWindow
+            )
+            self.observedWindow = nil
+        }
         if newWindow == nil { recording = false }
         super.viewWillMove(toWindow: newWindow)
+        guard let newWindow else { return }
+        observedWindow = newWindow
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(windowDidResignKey(_:)),
+            name: NSWindow.didResignKeyNotification,
+            object: newWindow
+        )
+    }
+
+    @objc private func windowDidResignKey(_ notification: Notification) {
+        recording = false
     }
 
     override func mouseDown(with event: NSEvent) {

@@ -16,11 +16,17 @@ struct SettingsView: View {
     @State var weatherSearchNoResults = false
     @State var weatherSearchTask: Task<Void, Never>?
     @State var isNotchPreviewExpanded = false
+    @State var isShelfAdvancedExpanded = false
     @State private var cleaningAccessibilityGranted = CleaningModeController.hasAccessibilityPermission
     @State private var pendingHardwareChange: ManualHardwareChange?
 
     var body: some View {
-        SearchableSettings(state: state, registerSearch: registerSearch, restoreScroll: restoreScroll) {
+        SearchableSettings(
+            state: state,
+            registerSearch: registerSearch,
+            restoreScroll: restoreScroll,
+            prepareDisclosure: prepareSearchDisclosure
+        ) {
             settingsForm
         }
         .onChange(of: state.language) { _, _ in
@@ -32,6 +38,19 @@ struct SettingsView: View {
         .manualHardwareChangeConfirmation(state: state, request: $pendingHardwareChange) { change in
             guard case .systemProfile(let profile) = change else { return }
             state.applySystemProfile(profile, confirmedHardwareChange: true)
+        }
+    }
+
+    private func prepareSearchDisclosure(_ destination: String) {
+        switch destination {
+        case "settings.shelf.advanced":
+            isShelfAdvancedExpanded = true
+        case "scene.title":
+            state.scenePreferencesExpanded = true
+        case "settings.notch.preview_menu":
+            isNotchPreviewExpanded = true
+        default:
+            break
         }
     }
 
@@ -178,7 +197,7 @@ struct SettingsView: View {
         } header: {
             Text(state.t("settings.section.hotkeys")).settingsAnchor("settings.section.hotkeys")
         }
-        .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.globalHotkeysEnabled)
+        .animation(SaumMotion.adaptive(SaumMotion.smooth, reduceMotion: reduceMotion), value: state.prefs.globalHotkeysEnabled)
     }
 
     private func profileRow(_ profile: SystemProfile, selected: Bool) -> some View {

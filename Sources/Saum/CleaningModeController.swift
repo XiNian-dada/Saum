@@ -122,16 +122,29 @@ final class CleaningModeController {
             window.hasShadow = false
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             window.setFrame(screen.frame, display: false)
+            window.contentView = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
+            window.contentView?.autoresizingMask = [.width, .height]
             if index == 0 {
-                window.contentView = NSHostingView(rootView: CleaningModeOverlayView(state: overlay))
+                let hosting = NSHostingView(rootView: CleaningModeOverlayView(state: overlay))
+                hosting.frame = window.contentView?.bounds ?? .zero
+                hosting.autoresizingMask = [.width, .height]
+                window.contentView?.addSubview(hosting)
                 window.makeKeyAndOrderFront(nil)
             } else {
                 window.orderFrontRegardless()
             }
+            window.installExitHint(Self.exitHint(language: overlay.language))
             return window
         }
         oldWindows.forEach { $0.close() }
         if windows.isEmpty { exit() }
+    }
+
+    private static func exitHint(language: AppLanguage) -> String {
+        [
+            L10n.string("cleaning.unlock_hint", language: language),
+            L10n.string("cleaning.emergency_hint", language: language)
+        ].joined(separator: "\n")
     }
 
     private func installLocalMonitor() {
@@ -315,4 +328,24 @@ final class CleaningModeController {
 private final class CleaningShieldWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    func installExitHint(_ text: String) {
+        guard let contentView else { return }
+        let label = NSTextField(labelWithString: text)
+        label.alignment = .center
+        label.textColor = .white.withAlphaComponent(0.78)
+        label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        label.maximumNumberOfLines = 0
+        label.lineBreakMode = .byWordWrapping
+        label.preferredMaxLayoutWidth = 460
+        label.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(greaterThanOrEqualTo: contentView.leadingAnchor, constant: SaumSpace.section),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -SaumSpace.section),
+            label.widthAnchor.constraint(lessThanOrEqualTo: contentView.widthAnchor, constant: -2 * SaumSpace.section),
+            label.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            label.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -SaumSpace.section)
+        ])
+    }
 }

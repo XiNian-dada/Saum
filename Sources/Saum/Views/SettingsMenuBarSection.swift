@@ -36,7 +36,7 @@ extension SettingsView {
         } header: {
             Text(state.t("settings.section.menubar")).settingsAnchor("settings.section.menubar")
         }
-        .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.menuBarDotOnly)
+        .animation(SaumMotion.adaptive(SaumMotion.smooth, reduceMotion: reduceMotion), value: state.prefs.menuBarDotOnly)
 
         Section {
             Picker(state.t("settings.section.shelf"), selection: $state.prefs.menuBarShelfMode) {
@@ -104,9 +104,9 @@ extension SettingsView {
         } footer: {
             Text(shelfModeDescription)
         }
-        .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.menuBarShelfMode)
-        .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.menuBarLayoutStyle)
-        .animation(reduceMotion ? nil : SaumMotion.smooth, value: state.prefs.menuBarUseHideBarrier)
+        .animation(SaumMotion.adaptive(SaumMotion.smooth, reduceMotion: reduceMotion), value: state.prefs.menuBarShelfMode)
+        .animation(SaumMotion.adaptive(SaumMotion.smooth, reduceMotion: reduceMotion), value: state.prefs.menuBarLayoutStyle)
+        .animation(SaumMotion.adaptive(SaumMotion.smooth, reduceMotion: reduceMotion), value: state.prefs.menuBarUseHideBarrier)
 
         if state.prefs.menuBarShelfMode == .bartenderBar {
             Section {
@@ -143,7 +143,7 @@ extension SettingsView {
 
         if state.prefs.menuBarShelfMode != .off {
             Section {
-                DisclosureGroup(state.t("settings.shelf.advanced")) {
+                DisclosureGroup(state.t("settings.shelf.advanced"), isExpanded: $isShelfAdvancedExpanded) {
                     if state.prefs.menuBarShelfMode == .bartenderBar, state.prefs.menuBarLayoutStyle == .append {
                         VStack(alignment: .leading, spacing: 6) {
                             LabeledContent {

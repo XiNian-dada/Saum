@@ -27,21 +27,14 @@ struct CleaningModeOverlayView: View {
     var body: some View {
         let card = RoundedRectangle(cornerRadius: SaumRadius.panel, style: .continuous)
         let title = text("cleaning.title")
-        let hint = text("cleaning.unlock_hint")
-        let emergency = text("cleaning.emergency_hint")
         ZStack {
-            // Keep both exit paths available to VoiceOver after the visual prompt fades.
             Color.black
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(verbatim: [title, hint, emergency].joined(separator: "\n")))
-                .accessibilityHidden(state.isVisible)
+                .accessibilityHidden(true)
             VStack(spacing: 16) {
-                UnlockPrompt(state: state, title: title, hint: hint)
+                UnlockPrompt(state: state, title: title)
                 Divider()
                 VStack(spacing: SaumSpace.sm) {
-                    Text(emergency)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(NotchInk.primary)
                     if state.lockLevel == .screenAndLocalLock {
                         Text(text("cleaning.local_detail"))
                             .font(.callout)
@@ -71,7 +64,7 @@ struct CleaningModeOverlayView: View {
 
         var body: some View {
             if reduceTransparency || contrast == .increased {
-                shape.fill(Color(white: 0.065))
+                shape.fill(NotchSurface.cardFill)
                     .overlay {
                         shape.strokeBorder(Color.white.opacity(contrast == .increased ? 0.60 : 0.24), lineWidth: SaumStroke.regular)
                     }
@@ -97,7 +90,6 @@ struct CleaningModeOverlayView: View {
     private struct UnlockPrompt: View {
         let state: CleaningModeOverlayState
         let title: String
-        let hint: String
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
         @Environment(\.colorSchemeContrast) private var contrast
 
@@ -127,15 +119,12 @@ struct CleaningModeOverlayView: View {
                 }
                 .frame(width: 60, height: 60)
                 .padding(.bottom, SaumSpace.xs)
-                .accessibilityHidden(true)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(title))
+                .accessibilityValue(state.isHolding ? progressText : Text(verbatim: ""))
                 Text(title)
                     .font(.title2.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
-                Text(hint)
-                    .font(.body)
-                    .foregroundStyle(highContrast ? NotchInk.primary : NotchInk.secondary)
-                    .accessibilityLabel(Text(hint))
-                    .accessibilityValue(state.isHolding ? progressText : Text(verbatim: ""))
             }
             .foregroundStyle(NotchInk.primary)
         }

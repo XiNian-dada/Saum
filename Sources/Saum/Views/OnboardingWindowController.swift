@@ -87,15 +87,15 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     }
 
     func show(initialStep: OnboardingStep = .welcome, activateApp: Bool = true) {
-        model.select(.welcome)
-        model.refreshStatus(appState)
-        model.select(initialStep)
-
         if let existing = window {
             existing.makeKeyAndOrderFront(nil)
             if activateApp { NSApp.activate(ignoringOtherApps: true) }
             return
         }
+
+        model.select(.welcome)
+        model.refreshStatus(appState)
+        model.select(initialStep)
 
         let contentSize = NSSize(width: 720, height: 648)
         let win = NSWindow(
@@ -122,6 +122,10 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         backdrop.state = .active
         backdrop.autoresizingMask = [.width, .height]
 
+        let container = NSView(frame: NSRect(origin: .zero, size: contentSize))
+        container.autoresizingMask = [.width, .height]
+        container.addSubview(backdrop)
+
         let rootView = OnboardingView(
             state: appState,
             model: model,
@@ -130,14 +134,22 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
             },
             onComplete: { [weak self] in
                 self?.dismiss(markCompleted: true, completedNormally: true)
+            },
+            onBackdropOpacityChanged: { [weak self, weak win, weak backdrop] isOpaque in
+                guard let self, let win, let backdrop else { return }
+                self.applyBackdropAppearance(isOpaque, to: win, effect: backdrop)
             }
         )
         let hosting = NSHostingView(rootView: rootView)
-        hosting.frame = backdrop.bounds
+        hosting.frame = container.bounds
         hosting.autoresizingMask = [.width, .height]
-        backdrop.addSubview(hosting)
-        win.contentView = backdrop
+        container.addSubview(hosting)
+        win.contentView = container
         win.center()
+
+        let initialOpaque = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+            || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        applyBackdropAppearance(initialOpaque, to: win, effect: backdrop)
 
         window = win
         installActivationObserver()
@@ -146,6 +158,13 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         if activateApp {
             NSApp.activate(ignoringOtherApps: true)
         }
+    }
+
+    private func applyBackdropAppearance(_ isOpaque: Bool, to window: NSWindow, effect: NSVisualEffectView) {
+        effect.isHidden = isOpaque
+        effect.state = isOpaque ? .inactive : .active
+        window.isOpaque = isOpaque
+        window.backgroundColor = isOpaque ? .windowBackgroundColor : .clear
     }
 
     func dismiss(markCompleted: Bool, completedNormally: Bool = false) {

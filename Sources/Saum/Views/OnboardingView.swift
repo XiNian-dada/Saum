@@ -4,21 +4,20 @@ import SaumCore
 
 // MARK: - Onboarding Root View
 
-/// The selected page and its icon transition together for both navigation and audit selections.
 struct OnboardingView: View {
     @Bindable var state: AppState
     @Bindable var model: OnboardingModel
     let onSkip: () -> Void
     let onComplete: () -> Void
+    var onBackdropOpacityChanged: (Bool) -> Void = { _ in }
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var pageTransition: AnyTransition {
-        let movingForward = model.slideDirection > 0
-        return reduceMotion ? .opacity : .push(from: movingForward ? .trailing : .leading)
+    private var usesOpaqueBackdrop: Bool {
+        reduceTransparency || colorSchemeContrast == .increased
     }
 
     var steps: [OnboardingStep] { model.steps }
@@ -36,7 +35,8 @@ struct OnboardingView: View {
                 onSkip: onSkip,
                 onComplete: onComplete
             ) {
-                ZStack {
+                VStack(spacing: 0) {
+                    stepEmblem
                     Group {
                         switch model.currentStep {
                         case .welcome: welcomeStep
@@ -46,19 +46,31 @@ struct OnboardingView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .id(model.currentStep)
-                    .transition(pageTransition)
+                    .transition(.opacity)
                 }
-                .animation(SaumMotion.adaptive(SaumMotion.panel, reduceMotion: reduceMotion), value: model.currentStep)
+                .animation(SaumMotion.adaptive(SaumMotion.quickFade, reduceMotion: reduceMotion), value: model.currentStep)
                 .clipped()
             }
             .ignoresSafeArea(.container, edges: .top)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { onBackdropOpacityChanged(usesOpaqueBackdrop) }
+        .onChange(of: usesOpaqueBackdrop) { _, isOpaque in
+            onBackdropOpacityChanged(isOpaque)
+        }
     }
 
-    var onboardingWindowSurface: some View {
+    @ViewBuilder
+    private var stepEmblem: some View {
+        if model.currentStep != .permissions {
+            appIcon(size: 84, ready: model.currentStep == .ready && model.readyBadgePopped)
+                .animation(SaumMotion.adaptive(SaumMotion.quickFade, reduceMotion: reduceMotion), value: model.currentStep)
+        }
+    }
+
+    private var onboardingWindowSurface: some View {
         Color(nsColor: .windowBackgroundColor)
-            .opacity(reduceTransparency || colorSchemeContrast == .increased ? 1 : (colorScheme == .dark ? 0.88 : 0.92))
+            .opacity(usesOpaqueBackdrop ? 1 : (colorScheme == .dark ? 0.88 : 0.92))
             .ignoresSafeArea()
     }
 
@@ -100,7 +112,6 @@ struct OnboardingView: View {
         GeometryReader { viewport in
             ScrollView {
                 VStack(spacing: 18) {
-                    appIcon(size: 82)
                     pageHeading(title: state.t("welcome.title"), subtitle: state.t("welcome.subtitle"))
                     WelcomeExperienceView(state: state, model: model)
                         .padding(.top, 6)
@@ -283,8 +294,6 @@ struct OnboardingView: View {
     private var readyPage: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 20)
-
-            appIcon(size: 84, ready: model.readyBadgePopped)
 
             pageHeading(title: state.t("onboarding.ready.title"), subtitle: state.t("onboarding.ready.subtitle"))
                 .padding(.top, 12)
