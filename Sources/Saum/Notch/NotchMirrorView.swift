@@ -1,6 +1,6 @@
-import AVFoundation
 import AppKit
 import SwiftUI
+@preconcurrency import AVFoundation
 import SaumCore
 
 /// Architecture: Presents camera session state and hosts the AppKit capture preview layer.
@@ -48,6 +48,8 @@ struct NotchMirrorView: View {
                     .fill(SaumPalette.cameraInUse.gradient)
                     .frame(width: 6, height: 6)
                     .opacity(controller.status == .running ? 1 : 0)
+                    .accessibilityLabel(L10n.string("notch.privacy.dot.camera", language: language))
+                    .accessibilityHidden(controller.status != .running)
                     .animation(
                         SaumMotion.Notch.adaptive(SaumMotion.Notch.micro, reduceMotion: reduceMotion),
                         value: controller.status == .running

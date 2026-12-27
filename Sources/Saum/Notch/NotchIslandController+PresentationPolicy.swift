@@ -28,7 +28,7 @@ extension NotchIslandController {
         let next = presentationPolicy
         let previous = appliedPolicy
         appliedPolicy = next
-        model.notificationPrivacyMode = next.redact || appState.prefs.notchNotificationPrivacyMode
+        applyNotificationPrivacy(next.redact || appState.prefs.notchNotificationPrivacyMode)
         guard previous != next else { return }
         syncLyricVisibility()
         if next.hideDownloads != previous?.hideDownloads { syncDownloadMonitorState() }
@@ -49,6 +49,61 @@ extension NotchIslandController {
             if !showNextPendingSystemEvent() { _ = showNextPendingWeather() }
         }
         syncPanelMousePassThrough()
+    }
+
+    func applyNotificationPrivacy(_ enabled: Bool) {
+        guard model.notificationPrivacyMode != enabled else { return }
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            model.notificationPrivacyMode = enabled
+        }
+    }
+
+    func performIslandTransition(
+        _ animation: Animation?,
+        reduceMotion: Bool,
+        changes: () -> Void
+    ) {
+        var transaction = Transaction(animation: reduceMotion ? nil : animation)
+        transaction.disablesAnimations = reduceMotion
+        withTransaction(transaction, changes)
+    }
+
+    @discardableResult
+    func commitHandoff(_ surface: NotchPresentationPolicy.Surface, reduceMotion: Bool) -> Bool {
+        switch surface {
+        case .notification, .download:
+            return false
+        case .peripheral:
+            guard showNextPendingPeripheral() else { return false }
+            performIslandTransition(SaumMotion.Notch.morph, reduceMotion: reduceMotion) {
+                model.clearTransientPayloads(
+                    [.allTransients, .expandedControls],
+                    preserving: [.usb, .audio, .airPodsShowcase],
+                    resetDayOffset: true
+                )
+            }
+            return true
+        case .countdown:
+            guard let countdown = model.scheduleDigest.continuousCountdownEvent,
+                  !dismissedCountdownEventIDs.contains(countdown.id), countdown.startDate > Date() else {
+                return false
+            }
+            performIslandTransition(SaumMotion.Notch.morph, reduceMotion: reduceMotion) {
+                model.clearTransientPayloads(
+                    [.allTransients, .expandedControls],
+                    preserving: [.focusHUD, .schedulePeek],
+                    resetDayOffset: true
+                )
+                presentSchedulePeek(for: countdown, now: Date(), persistent: true)
+            }
+            return true
+        case .system:
+            return showNextPendingSystemEvent()
+        case .weather:
+            return showNextPendingWeather()
+        }
     }
 
     func syncLyricVisibility() {

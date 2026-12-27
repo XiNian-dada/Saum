@@ -1,5 +1,7 @@
 import AppKit
-import AVFoundation
+import Dispatch
+import os
+@preconcurrency import AVFoundation
 import Observation
 
 /// Architecture: Serializes camera permission, capture-session generation, and sleep teardown on the main actor.
@@ -23,7 +25,13 @@ final class NotchMirrorSessionController {
     private(set) var status: NotchMirrorStatus = .idle
     private(set) var activeSession: AVCaptureSession?
     var isMirrored = true
+    @ObservationIgnored private let captureQueue = DispatchQueue(
+        label: "Saum.NotchMirror.capture",
+        qos: .userInitiated
+    )
     private var generation: UInt64 = 0
+    private var captureRun: MirrorCaptureRun?
+    private var permissionTask: Task<Void, Never>?
     private var sleepObservers: [NSObjectProtocol] = []
 
     var isCameraActiveForPrivacySuppression: Bool {
@@ -40,23 +48,28 @@ final class NotchMirrorSessionController {
 
         generation &+= 1
         let currentGeneration = generation
+        let run = MirrorCaptureRun()
+        captureRun = run
+        installSleepObservers(for: currentGeneration)
 
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .denied, .restricted:
             status = .permissionDenied
         case .notDetermined:
             status = .requestingPermission
-            Task { [weak self] in
+            permissionTask?.cancel()
+            permissionTask = Task { [weak self, run] in
                 let granted = await AVCaptureDevice.requestAccess(for: .video)
-                guard let self, self.generation == currentGeneration else { return }
+                guard !Task.isCancelled else { return }
+                guard let self, self.generation == currentGeneration, self.captureRun === run else { return }
                 if granted {
-                    self.beginCaptureSession(generation: currentGeneration)
+                    self.beginCaptureSession(generation: currentGeneration, run: run)
                 } else {
                     self.status = .permissionDenied
                 }
             }
         case .authorized:
-            beginCaptureSession(generation: currentGeneration)
+            beginCaptureSession(generation: currentGeneration, run: run)
         @unknown default:
             status = .failed
         }
@@ -64,13 +77,19 @@ final class NotchMirrorSessionController {
 
     func stop() {
         generation &+= 1
-        let session = activeSession
+        permissionTask?.cancel()
+        permissionTask = nil
+        let run = captureRun
+        captureRun = nil
+        run?.cancel()
         activeSession = nil
-        if let session {
-            Self.teardownSession(session)
-        }
         status = .idle
         removeSleepObservers()
+        if let run {
+            captureQueue.async { [run] in
+                Self.stopOnQueue(run: run)
+            }
+        }
     }
     func toggleMirrored() {
         isMirrored.toggle()
@@ -83,44 +102,45 @@ final class NotchMirrorSessionController {
         NSWorkspace.shared.open(url)
     }
 
-    private func beginCaptureSession(generation currentGeneration: UInt64) {
-        guard generation == currentGeneration else { return }
+    private func beginCaptureSession(generation currentGeneration: UInt64, run: MirrorCaptureRun) {
+        guard generation == currentGeneration, captureRun === run, !run.isCancelled else { return }
         status = .starting
 
-        Task { @MainActor [weak self] in
-            let outcome = await Self.buildAndStartCaptureSession()
-            guard let self else {
-                if case .started(let leaked) = outcome {
-                    Self.teardownSession(leaked)
+        captureQueue.async { [weak self, run] in
+            guard !run.isCancelled else { return }
+            guard let session = Self.buildCaptureSession() else {
+                Task { @MainActor [weak self, run] in
+                    guard let self, self.generation == currentGeneration, self.captureRun === run else { return }
+                    self.status = .noCamera
                 }
                 return
             }
-            guard self.generation == currentGeneration else {
-                if case .started(let stale) = outcome {
-                    Self.teardownSession(stale)
-                }
+            guard !run.isCancelled else {
+                Self.teardownSession(session)
                 return
             }
-            switch outcome {
-            case .noCamera:
-                self.status = .noCamera
-            case .failed:
-                self.status = .failed
-            case .started(let session):
+            session.startRunning()
+            guard session.isRunning, !run.isCancelled else {
+                Self.teardownSession(session)
+                return
+            }
+            guard run.publish(session) else {
+                Self.teardownSession(session)
+                return
+            }
+            Task { @MainActor [weak self, run] in
+                guard let self, self.generation == currentGeneration, self.captureRun === run,
+                      let session = run.session else {
+                    return
+                }
                 self.activeSession = session
-                self.installSleepObservers()
                 self.status = .running
             }
         }
     }
-    private enum CaptureStartOutcome {
-        case noCamera
-        case failed
-        case started(AVCaptureSession)
-    }
 
-    private nonisolated static func buildAndStartCaptureSession() async -> sending CaptureStartOutcome {
-        guard let device = preferredCamera() else { return .noCamera }
+    private nonisolated static func buildCaptureSession() -> AVCaptureSession? {
+        guard let device = preferredCamera() else { return nil }
 
         let session = AVCaptureSession()
         do {
@@ -128,19 +148,17 @@ final class NotchMirrorSessionController {
             session.beginConfiguration()
             defer { session.commitConfiguration() }
             session.sessionPreset = session.canSetSessionPreset(.hd1280x720) ? .hd1280x720 : .medium
-            guard session.canAddInput(input) else { return .failed }
+            guard session.canAddInput(input) else { return nil }
             session.addInput(input)
         } catch {
-            return .failed
+            return nil
         }
+        return session
+    }
 
-        // AVFoundation requires the configuration transaction to finish before startup.
-        session.startRunning()
-        guard session.isRunning else {
-            teardownSession(session)
-            return .failed
-        }
-        return .started(session)
+    private nonisolated static func stopOnQueue(run: MirrorCaptureRun) {
+        guard let session = run.takeSession() else { return }
+        teardownSession(session)
     }
 
     private nonisolated static func teardownSession(_ session: AVCaptureSession) {
@@ -160,12 +178,15 @@ final class NotchMirrorSessionController {
             ?? AVCaptureDevice.default(for: .video)
     }
 
-    private func installSleepObservers() {
+    private func installSleepObservers(for observerGeneration: UInt64) {
         removeSleepObservers()
         let center = NSWorkspace.shared.notificationCenter
         sleepObservers = [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification].map { name in
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.stop() }
+                Task { @MainActor [weak self] in
+                    guard let self, self.generation == observerGeneration else { return }
+                    self.stop()
+                }
             }
         }
     }
@@ -174,5 +195,41 @@ final class NotchMirrorSessionController {
         let center = NSWorkspace.shared.notificationCenter
         sleepObservers.forEach(center.removeObserver)
         sleepObservers.removeAll()
+    }
+}
+
+private final class MirrorCaptureRun: Sendable {
+    private struct State: Sendable {
+        var cancelled = false
+        var session: AVCaptureSession?
+    }
+
+    private let lock = OSAllocatedUnfairLock(initialState: State())
+
+    var isCancelled: Bool {
+        lock.withLock { $0.cancelled }
+    }
+
+    var session: AVCaptureSession? {
+        lock.withLock { $0.session }
+    }
+
+    func cancel() {
+        lock.withLock { $0.cancelled = true }
+    }
+
+    func publish(_ session: AVCaptureSession) -> Bool {
+        lock.withLock {
+            guard !$0.cancelled else { return false }
+            $0.session = session
+            return true
+        }
+    }
+
+    func takeSession() -> AVCaptureSession? {
+        lock.withLock { state in
+            defer { state.session = nil }
+            return state.session
+        }
     }
 }

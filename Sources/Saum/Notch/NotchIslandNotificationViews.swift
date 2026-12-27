@@ -11,7 +11,8 @@ extension NotchIslandSurfaceView {
         let items = model.visibleNotifications
         let totalCount = items.count + model.notificationOverflowCount
         let topBarHeight: CGFloat = max(model.notchHeight, 32)
-        let hidePreview = model.notificationPrivacyMode || (model.hideNotificationPreview && !model.isNotificationStackHovered)
+        let hardPrivacy = model.notificationPrivacyMode
+        let hoverHidden = model.hideNotificationPreview && !model.isNotificationStackHovered
         let allowWallFade = !reduceMotion
         let headerBellColor = NotchInk.secondary
 
@@ -66,10 +67,11 @@ extension NotchIslandSurfaceView {
                         item: row.item,
                         icon: row.icon,
                         justNowLabel: appState.t("notch.notif.just_now"),
-                        hiddenPreviewLabel: appState.t(model.notificationPrivacyMode ? "notch.notif.private_body" : "notch.notif.hidden_preview"),
+                        hiddenPreviewLabel: appState.t(hardPrivacy ? "notch.notif.private_body" : "notch.notif.hidden_preview"),
                         dismissLabel: appState.t("notch.notif.dismiss_one"),
-                        hidePreview: hidePreview,
-                        privateTitle: model.notificationPrivacyMode ? appState.t("notch.notif.private_title") : nil,
+                        hardPrivacy: hardPrivacy,
+                        hoverHidden: hoverHidden,
+                        privateTitle: hardPrivacy ? appState.t("notch.notif.private_title") : nil,
                         language: appState.language,
                         showDismiss: items.count >= 2,
                         hapticsEnabled: !previewMusic && !appState.suppressPreferencesPersistence,
@@ -147,7 +149,8 @@ struct NotchNotificationRowView: View {
     let justNowLabel: String
     let hiddenPreviewLabel: String
     let dismissLabel: String
-    let hidePreview: Bool
+    let hardPrivacy: Bool
+    let hoverHidden: Bool
     let privateTitle: String?
     let language: AppLanguage
     let showDismiss: Bool
@@ -190,6 +193,10 @@ struct NotchNotificationRowView: View {
         return String(first).uppercased()
     }
 
+    private var canCopySensitiveContent: Bool {
+        !hardPrivacy && !hoverHidden && privateTitle == nil
+    }
+
     var body: some View {
         HStack(spacing: 6) {
             VStack(alignment: .leading, spacing: 4) {
@@ -198,13 +205,15 @@ struct NotchNotificationRowView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                         .padding(.horizontal, 3)
                         .contentShape(Rectangle())
+                        .id(hardPrivacy)
+                        .transition(.identity)
                 }
                 .buttonStyle(NotchTactileButtonStyle(pressScale: 0.97))
                 .notchInsetFocus(in: RoundedRectangle(cornerRadius: SaumRadius.row, style: .continuous))
-                if !hidePreview, privateTitle == nil,
+                if canCopySensitiveContent,
                    let code = NotchOTPExtractor.extract(from: item.displayHeadline + "\n" + item.displayBody) {
                     Button {
-                        guard !copied else { return }
+                        guard !copied, canCopySensitiveContent else { return }
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(code, forType: .string)
                         performNotchHaptic(.alignment, enabled: hapticsEnabled)
@@ -253,8 +262,9 @@ struct NotchNotificationRowView: View {
             }
         }
         .contextMenu {
-            if !hidePreview, privateTitle == nil {
+            if canCopySensitiveContent {
                 Button(L10n.string("notch.notif.copy_text", language: language)) {
+                    guard canCopySensitiveContent else { return }
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(item.displayHeadline + "\n" + item.displayBody, forType: .string)
                 }
@@ -386,7 +396,13 @@ struct NotchNotificationRowView: View {
                 .layoutPriority(1)
 
                 Group {
-                    if hidePreview {
+                    if hardPrivacy {
+                        Text(hiddenPreviewLabel)
+                            .font(NotchType.caption)
+                            .foregroundStyle(NotchInk.tertiary)
+                            .lineLimit(1)
+                            .transition(.identity)
+                    } else if hoverHidden {
                         Text(hiddenPreviewLabel)
                             .font(NotchType.caption)
                             .foregroundStyle(NotchInk.tertiary)
@@ -408,7 +424,8 @@ struct NotchNotificationRowView: View {
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .leading)))
                     }
                 }
-                .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: hidePreview)
+                .id(hardPrivacy)
+                .animation(reduceMotion ? nil : SaumMotion.Notch.micro, value: hoverHidden)
             }
         }
     }

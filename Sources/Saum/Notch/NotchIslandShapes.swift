@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor
 final class NotchGesturePanel: NSPanel {
     var allowsKeyboardFocus = false
-    var onVerticalSwipeDelta: ((CGFloat) -> Void)?
+    var onVerticalSwipeDelta: ((CGFloat, Bool) -> Void)?
     var onHorizontalDayStep: ((Int) -> Void)?
     var interceptsHorizontalScrollProvider: (() -> Bool)?
     let escapeHotkey = NotchScopedEscapeHotkey()
@@ -122,7 +122,7 @@ final class NotchGesturePanel: NSPanel {
             return
         case .vertical(let delta):
             interceptedVerticalGesture = true
-            onVerticalSwipeDelta?(delta)
+            onVerticalSwipeDelta?(delta, event.phase != [])
             return
         case nil:
             if interceptsHorizontal && abs(dx) > abs(dy) && abs(dx) > 0.5 { return }
@@ -179,6 +179,19 @@ final class NotchGesturePanel: NSPanel {
         }
         return nil
     }
+}
+
+func resolvedBottomRadius(
+    freeHeight: CGFloat,
+    ringBlend: CGFloat,
+    displayScale: CGFloat
+) -> CGFloat {
+    guard freeHeight.isFinite, freeHeight > 0 else { return 0 }
+    let scale = max(1, displayScale.isFinite ? displayScale : 1)
+    let ordinary = 0.88 * freeHeight
+    let ring = max(0, freeHeight - 1 / scale)
+    let blend = min(max(ringBlend.isFinite ? ringBlend : 0, 0), 1)
+    return ordinary + (ring - ordinary) * blend
 }
 
 /// Lightweight borderless sensor panel strictly sized to the physical hardware camera cutout.

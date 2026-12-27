@@ -3,18 +3,17 @@ import XCTest
 
 final class NotchPowerLayoutTests: XCTestCase {
     func testBothWingsFitInsideTheSideWalls() {
-        for clearance in [62, 65, 72, 120] as [CGFloat] {
+        for clearance in [72, 84, 120] as [CGFloat] {
             let layout = NotchPowerLayout(hasNotch: true, notchWidth: 184, notchHeight: 32, sideClearance: clearance, earRadius: 8)
             XCTAssertEqual(layout.width, 184 + 2 * (8 + layout.wing))
             XCTAssertLessThanOrEqual(layout.wing + 8, clearance)
-            XCTAssertGreaterThanOrEqual(layout.wing, 54)
-            XCTAssertLessThanOrEqual(layout.wing, 64)
+            XCTAssertEqual(layout.wing, 64)
             XCTAssertEqual(layout.height, 60)
         }
     }
 
     func testTightMenuBarMovesBothReadingsBelowTheCamera() {
-        for clearance in [0, 61] as [CGFloat] {
+        for clearance in [0, 61, 65, 71] as [CGFloat] {
             let layout = NotchPowerLayout(hasNotch: true, notchWidth: 184, notchHeight: 32, sideClearance: clearance, earRadius: 8)
             XCTAssertEqual(layout.wing, 0)
             XCTAssertEqual(layout.width, 200)

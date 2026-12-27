@@ -47,6 +47,7 @@ struct NotchVolumeHUDStrip: View {
     let language: AppLanguage
     let notchWidth: CGFloat
     let hasHardwareNotch: Bool
+    let earRadius: CGFloat
     let totalWidth: CGFloat
     let totalHeight: CGFloat
     let reduceMotion: Bool
@@ -155,11 +156,16 @@ struct NotchVolumeHUDStrip: View {
         Group {
             if hasHardwareNotch {
                 let cutout = notchWidth
-                let wing = max(64, (totalWidth - cutout) / 2)
+                let usableWidth = max(0, totalWidth - 2 * earRadius)
+                let wing = max(0, (usableWidth - cutout) / 2)
+                let contentWidth = max(0, wing - NotchLayout.wingOuterInset - NotchLayout.cutoutGap)
+                let leadingInset = min(Self.outerInset, contentWidth)
+                let trailingInset = min(Self.cutoutInset, max(0, contentWidth - leadingInset))
                 HStack(alignment: .center, spacing: 0) {
                     leadingCluster
-                        .padding(.leading, Self.outerInset)
-                        .padding(.trailing, Self.cutoutInset)
+                        .padding(.leading, leadingInset)
+                        .padding(.trailing, trailingInset)
+                        .frame(width: contentWidth, alignment: .leading)
                         .frame(width: wing, alignment: .leading)
                         .visualEffect { [reduceMotion] content, proxy in
                             let width = proxy.bounds(of: .named("notch.surface"))?.width ?? proxy.size.width * 2 + cutout
@@ -171,8 +177,9 @@ struct NotchVolumeHUDStrip: View {
                     Color.clear.frame(width: cutout)
 
                     trailingCluster
-                        .padding(.leading, Self.cutoutInset)
-                        .padding(.trailing, Self.outerInset)
+                        .padding(.leading, trailingInset)
+                        .padding(.trailing, leadingInset)
+                        .frame(width: contentWidth, alignment: .trailing)
                         .frame(width: wing, alignment: .trailing)
                         .visualEffect { [reduceMotion] content, proxy in
                             let width = proxy.bounds(of: .named("notch.surface"))?.width ?? proxy.size.width * 2 + cutout
@@ -181,6 +188,7 @@ struct NotchVolumeHUDStrip: View {
                             return content.offset(x: reduceMotion ? 0 : -inset).opacity(opacity)
                         }
                 }
+                .padding(.horizontal, earRadius)
                 .frame(height: topBandHeight)
                 .frame(width: totalWidth, height: totalHeight, alignment: .top)
             } else {

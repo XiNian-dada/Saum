@@ -5,6 +5,21 @@ import SaumCore
 /// Countdown tasks are event-driven: schedule only the next visible boundary and cancel stale wakes on state changes.
 /// Troubleshooting: a missed tick is recovered from the model's absolute deadline on the next scheduled wake.
 extension NotchIslandController {
+    func armHoverAutoExpandIfNeeded() {
+        hoverAutoExpandTask?.cancel()
+        hoverAutoExpandTask = nil
+        guard appState.prefs.notchHoverToExpand,
+              isSurfaceActive,
+              isPointerInsideIsland,
+              model.phase == .hoverPeek else { return }
+        hoverAutoExpandTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, let self, self.isSurfaceActive,
+                  self.isPointerInsideIsland, self.model.phase == .hoverPeek else { return }
+            self.expand()
+        }
+    }
+
     func syncKeepAwakeState(_ state: KeepAwakeState?) {
         cancelTask(&keepAwakeTickTask)
         model.keepAwakeState = state
@@ -261,20 +276,10 @@ extension NotchIslandController {
         cancelTask(&timerTickTask)
         guard isSurfaceActive, let timer = model.activeTimer, !timer.isPaused else { return }
         let timerID = timer.id
-        let totalDuration = timer.totalDuration
-        let isBreak = timer.isBreak
         let now = Date()
         let remaining = timer.remainingSeconds(at: now)
         if remaining <= 0.2 {
-            let completion = NotchSystemEventPayload.timerComplete(
-                id: UUID(),
-                duration: totalDuration,
-                isBreak: isBreak
-            )
-            showSystemEvent(completion, completingTimerAt: now)
-            if !isPreviewSurface && !appState.suppressPreferencesPersistence {
-                NSSound(named: NSSound.Name("Glass"))?.play()
-            }
+            finishTimer(timer, at: now)
             return
         }
 
@@ -295,6 +300,32 @@ extension NotchIslandController {
             guard !Task.isCancelled, let self, self.isSurfaceActive, self.model.activeTimer?.id == timerID else { return }
             self.model.clockTick = Date()
             self.scheduleNextTimerTick()
+        }
+    }
+
+    func finishTimer(_ timer: NotchTimerState, at date: Date) {
+        guard model.activeTimer?.id == timer.id else { return }
+        cancelTask(&timerTickTask)
+        let completion = NotchSystemEventPayload.timerComplete(
+            id: UUID(),
+            duration: timer.totalDuration,
+            isBreak: timer.isBreak
+        )
+        model.clockTick = date
+        model.activeTimer = nil
+        countdownHintTask?.cancel()
+        countdownHintTask = nil
+        countdownHintDismissTask?.cancel()
+        countdownHintDismissTask = nil
+        model.activeCountdownHint = nil
+        guard presentationPolicy.permits(.timer) else {
+            syncCountdownHintAndScheduleTick()
+            syncPanelMousePassThrough()
+            return
+        }
+        showSystemEvent(completion, completingTimerAt: date)
+        if !isPreviewSurface && !appState.suppressPreferencesPersistence {
+            NSSound(named: NSSound.Name("Glass"))?.play()
         }
     }
 

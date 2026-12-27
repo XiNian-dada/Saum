@@ -423,14 +423,7 @@ extension NotchIslandController {
                 self.enterHoverPeek()
 
                 // Stage 2 (opt-in only): If user explicitly enabled hover-to-expand, wait gracefully before opening fully.
-                if self.appState.prefs.notchHoverToExpand {
-                    self.hoverAutoExpandTask?.cancel()
-                    self.hoverAutoExpandTask = Task { [weak self] in
-                        try? await Task.sleep(for: .milliseconds(300))
-                        guard !Task.isCancelled, let self, self.isSurfaceActive, self.isPointerInsideIsland, self.model.phase == .hoverPeek else { return }
-                        self.expand()
-                    }
-                }
+                self.armHoverAutoExpandIfNeeded()
             }
         case .schedulePeek:
             // Pause auto-dismiss while reading or clicking Join/Dismiss on a transient milestone strip.
@@ -446,7 +439,9 @@ extension NotchIslandController {
             hudDismissTask = nil
         case .notificationStack:
             pauseNotificationExpirationForHover()
-        case .hoverPeek, .focusHUD, .volumeHUD, .expanded, .dropShelf, .nowPlaying, .mirror, .airPodsShowcase:
+        case .hoverPeek:
+            armHoverAutoExpandIfNeeded()
+        case .focusHUD, .volumeHUD, .expanded, .dropShelf, .nowPlaying, .mirror, .airPodsShowcase:
             break
         }
     }
@@ -498,7 +493,7 @@ extension NotchIslandController {
         }
     }
 
-    private var hasIslandControlFocus: Bool {
+    var hasIslandControlFocus: Bool {
         guard let panel, panel.isVisible else { return false }
         if panel.isKeyWindow, let selection = panel.firstResponder as? DropShelfTileActions, !selection.selectedURLs.isEmpty { return true }
         guard panel.isKeyWindow || NSWorkspace.shared.isVoiceOverEnabled,
@@ -509,7 +504,7 @@ extension NotchIslandController {
 
     func enterHoverPeek() {
         guard isSurfaceActive else { return }
-        withAnimation(notchAnimation(SaumMotion.Notch.hoverPeek)) {
+        performIslandTransition(notchAnimation(SaumMotion.Notch.hoverPeek), reduceMotion: effectiveReduceMotion) {
             model.phase = .hoverPeek
         }
         syncPanelMousePassThrough()
@@ -528,7 +523,10 @@ extension NotchIslandController {
         notificationIcons.removeAll(keepingCapacity: false)
 
         let isLateralSheetSwap = (previousPhase == .nowPlaying || previousPhase == .dropShelf || previousPhase == .mirror)
-        withAnimation(notchAnimation(isLateralSheetSwap ? SaumMotion.Notch.morph : SaumMotion.Notch.expand)) {
+        performIslandTransition(
+            notchAnimation(isLateralSheetSwap ? SaumMotion.Notch.morph : SaumMotion.Notch.expand),
+            reduceMotion: effectiveReduceMotion
+        ) {
             model.clearTransientPayloads([.allTransients, .expandedControls])
             model.clockTick = Date()
             model.phase = .expanded
@@ -600,27 +598,7 @@ extension NotchIslandController {
             || (previousPhase == .audioConnection && model.reduceAudioPreviewMotion)
         notificationIcons.removeAll(keepingCapacity: false)
         for next in order {
-            switch next {
-            case .notification, .download: continue
-            case .peripheral:
-                guard showNextPendingPeripheral() else { continue }
-                withAnimation(rm ? SaumMotion.Notch.reducedFade : SaumMotion.Notch.morph) {
-                    model.clearTransientPayloads(
-                        [.allTransients, .expandedControls], preserving: [.usb, .audio, .airPodsShowcase], resetDayOffset: true
-                    )
-                }
-            case .countdown:
-                guard let countdown = model.scheduleDigest.continuousCountdownEvent,
-                      !dismissedCountdownEventIDs.contains(countdown.id), countdown.startDate > Date() else { continue }
-                withAnimation(rm ? SaumMotion.Notch.reducedFade : SaumMotion.Notch.morph) {
-                    model.clearTransientPayloads([.allTransients, .expandedControls], preserving: [.focusHUD, .schedulePeek], resetDayOffset: true)
-                }
-                presentSchedulePeek(for: countdown, now: Date(), persistent: true)
-            case .system:
-                guard showNextPendingSystemEvent() else { continue }
-            case .weather:
-                guard showNextPendingWeather() else { continue }
-            }
+            guard commitHandoff(next, reduceMotion: rm) else { continue }
             if model.activeTimer != nil { scheduleNextTimerTick() }
             return
         }
@@ -643,7 +621,7 @@ extension NotchIslandController {
             let closingHUD = previousPhase == .volumeHUD || model.powerLayout != nil
             let collapseMotion = closingHUD ? SaumMotion.calmEase : SaumMotion.Notch.collapse
             let motion = download == nil ? collapseMotion : SaumMotion.Notch.morph
-            withAnimation(rm ? SaumMotion.Notch.reducedFade : motion) {
+            performIslandTransition(motion, reduceMotion: rm) {
                 model.clearTransientPayloads([.allTransients, .expandedControls], resetDayOffset: true)
                 model.isDropTargeted = false
                 model.downloadCardItem = download
@@ -684,17 +662,28 @@ extension NotchIslandController {
         syncPanelMousePassThrough()
     }
 
-    func handleScrollGesture(deltaY: CGFloat) {
-        guard isSurfaceActive, isPointerInsideIsland else { return }
+    func handleScrollGesture(deltaY: CGFloat, isContinuous: Bool) {
+        guard isSurfaceActive else { return }
+        if !isPointerInsideIsland {
+            let mouse = NSEvent.mouseLocation
+            guard isPointInsideIsland(mouse, currentlyInside: false) else { return }
+            isPointerInsideIsland = true
+            syncPanelMousePassThrough()
+        }
         let now = CFAbsoluteTimeGetCurrent()
-        guard now - lastScrollGestureAt > 0.35 else { return }
+        let direction = deltaY > 0 ? 1 : -1
+        if !isContinuous, lastScrollGestureAt != 0,
+           lastScrollGestureAt.sign == (direction > 0 ? .plus : .minus),
+           now - abs(lastScrollGestureAt) <= 0.35 {
+            return
+        }
         if deltaY > 14 {
             guard [.collapsed, .hoverPeek, .focusHUD, .volumeHUD].contains(model.phase) else { return }
-            lastScrollGestureAt = now
+            if !isContinuous { lastScrollGestureAt = direction > 0 ? now : -now }
             performNotchHaptic(.alignment)
             expand()
         } else if deltaY < -14 && model.phase != .collapsed {
-            lastScrollGestureAt = now
+            if !isContinuous { lastScrollGestureAt = direction > 0 ? now : -now }
             performNotchHaptic(.alignment)
             if model.phase == .schedulePeek { dismissSchedulePeek(suppressPersistent: true) }
             else if model.phase == .notificationStack { dismissAllNotifications(userInitiated: true) }

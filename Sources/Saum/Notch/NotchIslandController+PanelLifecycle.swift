@@ -102,7 +102,7 @@ extension NotchIslandController {
         lastObservedCapsLock = initialCaps
         model.isCapsLockActive = initialCaps
         model.hideNotificationPreview = appState.prefs.notchNotificationHidePreview
-        model.notificationPrivacyMode = appState.prefs.notchNotificationPrivacyMode || presentationPolicy.redact
+        applyNotificationPrivacy(appState.prefs.notchNotificationPrivacyMode || presentationPolicy.redact)
         syncNotificationMonitor()
         syncKeepAwakeState(appState.keepAwakeState)
         positionPanel(on: screen)
@@ -263,7 +263,9 @@ extension NotchIslandController {
 
     private func configureGesturePanel(_ p: NotchGesturePanel) {
         if isPreviewSurface { p.setAccessibilityIdentifier("SaumNotchPreview") }
-        p.onVerticalSwipeDelta = { [weak self] deltaY in self?.handleScrollGesture(deltaY: deltaY) }
+        p.onVerticalSwipeDelta = { [weak self] deltaY, isContinuous in
+            self?.handleScrollGesture(deltaY: deltaY, isContinuous: isContinuous)
+        }
         p.onHorizontalDayStep = { [weak self] step in self?.handleHorizontalSwipe(step) }
         p.interceptsHorizontalScrollProvider = { [weak self] in
             guard let self else { return false }

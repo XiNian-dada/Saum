@@ -299,6 +299,12 @@ extension NotchIslandController {
                 NotchSystemEventCard.wingWidth(cutout: $0.cutout, bar: $0.bar, statusFrames: $0.statusFrames)
             }
 
+        let preserveSchedule = model.isPersistentSchedulePeek
+            && (model.previewEvent?.startDate ?? .distantPast) > Date()
+        let preservedPayloads: NotchIslandModel.TransientPayloadMask = preserveSchedule
+            ? [.systemEvent, .airPodsShowcase, .schedulePeek]
+            : [.systemEvent, .airPodsShowcase]
+
         withAnimation(SaumMotion.Notch.adaptive(isInPlaceUpdate ? SaumMotion.Notch.morph : SaumMotion.Notch.hud, reduceMotion: reduceMotion)) {
             if let completionDate {
                 model.clockTick = completionDate
@@ -309,7 +315,7 @@ extension NotchIslandController {
                 countdownHintDismissTask = nil
                 model.activeCountdownHint = nil
             }
-            model.clearTransientPayloads(.allTransients, preserving: [.systemEvent, .airPodsShowcase])
+            model.clearTransientPayloads(.allTransients, preserving: preservedPayloads)
             model.systemEventWingWidth = wingWidth
             model.systemEventDetailsRevealed = reduceMotion || isInPlaceUpdate || revealsDetailsImmediately
             model.systemEvent = payload
@@ -339,7 +345,8 @@ extension NotchIslandController {
         scheduleHoverExitDismiss(
             startingAt: start,
             after: .milliseconds(holdMs),
-            allowPointerApproach: false
+            allowPointerApproach: false,
+            protectControlFocus: true
         ) { [weak self] in
             guard let self else { return false }
             return self.model.phase == .systemEvent && self.model.systemEvent?.stableID == stableID
@@ -349,7 +356,11 @@ extension NotchIslandController {
     func scheduleSystemEventAutoDismiss(afterSeconds seconds: Double) {
         guard !isPreviewSurface else { return }
         let stableID = model.systemEvent?.stableID
-        scheduleHoverExitDismiss(after: .seconds(seconds), allowPointerApproach: true) { [weak self] in
+        scheduleHoverExitDismiss(
+            after: .seconds(seconds),
+            allowPointerApproach: true,
+            protectControlFocus: true
+        ) { [weak self] in
             guard let self else { return false }
             return self.model.phase == .systemEvent && self.model.systemEvent?.stableID == stableID
         }
@@ -401,6 +412,7 @@ extension NotchIslandController {
         after duration: Duration,
         allowPointerApproach: Bool,
         cancelExisting: Bool = true,
+        protectControlFocus: Bool = false,
         isCurrentPresentation: @escaping () -> Bool
     ) {
         if cancelExisting { hudDismissTask?.cancel() }
@@ -414,6 +426,16 @@ extension NotchIslandController {
             guard !Task.isCancelled else { return }
             if allowPointerApproach { await self.allowPointerApproach() }
             guard !Task.isCancelled, isCurrentPresentation(), !self.isPointerInsideIsland else { return }
+            if protectControlFocus, self.hasIslandControlFocus {
+                self.scheduleHoverExitDismiss(
+                    after: .seconds(1.8),
+                    allowPointerApproach: false,
+                    cancelExisting: false,
+                    protectControlFocus: true,
+                    isCurrentPresentation: isCurrentPresentation
+                )
+                return
+            }
             self.collapse()
         }
     }

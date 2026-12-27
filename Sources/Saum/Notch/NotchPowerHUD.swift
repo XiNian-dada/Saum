@@ -52,7 +52,8 @@ struct NotchPowerHUD: View {
                 .visualEffect { content, proxy in
                     let width = proxy.bounds(of: .named("notch.surface"))?.width ?? layout.width
                     let available = layout.wing + (width - layout.width) / 2
-                    return content.opacity(min(1, max(0, (available - 40) / 14)))
+                    let fadeStart = layout.centeredWingWidth - 14
+                    return content.opacity(min(1, max(0, (available - fadeStart) / 14)))
                 }
                 .transition(.identity)
             } else {

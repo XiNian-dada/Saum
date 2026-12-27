@@ -36,6 +36,7 @@ package struct IslandScrollGesture {
             guard abs(accumulatedY) > 14 else { return nil }
             let delta = accumulatedY
             accumulatedY = 0
+            accumulatedX = 0
             consumed = continuous
             return .vertical(delta)
         }
@@ -44,6 +45,7 @@ package struct IslandScrollGesture {
         guard abs(accumulatedX) >= (precise ? 26 : 2.5) else { return nil }
         let step = accumulatedX < 0 ? 1 : -1
         accumulatedX = 0
+        accumulatedY = 0
         consumed = continuous
         return .horizontal(step)
     }

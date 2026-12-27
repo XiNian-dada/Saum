@@ -120,12 +120,21 @@ package struct NotchPowerLayout {
     package let height: CGFloat
     package let wing: CGFloat
     package let cutoutHeight: CGFloat
+    package let centeredWingWidth: CGFloat
 
-    package init(hasNotch: Bool, notchWidth: CGFloat, notchHeight: CGFloat, sideClearance: CGFloat, earRadius: CGFloat) {
+    package init(
+        hasNotch: Bool,
+        notchWidth: CGFloat,
+        notchHeight: CGFloat,
+        sideClearance: CGFloat,
+        earRadius: CGFloat,
+        centeredWingWidth: CGFloat = 64
+    ) {
         cutoutHeight = hasNotch ? notchHeight : 0
+        self.centeredWingWidth = max(0, centeredWingWidth)
         let available = sideClearance - earRadius
-        // A three-digit percentage needs 36pt plus 9pt clearance on each side.
-        wing = hasNotch && available >= 54 ? min(64, available) : 0
+        // A three-digit percentage needs 36pt plus 14pt outer clearance to match NotchLayout.wingOuterInset.
+        wing = hasNotch && available >= self.centeredWingWidth ? self.centeredWingWidth : 0
         if hasNotch {
             bodyWidth = notchWidth + 2 * wing
             height = notchHeight + (wing > 0 ? 28 : 50)

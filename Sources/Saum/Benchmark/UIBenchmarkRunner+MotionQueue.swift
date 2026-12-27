@@ -38,7 +38,7 @@ extension UIBenchmarkRunner {
             motionCheck(260, "check-single", c.model.phase == .notificationStack && c.model.visibleNotifications.count == 1, "queue single notification did not appear"),
             (350, "check-swipe-up", {
                 c.isPointerInsideIsland = true
-                c.handleScrollGesture(deltaY: 22)
+                c.handleScrollGesture(deltaY: 22, isContinuous: true)
                 singleSwipeStayedVisible = c.model.phase == .notificationStack
                     && c.model.visibleNotifications.count == 1
             }),
@@ -49,7 +49,7 @@ extension UIBenchmarkRunner {
                 c.resetRubberBandStretch(animated: true)
             }),
             (360, "swipe-down", {
-                c.handleScrollGesture(deltaY: -22)
+                c.handleScrollGesture(deltaY: -22, isContinuous: true)
                 singleSwipeDismissed = c.model.phase != .notificationStack
                     && c.model.visibleNotifications.isEmpty
             }),
