@@ -59,6 +59,7 @@ struct NotchVolumeHUDStrip: View {
 
     static let outerInset: CGFloat = 22
     static let cutoutInset: CGFloat = 10
+    static let minimumBarWingWidth: CGFloat = 142
 
     var titleText: String {
         Self.titleText(for: state, language: language)
@@ -150,7 +151,7 @@ struct NotchVolumeHUDStrip: View {
                 .animation(nil, value: percent)
                 .lineLimit(1)
                 .fixedSize()
-                .frame(width: 36, alignment: .trailing)
+                .frame(width: 34, alignment: .trailing)
         }
 
         Group {
@@ -158,14 +159,12 @@ struct NotchVolumeHUDStrip: View {
                 let cutout = notchWidth
                 let usableWidth = max(0, totalWidth - 2 * earRadius)
                 let wing = max(0, (usableWidth - cutout) / 2)
-                let contentWidth = max(0, wing - NotchLayout.wingOuterInset - NotchLayout.cutoutGap)
-                let leadingInset = min(Self.outerInset, contentWidth)
-                let trailingInset = min(Self.cutoutInset, max(0, contentWidth - leadingInset))
+                let leadingInset = min(max(12, Self.outerInset - earRadius), wing)
+                let trailingInset = min(Self.cutoutInset, max(0, wing - leadingInset))
                 HStack(alignment: .center, spacing: 0) {
                     leadingCluster
                         .padding(.leading, leadingInset)
                         .padding(.trailing, trailingInset)
-                        .frame(width: contentWidth, alignment: .leading)
                         .frame(width: wing, alignment: .leading)
                         .visualEffect { [reduceMotion] content, proxy in
                             let width = proxy.bounds(of: .named("notch.surface"))?.width ?? proxy.size.width * 2 + cutout
@@ -179,7 +178,6 @@ struct NotchVolumeHUDStrip: View {
                     trailingCluster
                         .padding(.leading, trailingInset)
                         .padding(.trailing, leadingInset)
-                        .frame(width: contentWidth, alignment: .trailing)
                         .frame(width: wing, alignment: .trailing)
                         .visualEffect { [reduceMotion] content, proxy in
                             let width = proxy.bounds(of: .named("notch.surface"))?.width ?? proxy.size.width * 2 + cutout

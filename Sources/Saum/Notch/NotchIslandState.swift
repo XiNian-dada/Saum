@@ -395,7 +395,10 @@ final class NotchIslandModel {
             let regular = NotchWidthTier.regular.width(forNotchWidth: notchWidth, maxWidth: maxW)
             guard let volumeState else { return regular }
             let cutout = hasHardwareNotch ? notchWidth : 0
-            let wing = NotchVolumeHUDStrip.preferredWingWidth(for: volumeState, language: language)
+            let wing = max(
+                NotchVolumeHUDStrip.preferredWingWidth(for: volumeState, language: language),
+                NotchVolumeHUDStrip.minimumBarWingWidth
+            )
             return min(maxW, max(regular, cutout + 2 * wing))
         case .schedulePeek:
             return NotchWidthTier.compact.width(forNotchWidth: notchWidth, maxWidth: maxW)

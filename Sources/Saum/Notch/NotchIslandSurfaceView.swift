@@ -118,7 +118,10 @@ struct NotchIslandSurfaceView: View {
                 switch model.phase {
                 case .collapsed, .hoverPeek:
                     collapsedAndHoverContent
-                        .transition(.opacity)
+                        .transition(.asymmetric(
+                            insertion: .opacity,
+                            removal: .opacity.animation(reduceMotion ? SaumMotion.Notch.reducedFade : SaumMotion.Notch.exit)
+                        ))
                 case .focusHUD:
                     if let hud = model.focusHUD {
                         focusHUDStrip(hud)
