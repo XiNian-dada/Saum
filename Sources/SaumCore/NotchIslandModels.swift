@@ -312,7 +312,7 @@ public enum FocusDatabaseParser {
             return .inactive
         }
         if let meta = configurations[activeID] {
-            let resolvedName = meta.name.isEmpty ? fallbackDisplayName(for: activeID, language: language) : meta.name
+            let resolvedName = localizedDisplayName(rawName: meta.name, identifier: activeID, language: language)
             return FocusModeState(
                 isActive: true,
                 modeIdentifier: activeID,
@@ -330,8 +330,35 @@ public enum FocusDatabaseParser {
         )
     }
 
+    private static let builtInDisplayNameKeys: [String: String] = [
+        "do not disturb": "notch.focus.dnd",
+        "reduce interruptions": "notch.focus.reduce_interruptions",
+        "sleep": "notch.focus.sleep",
+        "work": "notch.focus.work",
+        "personal": "notch.focus.personal",
+        "driving": "notch.focus.driving",
+        "reading": "notch.focus.reading",
+        "fitness": "notch.focus.fitness",
+        "gaming": "notch.focus.gaming",
+        "mindfulness": "notch.focus.mindfulness"
+    ]
+
+    private static func localizedDisplayName(rawName: String, identifier: String, language: AppLanguage) -> String {
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return fallbackDisplayName(for: identifier, language: language)
+        }
+        if let key = builtInDisplayNameKeys[trimmed.lowercased()] {
+            return L10n.string(key, language: language)
+        }
+        return trimmed
+    }
+
     private static func fallbackDisplayName(for identifier: String, language: AppLanguage) -> String {
         let lower = identifier.lowercased()
+        if lower.contains("reduce-interruptions") || lower.contains("reduceinterruptions") {
+            return L10n.string("notch.focus.reduce_interruptions", language: language)
+        }
         if lower.contains("sleep") {
             return L10n.string("notch.focus.sleep", language: language)
         }
@@ -347,22 +374,36 @@ public enum FocusDatabaseParser {
         if lower.contains("reading") {
             return L10n.string("notch.focus.reading", language: language)
         }
+        if lower.contains("fitness") {
+            return L10n.string("notch.focus.fitness", language: language)
+        }
+        if lower.contains("gaming") {
+            return L10n.string("notch.focus.gaming", language: language)
+        }
+        if lower.contains("mindfulness") {
+            return L10n.string("notch.focus.mindfulness", language: language)
+        }
         return L10n.string("notch.focus.dnd", language: language)
     }
 
     private static func fallbackSymbol(for identifier: String) -> String {
         let lower = identifier.lowercased()
+        if lower.contains("reduce-interruptions") || lower.contains("reduceinterruptions") { return "sparkles" }
         if lower.contains("sleep") { return "bed.double.fill" }
         if lower.contains("work") { return "person.crop.square.fill" }
         if lower.contains("personal") { return "person.fill" }
         if lower.contains("driving") { return "car.fill" }
         if lower.contains("reading") { return "book.fill" }
+        if lower.contains("fitness") { return "figure.run" }
+        if lower.contains("gaming") { return "gamecontroller.fill" }
+        if lower.contains("mindfulness") { return "figure.mind.and.body" }
         return "moon.fill"
     }
 
     private static func mapTint(_ raw: String, identifier: String) -> FocusTintToken {
         let combined = (raw + " " + identifier).lowercased()
-        if combined.contains("teal") || combined.contains("cyan") || combined.contains("sleep") { return .teal }
+        if combined.contains("reduce-interruptions") || combined.contains("reduceinterruptions") { return .purple }
+        if combined.contains("teal") || combined.contains("cyan") || combined.contains("sleep") || combined.contains("mindfulness") { return .teal }
         if combined.contains("blue") || combined.contains("work") { return .blue }
         if combined.contains("green") || combined.contains("fitness") { return .green }
         if combined.contains("orange") || combined.contains("reading") { return .orange }

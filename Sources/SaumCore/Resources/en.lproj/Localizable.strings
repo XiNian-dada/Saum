@@ -685,11 +685,15 @@
 "settings.shelf.refresh_perms" = "Refresh Permissions";
 
 "notch.focus.dnd" = "Do Not Disturb";
+"notch.focus.reduce_interruptions" = "Reduce Interruptions";
 "notch.focus.sleep" = "Sleep";
 "notch.focus.work" = "Work";
 "notch.focus.personal" = "Personal";
 "notch.focus.driving" = "Driving";
 "notch.focus.reading" = "Reading";
+"notch.focus.fitness" = "Fitness";
+"notch.focus.gaming" = "Gaming";
+"notch.focus.mindfulness" = "Mindfulness";
 "notch.focus.off_title" = "Focus";
 "notch.hud.enabled" = "On";
 "notch.hud.disabled" = "Off";

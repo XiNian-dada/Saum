@@ -117,6 +117,50 @@ final class NotchScheduleTests: XCTestCase {
         XCTAssertEqual(FocusDatabaseParser.resolveState(activeIdentifier: emptyID, configurations: configs), .inactive)
     }
 
+    func testFocusDatabaseParserLocalizesBuiltInEnglishNamesAndKeepsCustomNames() {
+        let configs: [String: FocusDatabaseParser.ModeMetadata] = [
+            "com.apple.donotdisturb.mode.default": .init(
+                identifier: "com.apple.donotdisturb.mode.default",
+                name: "Do Not Disturb",
+                symbolName: "moon.fill",
+                tint: .indigo
+            ),
+            "com.apple.focus.reduce-interruptions": .init(
+                identifier: "com.apple.focus.reduce-interruptions",
+                name: "Reduce Interruptions",
+                symbolName: "sparkles",
+                tint: .purple
+            ),
+            "com.apple.focus.work": .init(
+                identifier: "com.apple.focus.work",
+                name: "Deep Work",
+                symbolName: "laptopcomputer",
+                tint: .blue
+            )
+        ]
+
+        XCTAssertEqual(
+            FocusDatabaseParser.resolveState(activeIdentifier: "com.apple.donotdisturb.mode.default", configurations: configs, language: .zhHans).displayName,
+            "勿扰模式"
+        )
+        XCTAssertEqual(
+            FocusDatabaseParser.resolveState(activeIdentifier: "com.apple.focus.reduce-interruptions", configurations: configs, language: .zhHans).displayName,
+            "减少干扰"
+        )
+        XCTAssertEqual(
+            FocusDatabaseParser.resolveState(activeIdentifier: "com.apple.focus.reduce-interruptions", configurations: configs, language: .en).displayName,
+            "Reduce Interruptions"
+        )
+        XCTAssertEqual(
+            FocusDatabaseParser.resolveState(activeIdentifier: "com.apple.focus.work", configurations: configs, language: .zhHans).displayName,
+            "Deep Work"
+        )
+        XCTAssertEqual(
+            FocusDatabaseParser.resolveState(activeIdentifier: "com.apple.focus.reduce-interruptions", configurations: [:], language: .zhHans).displayName,
+            "减少干扰"
+        )
+    }
+
     func testSchedulePlannerPrioritizesTimedEventsAndExtractsMeetingLinks() {
         let now = Date(timeIntervalSince1970: 1_750_000_000)
 

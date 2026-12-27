@@ -685,11 +685,15 @@
 "settings.shelf.refresh_perms" = "刷新权限";
 
 "notch.focus.dnd" = "勿扰模式";
+"notch.focus.reduce_interruptions" = "减少干扰";
 "notch.focus.sleep" = "睡眠专注";
 "notch.focus.work" = "工作专注";
 "notch.focus.personal" = "个人专注";
 "notch.focus.driving" = "驾驶专注";
 "notch.focus.reading" = "阅读专注";
+"notch.focus.fitness" = "健身专注";
+"notch.focus.gaming" = "游戏专注";
+"notch.focus.mindfulness" = "正念专注";
 "notch.focus.off_title" = "专注模式";
 "notch.hud.enabled" = "已开启";
 "notch.hud.disabled" = "已关闭";
