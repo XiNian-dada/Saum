@@ -268,7 +268,7 @@ extension UIBenchmarkRunner {
                 severity: .critical,
                 title: "High CPU: WebKit.DevelopmentHelper (98765)",
                 detail: "CPU 142% sustained for 12m",
-                advice: "Locate in Process Tree or terminate with SIGTERM.",
+                advice: "Locate in Process Tree or quit the process.",
                 category: .cpu,
                 target: .process(pid: 98765, name: "WebKit.DevelopmentHelper", canTerminate: true)
             ),

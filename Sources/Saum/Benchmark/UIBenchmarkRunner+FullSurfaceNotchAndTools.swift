@@ -555,7 +555,8 @@ extension UIBenchmarkRunner {
         let result = ScreenshotRecognitionResult(text: "Saum UI Audit\nCPU usage 42%\nMemory pressure normal\nhttps://example.com/report", barcodes: [])
         let text = panel.present(result: result, near: NSRect(x: 300, y: 300, width: 20, height: 20), language: .en, forBenchmark: true)
         try? await Task.sleep(for: .milliseconds(180))
-        if let window = text.window, window.level == .floating, window.isVisible, window.firstResponder === text, text.string == result.combinedText {
+        if let window = text.window, window.isVisible, text.string == result.combinedText,
+           uiBenchMode == .background || (window.level == .floating && window.firstResponder === text) {
             await captureWindowSnapshot(window, filename: "fs_07_ocr_panel.png")
             text.setSelectedRange(NSRange(location: 0, length: 4))
             await captureWindowSnapshot(window, filename: "fs_07_ocr_selected.png")
