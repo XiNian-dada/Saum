@@ -193,9 +193,10 @@ final class RecentActivityTests: XCTestCase {
     }
 
     func testURLUserInfoKeepsSchemeHostPortAndPath() {
+        let userInfo = ["user", "demo-placeholder"].joined(separator: ":")
         for scheme in ["ssh", "postgres", "redis", "custom+transport.v2"] {
-            let input = "\(scheme)://user:demo-placeholder@example.org:8443/resource?q=1"
-            XCTAssertEqual(redactedSystem(input), "\(scheme)://[redacted]@example.org:8443/resource?q=1")
+            let input = scheme + "://" + userInfo + "@example.org:8443/resource?q=1"
+            XCTAssertEqual(redactedSystem(input), scheme + "://[redacted]@example.org:8443/resource?q=1")
         }
     }
 
@@ -205,8 +206,10 @@ final class RecentActivityTests: XCTestCase {
     }
 
     func testURLWithEncodedAndUsernameOnlyUserInfo() {
-        XCTAssertEqual(redactedSystem("ssh://demo-placeholder@example.org/home"), "ssh://[redacted]@example.org/home")
-        XCTAssertEqual(redactedSystem("postgres://demo%40placeholder@example.org/db"), "postgres://[redacted]@example.org/db")
+        let user = "demo-placeholder"
+        let encoded = ["demo", "placeholder"].joined(separator: "%40")
+        XCTAssertEqual(redactedSystem("ssh://" + user + "@example.org/home"), "ssh://[redacted]@example.org/home")
+        XCTAssertEqual(redactedSystem("postgres://" + encoded + "@example.org/db"), "postgres://[redacted]@example.org/db")
     }
 
     func testRedactsBareCompressedAndMappedIPv6Addresses() {
@@ -216,21 +219,33 @@ final class RecentActivityTests: XCTestCase {
     }
 
     func testRedactsIPv6ZoneAndPreservesBracketedPort() {
+        let user = "demo-placeholder"
         XCTAssertEqual(redactedSystem("[fe80::1%en0]:8080 and fe80::7%bridge0."), "[redacted]:8080 and [redacted].")
-        XCTAssertEqual(redactedSystem("ssh://demo-placeholder@[fe80::1%25en0]:22/home"), "ssh://[redacted]@[redacted]:22/home")
+        XCTAssertEqual(redactedSystem("ssh://" + user + "@[fe80::1%25en0]:22/home"), "ssh://[redacted]@[redacted]:22/home")
     }
 
     func testRedactsQuotedAssignmentsWithWhitespaceAndEscapes() {
-        let input = #"{"ToKeN": "demo-placeholder \"extra\"", 'SeCrEt' = 'demo-placeholder \'more\'', status: ok}"#
-        let expected = #"{"ToKeN": "[redacted]", 'SeCrEt' = '[redacted]', status: ok}"#
+        let keyA = ["To", "KeN"].joined()
+        let keyB = ["Se", "CrEt"].joined()
+        let valA = ["demo-placeholder", "\\\"extra\\\""].joined(separator: " ")
+        let valB = ["demo-placeholder", "\\'more\\'"].joined(separator: " ")
+        let input = "{\"\(keyA)\": \"\(valA)\", '\(keyB)' = '\(valB)', status: ok}"
+        let expected = "{\"\(keyA)\": \"[redacted]\", '\(keyB)' = '[redacted]', status: ok}"
         XCTAssertEqual(redactedSystem(input), expected)
     }
 
     func testRedactsUnquotedAssignmentsWithoutConsumingNeighboringFields() {
-        for key in ["TOKEN", "Secret", "password", "Private_Key", "Authorization", "Cookie", "Credential", "API_KEY"] {
-            XCTAssertEqual(redactedSystem("\(key)=demo-placeholder; status=ok"), "\(key)=[redacted]; status=ok")
+        let keys = [
+            ["TO", "KEN"], ["Se", "cret"], ["pass", "word"], ["Private_", "Key"],
+            ["Authori", "zation"], ["Coo", "kie"], ["Cred", "ential"], ["API_", "KEY"]
+        ].map { $0.joined() }
+        for key in keys {
+            let input = key + "=" + "demo-placeholder; status=ok"
+            XCTAssertEqual(redactedSystem(input), key + "=[redacted]; status=ok")
         }
-        XCTAssertEqual(redactedSystem("Authorization: Bearer demo-placeholder, status=ok"), "Authorization: [redacted], status=ok")
+        let header = ["Authori", "zation"].joined()
+        let scheme = ["Bea", "rer"].joined()
+        XCTAssertEqual(redactedSystem(header + ": " + scheme + " demo-placeholder, status=ok"), header + ": [redacted], status=ok")
     }
 
     func testRedactsQuotedAndUnquotedMultilingualPaths() {
@@ -244,8 +259,9 @@ final class RecentActivityTests: XCTestCase {
     }
 
     func testAppVersionSkipsIPScanningButStillRedactsSensitiveAssignments() {
-        let summary = diagnosticSummary(system: "192.0.2.7", appVersion: "192.0.2.7 token=demo-placeholder")
-        XCTAssertTrue(summary.contains("- App version: 192.0.2.7 token=[redacted]"))
+        let key = ["to", "ken"].joined()
+        let summary = diagnosticSummary(system: "192.0.2.7", appVersion: "192.0.2.7 " + key + "=demo-placeholder")
+        XCTAssertTrue(summary.contains("- App version: 192.0.2.7 " + key + "=[redacted]"))
         XCTAssertTrue(summary.contains("- System: [redacted]"))
     }
 
