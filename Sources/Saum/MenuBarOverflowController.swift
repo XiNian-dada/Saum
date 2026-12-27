@@ -73,9 +73,9 @@ final class MenuBarOverflowController {
     var idleTask: Task<Void, Never>?
     var idleReclaimTask: Task<Void, Never>?
     var yieldVisibilityTask: Task<Void, Never>?
-    var nativeInterfaceIsOpen: (() -> Bool)?
-    var nativeInterfaceWatchTask: Task<Void, Never>? {
-        didSet { if oldValue != nil, nativeInterfaceWatchTask == nil { finishActivationIfIdle() } }
+    var nativeInterfaceCachedState: Bool?
+    var nativeInterfaceWatch: OverflowNativeWatch? {
+        didSet { if oldValue != nil, nativeInterfaceWatch == nil { finishActivationIfIdle() } }
     }
     var nativeInterfaceWatchGeneration: UInt64 = 0
     var activationGeneration: UInt64 = 0
@@ -117,7 +117,7 @@ final class MenuBarOverflowController {
     }
 
     private var activationInProgress: Bool {
-        forwardingTask != nil || inlineMenu != nil || postClickRestoreTask != nil || nativeInterfaceWatchTask != nil
+        forwardingTask != nil || inlineMenu != nil || postClickRestoreTask != nil || nativeInterfaceWatch != nil
     }
 
     private func reconcileShelfInteraction(previous: [CapturedOverflowItem]) {
@@ -305,11 +305,11 @@ final class MenuBarOverflowController {
                   !panel.frame.contains(self.pointerLocation()), self.inlineMenu == nil, self.forwardingTask == nil else { return }
             // A third-party menu tracks input in its owner's process. Look up just that
             // interface once per grace period and restart the delay after it disappears.
-            if let isOpen = self.nativeInterfaceIsOpen {
-                if !isOpen() { self.nativeInterfaceIsOpen = nil }
+            if self.nativeInterfaceCachedState == true {
                 self.resetIdleCountdown()
                 return
             }
+            self.nativeInterfaceCachedState = nil
             self.close()
         }
     }
@@ -317,94 +317,76 @@ final class MenuBarOverflowController {
     func rememberNativeWindow(_ id: CGWindowID, pid: pid_t) {
         if Self.normalAppWindowIDs(for: pid).contains(id) {
             cancelNativeInterfaceWatch()
-            nativeInterfaceIsOpen = nil
+            nativeInterfaceCachedState = nil
             if !isSettingsPreview, forwardingReveal == nil {
                 close()
             }
             return
         }
-        let isOpen: () -> Bool = { Self.isWindowOnScreen(id, ownerPID: pid) }
-        nativeInterfaceIsOpen = isOpen
-        startNativeInterfaceCompletionWatch(ownerPID: pid, isOpen: isOpen)
+        nativeInterfaceCachedState = true
+        startNativeInterfaceCompletionWatch(
+            target: OverflowNativeTarget(ownerPIDs: [pid], interface: .window(id))
+        )
     }
 
-    func startNativeInterfaceCompletionWatch(ownerPID: pid_t, isOpen: @escaping () -> Bool) {
+    func startNativeInterfaceCompletionWatch(target: OverflowNativeTarget) {
         guard isShown && !isSettingsPreview else { return }
         let initialMouseDownCount = CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown)
-        // A handoff can install a reveal-restoring watch while this baseline is in flight.
-        cancelNativeInterfaceWatch()
-        let generation = nativeInterfaceWatchGeneration
-        nativeInterfaceWatchTask = Task { @MainActor [weak self] in
-            guard !Task.isCancelled else { return }
-            let baselineNormalWindows = await Task.detached(priority: .utility) {
-                Self.normalAppWindowIDs(for: ownerPID)
-            }.value
-            guard let self, !Task.isCancelled, self.nativeInterfaceWatchGeneration == generation else { return }
-            self.nativeInterfaceWatchTask = nil
-            guard self.isShown, !self.isSettingsPreview else { return }
-            var openedNormal = false
-            self.watchNativeInterface(
-                deadline: ContinuousClock.now.advanced(by: .seconds(60)),
-                interval: { _ in .milliseconds(250) },
-                isOpen: { [weak self] in
-                    guard let self, self.isShown else { return false }
-                    let currentWindows = await Task.detached(priority: .utility) {
-                        Self.normalAppWindowIDs(for: ownerPID)
-                    }.value
-                    guard !Task.isCancelled, self.isShown else { return false }
-                    openedNormal = !currentWindows.isSubset(of: baselineNormalWindows)
-                    return !openedNormal && isOpen()
-                },
-                didClose: { [weak self] in
-                    guard let self, self.isShown else { return }
-                    self.finishNativeInterfaceWatch(
-                        openedNormalWindow: openedNormal,
-                        initialMouseDownCount: initialMouseDownCount
-                    )
-                },
-                didExpire: { [weak self] in
-                    guard let self, self.isShown else { return }
-                    // Stop polling, but keep protecting a long-lived popup until the next dismissal or idle check.
-                    self.nativeInterfaceIsOpen = isOpen
-                    self.resetIdleCountdown()
-                }
-            )
-        }
+        let baselineNormalWindows = Set(target.ownerPIDs.flatMap { Self.normalAppWindowIDs(for: $0) })
+        watchNativeInterface(
+            target: target,
+            deadline: ContinuousClock.now.advanced(by: .seconds(60)),
+            baselineNormalWindows: baselineNormalWindows,
+            didClose: { [weak self] openedNormal in
+                guard let self, self.isShown else { return }
+                self.finishNativeInterfaceWatch(
+                    openedNormalWindow: openedNormal,
+                    initialMouseDownCount: initialMouseDownCount
+                )
+            },
+            didExpire: { [weak self] in
+                self?.nativeInterfaceCachedState = true
+                self?.resetIdleCountdown()
+            }
+        )
     }
 
     func cancelNativeInterfaceWatch() {
         nativeInterfaceWatchGeneration &+= 1
-        nativeInterfaceWatchTask?.cancel()
-        nativeInterfaceWatchTask = nil
+        nativeInterfaceWatch?.stop()
+        nativeInterfaceWatch = nil
+        nativeInterfaceCachedState = nil
     }
 
     func watchNativeInterface(
+        target: OverflowNativeTarget,
         deadline: ContinuousClock.Instant,
-        interval: @escaping (ContinuousClock.Instant) -> Duration,
-        isOpen: @escaping @MainActor () async -> Bool,
-        didClose: @escaping @MainActor () -> Void,
+        baselineNormalWindows: Set<CGWindowID>,
+        didClose: @escaping @MainActor (Bool) -> Void,
         didExpire: @escaping @MainActor () -> Void
     ) {
         cancelNativeInterfaceWatch()
         let generation = nativeInterfaceWatchGeneration
-        nativeInterfaceWatchTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled, ContinuousClock.now < deadline {
-                try? await Task.sleep(for: interval(ContinuousClock.now))
-                guard !Task.isCancelled, let self, self.nativeInterfaceWatchGeneration == generation else { return }
-                let stillOpen = await isOpen()
-                guard !Task.isCancelled, self.nativeInterfaceWatchGeneration == generation else { return }
-                if !stillOpen {
-                    self.nativeInterfaceWatchTask = nil
-                    self.nativeInterfaceIsOpen = nil
-                    didClose()
-                    return
-                }
+        let watch = OverflowNativeWatch()
+        nativeInterfaceWatch = watch
+        nativeInterfaceCachedState = true
+        watch.start(target: target, deadline: deadline, baselineNormalWindows: baselineNormalWindows) { [weak self] reason in
+            guard let self, self.finishNativeWatch(reason: reason, generation: generation) else { return }
+            switch reason {
+            case .openedNormalWindow: didClose(true)
+            case .closed, .terminated: didClose(false)
+            case .expired: didExpire()
             }
-            guard !Task.isCancelled, let self, self.nativeInterfaceWatchGeneration == generation else { return }
-            self.nativeInterfaceWatchTask = nil
-            self.nativeInterfaceIsOpen = nil
-            didExpire()
         }
+    }
+
+    @discardableResult
+    func finishNativeWatch(reason: OverflowNativeWatch.Reason, generation: UInt64) -> Bool {
+        guard nativeInterfaceWatchGeneration == generation else { return false }
+        if case .closed = reason { nativeInterfaceCachedState = false }
+        nativeInterfaceWatch?.stop()
+        nativeInterfaceWatch = nil
+        return true
     }
 
     func finishNativeInterfaceWatch(openedNormalWindow: Bool, initialMouseDownCount: UInt32) {
@@ -523,7 +505,7 @@ final class MenuBarOverflowController {
         yieldVisibilityTask?.cancel()
         yieldVisibilityTask = nil
         cancelNativeInterfaceWatch()
-        nativeInterfaceIsOpen = nil
+        nativeInterfaceCachedState = nil
         requiresVisibleIcon.removeAll()
         clearShelfSnapshots()
     }

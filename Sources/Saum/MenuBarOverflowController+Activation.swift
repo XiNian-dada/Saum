@@ -231,18 +231,12 @@ extension MenuBarOverflowController {
                 let initialMouseDownCount = CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown)
                 let baselineNormalWindows = Set(menuOwnerPIDs.flatMap { Self.normalAppWindowIDs(for: $0) })
                 self.watchNativeInterface(
+                    target: OverflowNativeTarget(ownerPIDs: menuOwnerPIDs, interface: .menu(display: displayBounds, baseline: baselineOnScreenIDs)),
                     deadline: ContinuousClock.now.advanced(by: .seconds(20)),
-                    interval: { _ in .milliseconds(160) },
-                    isOpen: { [weak self] in
-                        guard let self, self.forwardingReveal != nil else { return false }
-                        return self.nativeInterfaceIsOpen?() == true
-                            || Self.hasOpenPopupMenuWindow(ownerPIDs: menuOwnerPIDs)
-                    },
-                    didClose: { [weak self] in
+                    baselineNormalWindows: baselineNormalWindows,
+                    didClose: { [weak self] openedNormal in
                         guard let self else { return }
                         self.restoreForwardingReveal()
-                        let currentNormalWindows = Set(menuOwnerPIDs.flatMap { Self.normalAppWindowIDs(for: $0) })
-                        let openedNormal = !currentNormalWindows.subtracting(baselineNormalWindows).isEmpty
                         self.finishNativeInterfaceWatch(
                             openedNormalWindow: openedNormal,
                             initialMouseDownCount: initialMouseDownCount
@@ -262,7 +256,7 @@ extension MenuBarOverflowController {
             }
         }
     }
-    static func performNativeAXAction(on target: AXUIElement, isRightClick: Bool) -> AXError? {
+    nonisolated static func performNativeAXAction(on target: AXUIElement, isRightClick: Bool) -> AXError? {
         AXElementHelpers.stampTimeout(target, 0.08)
         if isRightClick {
             var names: CFArray?
@@ -355,7 +349,7 @@ extension MenuBarOverflowController {
         )
         return FileManager.default.fileExists(atPath: electronFramework.path)
     }
-    static func openedInterface(
+    nonisolated static func openedInterface(
         primaryPIDs: Set<pid_t>, proxyPID: pid_t?, baselineOnScreenIDs: Set<UInt32>, anchoredTo itemBounds: CGRect? = nil,
         tracking windowID: UInt32? = nil, menuOn display: CGRect? = nil
     ) -> (id: UInt32, pid: pid_t, frame: CGRect)? {
@@ -390,7 +384,7 @@ extension MenuBarOverflowController {
         let available = MenuBarOverflowPlanner.areaBelowShelf(shelfSurface, on: cocoaToQuartz(screen.visibleFrame))
         return PanelAnchor(point: CGPoint(x: x, y: available.minY), visibleBounds: available)
     }
-    static func windows(of pid: pid_t) -> [AXUIElement] {
+    nonisolated static func windows(of pid: pid_t) -> [AXUIElement] {
         let app = AXUIElementCreateApplication(pid)
         let result = AXElementHelpers.attributeValue(
             of: app,
@@ -431,7 +425,7 @@ extension MenuBarOverflowController {
               let moved = axRect(of: window) else { return false }
         return abs(moved.minX - point.x) <= 2 && abs(moved.minY - point.y) <= 2
     }
-    static func statusPanels(of pid: pid_t) -> [AXUIElement] {
+    nonisolated static func statusPanels(of pid: pid_t) -> [AXUIElement] {
         let app = AXUIElementCreateApplication(pid)
         AXElementHelpers.stampTimeout(app, 0.08)
         let extras = axElement(app, kAXExtrasMenuBarAttribute).map { axChildren($0, timeout: 0.08) } ?? []
@@ -452,7 +446,7 @@ extension MenuBarOverflowController {
         return unique
     }
     /// Unwrap singleton hosting groups. Keep real scroll views intact to measure their viewport.
-    static func panelChildFrames(_ root: AXUIElement) -> [CGRect] {
+    nonisolated static func panelChildFrames(_ root: AXUIElement) -> [CGRect] {
         var children = axChildren(root)
         for _ in 0..<4 {
             guard children.count == 1, let group = children.first, axString(group, kAXRoleAttribute) == kAXGroupRole as String else { break }
@@ -460,47 +454,45 @@ extension MenuBarOverflowController {
         }
         return children.compactMap(axRect).filter { !$0.isEmpty }
     }
-    func openAccessiblePanel(from target: AXUIElement, pid: pid_t, destination: PanelAnchor, item: CapturedOverflowItem) {
+    func openAccessiblePanel(pid: pid_t, frames: [CGRect], destination: PanelAnchor, item: CapturedOverflowItem) {
         panel?.clearKeyboardFocus()
-        AXElementHelpers.stampTimeout(target, 0.08)
-        let previous = Self.statusPanels(of: pid)
         let baselineNormalWindows = Self.normalAppWindowIDs(for: pid)
-        let hadPopupMenuBefore = Self.hasOpenPopupMenuWindow(ownerPIDs: [pid])
-        let previousFrontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        let app = NSRunningApplication(processIdentifier: pid)
-        let isControlCenter = app?.bundleIdentifier == "com.apple.controlcenter"
-        let isRegularApp = app?.activationPolicy == .regular
-        forwardingTask = Task { [weak self] in
+        let isControlCenter = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier?.lowercased()
+            == "com.apple.controlcenter"
+        let baselineFrontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        forwardingTask = Task { @MainActor [weak self] in
             guard let self, !Task.isCancelled else { return }
-            let result = Self.performNativeAXAction(on: target, isRightClick: false)
-            if result == .success || result == .cannotComplete {
-                let deadline = ContinuousClock.now.advanced(by: .milliseconds(isControlCenter ? 180 : 140))
-                repeat {
-                    guard !Task.isCancelled else { return }
-                    let panels = Self.statusPanels(of: pid)
-                    // AXPress can toggle an already-open panel closed. Avoid reopening it via fallback.
-                    if previous.contains(where: { old in !panels.contains(where: { CFEqual($0, old) }) }) {
-                        self.forwardingTask = nil
-                        return
-                    }
-                    let fresh = panels.filter { candidate in !previous.contains(where: { CFEqual($0, candidate) }) }
-                    if fresh.count == 1, let window = fresh.first, let frame = Self.axRect(of: window), frame.height > 40 {
-                        let content = Self.visiblePanelContent(of: window, frame: frame)
-                        let placed = Self.place(window, at: destination, content: content, centered: true)
-                        let keepOpen = placed
-                            || (isControlCenter && self.cocoaToQuartz(self.panel?.screen?.frame ?? .zero).intersects(frame))
+            let worker = OverflowAXWorker.shared
+            let actionDeadline = ContinuousClock.now.advanced(by: .milliseconds(180))
+            let previousFrames = await worker.panelFrames(pid: pid, deadline: actionDeadline) ?? []
+            let pressResult = await worker.press(pid: pid, frames: frames, rightClick: false, deadline: actionDeadline)
+            let pressed = pressResult == .success
+            guard !Task.isCancelled else { return }
+            if pressed {
+                let deadline = ContinuousClock.now.advanced(by: .milliseconds(isControlCenter ? 300 : 220))
+                while !Task.isCancelled, ContinuousClock.now < deadline {
+                    let request = OverflowAXPanelRequest(
+                        pid: pid, expectedFrame: .zero, excludedFrames: previousFrames, deadline: deadline
+                    )
+                    if let inspection = await worker.inspectPanel(request), inspection.frame.height > 40 {
+                        let placeRequest = OverflowAXPanelRequest(
+                            pid: pid, expectedFrame: inspection.frame, excludedFrames: previousFrames, deadline: deadline
+                        )
+                        let origin = Self.expectedWindowOrigin(
+                            for: inspection.frame, at: destination, content: inspection.content, centered: true
+                        )
+                        let placed = await worker.placePanel(placeRequest, origin: origin)
+                        let keepOpen = placed || (isControlCenter && self.cocoaToQuartz(
+                            self.panel?.screen?.frame ?? .zero
+                        ).intersects(inspection.frame))
                         if keepOpen {
                             self.forwardingTask = nil
-                            let isOpen: () -> Bool = { Self.statusPanels(of: pid).contains { CFEqual($0, window) } }
-                            self.nativeInterfaceIsOpen = isOpen
-                            self.startNativeInterfaceCompletionWatch(ownerPID: pid, isOpen: isOpen)
-                            if placed {
-                                self.scheduleSnapbackGuard(for: window, destination: destination, isOpen: isOpen)
-                            }
+                            self.nativeInterfaceCachedState = true
+                            self.startNativeInterfaceCompletionWatch(
+                                target: OverflowNativeTarget(ownerPIDs: [pid], interface: .axPanel(inspection.frame))
+                            )
                             return
                         }
-                        _ = Self.performNativeAXAction(on: target, isRightClick: false)
-                        break
                     }
                     if !isControlCenter,
                        !Self.normalAppWindowIDs(for: pid).subtracting(baselineNormalWindows).isEmpty {
@@ -509,40 +501,27 @@ extension MenuBarOverflowController {
                         return
                     }
                     try? await Task.sleep(for: .milliseconds(16))
-                } while ContinuousClock.now < deadline
-                guard !Task.isCancelled else { return }
-                if !isControlCenter {
-                    let activatedRegular = isRegularApp && pid != previousFrontmostPID
-                        && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
-                    if activatedRegular {
-                        self.forwardingTask = nil
-                        if !self.isSettingsPreview { self.close() }
-                        return
-                    }
-                    if !hadPopupMenuBefore && Self.hasOpenPopupMenuWindow(ownerPIDs: [pid]) {
-                        self.forwardingTask = nil
-                        return
-                    }
+                }
+                if !isControlCenter, let app = NSRunningApplication(processIdentifier: pid),
+                   app.activationPolicy == .regular,
+                   pid != baselineFrontmostPID,
+                   NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
+                    self.forwardingTask = nil
+                    if !self.isSettingsPreview { self.close() }
+                    return
                 }
             }
-            guard !Task.isCancelled else { return }
             self.requiresVisibleIcon.insert(item.id)
             self.forwardingTask = nil
             guard let fresh = self.currentWindow(for: item.snapshot, includingOffscreen: true) else {
                 self.showMenuFeedback("overflow.feedback.native_click_unavailable", for: item)
                 return
             }
-            self.activateViaReveal(
-                item: item,
-                initialWindow: fresh,
-                initialAXTarget: target,
-                isRightClick: false,
-                destination: destination,
-                retryMirror: false
-            )
+            self.activateViaReveal(item: item, initialWindow: fresh, initialAXTarget: nil,
+                                  isRightClick: false, destination: destination, retryMirror: false)
         }
     }
-    static func visiblePanelContent(of window: AXUIElement, frame: CGRect) -> CGRect {
+    nonisolated static func visiblePanelContent(of window: AXUIElement, frame: CGRect) -> CGRect {
         // NSPopover exposes a hosting surface inside its shadow, with the final size even while animating.
         if axString(window, kAXRoleAttribute) == kAXPopoverRole as String,
            let child = axChildren(window).first.flatMap(axRect), !child.isEmpty { return child }
@@ -555,7 +534,7 @@ extension MenuBarOverflowController {
         forwardingTask?.cancel()
         forwardingTask = nil
         cancelNativeInterfaceWatch()
-        nativeInterfaceIsOpen = nil
+        nativeInterfaceCachedState = nil
         restoreForwardingReveal()
         activationGeneration &+= 1
         panel?.interaction.activeItemID = itemID

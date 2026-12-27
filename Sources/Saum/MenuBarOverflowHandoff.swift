@@ -61,55 +61,59 @@ extension MenuBarOverflowController {
                     }
 
                     if frame.height > 40, primaryPIDs.contains(pid), Self.hasAccessibilityPermission {
-                        if let window = Self.movableStatusPanel(of: pid, matching: frame) {
-                            AXElementHelpers.stampTimeout(window, 0.08)
+                        let worker = OverflowAXWorker.shared
+                        let settleDeadline = ContinuousClock.now.advanced(by: .milliseconds(760))
+                        let request = OverflowAXPanelRequest(
+                            pid: pid, expectedFrame: frame, excludedFrames: [], deadline: settleDeadline
+                        )
+                        if let inspection = await worker.inspectPanel(request) {
                             if self.forwardingReveal != nil {
                                 self.watchNativePanelUntilClosed(windowID: id, ownerPID: pid)
                             }
-                            let axBefore = Self.axRect(of: window)
-                            let content = Self.visiblePanelContent(of: window, frame: axBefore ?? frame)
-                            let placed = Self.place(window, at: destination, content: content, centered: true)
-                            let axAfter = Self.axRect(of: window)
-                            let beforeDesc = Self.formatRect(axBefore)
-                            let contentDesc = Self.formatRect(content)
-                            let afterDesc = Self.formatRect(axAfter)
-                            let msg = "place pid=\(pid) ok=\(placed) before=\(beforeDesc) content=\(contentDesc) after=\(afterDesc)"
+                            let origin = Self.expectedWindowOrigin(
+                                for: inspection.frame, at: destination, content: inspection.content, centered: true
+                            )
+                            let placed = await worker.placePanel(request, origin: origin)
+                            let beforeDesc = Self.formatRect(inspection.frame)
+                            let contentDesc = Self.formatRect(inspection.content)
+                            let msg = "place pid=\(pid) ok=\(placed) before=\(beforeDesc) content=\(contentDesc) after=\(beforeDesc)"
                             overflowHandoffLog.debug("\(msg, privacy: .public)")
 
-                            // Keep re-anchoring to the true computed destination while the owning app's
-                            // open/height animation finishes (e.g. BetterDisplay opens a 66pt stub and
-                            // expands to 827pt ~450-550ms later, re-anchoring to its NSStatusItem on resize).
-                            let settleDeadline = ContinuousClock.now.advanced(by: .milliseconds(760))
-                            var lastHeight = axAfter?.height ?? frame.height
+                            var lastHeight = inspection.frame.height
                             var stableSince = ContinuousClock.now
+                            var expectedFrame = inspection.frame
                             while !Task.isCancelled, ContinuousClock.now < settleDeadline {
                                 try? await Task.sleep(for: .milliseconds(20))
-                                guard !Task.isCancelled,
-                                      Self.isWindowOnScreen(id, ownerPID: pid),
-                                      let settled = Self.axRect(of: window) else { return }
+                                guard !Task.isCancelled, Self.isWindowOnScreen(id, ownerPID: pid) else { return }
                                 if CGEventSource.buttonState(.combinedSessionState, button: .left) { continue }
-                                let settledContent = Self.visiblePanelContent(of: window, frame: settled)
-                                let expected = Self.expectedWindowOrigin(
-                                    for: settled,
-                                    at: destination,
-                                    content: settledContent,
-                                    centered: true
+                                let settledRequest = OverflowAXPanelRequest(
+                                    pid: pid, expectedFrame: expectedFrame, excludedFrames: [], deadline: settleDeadline
                                 )
-                                let offTarget = abs(settled.minX - expected.x) > 4 || abs(settled.minY - expected.y) > 4
+                                guard let settledInfo = await worker.inspectPanel(settledRequest) else { return }
+                                let settled = settledInfo.frame
+                                expectedFrame = settled
+                                let content = settledInfo.content
+                                let expectedOrigin = MenuBarOverflowPlanner.panelOrigin(
+                                    at: destination.point, size: content.size,
+                                    visibleBounds: destination.visibleBounds, centered: true
+                                )
+                                let expectedPoint = CGPoint(
+                                    x: expectedOrigin.x - content.minX + settled.minX,
+                                    y: expectedOrigin.y - content.minY + settled.minY
+                                )
+                                let offTarget = abs(settled.minX - expectedPoint.x) > 4
+                                    || abs(settled.minY - expectedPoint.y) > 4
                                 let heightChanged = abs(settled.height - lastHeight) > 2
                                 if offTarget || heightChanged {
                                     lastHeight = settled.height
                                     stableSince = .now
                                     if offTarget {
-                                        let retryOK = Self.place(
-                                            window,
-                                            at: destination,
-                                            content: settledContent,
-                                            centered: true
+                                        let retryRequest = OverflowAXPanelRequest(
+                                            pid: pid, expectedFrame: settled, excludedFrames: [], deadline: settleDeadline
                                         )
-                                        let retried = Self.axRect(of: window)
+                                        let retryOK = await worker.placePanel(retryRequest, origin: expectedPoint)
                                         let driftedDesc = Self.formatRect(settled)
-                                        let retriedDesc = Self.formatRect(retried)
+                                        let retriedDesc = retryOK ? "placed" : "unchanged"
                                         overflowHandoffLog.debug(
                                             "settle drifted=\(driftedDesc, privacy: .public) ok=\(retryOK, privacy: .public) after=\(retriedDesc, privacy: .public)"
                                         )
@@ -157,54 +161,8 @@ extension MenuBarOverflowController {
         "pt=(\(Int(anchor.point.x)),\(Int(anchor.point.y))) vis=\(formatRect(anchor.visibleBounds))"
     }
 
-    /// Guards against a delayed app layout pass snapping a freshly placed panel back to the left edge.
-    func scheduleSnapbackGuard(for window: AXUIElement, destination: PanelAnchor, isOpen: @escaping () -> Bool) {
-        AXElementHelpers.stampTimeout(window, 0.08)
-        postClickRestoreTask?.cancel()
-        postClickRestoreTask = Task { @MainActor [weak self] in
-            defer { if !Task.isCancelled { self?.postClickRestoreTask = nil } }
-            for delayMs in [45, 95] {
-                try? await Task.sleep(for: .milliseconds(delayMs))
-                guard !Task.isCancelled, self != nil, isOpen(), let settled = Self.axRect(of: window) else { return }
-                if settled.minX <= destination.visibleBounds.minX + 8,
-                   destination.point.x - destination.visibleBounds.minX > 160 {
-                    _ = Self.place(
-                        window,
-                        at: destination,
-                        content: Self.visiblePanelContent(of: window, frame: settled),
-                        centered: true
-                    )
-                }
-            }
-        }
-    }
-
-    private static func movableStatusPanel(of pid: pid_t, matching frame: CGRect) -> AXUIElement? {
-        // Compare all three match rules against the same sample while the owner animates.
-        let panels: [(window: AXUIElement, rect: CGRect)] = statusPanels(of: pid).compactMap { window in
-            AXElementHelpers.stampTimeout(window, 0.08)
-            var settable = DarwinBoolean(false)
-            guard AXUIElementIsAttributeSettable(window, kAXPositionAttribute as CFString, &settable) == .success,
-                  settable.boolValue, let rect = axRect(of: window) else { return nil }
-            return (window, rect)
-        }
-        let exact = panels.filter { _, rect in
-            abs(rect.minX - frame.minX) <= 2 && abs(rect.minY - frame.minY) <= 2
-                && abs(rect.width - frame.width) <= 2 && abs(rect.height - frame.height) <= 2
-        }
-        if exact.count == 1 { return exact.first?.window }
-        let similarSize = panels.filter { _, rect in
-            abs(rect.width - frame.width) <= 48 && abs(rect.height - frame.height) <= 48
-        }
-        if similarSize.count == 1 { return similarSize.first?.window }
-        let sameOrigin = panels.filter { _, rect in
-            abs(rect.minX - frame.minX) <= 16 && abs(rect.minY - frame.minY) <= 16
-        }
-        return sameOrigin.count == 1 ? sameOrigin.first?.window : nil
-    }
-
     /// optionIncludingWindow asks WindowServer about this known popup even if it is not on-screen.
-    static func isWindowOnScreen(_ windowID: CGWindowID, ownerPID: pid_t) -> Bool {
+    nonisolated static func isWindowOnScreen(_ windowID: CGWindowID, ownerPID: pid_t) -> Bool {
         guard let win = (CGWindowListCopyWindowInfo(.optionIncludingWindow, windowID) as? [[String: Any]])?.first else {
             return false
         }
@@ -213,22 +171,28 @@ extension MenuBarOverflowController {
             && (win[kCGWindowIsOnscreen as String] as? Bool) == true
     }
 
+    nonisolated static func nativeWindowFrame(_ windowID: CGWindowID, ownerPID: pid_t) -> CGRect? {
+        guard let win = (CGWindowListCopyWindowInfo(.optionIncludingWindow, windowID) as? [[String: Any]])?.first,
+              (win[kCGWindowNumber as String] as? UInt32) == windowID,
+              (win[kCGWindowOwnerPID as String] as? Int32) == ownerPID,
+              (win[kCGWindowIsOnscreen as String] as? Bool) == true,
+              let dict = win[kCGWindowBounds as String] as? NSDictionary else {
+            return nil
+        }
+        return CGRect(dictionaryRepresentation: dict)
+    }
+
     /// Watches an open native popup/panel window and restores the menu bar barrier only after it closes.
     private func watchNativePanelUntilClosed(windowID: CGWindowID, ownerPID: pid_t) {
         let initialMouseDownCount = CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown)
         let baselineNormalWindows = Set(Self.normalAppWindowIDs(for: ownerPID))
-        let startedAt = ContinuousClock.now
         watchNativeInterface(
+            target: OverflowNativeTarget(ownerPIDs: [ownerPID], interface: .window(windowID)),
             deadline: ContinuousClock.now.advanced(by: .seconds(300)),
-            interval: { instant in
-                startedAt.duration(to: instant) < .seconds(3) ? .milliseconds(80) : .milliseconds(220)
-            },
-            isOpen: { Self.isWindowOnScreen(windowID, ownerPID: ownerPID) },
-            didClose: { [weak self] in
+            baselineNormalWindows: baselineNormalWindows,
+            didClose: { [weak self] openedNormal in
                 guard let self, self.forwardingReveal != nil else { return }
                 self.restoreForwardingReveal()
-                let currentNormalWindows = Set(Self.normalAppWindowIDs(for: ownerPID))
-                let openedNormal = !currentNormalWindows.subtracting(baselineNormalWindows).isEmpty
                 let clicked = CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown) != initialMouseDownCount
                 let pointerInside = self.panel?.frame.contains(self.pointerLocation()) ?? false
                 if !self.isSettingsPreview,

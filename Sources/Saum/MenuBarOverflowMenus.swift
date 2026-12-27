@@ -76,14 +76,9 @@ extension MenuBarOverflowController {
         } else if let path = proxy.selectedPath {
             forwardingTask = Task { @MainActor [weak self, weak panel] in
                 guard !Task.isCancelled else { return }
-                let worker = Task.detached(priority: .userInitiated) {
-                    Self.performMirroredAction(path)
-                }
-                let result = await withTaskCancellationHandler {
-                    await worker.value
-                } onCancel: {
-                    worker.cancel()
-                }
+                let result = await OverflowAXWorker.shared.performAction(
+                    path, frames: proxy.frames, deadline: ContinuousClock.now.advanced(by: .milliseconds(350))
+                )
                 guard let self, !Task.isCancelled else { return }
                 self.forwardingTask = nil
                 guard let panel, self.panel === panel, self.isShown else { return }
@@ -161,62 +156,149 @@ extension MenuBarOverflowController {
     func fallbackAfterMirrorMiss(
         for item: CapturedOverflowItem,
         current: StatusBarWindowSnapshot,
-        target: AXUIElement?,
+        targetPID: pid_t,
+        frames: [CGRect],
         at destination: PanelAnchor
     ) {
         guard isShown, panel?.interaction.activeItemID == item.id else { return }
-        if let target {
-            var pid: pid_t = 0
-            if AXUIElementGetPid(target, &pid) == .success, !requiresVisibleIcon.contains(item.id) {
-                let isControlCenter = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.controlcenter"
-                AXUIElementSetMessagingTimeout(target, 0.10)
-                let children = Self.axChildren(target)
-                let hasAXMenuChild = children.contains { child in
-                    AXUIElementSetMessagingTimeout(child, 0.08)
-                    let role = Self.axString(child, kAXRoleAttribute)
-                    return role == (kAXMenuRole as String) || role == (kAXMenuItemRole as String)
+        guard targetPID > 0, !requiresVisibleIcon.contains(item.id) else {
+            activateViaReveal(item: item, initialWindow: current, initialAXTarget: nil,
+                              isRightClick: false, destination: destination, retryMirror: false)
+            return
+        }
+        let isControlCenter = NSRunningApplication(processIdentifier: targetPID)?.bundleIdentifier?.lowercased()
+            == "com.apple.controlcenter"
+        let request = OverflowAXFallbackRequest(
+            pid: targetPID, frames: frames, title: item.displayTitle,
+            isControlCenter: isControlCenter,
+            deadline: ContinuousClock.now.advanced(by: .milliseconds(250))
+        )
+        forwardingTask = Task { @MainActor [weak self, weak panel] in
+            guard let self, let panel, !Task.isCancelled else { return }
+            let disposition = await OverflowAXWorker.shared.resolveFallback(request)
+            guard !Task.isCancelled, self.panel === panel, self.isShown,
+                  panel.interaction.activeItemID == item.id else { return }
+            self.forwardingTask = nil
+            guard let disposition else {
+                self.activateViaReveal(item: item, initialWindow: current, initialAXTarget: nil,
+                                       isRightClick: false, destination: destination, retryMirror: false)
+                return
+            }
+            switch disposition {
+            case .openAccessiblePanel:
+                self.openAccessiblePanel(pid: targetPID, frames: frames, destination: destination, item: item)
+            case .revealNativeIcon:
+                self.activateViaReveal(item: item, initialWindow: current, initialAXTarget: nil,
+                                       isRightClick: false, destination: destination, retryMirror: false)
+            case let .presentPassiveStatusSummary(header, detail):
+                let proxy = OverflowAXPathMenuActionProxy(nativeMenuTitle: self.state.t("overflow.action.open_original"), frames: frames)
+                let menu = NSMenu()
+                menu.addItem(.sectionHeader(title: header))
+                if let detail, !detail.isEmpty {
+                    let row = menu.addItem(withTitle: detail, action: nil, keyEquivalent: "")
+                    row.attributedTitle = NSAttributedString(
+                        string: detail, attributes: [.foregroundColor: NSColor.secondaryLabelColor]
+                    )
                 }
-                let supportsPressAction = Self.supportsInteractiveAXAction(target)
-                let disposition = OverflowAXMirrorPolicy.fallbackDisposition(
-                    isControlCenter: isControlCenter,
-                    hasAXMenuChild: hasAXMenuChild,
-                    supportsPressAction: supportsPressAction,
-                    title: Self.axString(target, kAXTitleAttribute),
-                    description: Self.axString(target, kAXDescriptionAttribute),
-                    fallbackHeader: item.displayTitle
-                )
-                switch disposition {
-                case .openAccessiblePanel:
-                    openAccessiblePanel(from: target, pid: pid, destination: destination, item: item)
-                    return
-                case .revealNativeIcon:
-                    break
-                case let .presentPassiveStatusSummary(header, detail):
-                    let proxy = OverflowAXPathMenuActionProxy(nativeMenuTitle: state.t("overflow.action.open_original"))
-                    let menu = NSMenu()
-                    menu.addItem(.sectionHeader(title: header))
-                    if let detail, !detail.isEmpty {
-                        let row = menu.addItem(withTitle: detail, action: nil, keyEquivalent: "")
-                        row.attributedTitle = NSAttributedString(
-                            string: detail,
-                            attributes: [.foregroundColor: NSColor.secondaryLabelColor]
-                        )
-                    }
-                    menu.addItem(.separator())
-                    proxy.addNativeMenuRequest(to: menu)
-                    _ = track(menu: menu, proxy: proxy, for: item, target: target, at: destination)
-                    return
-                }
+                menu.addItem(.separator())
+                proxy.addNativeMenuRequest(to: menu)
+                _ = self.track(menu: menu, proxy: proxy, for: item, target: nil, at: destination)
             }
         }
-        activateViaReveal(
-            item: item,
-            initialWindow: current,
-            initialAXTarget: target,
-            isRightClick: false,
-            destination: destination,
-            retryMirror: false
-        )
     }
 
+}
+
+@MainActor
+final class OverflowAXPathMenuActionProxy: NSObject, NSMenuDelegate {
+    private(set) var selectedPath: OverflowAXPath?
+    private(set) var requestedNativeMenu = false
+    private var paths: [ObjectIdentifier: OverflowAXPath] = [:]
+    private var lazySubmenus: [ObjectIdentifier: OverflowAXPath] = [:]
+    private var menus: [ObjectIdentifier: NSMenu] = [:]
+    private var prefetchedSubmenus: [OverflowAXPath: [OverflowAXMenuNode]] = [:]
+    private var submenuTasks: [OverflowAXPath: Task<Void, Never>] = [:]
+    let nativeMenuTitle: String
+    let frames: [CGRect]
+
+    init(nativeMenuTitle: String, frames: [CGRect] = []) {
+        self.nativeMenuTitle = nativeMenuTitle
+        self.frames = frames
+    }
+
+    func register(_ item: NSMenuItem, path: OverflowAXPath) {
+        paths[ObjectIdentifier(item)] = path
+    }
+
+    func select(_ sender: NSMenuItem) {
+        selectedPath = paths[ObjectIdentifier(sender)]
+    }
+
+    func addNativeMenuRequest(to menu: NSMenu) {
+        let item = menu.addItem(withTitle: nativeMenuTitle, action: #selector(openNativeMenu), keyEquivalent: "")
+        item.target = self
+    }
+
+    @objc func selectItem(_ sender: NSMenuItem) {
+        select(sender)
+    }
+
+    @objc func openNativeMenu() {
+        requestedNativeMenu = true
+    }
+
+    func populateLazilyOnOpen(_ menu: NSMenu, submenuPath: OverflowAXPath) {
+        lazySubmenus[ObjectIdentifier(menu)] = submenuPath
+        menus[ObjectIdentifier(menu)] = menu
+        menu.delegate = self
+    }
+
+    func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+        guard let item, let submenu = item.submenu,
+              let path = lazySubmenus[ObjectIdentifier(submenu)] else { return }
+        prefetch(path)
+    }
+
+    private func prefetch(_ path: OverflowAXPath) {
+        guard prefetchedSubmenus[path] == nil, submenuTasks[path] == nil else { return }
+        let request = OverflowAXSubmenuRequest(
+            path: path, frames: frames,
+            deadline: ContinuousClock.now.advanced(by: .milliseconds(350))
+        )
+        submenuTasks[path] = Task { @MainActor [weak self] in
+            let result = await OverflowAXWorker.shared.captureSubmenu(request)
+            guard let self, !Task.isCancelled else { return }
+            self.submenuTasks[path] = nil
+            if let result, !result.isEmpty {
+                self.prefetchedSubmenus[path] = result
+                self.fillMenus(for: path)
+            }
+        }
+    }
+
+    private func fillMenus(for path: OverflowAXPath) {
+        for (identity, submenuPath) in lazySubmenus where submenuPath == path {
+            guard let menu = menus[identity] else { continue }
+            populate(menu, path: path)
+        }
+    }
+
+    private func populate(_ menu: NSMenu, path: OverflowAXPath) {
+        guard let nodes = prefetchedSubmenus[path], !nodes.isEmpty else { return }
+        menu.removeAllItems()
+        MenuBarOverflowController.append(nodes, to: menu, pid: path.pid, proxy: self)
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard let submenuPath = lazySubmenus[ObjectIdentifier(menu)] else { return }
+        if prefetchedSubmenus[submenuPath] != nil {
+            populate(menu, path: submenuPath)
+        } else {
+            prefetch(submenuPath)
+        }
+        if menu.items.isEmpty, menu.items.allSatisfy({ $0.title != nativeMenuTitle }) {
+            let item = menu.addItem(withTitle: nativeMenuTitle, action: #selector(openNativeMenu), keyEquivalent: "")
+            item.target = self
+        }
+    }
 }

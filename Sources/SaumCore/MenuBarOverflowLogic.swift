@@ -49,6 +49,11 @@ public struct StatusBarWindowSnapshot: Sendable, Equatable, Identifiable {
 
 /// Pure geometric planner for menu bar overflow selection, barrier safety, and right-edge safe zone sizing.
 public enum MenuBarOverflowPlanner {
+    public enum BarrierPlacement: Equatable, Sendable {
+        case sameStrip
+        case differentDisplay
+        case unresolved
+    }
     /// WindowServer's status-item geometry layer (`CGWindowLevelForKey(.statusWindow)`).
     /// On macOS 26, Control Center can own proxy windows for both built-in items and third-party apps.
     public static let statusWindowLayer = 25
@@ -66,6 +71,56 @@ public enum MenuBarOverflowPlanner {
     /// Confirms both items share a display strip before comparing X coordinates during multi-monitor focus changes.
     public static func areOnSameMenuBarStrip(barrierFrame: CGRect, mainFrame: CGRect) -> Bool {
         barrierFrame.minY.isFinite && mainFrame.minY.isFinite && abs(barrierFrame.minY - mainFrame.minY) <= 8.0
+    }
+
+    /// Classifies the barrier against the primary item without trusting `NSScreen` for an off-screen window.
+    /// Display IDs win when both are reliable. Geometry is used only when it can identify one unambiguous strip.
+    public static func barrierPlacement(
+        mainFrame: CGRect,
+        barrierFrame: CGRect,
+        mainDisplayID: CGDirectDisplayID?,
+        barrierDisplayID: CGDirectDisplayID?,
+        displayFrames: [CGDirectDisplayID: CGRect],
+        lastConfirmedDisplayID: CGDirectDisplayID?
+    ) -> BarrierPlacement {
+        guard finiteMenuBarFrame(mainFrame), finiteMenuBarFrame(barrierFrame) else { return .unresolved }
+        if let mainDisplayID, let barrierDisplayID, mainDisplayID != 0, barrierDisplayID != 0 {
+            return mainDisplayID == barrierDisplayID && areOnSameMenuBarStrip(
+                barrierFrame: barrierFrame, mainFrame: mainFrame
+            ) ? .sameStrip : .differentDisplay
+        }
+
+        let sameY = areOnSameMenuBarStrip(barrierFrame: barrierFrame, mainFrame: mainFrame)
+        guard sameY else { return .unresolved }
+        let mainCandidates = displayFrames.filter { _, frame in
+            finiteMenuBarFrame(frame) && frame.contains(CGPoint(x: mainFrame.midX, y: mainFrame.midY))
+        }.map(\.key)
+        if mainCandidates.count == 1 {
+            let mainID = mainCandidates[0]
+            if let barrierDisplayID, barrierDisplayID != 0 {
+                return barrierDisplayID == mainID ? .sameStrip : .differentDisplay
+            }
+            if let lastConfirmedDisplayID, lastConfirmedDisplayID != mainID {
+                return .differentDisplay
+            }
+            return .sameStrip
+        }
+        if let lastConfirmedDisplayID,
+           let mainFrameForLast = displayFrames[lastConfirmedDisplayID],
+           finiteMenuBarFrame(mainFrameForLast),
+           mainFrameForLast.contains(CGPoint(x: mainFrame.midX, y: mainFrame.midY)) {
+            let otherCandidates = displayFrames.filter { id, frame in
+                id != lastConfirmedDisplayID && finiteMenuBarFrame(frame)
+                    && frame.contains(CGPoint(x: barrierFrame.midX, y: barrierFrame.midY))
+            }
+            return otherCandidates.isEmpty ? .sameStrip : .differentDisplay
+        }
+        return .unresolved
+    }
+
+    private static func finiteMenuBarFrame(_ frame: CGRect) -> Bool {
+        !frame.isNull && !frame.isEmpty
+            && [frame.minX, frame.minY, frame.maxX, frame.maxY].allSatisfy(\.isFinite)
     }
 
     /// Determines whether the floating overflow shelf should close automatically after interacting with
