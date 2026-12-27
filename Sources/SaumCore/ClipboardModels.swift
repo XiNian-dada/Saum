@@ -268,6 +268,102 @@ public enum ClipboardPrivacyPolicy {
     }
 }
 
+/// A local capture heuristic. Scan a bounded UTF-8 prefix without retaining matches.
+public enum ClipboardSensitivePatternDetector {
+    private static let scanLimit = 8 * 1024
+    private static let keyLabels = ["", "RSA ", "EC ", "DSA ", "OPENSSH ", "ENCRYPTED "]
+        .map { Array((" " + $0 + "PRIVATE KEY-----").utf8) }
+    private static let githubPrefixes = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"].map { Array($0.utf8) }
+
+    public static func looksSensitive(_ text: String) -> Bool {
+        let bytes = Array(text.utf8.prefix(scanLimit))
+        // Check original boundaries first. A BOM or zero-width space can also split a token.
+        if containsPattern(bytes) { return true }
+        guard bytes.contains(0xE2) || bytes.contains(0xEF) else { return false }
+        var cleaned: [UInt8] = []
+        cleaned.reserveCapacity(bytes.count)
+        // Repair a partial final scalar within the byte budget. Never scan the original string by grapheme.
+        for scalar in String(decoding: bytes, as: UTF8.self).unicodeScalars {
+            switch scalar.value {
+            case 0x200B...0x200D, 0x2060, 0xFEFF: continue
+            default: cleaned.append(contentsOf: scalar.utf8)
+            }
+        }
+        return cleaned.count < bytes.count && containsPattern(cleaned)
+    }
+
+    private static func containsPattern(_ bytes: [UInt8]) -> Bool {
+        var index = 0
+        while index < bytes.count {
+            guard isTokenByte(bytes[index]) else {
+                index += 1
+                continue
+            }
+            let start = index
+            repeat { index += 1 } while index < bytes.count && isTokenByte(bytes[index])
+            let token = bytes[start..<index]
+            if token.elementsEqual("-----BEGIN".utf8),
+               keyLabels.contains(where: { bytes[index...].starts(with: $0) }) {
+                return true
+            }
+            if isProviderToken(token) { return true }
+            if isJSONObjectPrefix(token), isSignedJWT(header: token, remainder: bytes[index...]) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func isAlphanumeric(_ byte: UInt8) -> Bool {
+        (65...90).contains(byte) || (97...122).contains(byte) || (48...57).contains(byte)
+    }
+
+    private static func isTokenByte(_ byte: UInt8) -> Bool {
+        isAlphanumeric(byte) || byte == 45 || byte == 95 // Base64URL also permits - and _.
+    }
+
+    private static func isProviderToken(_ token: ArraySlice<UInt8>) -> Bool {
+        if token.count == 20, token.starts(with: "AKIA".utf8) || token.starts(with: "ASIA".utf8) {
+            return token.dropFirst(4).allSatisfy { (65...90).contains($0) || (48...57).contains($0) }
+        }
+        if token.count == 40, githubPrefixes.contains(where: { token.starts(with: $0) }) {
+            return token.dropFirst(4).allSatisfy(isAlphanumeric)
+        }
+        if token.count == 93, token.starts(with: "github_pat_".utf8) {
+            let body = token.dropFirst(11)
+            return body.prefix(22).allSatisfy(isAlphanumeric) && body.dropFirst(22).first == 95
+                && body.dropFirst(23).allSatisfy(isAlphanumeric)
+        }
+        if token.count == 26, token.starts(with: "glpat-".utf8) { return true }
+        return token.count == 39 && token.starts(with: "AIza".utf8)
+    }
+
+    // Base64URL for an opening brace followed by a quote or JSON whitespace.
+    private static func isJSONObjectPrefix(_ segment: ArraySlice<UInt8>) -> Bool {
+        segment.starts(with: "ey".utf8) || segment.starts(with: "ew".utf8)
+    }
+
+    private static func isSignedJWT(header: ArraySlice<UInt8>, remainder: ArraySlice<UInt8>) -> Bool {
+        guard remainder.first == 46, (12...1024).contains(header.count), header.count % 4 != 1 else { return false }
+        let payload = remainder.dropFirst().prefix(while: isTokenByte)
+        guard isJSONObjectPrefix(payload), payload.count >= 8, payload.count % 4 != 1 else { return false }
+        let tail = remainder[payload.endIndex...]
+        guard tail.first == 46 else { return false }
+        let signature = tail.dropFirst().prefix(while: isTokenByte)
+        guard signature.count >= 16, signature.count % 4 != 1 else { return false }
+
+        // Inspect only the bounded header. Never decode claims or verify signatures.
+        var encoded = String(decoding: header, as: UTF8.self)
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        encoded += String(repeating: "=", count: (4 - header.count % 4) % 4)
+        guard let data = Data(base64Encoded: encoded),
+              let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let algorithm = fields["alg"] as? String else { return false }
+        return !algorithm.isEmpty && algorithm.lowercased() != "none"
+    }
+}
+
 public enum ClipboardCaptureLimits {
     public static let maxRichRepresentationBytes = 256 * 1024
     public static let maxTextBytes = 512 * 1024

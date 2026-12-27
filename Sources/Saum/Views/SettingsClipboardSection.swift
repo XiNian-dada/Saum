@@ -115,6 +115,12 @@ struct SettingsClipboardSection: View {
             }
             .settingsAnchor("settings.clipboard.ignore_concealed")
 
+            Toggle(isOn: setting(\.clipboardSkipSensitivePatterns)) {
+                Text(state.t("settings.clipboard.skip_sensitive_patterns"))
+                Text(state.t("settings.clipboard.skip_sensitive_patterns.subtitle"))
+            }
+            .settingsAnchor("settings.clipboard.skip_sensitive_patterns")
+
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(state.t("settings.clipboard.excluded_apps"))

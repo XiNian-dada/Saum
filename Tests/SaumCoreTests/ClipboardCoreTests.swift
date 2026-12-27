@@ -63,6 +63,114 @@ final class ClipboardCoreTests: XCTestCase {
                                                          excludedBundleIDs: [], ignoreConcealed: false))
     }
 
+    func testSensitivePatternFilterIsOptInAndRecognizesPrivateKeyHeaders() {
+        XCTAssertFalse(UserPreferences().clipboardSkipSensitivePatterns)
+        for label in ["", "RSA ", "EC ", "DSA ", "OPENSSH ", "ENCRYPTED "] {
+            let header = "-----BEGIN " + label + "PRIVATE KEY-----"
+            XCTAssertTrue(ClipboardSensitivePatternDetector.looksSensitive("配置\n" + header + "\n"))
+        }
+        XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive("-----BEGIN " + "PUBLIC KEY-----"))
+        XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive("-----BEGIN " + "CERTIFICATE-----"))
+    }
+
+    func testSensitivePatternProviderTokensRequireBoundariesAndExpectedLengths() {
+        let cloud = "AKIA" + String(repeating: "0", count: 16)
+        let classic = "ghp_" + String(repeating: "x", count: 36)
+        let scoped = "github_pat_" + String(repeating: "0", count: 22) + "_" + String(repeating: "x", count: 59)
+        let gitLab = "glpat-" + String(repeating: "x", count: 20)
+        let google = "AIza" + String(repeating: "0", count: 35)
+        for token in [cloud, classic, scoped, gitLab, google] {
+            XCTAssertTrue(ClipboardSensitivePatternDetector.looksSensitive("token=\"" + token + "\""))
+            XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive("prefix" + token))
+            XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive(String(token.dropLast())))
+            XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive(token + "x"))
+        }
+        XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive("ASIA" + String(repeating: "a", count: 16)))
+    }
+
+    func testSensitivePatternPreservesTokenCaseAndTextBoundaries() {
+        let body = String(repeating: "0", count: 16)
+        let cloud = "ASIA" + body
+        for context in ["\t\r\n  ", "line one\nAuthorization: Bearer ", "bearer ", "https://example.org/?id=1&token="] {
+            XCTAssertTrue(ClipboardSensitivePatternDetector.looksSensitive(context + cloud + "&end=1"))
+        }
+        XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive(cloud.lowercased()))
+        XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive("GHP_" + String(repeating: "0", count: 36)))
+        XCTAssertTrue(ClipboardSensitivePatternDetector.looksSensitive("ghp_" + String(repeating: "Xy", count: 18)))
+        XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive("-----begin " + "private key-----"))
+    }
+
+    func testSensitivePatternHandlesInvisibleBoundariesAndEmbeddedCharacters() {
+        let body = String(repeating: "0", count: 16)
+        let cloud = "AKIA" + body
+        for marker in ["\u{FEFF}", "\u{200B}", "\u{200C}", "\u{200D}", "\u{2060}"] {
+            XCTAssertTrue(ClipboardSensitivePatternDetector.looksSensitive("label" + marker + cloud))
+            XCTAssertTrue(ClipboardSensitivePatternDetector.looksSensitive("AK" + marker + "IA" + body))
+            XCTAssertTrue(ClipboardSensitivePatternDetector.looksSensitive("-----BEGIN " + "PRI" + marker + "VATE KEY-----"))
+            XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive("Hello" + marker + "world"))
+        }
+    }
+
+    func testSensitivePatternRequiresStructuredSignedJWT() {
+        func segment(_ json: String) -> String {
+            Data(json.utf8).base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-")
+                .replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: "=", with: "")
+        }
+        let header = segment(#"{"alg":"test"}"#)
+        let payload = segment(#"{"sample":true}"#)
+        let signature = String(repeating: "0", count: 43)
+        let body = "." + payload + "." + signature
+        XCTAssertTrue(ClipboardSensitivePatternDetector.looksSensitive("Bearer " + header + body))
+        let spaced = segment("{\n \"alg\": \"test\" }") + "." + segment(#"{ "sample": true }"#) + "." + signature
+        XCTAssertTrue(ClipboardSensitivePatternDetector.looksSensitive("https://example.org/?t=" + spaced + "&page=1"))
+        XCTAssertTrue(ClipboardSensitivePatternDetector.looksSensitive(header + "\u{200B}" + body))
+        XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive(payload + body))
+        XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive(segment(#"{"alg":"none"}"#) + body))
+        XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive(header + "." + payload + "."))
+        XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive(header + ".example.com"))
+    }
+
+    func testSensitivePatternAllowsOrdinaryClipboardText() {
+        for sample in [
+            "", UUID().uuidString, "https://example.org/docs/guide.html?q=hello#section",
+            "787779c", String(repeating: "0123456789abcdef", count: 2) + "01234567",
+            "data:image/png;base64,iVBORw0KGgo" + String(repeating: "A", count: 2048),
+            "https://example.org/?token=" + UUID().uuidString + "&ref=main&format=1.2.3",
+            "https://example.org/?sha=" + String(repeating: "deadbeef", count: 5),
+            "Bearer " + String(repeating: "abc123", count: 24),
+            "👩‍💻 开发笔记\n\u{FEFF}示例文本",
+            "Please review the meeting notes before Friday.",
+            "let token = configuration.apiToken ?? \"\"", "普通文本和表情 👋"
+        ] {
+            XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive(sample))
+        }
+    }
+
+    func testSensitivePatternBoundsWorkByUTF8BytesOnLargeInputs() {
+        let header = "-----BEGIN " + "PRIVATE KEY-----"
+        let limit = 8 * 1024
+        let padding = String(repeating: " ", count: limit - header.utf8.count)
+        XCTAssertTrue(ClipboardSensitivePatternDetector.looksSensitive(padding + header))
+        XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive(" " + padding + header))
+        XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive(String(repeating: "中", count: 3000) + header))
+        for end in ["é", "中", "🧪"] {
+            for cut in 1..<end.utf8.count {
+                let prefix = String(repeating: " ", count: limit - cut)
+                XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive(prefix + end + header))
+                let inside = "-----BEGIN " + "PRI\u{200B}VATE KEY-----"
+                let gap = String(repeating: " ", count: limit - inside.utf8.count - cut)
+                XCTAssertTrue(ClipboardSensitivePatternDetector.looksSensitive(inside + gap + end))
+            }
+        }
+        let invisible = String(repeating: "\u{200B}", count: 3000)
+        XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive(invisible + header))
+        let oversized = String(repeating: "eyJ.-----BEGIN ", count: 200_000)
+        XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive(oversized + header))
+        XCTAssertTrue(ClipboardSensitivePatternDetector.looksSensitive(header + "\n" + oversized))
+    }
+
     func testExplicitCopySourcesUseTheSameAppExclusionsAsPolling() {
         let source = "COM.LEEINX.SAUM"
         let excluded: Set<String> = ["com.leeinx.saum"]

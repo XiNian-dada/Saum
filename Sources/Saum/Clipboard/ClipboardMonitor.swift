@@ -84,7 +84,7 @@ final class ClipboardMonitor {
     private var resumeTask: Task<Void, Never>?
     private var previousActiveBundleID: String?
     private var previousActiveAppName: String?
-    private var isPanelVisible = false
+    private(set) var isPanelVisible = false
 
     init(store: ClipboardHistoryStore = ClipboardHistoryStore(), pasteboard: NSPasteboard = .general) {
         self.pasteboard = pasteboard
@@ -158,19 +158,14 @@ final class ClipboardMonitor {
         releasePreviewCaches()
     }
 
-    func recordExternalCopy(
-        text: String,
-        sourceAppName: String? = "Saum",
-        sourceBundleID: String? = Bundle.main.bundleIdentifier
-    ) {
+    func recordExternalCopy(text: String, sourceAppName: String? = "Saum", sourceBundleID: String? = Bundle.main.bundleIdentifier) {
         guard isMonitoring, recording.canRecord, text.utf8.count <= ClipboardCaptureLimits.maxTextBytes,
               !ClipboardPrivacyPolicy.shouldIgnoreSource(
                   sourceBundleID, excludedBundleIDs: Set(currentPrefs.clipboardExcludedBundleIDs),
                   ignoreConcealed: currentPrefs.clipboardIgnoreConcealed
               ) else { return }
-        enqueue(ClipboardCapture(
-            payload: .text(text, rtf: nil, html: nil), appName: sourceAppName, bundleID: sourceBundleID, generation: ingestionBoundary.generation
-        ))
+        let payload = ClipboardCapture.Payload.text(text, rtf: nil, html: nil)
+        enqueue(ClipboardCapture(payload: payload, appName: sourceAppName, bundleID: sourceBundleID, generation: ingestionBoundary.generation))
     }
 
     func prepareCopy(_ item: ClipboardItem, plainTextOnly: Bool = false) async -> ClipboardPreparedPayload? {
@@ -560,6 +555,9 @@ final class ClipboardMonitor {
     }
 
     private func enqueue(_ capture: ClipboardCapture) {
+        // Polling and explicit copies share this gate before any text or rich data is queued.
+        if currentPrefs.clipboardSkipSensitivePatterns, case let .text(text, _, _) = capture.payload,
+           ClipboardSensitivePatternDetector.looksSensitive(text) { return }
         // Keep the newest eight waiting copies, with at most one raw image among them.
         if capture.payload.isImage { pendingCaptures.removeAll { $0.payload.isImage } }
         if pendingCaptures.count >= 8 { pendingCaptures.removeFirst() }
