@@ -111,11 +111,13 @@ struct MemoryReclaimView: View {
     }
 
     private func content(_ candidates: [MemoryReclaimCandidate]) -> some View {
-        VStack(spacing: SaumSpace.section) {
-            if state.memoryReclaim.lastOutcome != nil || state.memoryReclaim.lastErrorMessage != nil {
+        let hasOutcome = state.memoryReclaim.lastOutcome != nil || state.memoryReclaim.lastErrorMessage != nil
+        let outcomeAnimation = SaumMotion.adaptive(SaumMotion.disclosure, reduceMotion: reduceMotion)
+        return VStack(spacing: SaumSpace.section) {
+            if hasOutcome {
                 outcomeBanner
                     .id(ScrollTarget.outcome)
-                    .transition(.opacity)
+                    .transition(.opacity.animation(outcomeAnimation))
             }
             if let vitals = state.vitals, vitals.memoryTotalBytes > 0, vitals.memoryUsedBytes > 0 {
                 let breakdown = MemoryBreakdown(vitals: vitals)
@@ -130,7 +132,7 @@ struct MemoryReclaimView: View {
             }
             candidatesCard(candidates)
         }
-        .animation(reduceMotion ? nil : SaumMotion.disclosure, value: state.memoryReclaim.lastOutcome != nil || state.memoryReclaim.lastErrorMessage != nil)
+        .animation(reduceMotion ? nil : outcomeAnimation, value: hasOutcome)
     }
 
     private var header: some View {
@@ -176,10 +178,14 @@ struct MemoryReclaimView: View {
     }
 
     private var outcomeBanner: some View {
-        SurfaceCard(padding: 12, tint: state.memoryReclaim.lastErrorMessage == nil ? SaumPalette.info : SaumPalette.warning) {
+        let hasError = state.memoryReclaim.lastErrorMessage != nil
+        let tint = hasError ? SaumPalette.warning : SaumPalette.info
+        return SurfaceCard(padding: 12, tint: tint) {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: state.memoryReclaim.lastErrorMessage == nil ? "chart.bar.xaxis" : "exclamationmark.triangle.fill")
-                    .foregroundStyle(state.memoryReclaim.lastErrorMessage == nil ? SaumPalette.info : SaumPalette.warning)
+                Image(systemName: hasError ? "exclamationmark.triangle.fill" : "chart.bar.xaxis")
+                    .foregroundStyle(tint)
+                    .contentTransition(.opacity)
+                    .animation(SaumMotion.adaptive(SaumMotion.quickFade, reduceMotion: reduceMotion), value: hasError)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 5) {
                     if let error = state.memoryReclaim.lastErrorMessage {
@@ -202,10 +208,8 @@ struct MemoryReclaimView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
                 Button {
-                    withAnimation(reduceMotion ? nil : SaumMotion.disclosure) {
-                        state.memoryReclaim.lastOutcome = nil
-                        state.memoryReclaim.lastErrorMessage = nil
-                    }
+                    state.memoryReclaim.lastOutcome = nil
+                    state.memoryReclaim.lastErrorMessage = nil
                 } label: {
                     Image(systemName: "xmark")
                         .font(.caption.weight(.medium))

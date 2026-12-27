@@ -3,7 +3,6 @@ import SaumCore
 
 struct BatteryTabView: View {
     @Bindable var state: AppState
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showLimitEditor = false
@@ -116,6 +115,7 @@ struct BatteryTabView: View {
                 Text(state.t(ManualHardwareChange.chargeLimit(enabled: enabled).confirmationMessageKey))
             case .limitPercent(let previous, let next):
                 Text("\(state.f("battery.limit.pill_fmt", previous)) → \(state.f("battery.limit.pill_fmt", next))")
+                    .monospacedDigit()
             case .topUp(let enabled):
                 Text(state.t(enabled ? "battery.confirm.topup" : "battery.confirm.stop_topup"))
             case .discharge(true):
@@ -147,7 +147,7 @@ struct BatteryTabView: View {
         let editorExpanded = showLimitEditor
         return SurfaceCard(padding: 14) {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .center, spacing: 10) {
+                let readout = HStack(spacing: 10) {
                     ChargeReadout(percent: bat.chargePercent).equatable()
 
                     VStack(alignment: .leading, spacing: 2) {
@@ -167,28 +167,38 @@ struct BatteryTabView: View {
                         }
                         .font(.caption.weight(.medium))
                         .foregroundStyle(BatteryInk.caption)
-                        .lineLimit(1)
-                        .fixedSize()
+                        .fixedSize(horizontal: false, vertical: true)
                     }
                     .accessibilityElement(children: .combine)
-
-                    Spacer(minLength: 4)
-
-                    Toggle(state.t("battery.limit.enable"), isOn: Binding(
-                        get: { state.prefs.chargeLimitEnabled },
-                        set: { pendingChange = .limit($0) }
-                    ))
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .font(.callout.weight(.medium))
-                    .fixedSize()
-                    .disabled(state.isApplyingBattery || state.isManagingHelper || ((state.isAlDenteRunning || !state.helperIsReady) && !state.prefs.chargeLimitEnabled))
                 }
 
-                ChargeGauge(
-                    percent: bat.chargePercent, tint: tint, limit: state.prefs.chargeLimitEnabled ? state.prefs.chargeLimitPercent : nil,
-                    dark: colorScheme == .dark, contrast: colorSchemeContrast == .increased, reduceMotion: reduceMotion
-                ).equatable()
+                let limitSwitch = Toggle(isOn: Binding(
+                    get: { state.prefs.chargeLimitEnabled },
+                    set: { pendingChange = .limit($0) }
+                )) {
+                    Text(state.t("battery.limit.enable"))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .font(.callout.weight(.medium))
+                .disabled(state.isApplyingBattery || state.isManagingHelper || ((state.isAlDenteRunning || !state.helperIsReady) && !state.prefs.chargeLimitEnabled))
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        readout
+                        Spacer(minLength: 4)
+                        limitSwitch
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    VStack(alignment: .leading, spacing: SaumSpace.sm) {
+                        readout
+                        limitSwitch
+                    }
+                }
+
+                BatteryChargeGauge(percent: bat.chargePercent, tint: tint, limit: state.prefs.chargeLimitEnabled ? state.prefs.chargeLimitPercent : nil)
+                    .equatable()
 
                 let adjust = Button {
                     withAnimation(reduceMotion ? nil : SaumMotion.snappy) { showLimitEditor.toggle() }
@@ -341,6 +351,7 @@ struct BatteryTabView: View {
         if let message = state.batteryActionMessage {
             Text(message)
                 .font(.subheadline)
+                .monospacedDigit()
                 .foregroundStyle(BatteryInk(tint: state.batteryActionIsError ? SaumPalette.critical : SaumPalette.normal))
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
@@ -543,50 +554,6 @@ private struct ChargeReadout: View, Equatable {
             .monospacedDigit()
             .appleNumericRoll(value: Double(percent))
             .fixedSize()
-    }
-}
-
-private struct ChargeGauge: View, Equatable {
-    let percent: Int
-    let tint: Color
-    let limit: Int?
-    let dark: Bool
-    let contrast: Bool
-    let reduceMotion: Bool
-
-    var body: some View {
-        let tickWidth: CGFloat = contrast ? 6 : 4
-        let fraction = CGFloat(min(100, max(0, percent))) / 100
-        let glint = LinearGradient(colors: [.white.opacity(0.48), .clear, .black.opacity(0.12)], startPoint: .top, endPoint: .bottom)
-        return GeometryReader { proxy in
-            let width = proxy.size.width
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.primary.opacity(contrast ? 0.18 : 0.09))
-                    .overlay(alignment: .leading) {
-                        Capsule()
-                            .fill(LinearGradient(colors: [tint.opacity(0.78), tint], startPoint: .leading, endPoint: .trailing))
-                            .overlay(Capsule().strokeBorder(glint, lineWidth: SaumStroke.regular))
-                            .frame(width: width * fraction)
-                    }
-                    .clipShape(Capsule())
-                    .overlay(Capsule().strokeBorder(Color.primary.opacity(contrast ? 0.42 : 0.10), lineWidth: contrast ? SaumStroke.increased : SaumStroke.hairline))
-                    .frame(height: 10)
-                if let limit {
-                    let center = (width * CGFloat(limit) / 100).rounded()
-                    Capsule()
-                        .fill(dark ? Color.white : Color.black)
-                        .overlay(Capsule().strokeBorder(dark ? Color.black : Color.white, lineWidth: SaumStroke.regular))
-                        .frame(width: tickWidth, height: 16)
-                        .offset(x: max(0, min(width - tickWidth, center - tickWidth / 2)))
-                }
-            }
-            .frame(height: 16)
-        }
-        .frame(height: 16)
-        .animation(reduceMotion ? nil : SaumMotion.metric, value: percent)
-        .animation(reduceMotion ? nil : SaumMotion.panel, value: limit)
-        .accessibilityHidden(true)
     }
 }
 

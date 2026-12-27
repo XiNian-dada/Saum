@@ -381,6 +381,7 @@ struct PopoverBannersView: View {
                     .accessibilityHidden(true)
                 Text(text)
                     .font(.callout)
+                    .monospacedDigit()
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(text)
@@ -422,25 +423,33 @@ struct PopoverBannersView: View {
                         .font(.headline)
                         .foregroundStyle(.primary)
                 }
-                HStack(spacing: 8) {
-                    Button(state.t("quit_guard.keep_and_quit")) {
-                        state.quitKeepingOverrides()
-                    }
-                    .compactPillButton(.neutral)
+                let keep = Button(state.t("quit_guard.keep_and_quit")) {
+                    state.quitKeepingOverrides()
+                }
+                .compactPillButton(.neutral)
+                let cancel = Button(state.t("quit_guard.cancel")) {
+                    state.showQuitFanGuard = false
+                }
+                .compactPillButton(.neutral)
+                .keyboardShortcut(.cancelAction)
+                let restore = Button(state.t("quit_guard.restore_safe")) {
+                    state.restoreSafeOverridesAndQuit()
+                }
+                .compactPillButton(.prominent)
+                .disabled(state.isApplyingFan || state.isApplyingBattery)
 
-                    Spacer(minLength: 8)
-
-                    Button(state.t("quit_guard.cancel")) {
-                        state.showQuitFanGuard = false
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: SaumSpace.sm) {
+                        keep
+                        Spacer(minLength: SaumSpace.sm)
+                        cancel
+                        restore
                     }
-                    .compactPillButton(.neutral)
-                    .keyboardShortcut(.cancelAction)
-
-                    Button(state.t("quit_guard.restore_safe")) {
-                        state.restoreSafeOverridesAndQuit()
+                    VStack(alignment: .leading, spacing: SaumSpace.sm) {
+                        keep
+                        cancel
+                        restore
                     }
-                    .compactPillButton(.prominent)
-                    .disabled(state.isApplyingFan || state.isApplyingBattery)
                 }
             }
         }
@@ -455,16 +464,48 @@ struct PopoverTabBar: View {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @State private var measuredSlot: (tabs: [AppState.Tab], index: Int, frame: CGRect)?
 
     var body: some View {
         let tabs = state.visibleTabs
         let selectedIndex = tabs.firstIndex(of: state.selectedTab) ?? 0
-        let slot = measuredSlot?.tabs == tabs ? measuredSlot : nil
-        let isHighContrast = (colorSchemeContrast == .increased)
+        let isHighContrast = colorSchemeContrast == .increased
         let style = TabPillStyle(isDark: colorScheme == .dark, highContrast: isHighContrast)
 
-        let track = PopoverTabLayout(spacing: 2) {
+        let scroller = ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                tabTrack(tabs: tabs, selectedIndex: selectedIndex, style: style, scroll: proxy)
+                    .padding(.vertical, SaumSpace.xs)
+            }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in proxy.scrollTo(state.selectedTab.id) }
+            .onChange(of: state.selectedTab, initial: true) { _, tab in proxy.scrollTo(tab.id) }
+        }
+        // The scroller clips to a rectangle inside the capsule. Its vertical padding keeps focus clear of that clip.
+        .padding(.horizontal, SaumSpace.xs)
+
+        if reduceTransparency || isHighContrast {
+            scroller
+                .background(Capsule().fill(Color(nsColor: .controlBackgroundColor)))
+                .overlay {
+                    Capsule().strokeBorder(
+                        isHighContrast ? Color.primary.opacity(0.65) : Color(nsColor: .separatorColor),
+                        lineWidth: isHighContrast ? SaumStroke.increased : SaumStroke.hairline
+                    )
+                    .allowsHitTesting(false)
+                }
+        } else if #available(macOS 26.0, *) {
+            scroller.liquidGlassCapsule()
+        } else {
+            scroller
+        }
+    }
+
+    private func tabTrack(tabs: [AppState.Tab], selectedIndex: Int, style: TabPillStyle, scroll: ScrollViewProxy) -> some View {
+        PopoverTabLayout(spacing: 2) {
+            // The first subview supplies the viewport width in the same layout pass as the tab slots.
+            Color.clear.frame(height: 0).containerRelativeFrame(.horizontal).hidden().accessibilityHidden(true)
             ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
                 let isSelected = selectedIndex == index
                 let alertLevel = tabAlertLevel(for: tab)
@@ -480,7 +521,7 @@ struct PopoverTabBar: View {
                             Text(title).font(.subheadline.weight(.medium)).hidden().accessibilityHidden(true)
                             Text(title)
                                 .font(.subheadline.weight(isSelected ? .medium : .regular))
-                                .foregroundStyle(isSelected || isHighContrast ? Color.primary : Color.primary.opacity(0.8))
+                                .foregroundStyle(isSelected || style.highContrast ? Color.primary : Color.primary.opacity(0.8))
                         }
                         .lineLimit(1)
                         if let alertLevel {
@@ -504,71 +545,30 @@ struct PopoverTabBar: View {
                 .accessibilityLabel(title)
                 .accessibilityValue(alertLevel.map { state.t($0 == .critical ? "health.label.critical" : "health.label.warning") } ?? "")
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
-                .background {
-                    if isSelected {
-                        slotMeasurement(tabs: tabs, index: index, style: style, needsInitialPill: slot == nil)
-                    }
-                }
+                .anchorPreference(key: SelectedPopoverTabAnchor.self, value: .bounds) { isSelected ? $0 : nil }
+                .id(tab.id)
             }
         }
-        .frame(maxWidth: .infinity)
-        .coordinateSpace(name: "popoverTabTrack")
-        .background {
-            if let slot {
-                TabSlidingPillBackdrop(
-                    tabCount: tabs.count,
-                    selectedIndex: slot.index,
-                    isDark: style.isDark,
-                    highContrast: style.highContrast,
-                    reduceMotion: reduceMotion,
-                    selectedSlotFrame: slot.frame
-                )
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
-        }
-        .transaction { $0.animation = nil }
-        .padding(4)
-
-        if reduceTransparency || isHighContrast {
-            track
-                .background(Capsule().fill(Color(nsColor: .controlBackgroundColor)))
-                .overlay {
-                    Capsule().strokeBorder(
-                        isHighContrast ? Color.primary.opacity(0.65) : Color(nsColor: .separatorColor),
-                        lineWidth: isHighContrast ? SaumStroke.increased : SaumStroke.hairline
+        .backgroundPreferenceValue(SelectedPopoverTabAnchor.self) { anchor in
+            GeometryReader { geometry in
+                if let anchor {
+                    let frame = geometry[anchor]
+                    TabSlidingPillBackdrop(
+                        tabCount: tabs.count,
+                        selectedIndex: selectedIndex,
+                        isDark: style.isDark,
+                        highContrast: style.highContrast,
+                        reduceMotion: reduceMotion,
+                        selectedSlotFrame: frame
                     )
-                    .allowsHitTesting(false)
-                }
-        } else if #available(macOS 26.0, *) {
-            track.liquidGlassCapsule()
-        } else {
-            track
-        }
-    }
-
-    // A synchronous hosted capture can draw before the first geometry callback. Paint in the
-    // button's own bounds until we have a valid frame for this exact set of visible tabs.
-    private func slotMeasurement(tabs: [AppState.Tab], index: Int, style: TabPillStyle, needsInitialPill: Bool) -> some View {
-        Color.clear
-            .background {
-                if needsInitialPill {
-                    Capsule()
-                        .fill(Color(nsColor: .labelColor.withAlphaComponent(style.fillAlpha)))
-                        .overlay(Capsule().strokeBorder(Color(nsColor: .labelColor.withAlphaComponent(style.borderAlpha)), lineWidth: style.borderWidth))
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .onChange(of: frame, initial: true) { _, _ in scroll.scrollTo(state.selectedTab.id) }
                 }
             }
-            .onGeometryChange(for: CGRect.self) { proxy in
-                proxy.frame(in: .named("popoverTabTrack"))
-            } action: { frame in
-                guard frame.width > 1, frame.height > 1, frame.width.isFinite, frame.midX.isFinite,
-                      tabs == state.visibleTabs, index == (tabs.firstIndex(of: state.selectedTab) ?? 0) else { return }
-                if let measuredSlot, measuredSlot.tabs == tabs, measuredSlot.index == index, measuredSlot.frame == frame { return }
-                measuredSlot = (tabs, index, frame)
-            }
-            .id(tabs)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+        }
+        .transaction { $0.animation = nil }
     }
 
     func tabTitle(for tab: AppState.Tab) -> String {
@@ -599,9 +599,17 @@ struct PopoverTabBar: View {
     }
 }
 
+private struct SelectedPopoverTabAnchor: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
 /// Each slot gets its label and alert width first, then an equal share of the remaining track.
 private struct PopoverTabLayout: Layout {
-    // Protect glyphs and alert dots from the inset stroke when the track compresses.
+    // Protect glyphs and alert dots from the inset stroke.
     static let focusInset: CGFloat = 3
     let spacing: CGFloat
 
@@ -610,12 +618,12 @@ private struct PopoverTabLayout: Layout {
         subviews: Subviews,
         cache: inout ()
     ) -> CGSize {
-        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
-        let idealWidth = sizes.reduce(CGFloat.zero) { $0 + $1.width + 16 - 2 * Self.focusInset }
+        let viewportWidth = subviews.first?.sizeThatFits(.unspecified).width ?? 0
+        let sizes = subviews.dropFirst().map { $0.sizeThatFits(.unspecified) }
+        let idealWidth = sizes.reduce(CGFloat.zero) { $0 + $1.width.rounded(.up) }
             + spacing * CGFloat(max(0, sizes.count - 1))
         let height = sizes.map(\.height).max() ?? 0
-        let width = proposal.width ?? idealWidth
-        return CGSize(width: width.isFinite ? width : idealWidth, height: height)
+        return CGSize(width: max(viewportWidth, idealWidth), height: height)
     }
 
     func placeSubviews(
@@ -624,17 +632,16 @@ private struct PopoverTabLayout: Layout {
         subviews: Subviews,
         cache: inout ()
     ) {
-        guard !subviews.isEmpty else { return }
-        let intrinsicWidths = subviews.map { $0.sizeThatFits(.unspecified).width.rounded(.up) }
+        let tabs = subviews.dropFirst()
+        guard !tabs.isEmpty else { return }
+        let intrinsicWidths = tabs.map { $0.sizeThatFits(.unspecified).width.rounded(.up) }
         let totalIntrinsicWidth = intrinsicWidths.reduce(0, +)
-        let totalSpacing = spacing * CGFloat(max(0, subviews.count - 1))
-        let availableWidth = max(0, bounds.width - totalSpacing)
-        let surplus = max(0, availableWidth - totalIntrinsicWidth) / CGFloat(subviews.count)
-        let scale = totalIntrinsicWidth > availableWidth ? availableWidth / totalIntrinsicWidth : 1
+        let totalSpacing = spacing * CGFloat(tabs.count - 1)
+        let surplus = max(0, bounds.width - totalSpacing - totalIntrinsicWidth) / CGFloat(tabs.count)
         var originX = bounds.minX
 
-        for (index, subview) in subviews.enumerated() {
-            let width = intrinsicWidths[index] * scale + surplus
+        for (index, subview) in tabs.enumerated() {
+            let width = intrinsicWidths[index] + surplus
             let proposal = ProposedViewSize(width: width, height: bounds.height)
             let origin = CGPoint(x: originX, y: bounds.minY)
             subview.place(at: origin, anchor: .topLeading, proposal: proposal)

@@ -69,7 +69,7 @@ private struct AppleNumericRollModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .monospacedDigit()
-            .contentTransition(.numericText(value: value))
+            .contentTransition(reduceMotion ? .identity : .numericText(value: value))
             .animation(reduceMotion ? nil : SaumMotion.numericRoll, value: value)
     }
 }
@@ -83,7 +83,7 @@ struct SectionEntrance<Value: Hashable & Sendable>: ViewModifier {
             .transaction { transaction in transaction.animation = nil }
             .id(selection)
             .transition(reduceMotion ? .opacity : .appleControlSwap)
-            .animation(reduceMotion ? nil : SaumMotion.disclosure, value: selection)
+            .animation(SaumMotion.adaptive(SaumMotion.disclosure, reduceMotion: reduceMotion), value: selection)
     }
 }
 
@@ -96,9 +96,15 @@ extension Color {
     static var readableSecondary: Color { Color(nsColor: .labelColor).opacity(0.88) }
 }
 
+private struct ReadableSecondaryTextStyle: ShapeStyle {
+    func resolve(in environment: EnvironmentValues) -> Color {
+        environment.colorSchemeContrast == .increased ? .primary : .readableSecondary
+    }
+}
+
 extension View {
     func readableSecondaryText(font: Font = .subheadline) -> some View {
-        self.font(font).foregroundStyle(Color.readableSecondary)
+        self.font(font).foregroundStyle(ReadableSecondaryTextStyle())
     }
 
     func readableSecondaryNumericText(font: Font = .subheadline) -> some View {
@@ -262,15 +268,15 @@ struct HealthPill: View {
             Image(systemName: summary.symbol)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(summary.color)
-                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-                .animation(reduceMotion ? nil : SaumMotion.smooth, value: summary.symbol)
+                .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
+                .animation(SaumMotion.adaptive(SaumMotion.smooth, reduceMotion: reduceMotion), value: summary.symbol)
             Text(summary.text)
                 .font(.subheadline)
                 .monospacedDigit()
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .contentTransition(.opacity)
-                .animation(reduceMotion ? nil : SaumMotion.quickFade, value: summary.text)
+                .animation(SaumMotion.adaptive(SaumMotion.quickFade, reduceMotion: reduceMotion), value: summary.text)
         }
 
         if summary.hasAlerts {

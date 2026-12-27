@@ -107,7 +107,9 @@ final class TabSlidingPillNSView: NSView {
         let countChanged = self.tabCount != count
         let indexChanged = self.selectedIndex != index
         let styleChanged = (self.isDark != isDark) || (self.highContrast != highContrast)
-        let measuredFrame = selectedSlotFrame.flatMap { $0.width > 1 && $0.width.isFinite && $0.midX.isFinite ? $0 : nil }
+        let measuredFrame = selectedSlotFrame.flatMap { frame in
+            frame.width > 1 && frame.height > 1 && frame.width.isFinite && frame.height.isFinite && frame.midX.isFinite && frame.midY.isFinite ? frame : nil
+        }
         let frameChanged = self.selectedSlotFrame != measuredFrame
         let measurementChanged = (self.selectedSlotFrame == nil) != (measuredFrame == nil)
         self.tabCount = count
@@ -147,22 +149,30 @@ final class TabSlidingPillNSView: NSView {
 
     private func applyGeometry(animated: Bool) {
         let itemWidth: CGFloat
+        let itemHeight: CGFloat
         let targetX: CGFloat
+        let targetY: CGFloat
         if let selectedSlotFrame {
             // The previous measurement can outlive a narrowing track by one layout pass.
             itemWidth = min(bounds.width, selectedSlotFrame.width)
+            itemHeight = min(bounds.height, selectedSlotFrame.height)
             let halfWidth = itemWidth * 0.5
+            let halfHeight = itemHeight * 0.5
             targetX = min(max(selectedSlotFrame.midX, halfWidth), bounds.width - halfWidth)
+            let slotY = min(max(selectedSlotFrame.midY, halfHeight), bounds.height - halfHeight)
+            targetY = layer?.isGeometryFlipped == true ? slotY : bounds.height - slotY
         } else {
             let spacing: CGFloat = 2.0
             let totalSpacing = spacing * CGFloat(max(0, tabCount - 1))
             itemWidth = max(10.0, (bounds.width - totalSpacing) / CGFloat(tabCount))
+            itemHeight = bounds.height
             targetX = CGFloat(selectedIndex) * (itemWidth + spacing) + itemWidth * 0.5
+            targetY = itemHeight * 0.5
         }
-        let target = CGPoint(x: targetX, y: bounds.height * 0.5)
-        let size = CGSize(width: itemWidth, height: bounds.height)
+        let target = CGPoint(x: targetX, y: targetY)
+        let size = CGSize(width: itemWidth, height: itemHeight)
         let curve: CALayerCornerCurve = selectedSlotFrame == nil ? .continuous : .circular
-        let radius = min(itemWidth, bounds.height) * 0.5
+        let radius = min(itemWidth, itemHeight) * 0.5
         if pillLayer.position == target, pillLayer.bounds.size == size,
            pillLayer.cornerCurve == curve, pillLayer.cornerRadius == radius, animated || !isAnimating { return }
 
@@ -223,6 +233,7 @@ struct AppKitTabDeckView: NSViewRepresentable {
 @MainActor
 final class AppKitTabDeckNSView: NSView {
     static let maxCachedTabs = 2
+    private static let glideAnimationKey = "saumTabGlide"
 
     let state: AppState
     var hosts: [AppState.Tab: NSHostingView<AnyView>] = [:]
@@ -260,9 +271,19 @@ final class AppKitTabDeckNSView: NSView {
 
     func sync(selectedTab: AppState.Tab, isPopoverOpen: Bool, reduceMotion: Bool) {
         guard mountedTab != selectedTab || hosts[selectedTab] == nil else {
-            if let host = hosts[selectedTab], host.isHidden {
-                host.isHidden = false
-                host.layer?.opacity = 1
+            if let host = hosts[selectedTab] {
+                if host.isHidden {
+                    host.isHidden = false
+                    host.layer?.opacity = 1
+                }
+                if (reduceMotion || !isPopoverOpen), let layer = host.layer, layer.animation(forKey: Self.glideAnimationKey) != nil {
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    layer.removeAnimation(forKey: Self.glideAnimationKey)
+                    layer.transform.m41 = 0
+                    layer.opacity = 1
+                    CATransaction.commit()
+                }
             }
             return
         }
@@ -279,7 +300,7 @@ final class AppKitTabDeckNSView: NSView {
         // Put only one text layer on screen even when rapid switches interrupt the glide.
         // The previous host stays in the LRU and stops receiving updates while detached.
         if let previousTab, let previous = hosts[previousTab] {
-            previous.layer?.removeAnimation(forKey: "saumTabGlide")
+            previous.layer?.removeAnimation(forKey: Self.glideAnimationKey)
             previous.removeFromSuperview()
         }
 
@@ -341,7 +362,7 @@ final class AppKitTabDeckNSView: NSView {
                 let group = CAAnimationGroup()
                 group.animations = [glide, fade]
                 group.duration = glide.duration
-                hostLayer.add(group, forKey: "saumTabGlide")
+                hostLayer.add(group, forKey: Self.glideAnimationKey)
             }
         }
     }
