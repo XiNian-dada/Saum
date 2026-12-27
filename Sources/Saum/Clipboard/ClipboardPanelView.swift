@@ -33,7 +33,7 @@ struct ClipboardPanelView: View {
     @State private var clearConfirmation = false
     @State private var clearConfirmationID = UUID()
     @State private var quickLookURL: URL?
-    @State private var suppressCategoryAnimation = false
+    @State private var categoryAnimationReset: UUID?
     @State private var resolvedTextItemID: UUID?
     @State private var resolvedText: String?
     @State private var listNavigated = false
@@ -85,7 +85,7 @@ struct ClipboardPanelView: View {
                 ClipboardFilterBar(
                     appState: appState,
                     selection: $category,
-                    suppressSelectionAnimation: suppressCategoryAnimation
+                    suppressSelectionAnimation: categoryAnimationReset != nil
                 )
                 if monitor.items.isEmpty && monitor.isLoadingHistory {
                     ProgressView().controlSize(.small)
@@ -710,12 +710,11 @@ struct ClipboardPanelView: View {
         let index = categories.firstIndex(of: category) ?? 0
         let next = categories[(index + offset + categories.count) % categories.count]
         guard next != category else { return }
-        suppressCategoryAnimation = true
-        var transaction = Transaction()
-        transaction.animation = nil
-        withTransaction(transaction) { category = next }
+        let generation = UUID()
+        categoryAnimationReset = generation
+        withTransaction(Transaction(animation: nil)) { category = next }
         DispatchQueue.main.async {
-            suppressCategoryAnimation = false
+            if generation == categoryAnimationReset { categoryAnimationReset = nil }
         }
     }
 

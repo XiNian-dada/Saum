@@ -5,13 +5,18 @@ import SaumCore
 
 struct SettingsClipboardSection: View {
     static let clearActionsID = "clipboardClearActions"
-    private static let excludedAppDetailsLimit = 64
+    private static let excludedAppBatchSize = 12
+    private static let excludedAppRetryDelay: Duration = .seconds(30)
 
     @Bindable var state: AppState
     @Environment(\.colorSchemeContrast) private var contrast
     @State private var confirmsClearAll = false
     @State private var confirmsClearUnpinned = false
     @State private var excludedAppDetails: [String: ExcludedAppDetails] = [:]
+    @State private var excludedAppRetryAfter: [String: ContinuousClock.Instant] = [:]
+    @State private var excludedAppWorker: Task<Void, Never>?
+    @State private var excludedAppRetryWait: Task<Void, Never>?
+    @State private var excludedAppsVisible = false
 
     private struct ExcludedAppDetails {
         let displayName: String
@@ -173,8 +178,14 @@ struct SettingsClipboardSection: View {
             Text(state.t("settings.clipboard.section.privacy"))
                 .settingsAnchor("settings.clipboard.section.privacy")
         }
-        .task(id: bundleIDs) {
-            await refreshExcludedAppDetails(for: bundleIDs)
+        .onAppear {
+            excludedAppsVisible = true
+            scheduleExcludedAppDetails()
+        }
+        .onChange(of: bundleIDs) { _, _ in scheduleExcludedAppDetails() }
+        .onDisappear {
+            excludedAppsVisible = false
+            excludedAppRetryWait?.cancel()
         }
     }
 
@@ -286,55 +297,56 @@ struct SettingsClipboardSection: View {
         AppDelegate.sharedDelegate.syncClipboardState()
     }
 
-    private func refreshExcludedAppDetails(for bundleIDs: [String]) async {
-        guard !Task.isCancelled, bundleIDs == state.prefs.clipboardExcludedBundleIDs else { return }
-        // Entries outside the details cache still use their bundle identifier and the generic icon.
-        var identifiers: Set<String> = []
-        for identifier in bundleIDs {
-            identifiers.insert(identifier)
-            if identifiers.count == Self.excludedAppDetailsLimit { break }
-        }
-        if excludedAppDetails.keys.contains(where: { !identifiers.contains($0) }) {
-            excludedAppDetails = excludedAppDetails.filter { identifiers.contains($0.key) }
-        }
-        let missing = identifiers.filter { excludedAppDetails[$0]?.icon == nil }
-        guard !missing.isEmpty else { return }
-
-        let worker = Task.detached(priority: .utility) {
-            Self.resolveExcludedAppsOffMain(missing)
-        }
-        let resolved = await withTaskCancellationHandler {
-            await worker.value
-        } onCancel: {
-            worker.cancel()
-        }
-        guard !Task.isCancelled, bundleIDs == state.prefs.clipboardExcludedBundleIDs else { return }
-
-        var updated = excludedAppDetails
-        for item in resolved {
-            guard let name = item.displayName else {
-                updated.removeValue(forKey: item.identifier)
-                continue
+    private func scheduleExcludedAppDetails() {
+        excludedAppRetryWait?.cancel()
+        guard excludedAppsVisible, excludedAppWorker == nil else { return }
+        excludedAppWorker = Task {
+            defer { excludedAppWorker = nil }
+            while excludedAppsVisible {
+                let identifiers = Set(state.prefs.clipboardExcludedBundleIDs)
+                if excludedAppDetails.keys.contains(where: { !identifiers.contains($0) }) {
+                    excludedAppDetails = excludedAppDetails.filter { identifiers.contains($0.key) }
+                }
+                excludedAppRetryAfter = excludedAppRetryAfter.filter { identifiers.contains($0.key) }
+                let now = ContinuousClock.now
+                let batch = Array(identifiers.lazy.filter {
+                    excludedAppDetails[$0]?.icon == nil && (excludedAppRetryAfter[$0] ?? now) <= now
+                }.prefix(Self.excludedAppBatchSize))
+                if batch.isEmpty {
+                    guard let retryAt = excludedAppRetryAfter.values.min() else { return }
+                    let wait = Task<Void, Never> { try? await Task.sleep(until: retryAt, clock: .continuous) }
+                    excludedAppRetryWait = wait
+                    await wait.value
+                    excludedAppRetryWait = nil
+                    continue
+                }
+                let resolved = await Task.detached(priority: .utility) { Self.resolveExcludedAppsOffMain(batch) }.value
+                guard excludedAppsVisible else { return }
+                let latest = Set(state.prefs.clipboardExcludedBundleIDs)
+                let retryAt = ContinuousClock.now.advanced(by: Self.excludedAppRetryDelay)
+                var updated = excludedAppDetails
+                for item in resolved where latest.contains(item.identifier) {
+                    let icon = item.icon.map { NSImage(cgImage: $0, size: NSSize(width: 20, height: 20)) }
+                    excludedAppRetryAfter[item.identifier] = icon == nil ? retryAt : nil
+                    if let name = item.displayName {
+                        updated[item.identifier] = ExcludedAppDetails(displayName: name, icon: icon)
+                    }
+                }
+                excludedAppDetails = updated
             }
-            let icon = item.icon.map { NSImage(cgImage: $0, size: NSSize(width: 20, height: 20)) }
-            updated[item.identifier] = ExcludedAppDetails(displayName: name, icon: icon)
         }
-        excludedAppDetails = updated
     }
 
-    nonisolated private static func resolveExcludedAppsOffMain(_ identifiers: Set<String>) -> [ResolvedExcludedApp] {
+    nonisolated private static func resolveExcludedAppsOffMain(_ identifiers: [String]) -> [ResolvedExcludedApp] {
         var results: [ResolvedExcludedApp] = []
         results.reserveCapacity(identifiers.count)
         for identifier in identifiers {
-            if Task.isCancelled { break }
             guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier) else {
                 results.append(ResolvedExcludedApp(identifier: identifier, displayName: nil, icon: nil))
                 continue
             }
             let displayName = FileManager.default.displayName(atPath: url.path)
-            if Task.isCancelled { break }
             let source = NSWorkspace.shared.icon(forFile: url.path)
-            if Task.isCancelled { break }
             let icon = downsampleIcon(source)
             results.append(ResolvedExcludedApp(identifier: identifier, displayName: displayName, icon: icon))
         }

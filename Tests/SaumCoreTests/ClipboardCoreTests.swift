@@ -150,11 +150,14 @@ final class ClipboardCoreTests: XCTestCase {
 
     func testSensitivePatternBoundsWorkByUTF8BytesOnLargeInputs() {
         let header = "-----BEGIN " + "PRIVATE KEY-----"
-        let limit = 8 * 1024
+        let limit = ClipboardCaptureLimits.maxTextBytes
         let padding = String(repeating: " ", count: limit - header.utf8.count)
         XCTAssertTrue(ClipboardSensitivePatternDetector.looksSensitive(padding + header))
         XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive(" " + padding + header))
-        XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive(String(repeating: "中", count: 3000) + header))
+        let beyondEightKB = String(repeating: " ", count: 9 * 1024) + header
+        XCTAssertTrue(ClipboardSensitivePatternDetector.looksSensitive(beyondEightKB))
+        let multByteBeyondLimit = String(repeating: "中", count: (limit / 3) + 10) + header
+        XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive(multByteBeyondLimit))
         for end in ["é", "中", "🧪"] {
             for cut in 1..<end.utf8.count {
                 let prefix = String(repeating: " ", count: limit - cut)
@@ -165,10 +168,23 @@ final class ClipboardCoreTests: XCTestCase {
             }
         }
         let invisible = String(repeating: "\u{200B}", count: 3000)
-        XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive(invisible + header))
-        let oversized = String(repeating: "eyJ.-----BEGIN ", count: 200_000)
+        XCTAssertTrue(ClipboardSensitivePatternDetector.looksSensitive(invisible + header))
+        let oversized = String(repeating: " ", count: limit + 1024)
         XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive(oversized + header))
         XCTAssertTrue(ClipboardSensitivePatternDetector.looksSensitive(header + "\n" + oversized))
+    }
+
+    func testSensitivePatternWhitespaceAndStrictCharsets() {
+        let multiSpaceHeader = "-----BEGIN" + "  \t\n" + "PRIVATE KEY-----"
+        XCTAssertTrue(ClipboardSensitivePatternDetector.looksSensitive(multiSpaceHeader))
+        let badGitLab = "glpat-" + String(repeating: "!", count: 20)
+        let badGoogle = "AIza" + String(repeating: ".", count: 35)
+        XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive(badGitLab))
+        XCTAssertFalse(ClipboardSensitivePatternDetector.looksSensitive(badGoogle))
+        let okGitLab = "glpat-" + String(repeating: "a", count: 20)
+        let okGoogle = "AIza" + String(repeating: "b", count: 35)
+        XCTAssertTrue(ClipboardSensitivePatternDetector.looksSensitive(okGitLab))
+        XCTAssertTrue(ClipboardSensitivePatternDetector.looksSensitive(okGoogle))
     }
 
     func testExplicitCopySourcesUseTheSameAppExclusionsAsPolling() {

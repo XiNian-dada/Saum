@@ -153,9 +153,9 @@ final class RecentActivityTests: XCTestCase {
 
     func testRedactedSnapshotRemovesPathsAddressesAndLongFields() {
         let tokenName = ["to", "ken"].joined()
-        let tokenValue = ["alpha", "beta", "gamma"].joined(separator: "-")
+        let tokenValue = "demo-placeholder"
         let privateKeyName = ["PRI", "VATE_KEY"].joined()
-        let privateKeyValue = ["line", "one"].joined(separator: "-")
+        let privateKeyValue = "demo-placeholder"
         let pemBegin = ["-----BEGIN ", ["PRIVATE", "KEY"].joined(separator: " "), "-----"].joined()
         let pemEnd = ["-----END ", ["PRIVATE", "KEY"].joined(separator: " "), "-----"].joined()
         let pem = [pemBegin, "body-", tokenValue, pemEnd].joined(separator: "\n")
@@ -183,12 +183,85 @@ final class RecentActivityTests: XCTestCase {
         XCTAssertFalse(summary.contains("192.168.1.9"))
         XCTAssertFalse(summary.contains("2001:db8::7"))
         XCTAssertFalse(summary.contains("::1"))
-        XCTAssertFalse(summary.contains("https://"))
+        XCTAssertTrue(summary.contains("https://example.com/private/diagnostic?\(tokenName)=[redacted]"))
         XCTAssertFalse(summary.contains(tokenValue))
-        XCTAssertFalse(summary.contains(privateKeyName))
+        XCTAssertTrue(summary.contains("\(privateKeyName)=[redacted]"))
         XCTAssertFalse(summary.contains("PRIVATE KEY"))
         XCTAssertFalse(summary.contains(String(repeating: "界", count: 500)))
         XCTAssertTrue(summary.contains("界"))
         XCTAssertLessThan(summary.count, 4_000)
+    }
+
+    func testURLUserInfoKeepsSchemeHostPortAndPath() {
+        for scheme in ["ssh", "postgres", "redis", "custom+transport.v2"] {
+            let input = "\(scheme)://user:demo-placeholder@example.org:8443/resource?q=1"
+            XCTAssertEqual(redactedSystem(input), "\(scheme)://[redacted]@example.org:8443/resource?q=1")
+        }
+    }
+
+    func testURLWithoutUserInfoKeepsAtSignInPathAndQuery() {
+        let url = "redis://example.org/cache/person@example.org?tag=@demo"
+        XCTAssertEqual(redactedSystem(url), url)
+    }
+
+    func testURLWithEncodedAndUsernameOnlyUserInfo() {
+        XCTAssertEqual(redactedSystem("ssh://demo-placeholder@example.org/home"), "ssh://[redacted]@example.org/home")
+        XCTAssertEqual(redactedSystem("postgres://demo%40placeholder@example.org/db"), "postgres://[redacted]@example.org/db")
+    }
+
+    func testRedactsBareCompressedAndMappedIPv6Addresses() {
+        for address in ["::", "::1", "2001:db8::", "::ffff:192.0.2.7", "2001:db8:0:1:2:3:4:5"] {
+            XCTAssertEqual(redactedSystem("remote (\(address)), ready"), "remote ([redacted]), ready")
+        }
+    }
+
+    func testRedactsIPv6ZoneAndPreservesBracketedPort() {
+        XCTAssertEqual(redactedSystem("[fe80::1%en0]:8080 and fe80::7%bridge0."), "[redacted]:8080 and [redacted].")
+        XCTAssertEqual(redactedSystem("ssh://demo-placeholder@[fe80::1%25en0]:22/home"), "ssh://[redacted]@[redacted]:22/home")
+    }
+
+    func testRedactsQuotedAssignmentsWithWhitespaceAndEscapes() {
+        let input = #"{"ToKeN": "demo-placeholder \"extra\"", 'SeCrEt' = 'demo-placeholder \'more\'', status: ok}"#
+        let expected = #"{"ToKeN": "[redacted]", 'SeCrEt' = '[redacted]', status: ok}"#
+        XCTAssertEqual(redactedSystem(input), expected)
+    }
+
+    func testRedactsUnquotedAssignmentsWithoutConsumingNeighboringFields() {
+        for key in ["TOKEN", "Secret", "password", "Private_Key", "Authorization", "Cookie", "Credential", "API_KEY"] {
+            XCTAssertEqual(redactedSystem("\(key)=demo-placeholder; status=ok"), "\(key)=[redacted]; status=ok")
+        }
+        XCTAssertEqual(redactedSystem("Authorization: Bearer demo-placeholder, status=ok"), "Authorization: [redacted], status=ok")
+    }
+
+    func testRedactsQuotedAndUnquotedMultilingualPaths() {
+        let input = #"read "/Users/demo-placeholder/项目 资料" and '~/demo-placeholder/测试 文件'; /Volumes/项目 资料/demo-placeholder; /private/日志 文件/demo-placeholder"#
+        XCTAssertEqual(redactedSystem(input), #"read "[redacted]" and '[redacted]'; [redacted]; [redacted]"#)
+    }
+
+    func testPreservesVersionContextsWhileRedactingIPv4() {
+        let input = "v1.2.3.4 version 2.3.4.5 BUILD: 3.4.5.6 release=4.5.6.7 addr 192.0.2.7:80"
+        XCTAssertEqual(redactedSystem(input), "v1.2.3.4 version 2.3.4.5 BUILD: 3.4.5.6 release=4.5.6.7 addr [redacted]:80")
+    }
+
+    func testAppVersionSkipsIPScanningButStillRedactsSensitiveAssignments() {
+        let summary = diagnosticSummary(system: "192.0.2.7", appVersion: "192.0.2.7 token=demo-placeholder")
+        XCTAssertTrue(summary.contains("- App version: 192.0.2.7 token=[redacted]"))
+        XCTAssertTrue(summary.contains("- System: [redacted]"))
+    }
+
+    func testOverlappingRedactionsProduceOneMarkerAndKeepDelimiters() {
+        XCTAssertEqual(redactedSystem("'/Users/demo-placeholder/192.0.2.7' status=ok"), "'[redacted]' status=ok")
+    }
+
+    private func redactedSystem(_ system: String) -> String {
+        let line = diagnosticSummary(system: system).split(separator: "\n").first { $0.hasPrefix("- System: ") }
+        return line.map { String($0.dropFirst("- System: ".count)) } ?? ""
+    }
+
+    private func diagnosticSummary(system: String, appVersion: String = "1.2.3") -> String {
+        RecentActivity.redactedDiagnosticSummary(.init(
+            timestamp: Date(timeIntervalSince1970: 0), appVersion: appVersion, systemSummary: system,
+            anomalies: [], topProcesses: [], startupIssueCount: 0, listeningPortCount: 0, largeLogCount: 0, batterySummary: nil
+        ))
     }
 }

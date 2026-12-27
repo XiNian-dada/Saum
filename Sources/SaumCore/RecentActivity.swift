@@ -203,7 +203,7 @@ public struct RecentActivity: Sendable {
         var lines = [
             "# Saum Redacted Diagnostic Snapshot",
             "- Collected: \(formatter.string(from: input.timestamp))",
-            "- App version: \(sanitize(input.appVersion, limit: 80))",
+            "- App version: \(sanitize(input.appVersion, limit: 80, scanIPAddresses: false))",
             "- System: \(sanitize(input.systemSummary, limit: 180))",
             "",
             "## Recent 15-minute anomalies"
@@ -271,38 +271,267 @@ public struct RecentActivity: Sendable {
         }
     }
 
-    private static func sanitize(_ raw: String, limit: Int) -> String {
-        var value = raw
-        let patterns = [
-            #"(?is)-----BEGIN [^-\r\n]{1,80}-----.*?-----END [^-\r\n]{1,80}-----"#,
-            #"(?is)\bAuthorization\s*:\s*Bearer\s+\S+"#,
-            #"(?is)\bCookie\s*:\s*[^\r\n]+"#,
-            #"(?im)^[ \t]*(?:KEY|[A-Z0-9_]*(?:TOKEN|SECRET|COOKIE|AUTH|PASS|PRIVATE|SERIAL)[A-Z0-9_]*)\s*=\s*[^\r\n]*"#,
-            #"(?i)(?:^|[\s;])(?:KEY|[A-Z0-9_]*(?:TOKEN|SECRET|COOKIE|AUTH|PASS|PRIVATE|SERIAL)[A-Z0-9_]*)\s*=\s*[^\s;]+"#,
-            #"(?i)\b(?:https?|ftp)://[^\s]+"#,
-            #"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])"#,
-            #"\[[0-9A-Fa-f:]+(?:%[^\]]+)?\]"#,
-            #"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{1,4}:){2,}[0-9A-Fa-f:.%]+(?![0-9A-Fa-f:])"#,
-            #"(?i)\b(?:[A-Za-z0-9-]+\.)+(?:[A-Za-z]{2,}|local)\b"#,
-            #"(?i)\b(?:token|secret|api[-_]?key|authorization|credential)\s*[:=]\s*[^\s]+"#,
-            #"\{\{[^}]+\}\}"#,
-            #"(?i)\b(?:user|username)\s*[:=]\s*[^\s]+"#,
-            #"(?:^|\s)~/?[^\s]+"#,
-            #"(?:^|\s)/(?:[^\s]+)"#,
-            #"(?:^|\s)[^\s/]+/[^\s]+"#,
-            #"(?:^|\s)[A-Za-z]:\\[^\s]+"#
-        ]
-        for pattern in patterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
-            let range = NSRange(value.startIndex..<value.endIndex, in: value)
-            value = regex.stringByReplacingMatches(in: value, range: range, withTemplate: "[redacted]")
-        }
-        value = value
-            .replacingOccurrences(of: "\n", with: " ")
-            .replacingOccurrences(of: "\r", with: " ")
-            .replacingOccurrences(of: "\t", with: " ")
-            .split(whereSeparator: { $0.isWhitespace })
+    private static func sanitize(_ raw: String, limit: Int, scanIPAddresses: Bool = true) -> String {
+        DiagnosticRedactor(raw).redacted(scanIPAddresses: scanIPAddresses)
+            .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
-        return String(value.prefix(max(0, limit)))
+            .prefix(max(0, limit)).description
+    }
+}
+
+private struct RedactionSpan {
+    let range: Range<Int>
+}
+
+private struct DiagnosticRedactor {
+    private static let sensitiveKeys: Set<String> = [
+        "token", "secret", "password", "private_key", "authorization", "cookie", "credential", "api_key",
+        "api-key", "user", "username", "key"
+    ]
+    private static let versionKeys: Set<String> = ["version", "build", "release"]
+    private static let pathPrefixes = ["/Users/", "/Volumes/", "/private/", "~/"]
+    private let bytes: [UInt8]
+
+    init(_ text: String) { bytes = Array(text.utf8) }
+
+    func redacted(scanIPAddresses: Bool) -> String {
+        var spans: [RedactionSpan] = []
+        var authorityEnd = 0
+        var urlEnd = 0
+        var protectedValueEnd = 0
+        for index in bytes.indices {
+            guard index >= protectedValueEnd else { continue }
+            if index >= urlEnd, let authority = urlAuthority(at: index) {
+                authorityEnd = authority.upperBound
+                urlEnd = authorityEnd
+                while let byte = byte(at: urlEnd), !isSpace(byte), !isQuote(byte), ![60, 62, 124].contains(byte) { urlEnd += 1 }
+                if let at = bytes[authority].lastIndex(of: 64), at > authority.lowerBound {
+                    spans.append(RedactionSpan(range: authority.lowerBound..<at))
+                }
+            }
+            if index >= authorityEnd, let value = sensitiveValue(at: index), !value.isEmpty {
+                spans.append(RedactionSpan(range: value))
+                protectedValueEnd = value.upperBound
+            } else if let privateBlock = pem(at: index) {
+                spans.append(RedactionSpan(range: privateBlock))
+                protectedValueEnd = privateBlock.upperBound
+            }
+            if index >= urlEnd, let path = path(at: index) { spans.append(RedactionSpan(range: path)) }
+            if index >= urlEnd, let host = hostname(at: index) { spans.append(RedactionSpan(range: host)) }
+            if let placeholder = placeholder(at: index) { spans.append(RedactionSpan(range: placeholder)) }
+            if scanIPAddresses, let ip = ipAddress(at: index) { spans.append(RedactionSpan(range: ip)) }
+        }
+        var output: [UInt8] = []
+        var end = 0
+        var merged: Range<Int>?
+        for span in spans.sorted(by: { $0.range.lowerBound < $1.range.lowerBound }) {
+            if let range = merged, range.upperBound >= span.range.lowerBound {
+                merged = range.lowerBound..<max(range.upperBound, span.range.upperBound)
+            } else {
+                if let range = merged { replace(range, in: &output, after: &end) }
+                merged = span.range
+            }
+        }
+        if let merged { replace(merged, in: &output, after: &end) }
+        output.append(contentsOf: bytes[end...])
+        return String(decoding: output, as: UTF8.self)
+    }
+
+    private func replace(_ range: Range<Int>, in output: inout [UInt8], after end: inout Int) {
+        output.append(contentsOf: bytes[end..<range.lowerBound])
+        output.append(contentsOf: "[redacted]".utf8)
+        end = range.upperBound
+    }
+
+    private func byte(at index: Int) -> UInt8? { bytes.indices.contains(index) ? bytes[index] : nil }
+    private func has(_ prefix: String, at index: Int) -> Bool { bytes[index...].starts(with: prefix.utf8) }
+    private func text(_ range: Range<Int>) -> String { String(decoding: bytes[range], as: UTF8.self) }
+    private func isSpace(_ byte: UInt8) -> Bool { byte == 32 || (9...13).contains(byte) }
+    private func isLineBreak(_ byte: UInt8) -> Bool { byte == 10 || byte == 13 }
+    private func isQuote(_ byte: UInt8) -> Bool { byte == 34 || byte == 39 }
+    private func isDigit(_ byte: UInt8) -> Bool { (48...57).contains(byte) }
+    private func isLetter(_ byte: UInt8) -> Bool { (65...90).contains(byte) || (97...122).contains(byte) }
+    private func isHex(_ byte: UInt8) -> Bool { isDigit(byte) || (65...70).contains(byte) || (97...102).contains(byte) }
+    private func isWord(_ byte: UInt8) -> Bool { isLetter(byte) || isDigit(byte) || byte == 95 || byte >= 128 }
+    private func isKeyByte(_ byte: UInt8) -> Bool { isWord(byte) || byte == 45 }
+
+    private func scan(from start: Int, while predicate: (UInt8) -> Bool) -> Int {
+        var end = start
+        while let byte = byte(at: end), predicate(byte) { end += 1 }
+        return end
+    }
+
+    private func urlAuthority(at start: Int) -> Range<Int>? {
+        let previous = byte(at: start - 1) ?? 0
+        guard let first = byte(at: start), isLetter(first), !isKeyByte(previous), previous != 46 else { return nil }
+        let delimiter = scan(from: start + 1) { isLetter($0) || isDigit($0) || [43, 45, 46].contains($0) }
+        guard has("://", at: delimiter) else { return nil }
+        let authority = delimiter + 3
+        let end = scan(from: authority) { !isSpace($0) && !isQuote($0) && ![35, 47, 60, 62, 63, 124].contains($0) }
+        return authority..<end
+    }
+
+    private func assignment(at start: Int) -> (key: String, separator: Int)? {
+        guard let first = byte(at: start), isLetter(first), !isKeyByte(byte(at: start - 1) ?? 0) else { return nil }
+        let keyEnd = scan(from: start, while: isKeyByte)
+        let previous = byte(at: start - 1) ?? 0
+        let afterKey = isQuote(previous) && byte(at: keyEnd) == previous ? keyEnd + 1 : keyEnd
+        let separator = scan(from: afterKey, while: isSpace)
+        guard let byte = byte(at: separator), byte == 58 || byte == 61 else { return nil }
+        return (text(start..<keyEnd).lowercased(), separator)
+    }
+
+    private func sensitiveValue(at index: Int) -> Range<Int>? {
+        guard let (key, separator) = assignment(at: index),
+              Self.sensitiveKeys.contains(key) || key.split(separator: "_").dropFirst().contains(where: {
+                  $0 == "token" || $0 == "secret" || $0 == "credential" || $0 == "password"
+              }) else { return nil }
+        let start = scan(from: separator + 1, while: isSpace)
+        guard let first = byte(at: start) else { return nil }
+        if isQuote(first) { return start + 1..<quotedEnd(from: start + 1, quote: first) }
+        if key == "cookie", byte(at: separator) == 58 {
+            return start..<scan(from: start) { !isLineBreak($0) }
+        }
+        let valueEnd = unquotedValueEnd(from: start)
+        let scheme = key == "authorization" ? text(start..<valueEnd).lowercased() : ""
+        if ["bearer", "basic", "digest"].contains(scheme) {
+            let body = scan(from: valueEnd) { isSpace($0) && !isLineBreak($0) }
+            let end: Int
+            if scheme == "digest" { end = scan(from: body) { !isLineBreak($0) } }
+            else if let quote = byte(at: body), isQuote(quote) { end = min(bytes.count, quotedEnd(from: body + 1, quote: quote) + 1) }
+            else { end = unquotedValueEnd(from: body) }
+            return start..<end
+        }
+        return start..<valueEnd
+    }
+
+    private func unquotedValueEnd(from start: Int) -> Int {
+        scan(from: start) { !isSpace($0) && !isQuote($0) && ![38, 41, 44, 59, 93, 125].contains($0) }
+    }
+
+    private func quotedEnd(from start: Int, quote: UInt8) -> Int {
+        var end = start
+        while let current = byte(at: end), current != quote {
+            end += current == 92 && end + 1 < bytes.count ? 2 : 1
+        }
+        return end
+    }
+
+    private func path(at start: Int) -> Range<Int>? {
+        guard let first = byte(at: start), first == 47 || first == 126 else { return nil }
+        let previous = byte(at: start - 1) ?? 0
+        guard !isWord(previous), ![46, 47, 126].contains(previous), hasPathPrefix(at: start) else { return nil }
+        if isQuote(previous) { return start..<quotedEnd(from: start, quote: previous) }
+        var end = start
+        while let current = byte(at: end), !isLineBreak(current), !isQuote(current), ![41, 44, 59, 93, 124, 125].contains(current) {
+            if current == 92, let escaped = byte(at: end + 1), isSpace(escaped), !isLineBreak(escaped) {
+                end += 2
+                continue
+            }
+            if isSpace(current) {
+                let next = scan(from: end) { isSpace($0) && !isLineBreak($0) }
+                guard let nextByte = byte(at: next), !isLineBreak(nextByte), !hasPathPrefix(at: next), !has("--", at: next),
+                      assignment(at: next) == nil, urlAuthority(at: next) == nil, ipAddress(at: next) == nil,
+                      !startsVersion(at: next), !Self.versionKeys.contains(word(at: next)) else { break }
+            }
+            end += 1
+        }
+        return start..<end
+    }
+
+    private func hasPathPrefix(at index: Int) -> Bool { Self.pathPrefixes.contains { has($0, at: index) } }
+    private func word(at index: Int) -> String { text(index..<scan(from: index, while: isKeyByte)).lowercased() }
+    private func startsVersion(at index: Int) -> Bool {
+        guard let v = byte(at: index), v == 86 || v == 118, let first = byte(at: index + 1), isDigit(first) else { return false }
+        return ipv4(bytes[(index + 1)..<scan(from: index + 1) { isDigit($0) || $0 == 46 }])
+    }
+
+    private func placeholder(at start: Int) -> Range<Int>? {
+        guard byte(at: start) == 123, has("{{", at: start) else { return nil }
+        let end = scan(from: start + 2) { $0 != 125 }
+        return has("}}", at: end) ? start..<(end + 2) : nil
+    }
+
+    private func pem(at start: Int) -> Range<Int>? {
+        guard byte(at: start) == 45, has("-----BEGIN", at: start) else { return nil }
+        let label = scan(from: start + 10, while: isSpace)
+        let labelEnd = scan(from: label) { $0 != 45 && !isLineBreak($0) }
+        guard label > start + 10, labelEnd > label, has("-----", at: labelEnd) else { return nil }
+        let footer = "-----END " + text(label..<labelEnd) + "-----"
+        for index in (labelEnd + 5)..<bytes.count where byte(at: index) == 45 && has(footer, at: index) {
+            return start..<(index + footer.utf8.count)
+        }
+        return start..<bytes.count
+    }
+
+    private func ipAddress(at start: Int) -> Range<Int>? {
+        if byte(at: start) == 91 {
+            let end = scan(from: start + 1) { $0 != 93 && !isSpace($0) }
+            guard byte(at: end) == 93, ipv6(bytes[(start + 1)..<end]) else { return nil }
+            return start..<(end + 1)
+        }
+        guard let first = byte(at: start), isHex(first) || first == 58 else { return nil }
+        let previous = byte(at: start - 1) ?? 0
+        guard !isWord(previous), previous != 46, previous != 58 else { return nil }
+        var end = scan(from: start) { isHex($0) || $0 == 58 || $0 == 46 }
+        if byte(at: end) == 37 { end = scan(from: end + 1) { isKeyByte($0) || $0 == 46 } }
+        let atWordBoundary = !isWord(byte(at: end) ?? 0)
+        while end > start, byte(at: end - 1) == 46 { end -= 1 }
+        let address = bytes[start..<end]
+        if atWordBoundary, ipv6(address) { return start..<end }
+        let ipv4End = address.firstIndex(of: 58) ?? end
+        guard (ipv4End < end || atWordBoundary), !address.contains(37),
+              ipv4(bytes[start..<ipv4End]), !hasVersionContext(before: start) else { return nil }
+        return start..<ipv4End
+    }
+
+    private func hasVersionContext(before start: Int) -> Bool {
+        var end = start
+        while let previous = byte(at: end - 1), isSpace(previous) || isQuote(previous) || [58, 61].contains(previous) { end -= 1 }
+        var beginning = end
+        while let previous = byte(at: beginning - 1), isKeyByte(previous) { beginning -= 1 }
+        return Self.versionKeys.contains(text(beginning..<end).lowercased())
+    }
+
+    private func ipv4(_ address: ArraySlice<UInt8>) -> Bool {
+        let parts = address.split(separator: 46, omittingEmptySubsequences: false)
+        return parts.count == 4 && parts.allSatisfy { part in
+            guard (1...3).contains(part.count), part.allSatisfy(isDigit) else { return false }
+            return part.reduce(0) { $0 * 10 + Int($1 - 48) } <= 255
+        }
+    }
+
+    private func ipv6(_ address: ArraySlice<UInt8>) -> Bool {
+        let zone = address.firstIndex(of: 37) ?? address.endIndex
+        if zone < address.endIndex {
+            let zoneID = address[(zone + 1)...]
+            guard !zoneID.isEmpty, zoneID.allSatisfy({ isKeyByte($0) || $0 == 46 }) else { return false }
+        }
+        let core = address[..<zone]
+        guard core.contains(58) else { return false }
+        let halves = text(core.startIndex..<core.endIndex).components(separatedBy: "::")
+        guard halves.count <= 2 else { return false }
+        var groups = 0
+        for (halfIndex, half) in halves.enumerated() where !half.isEmpty {
+            let parts = half.utf8.split(separator: 58, omittingEmptySubsequences: false)
+            for (index, part) in parts.enumerated() {
+                if (1...4).contains(part.count), part.allSatisfy(isHex) { groups += 1 }
+                else if halfIndex == halves.count - 1, index == parts.count - 1, ipv4(Array(part)[...]) { groups += 2 }
+                else { return false }
+            }
+        }
+        return halves.count == 2 ? groups < 8 : groups == 8
+    }
+
+    private func hostname(at start: Int) -> Range<Int>? {
+        guard let first = byte(at: start), isLetter(first) || isDigit(first) else { return nil }
+        let previous = byte(at: start - 1) ?? 0
+        guard !isKeyByte(previous), previous != 46 else { return nil }
+        var end = scan(from: start) { isKeyByte($0) || $0 == 46 }
+        while end > start, byte(at: end - 1) == 46 { end -= 1 }
+        let host = bytes[start..<end]
+        guard let dot = host.lastIndex(of: 46), dot > start, host[(dot + 1)...].count >= 2,
+              host[(dot + 1)...].allSatisfy(isLetter) else { return nil }
+        return start..<end
     }
 }

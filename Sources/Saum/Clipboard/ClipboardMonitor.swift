@@ -240,8 +240,11 @@ final class ClipboardMonitor {
     }
 
     func undoLastDelete() async -> UUID? {
-        guard isMonitoring, storeOpened, !undoInFlight, let pending = pendingUndo,
-              ContinuousClock.now < pending.deadline else { return nil }
+        guard isMonitoring, storeOpened, !undoInFlight, let pending = pendingUndo else { return nil }
+        guard ContinuousClock.now < pending.deadline else {
+            clearPendingUndo()
+            return nil
+        }
         undoInFlight = true
         canUndoDelete = false
         defer {

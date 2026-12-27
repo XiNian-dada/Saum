@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 import ImageIO
+import os
 import SaumCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -73,6 +74,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
         let fallbackPoint: CGPoint
     }
     private var pendingPresentation: PendingPresentation?
+    private var anchorTask: Task<Void, Never>?
     private var anchorFallbackTask: Task<Void, Never>?
 
     init(monitor: ClipboardMonitor, appState: AppState) {
@@ -136,9 +138,10 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
             guard !Task.isCancelled, let self else { return }
             self.presentIfCurrent(anchor: geometry.fallbackAnchor, generation: generation)
         }
-        Task { [weak self] in
+        let request = ClipboardCaretLocator.beginRequest()
+        anchorTask = Task { [weak self] in
             let anchor = await ClipboardCaretLocator.resolveTextAnchor(
-                frontmostPID: frontmostPID, geometry: geometry, deadline: deadline
+                frontmostPID: frontmostPID, geometry: geometry, deadline: deadline, request: request
             )
             guard !Task.isCancelled, let self else { return }
             self.presentIfCurrent(anchor: anchor ?? geometry.fallbackAnchor, generation: generation)
@@ -158,6 +161,8 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
     }
 
     private func cancelPendingPresentation() {
+        anchorTask?.cancel()
+        anchorTask = nil
         anchorFallbackTask?.cancel()
         anchorFallbackTask = nil
         pendingPresentation = nil
@@ -167,9 +172,7 @@ final class ClipboardPanelController: NSObject, NSWindowDelegate {
         guard generation == presentationGeneration,
               let pending = pendingPresentation, pending.generation == generation,
               let target = panel else { return }
-        pendingPresentation = nil
-        anchorFallbackTask?.cancel()
-        anchorFallbackTask = nil
+        cancelPendingPresentation()
 
         let panelSize = ClipboardPanelMetrics.panelSize
         let screen = Self.targetScreen(for: anchor, fallbackPoint: pending.fallbackPoint)
@@ -394,6 +397,13 @@ private enum ClipboardCaretLocator {
         "AXTextField", "AXSearchField", "AXComboBox", "AXTextArea"
     ]
     private static let queue = DispatchQueue(label: "com.saum.clipboard.anchor", qos: .userInteractive)
+    private static let latestRequest = OSAllocatedUnfairLock<UUID?>(initialState: nil)
+
+    static func beginRequest() -> UUID {
+        let request = UUID()
+        latestRequest.withLock { $0 = request }
+        return request
+    }
 
     @MainActor
     static func captureGeometry() -> ClipboardAnchorGeometry {
@@ -420,16 +430,30 @@ private enum ClipboardCaretLocator {
     }
 
     static func resolveTextAnchor(
-        frontmostPID: pid_t?, geometry: ClipboardAnchorGeometry, deadline: UInt64
+        frontmostPID: pid_t?, geometry: ClipboardAnchorGeometry, deadline: UInt64, request: UUID
     ) async -> ClipboardPanelAnchor? {
-        guard AXIsProcessTrusted(), let frontmostPID, frontmostPID > 0 else { return nil }
-        return await withCheckedContinuation { continuation in
-            queue.async {
-                continuation.resume(returning: resolveTextAnchorOnQueue(
-                    frontmostPID: frontmostPID, geometry: geometry, deadline: deadline
-                ))
+        guard !Task.isCancelled, let frontmostPID, frontmostPID > 0 else { return nil }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                queue.async {
+                    guard isCurrent(request, deadline: deadline), AXIsProcessTrusted(), isCurrent(request, deadline: deadline) else {
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                    continuation.resume(returning: resolveTextAnchorOnQueue(
+                        frontmostPID: frontmostPID, geometry: geometry, deadline: deadline
+                    ))
+                }
+            }
+        } onCancel: {
+            latestRequest.withLock {
+                if $0 == request { $0 = nil }
             }
         }
+    }
+
+    private static func isCurrent(_ request: UUID, deadline: UInt64) -> Bool {
+        DispatchTime.now().uptimeNanoseconds < deadline && latestRequest.withLock { $0 == request }
     }
 
     private static func resolveTextAnchorOnQueue(

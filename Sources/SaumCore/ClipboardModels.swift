@@ -270,58 +270,104 @@ public enum ClipboardPrivacyPolicy {
 
 /// A local capture heuristic. Scan a bounded UTF-8 prefix without retaining matches.
 public enum ClipboardSensitivePatternDetector {
-    private static let scanLimit = 8 * 1024
-    private static let keyLabels = ["", "RSA ", "EC ", "DSA ", "OPENSSH ", "ENCRYPTED "]
-        .map { Array((" " + $0 + "PRIVATE KEY-----").utf8) }
+    private static let blockSize = 4 * 1024
+    private static let keyLabels = ["", "RSA ", "EC ", "DSA ", "OPENSSH ", "ENCRYPTED "].map { Array(($0 + "PRIVATE KEY-----").utf8) }
     private static let githubPrefixes = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"].map { Array($0.utf8) }
+    private struct ScanCursor {
+        let bytes: String.UTF8View
+        let end: String.Index
+        let clean: Bool
+        var index: String.Index
+        var sawInvisible = false
+        var byte: UInt8? { index < end ? bytes[index] : nil }
+        var truncatedToken: Bool { index == end && end < bytes.endIndex && isTokenByte(bytes[end]) }
 
-    public static func looksSensitive(_ text: String) -> Bool {
-        let bytes = Array(text.utf8.prefix(scanLimit))
-        // Check original boundaries first. A BOM or zero-width space can also split a token.
-        if containsPattern(bytes) { return true }
-        guard bytes.contains(0xE2) || bytes.contains(0xEF) else { return false }
-        var cleaned: [UInt8] = []
-        cleaned.reserveCapacity(bytes.count)
-        // Repair a partial final scalar within the byte budget. Never scan the original string by grapheme.
-        for scalar in String(decoding: bytes, as: UTF8.self).unicodeScalars {
-            switch scalar.value {
-            case 0x200B...0x200D, 0x2060, 0xFEFF: continue
-            default: cleaned.append(contentsOf: scalar.utf8)
+        init(_ bytes: String.UTF8View, clean: Bool) {
+            self.bytes = bytes
+            self.clean = clean
+            index = bytes.startIndex
+            end = bytes.index(index, offsetBy: ClipboardCaptureLimits.maxTextBytes, limitedBy: bytes.endIndex) ?? bytes.endIndex
+            skipInvisible()
+        }
+        mutating func advance() {
+            bytes.formIndex(after: &index)
+            skipInvisible()
+        }
+        private mutating func skipInvisible() {
+            while let byte, byte == 0xE2 || byte == 0xEF {
+                let marker = bytes[index..<end].prefix(3)
+                guard marker.elementsEqual([0xEF, 0xBB, 0xBF]) || marker.elementsEqual([0xE2, 0x81, 0xA0])
+                    || (marker.starts(with: [0xE2, 0x80]) && marker.count == 3 && (0x8B...0x8D).contains(marker.last ?? 0)) else { break }
+                sawInvisible = true
+                guard clean else { break }
+                index = marker.endIndex
             }
         }
-        return cleaned.count < bytes.count && containsPattern(cleaned)
+        mutating func consumeToken() -> Int {
+            var length = 0
+            while let byte, isTokenByte(byte) {
+                length += 1
+                advance()
+            }
+            return length
+        }
+        mutating func take(_ expected: UInt8) -> Bool {
+            guard byte == expected else { return false }
+            advance()
+            return true
+        }
+        func starts(with prefix: [UInt8]) -> Bool {
+            var cursor = self
+            return prefix.allSatisfy { cursor.take($0) }
+        }
+        func tokenPrefix(_ count: Int) -> [UInt8] {
+            var cursor = self
+            return (0..<count).map { _ in
+                let byte = cursor.bytes[cursor.index]
+                cursor.advance()
+                return byte
+            }
+        }
     }
 
-    private static func containsPattern(_ bytes: [UInt8]) -> Bool {
-        var index = 0
-        while index < bytes.count {
-            guard isTokenByte(bytes[index]) else {
-                index += 1
-                continue
-            }
-            let start = index
-            repeat { index += 1 } while index < bytes.count && isTokenByte(bytes[index])
-            let token = bytes[start..<index]
-            if token.elementsEqual("-----BEGIN".utf8),
-               keyLabels.contains(where: { bytes[index...].starts(with: $0) }) {
-                return true
-            }
-            if isProviderToken(token) { return true }
-            if isJSONObjectPrefix(token), isSignedJWT(header: token, remainder: bytes[index...]) {
-                return true
+    public static func looksSensitive(_ text: String) -> Bool {
+        var raw = ScanCursor(text.utf8, clean: false)
+        if containsPattern(&raw) { return true }
+        guard raw.sawInvisible else { return false }
+        var cleaned = ScanCursor(text.utf8, clean: true)
+        return containsPattern(&cleaned)
+    }
+    private static func containsPattern(_ cursor: inout ScanCursor) -> Bool {
+        while cursor.index < cursor.end {
+            let blockEnd = cursor.bytes.index(cursor.index, offsetBy: blockSize, limitedBy: cursor.end) ?? cursor.end
+            // Finish each token and any PEM/JWT lookahead across block boundaries.
+            while cursor.index < blockEnd {
+                let start = cursor
+                let length = cursor.consumeToken()
+                guard length > 0 else {
+                    cursor.advance()
+                    continue
+                }
+                guard !cursor.truncatedToken else { return false }
+                if length == 10, start.starts(with: Array("-----BEGIN".utf8)), isPrivateKeyLabel(cursor) { return true }
+                if [20, 26, 39, 40, 93].contains(length), isProviderToken(start.tokenPrefix(length)[...]) { return true }
+                if cursor.byte == 46, (12...1024).contains(length), length % 4 != 1,
+                   isJSONObjectPrefix(start), isSignedJWT(header: start.tokenPrefix(length), remainder: cursor) { return true }
             }
         }
         return false
     }
-
+    private static func isPrivateKeyLabel(_ remainder: ScanCursor) -> Bool {
+        var cursor = remainder
+        while let byte = cursor.byte, byte == 32 || byte == 9 || byte == 13 || byte == 10 { cursor.advance() }
+        return cursor.index != remainder.index && keyLabels.contains { cursor.starts(with: $0) }
+    }
     private static func isAlphanumeric(_ byte: UInt8) -> Bool {
         (65...90).contains(byte) || (97...122).contains(byte) || (48...57).contains(byte)
     }
-
     private static func isTokenByte(_ byte: UInt8) -> Bool {
         isAlphanumeric(byte) || byte == 45 || byte == 95 // Base64URL also permits - and _.
     }
-
     private static func isProviderToken(_ token: ArraySlice<UInt8>) -> Bool {
         if token.count == 20, token.starts(with: "AKIA".utf8) || token.starts(with: "ASIA".utf8) {
             return token.dropFirst(4).allSatisfy { (65...90).contains($0) || (48...57).contains($0) }
@@ -334,23 +380,22 @@ public enum ClipboardSensitivePatternDetector {
             return body.prefix(22).allSatisfy(isAlphanumeric) && body.dropFirst(22).first == 95
                 && body.dropFirst(23).allSatisfy(isAlphanumeric)
         }
-        if token.count == 26, token.starts(with: "glpat-".utf8) { return true }
-        return token.count == 39 && token.starts(with: "AIza".utf8)
+        if token.count == 26, token.starts(with: "glpat-".utf8) { return token.dropFirst(6).allSatisfy(isTokenByte) }
+        return token.count == 39 && token.starts(with: "AIza".utf8) && token.dropFirst(4).allSatisfy(isTokenByte)
     }
 
     // Base64URL for an opening brace followed by a quote or JSON whitespace.
-    private static func isJSONObjectPrefix(_ segment: ArraySlice<UInt8>) -> Bool {
-        segment.starts(with: "ey".utf8) || segment.starts(with: "ew".utf8)
+    private static func isJSONObjectPrefix(_ segment: ScanCursor) -> Bool {
+        var cursor = segment
+        return cursor.take(101) && (cursor.byte == 121 || cursor.byte == 119)
     }
-
-    private static func isSignedJWT(header: ArraySlice<UInt8>, remainder: ArraySlice<UInt8>) -> Bool {
-        guard remainder.first == 46, (12...1024).contains(header.count), header.count % 4 != 1 else { return false }
-        let payload = remainder.dropFirst().prefix(while: isTokenByte)
-        guard isJSONObjectPrefix(payload), payload.count >= 8, payload.count % 4 != 1 else { return false }
-        let tail = remainder[payload.endIndex...]
-        guard tail.first == 46 else { return false }
-        let signature = tail.dropFirst().prefix(while: isTokenByte)
-        guard signature.count >= 16, signature.count % 4 != 1 else { return false }
+    private static func isSignedJWT(header: [UInt8], remainder: ScanCursor) -> Bool {
+        var cursor = remainder
+        guard cursor.take(46), isJSONObjectPrefix(cursor) else { return false }
+        let payloadLength = cursor.consumeToken()
+        guard payloadLength >= 8, payloadLength % 4 != 1, cursor.take(46) else { return false }
+        let signatureLength = cursor.consumeToken()
+        guard signatureLength >= 16, signatureLength % 4 != 1, !cursor.truncatedToken else { return false }
 
         // Inspect only the bounded header. Never decode claims or verify signatures.
         var encoded = String(decoding: header, as: UTF8.self)
